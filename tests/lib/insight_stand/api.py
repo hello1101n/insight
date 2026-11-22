@@ -67,12 +67,14 @@ ANALYTICS_PREFIX = "/api/analytics"
 AUTHENTICATOR_PREFIX = "/api/authenticator"
 CONNECTORS_PREFIX = "/api/connectors"
 IDENTITY_PREFIX = "/api/identity"
+SQL_PREFIX = "/api/sql"
 V3_PREFIX = "/api/v3"
 GATEWAY_API_PREFIXES: tuple[str, ...] = (
     ANALYTICS_PREFIX,
     AUTHENTICATOR_PREFIX,
     CONNECTORS_PREFIX,
     IDENTITY_PREFIX,
+    SQL_PREFIX,
     V3_PREFIX,
 )
 
@@ -352,6 +354,7 @@ __all__: Sequence[str] = (
     "EDGE_PATH_PREFIXES",
     "GATEWAY_API_PREFIXES",
     "IDENTITY_PREFIX",
+    "SQL_PREFIX",
     "V3_PREFIX",
     "ApiClient",
     "ApiResponse",
