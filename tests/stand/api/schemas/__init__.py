@@ -12,7 +12,7 @@ Two halves, and a reader should be able to tell which one they are in:
   the services emit themselves (`cargo run -p <service> -- openapi`) and each
   service's test suite drift-gates, so the models describe
   the very structs that serialize the wire. `authenticator.py` holds the error
-  envelope and the SQL-token admin bodies; the document declares every `/auth/*`
+  envelope and the API-token admin bodies; the document declares every `/auth/*`
   success body as a bare `type: object`.
 
   The generated identity models carry the contract's names — `SubchartResponse`,
@@ -74,7 +74,7 @@ from .analytics import (
 from .analytics import (
     MetricResultViewDto8 as NotReadyView,
 )
-from .authenticator import CreatedSqlToken, SqlTokenListResponse
+from .authenticator import ApiTokenListResponse, CreatedApiToken
 from .common import (
     EXTRACTOR_REJECTION_CONTENT_TYPE,
     PROBLEM_CONTENT_TYPE,
@@ -144,12 +144,13 @@ __all__: Sequence[str] = (
     "PROBLEM_CONTENT_TYPE",
     "AccountBindingResponse",
     "AccountSearchResponse",
+    "ApiTokenListResponse",
     "AttentionResponse",
     "BatchProfilesResponse",
     "BreakdownView",
     "ConnectorHealthResponse",
     "CorrectionResponse",
-    "CreatedSqlToken",
+    "CreatedApiToken",
     "CustomMetric",
     "CustomMetricInput",
     "CustomMetricListResponse",
@@ -180,7 +181,6 @@ __all__: Sequence[str] = (
     "RollupView",
     "SeedOperationList",
     "SourcesResponse",
-    "SqlTokenListResponse",
     "Subchart",
     "SubchartForest",
     "SubchartNode",

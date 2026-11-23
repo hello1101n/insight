@@ -163,7 +163,7 @@ describe("manageGroupsFor", () => {
       Data: ["Connectors", "Data exclusions", "Org snapshots"],
       "People & access": [
         "Identities · roles & taxonomy",
-        "SQL API tokens",
+        "API tokens",
         "Access",
         "Group management",
       ],
