@@ -187,6 +187,38 @@ describe("ConfirmGroupButton", () => {
     expect(toastsOf(hooks.toast.add, "success")).toHaveLength(0);
   });
 
+  it("reports a later call's failure without counting what had already landed", async () => {
+    const { IdentityApiError } = await import("@/api/identity-client");
+    const items = Array.from({ length: 1001 }, (_, i) =>
+      item({ account_id: `a${i}` }),
+    );
+    hooks.bind.mutateAsync
+      .mockResolvedValueOnce(applied(1000))
+      .mockRejectedValueOnce(
+        new IdentityApiError(400, {
+          context: {
+            field_violations: [
+              { field: "bindings", description: "person not found" },
+            ],
+          },
+        }),
+      );
+    render(<ConfirmGroupButton items={items} />);
+
+    await userEvent.click(press());
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByRole("textbox"), "bulk");
+    await userEvent.click(confirmIn(dialog));
+
+    expect(
+      within(screen.getByRole("dialog")).getByText("person not found"),
+    ).toBeInTheDocument();
+    const failures = toastsOf(hooks.toast.add, "error");
+    expect(failures).toHaveLength(1);
+    expect(failures[0].title).toBe("person not found");
+    expect(failures[0].description).toBeUndefined();
+  });
+
   it("keeps the dialog open when the server refused an account", async () => {
     hooks.bind.mutateAsync.mockResolvedValue({
       applied: 0,
@@ -202,7 +234,9 @@ describe("ConfirmGroupButton", () => {
     await userEvent.type(within(dialog).getByRole("textbox"), "try");
     await userEvent.click(confirmIn(dialog));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("dialog")).getByText(/1 account was refused/i),
+    ).toBeInTheDocument();
     expect(toastsOf(hooks.toast.add, "error")).toHaveLength(1);
   });
 });
