@@ -51,6 +51,21 @@ impl LoginState {
 }
 
 #[derive(Clone)]
+pub struct Impersonator {
+    pub person_id: String,
+    pub email: String,
+}
+
+impl std::fmt::Debug for Impersonator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Impersonator")
+            .field("person_id", &self.person_id)
+            .field("email", &REDACTED)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct SessionRecord {
     pub person_id: String,
     pub email: String,
@@ -69,8 +84,7 @@ pub struct SessionRecord {
     pub ip: String,
     pub csrf_token: String,
     pub current_token: String,
-    pub impersonator_person_id: String,
-    pub impersonator_email: String,
+    pub impersonator: Option<Impersonator>,
 }
 
 impl std::fmt::Debug for SessionRecord {
@@ -96,15 +110,24 @@ impl std::fmt::Debug for SessionRecord {
             .field("ip", &REDACTED)
             .field("csrf_token", &REDACTED)
             .field("current_token", &REDACTED)
-            .field("impersonator_person_id", &self.impersonator_person_id)
-            .field("impersonator_email", &REDACTED)
+            .field("impersonator", &self.impersonator)
             .finish()
     }
 }
 
 impl SessionRecord {
+    #[must_use]
+    pub fn has_expired(&self, now: u64) -> bool {
+        now >= self.expires_at || now >= self.absolute_expires_at
+    }
+
     fn to_fields(&self) -> Vec<(&'static str, String)> {
         let json = |v: &[String]| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_owned());
+        let (impersonator_person_id, impersonator_email) = self
+            .impersonator
+            .as_ref()
+            .map(|i| (i.person_id.clone(), i.email.clone()))
+            .unwrap_or_default();
         vec![
             ("person_id", self.person_id.clone()),
             ("email", self.email.clone()),
@@ -131,11 +154,8 @@ impl SessionRecord {
             ("ip", self.ip.clone()),
             ("csrf_token", self.csrf_token.clone()),
             ("current_token", self.current_token.clone()),
-            (
-                "impersonator_person_id",
-                self.impersonator_person_id.clone(),
-            ),
-            ("impersonator_email", self.impersonator_email.clone()),
+            ("impersonator_person_id", impersonator_person_id),
+            ("impersonator_email", impersonator_email),
         ]
     }
 
@@ -166,8 +186,10 @@ impl SessionRecord {
             ip: get("ip"),
             csrf_token: get("csrf_token"),
             current_token: get("current_token"),
-            impersonator_person_id: get("impersonator_person_id"),
-            impersonator_email: get("impersonator_email"),
+            impersonator: opt("impersonator_person_id").map(|person_id| Impersonator {
+                person_id,
+                email: get("impersonator_email"),
+            }),
         }
     }
 }
@@ -210,6 +232,34 @@ fn service_jti_key(service: &str, jti: &str) -> String {
     format!("{{asm}}:svc_jti:{service}:{jti}")
 }
 const REFRESH_DUE_KEY: &str = "{asm}:idp_refresh_due";
+
+// INVARIANT: an index outlives every member: NX seeds a TTL (GT reads none as infinite), GT only extends.
+// INVARIANT: NX runs first because EXPIREAT GT treats a key without a TTL as infinite.
+fn expire_at_least(pipe: &mut redis::Pipeline, key: &str, at: i64) {
+    pipe.cmd("EXPIREAT").arg(key).arg(at).arg("NX").ignore();
+    pipe.cmd("EXPIREAT").arg(key).arg(at).arg("GT").ignore();
+}
+
+// INVARIANT: scored at the absolute cap, because rotate_session re-scores only the target's index.
+fn index_impersonator(
+    pipe: &mut redis::Pipeline,
+    tenant_id: &str,
+    impersonator_person_id: &str,
+    session_id: &str,
+    created: i64,
+    absolute: i64,
+) {
+    let key = user_sessions_key(tenant_id, impersonator_person_id);
+    pipe.zrembyscore(&key, 0, created).ignore();
+    pipe.zadd(&key, session_id, absolute).ignore();
+    expire_at_least(pipe, &key, absolute);
+}
+
+fn session_guarded_script(body: &str) -> redis::Script {
+    redis::Script::new(&format!(
+        "if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end\n{body}"
+    ))
+}
 
 #[derive(Clone)]
 pub struct SessionManager {
@@ -363,59 +413,26 @@ impl SessionManager {
         let absolute = i64::try_from(r.absolute_expires_at).unwrap_or(i64::MAX);
         pipe.zrembyscore(&ukey, 0, created).ignore();
         pipe.zadd(&ukey, &s.session_id, expires_at).ignore();
-        // EXPIREAT GT treats a key without a TTL as infinite, so NX seeds one first.
-        pipe.cmd("EXPIREAT")
-            .arg(&ukey)
-            .arg(absolute)
-            .arg("NX")
-            .ignore();
-        pipe.cmd("EXPIREAT")
-            .arg(&ukey)
-            .arg(absolute)
-            .arg("GT")
-            .ignore();
-        if !r.impersonator_person_id.is_empty() {
-            let ikey = user_sessions_key(&r.tenant_id, &r.impersonator_person_id);
-            pipe.zrembyscore(&ikey, 0, created).ignore();
-            pipe.zadd(&ikey, &s.session_id, absolute).ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&ikey)
-                .arg(absolute)
-                .arg("NX")
-                .ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&ikey)
-                .arg(absolute)
-                .arg("GT")
-                .ignore();
+        expire_at_least(&mut pipe, &ukey, absolute);
+        if let Some(impersonator) = &r.impersonator {
+            index_impersonator(
+                &mut pipe,
+                &r.tenant_id,
+                &impersonator.person_id,
+                &s.session_id,
+                created,
+                absolute,
+            );
         }
         if let Some(sid) = &r.idp_sid {
             let idx = sid_index_key(&r.idp_iss, sid);
             pipe.sadd(&idx, &s.session_id).ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&idx)
-                .arg(absolute)
-                .arg("NX")
-                .ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&idx)
-                .arg(absolute)
-                .arg("GT")
-                .ignore();
+            expire_at_least(&mut pipe, &idx, absolute);
         }
         if !r.idp_sub.is_empty() {
             let idx = sub_index_key(&r.idp_iss, &r.idp_sub);
             pipe.sadd(&idx, &s.session_id).ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&idx)
-                .arg(absolute)
-                .arg("NX")
-                .ignore();
-            pipe.cmd("EXPIREAT")
-                .arg(&idx)
-                .arg(absolute)
-                .arg("GT")
-                .ignore();
+            expire_at_least(&mut pipe, &idx, absolute);
         }
         if let Some(due) = s.refresh_due_at {
             pipe.zadd(
@@ -498,13 +515,15 @@ impl SessionManager {
         grace_ms: u64,
     ) -> anyhow::Result<bool> {
         const ROTATE_LUA: &str = r"
-            if redis.call('HGET', KEYS[1], 'current_token') ~= ARGV[1] then return 0 end
-            redis.call('SET', KEYS[2], ARGV[2])
-            redis.call('EXPIREAT', KEYS[2], ARGV[3])
-            redis.call('PEXPIRE', KEYS[3], ARGV[4])
-            redis.call('HSET', KEYS[1], 'expires_at', ARGV[3], 'current_token', ARGV[5])
-            redis.call('EXPIREAT', KEYS[1], ARGV[3])
-            redis.call('ZADD', KEYS[4], ARGV[3], ARGV[2])
+            local session, new_token_key, old_token_key, user_index = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+            local presented, session_id, expires_at, grace_ms, new_token = ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5]
+            if redis.call('HGET', session, 'current_token') ~= presented then return 0 end
+            redis.call('SET', new_token_key, session_id)
+            redis.call('EXPIREAT', new_token_key, expires_at)
+            redis.call('PEXPIRE', old_token_key, grace_ms)
+            redis.call('HSET', session, 'expires_at', expires_at, 'current_token', new_token)
+            redis.call('EXPIREAT', session, expires_at)
+            redis.call('ZADD', user_index, expires_at, session_id)
             return 1
         ";
         let mut conn = self.conn.clone();
@@ -531,13 +550,12 @@ impl SessionManager {
         roles: &[String],
     ) -> anyhow::Result<()> {
         const STORE_LUA: &str = r"
-            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
             redis.call('HSET', KEYS[1], 'roles', ARGV[1])
             return 1
         ";
         let json = serde_json::to_string(roles).context("serialize session roles")?;
         let mut conn = self.conn.clone();
-        let _: i64 = redis::Script::new(STORE_LUA)
+        let _: i64 = session_guarded_script(STORE_LUA)
             .key(session_key(session_id))
             .arg(json)
             .invoke_async(&mut conn)
@@ -631,15 +649,16 @@ impl SessionManager {
         next_due: u64,
     ) -> anyhow::Result<bool> {
         const STORE_LUA: &str = r"
-            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-            if ARGV[3] ~= '' then redis.call('HSET', KEYS[1], 'idp_refresh_token', ARGV[3]) end
-            if ARGV[4] ~= '' then redis.call('HSET', KEYS[1], 'idp_access_expires_at', ARGV[4]) end
-            redis.call('HSET', KEYS[1], 'idp_refresh_failures', '0')
-            redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
+            local session, refresh_due = KEYS[1], KEYS[2]
+            local session_id, next_due, refresh_token, access_expires_at = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
+            if refresh_token ~= '' then redis.call('HSET', session, 'idp_refresh_token', refresh_token) end
+            if access_expires_at ~= '' then redis.call('HSET', session, 'idp_access_expires_at', access_expires_at) end
+            redis.call('HSET', session, 'idp_refresh_failures', '0')
+            redis.call('ZADD', refresh_due, next_due, session_id)
             return 1
         ";
         let mut conn = self.conn.clone();
-        let stored: i64 = redis::Script::new(STORE_LUA)
+        let stored: i64 = session_guarded_script(STORE_LUA)
             .key(session_key(session_id))
             .key(REFRESH_DUE_KEY)
             .arg(session_id)
@@ -654,11 +673,10 @@ impl SessionManager {
 
     pub async fn bump_refresh_failures(&self, session_id: &str) -> anyhow::Result<Option<u64>> {
         const BUMP_LUA: &str = r"
-            if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
             return redis.call('HINCRBY', KEYS[1], 'idp_refresh_failures', 1)
         ";
         let mut conn = self.conn.clone();
-        let failures: i64 = redis::Script::new(BUMP_LUA)
+        let failures: i64 = session_guarded_script(BUMP_LUA)
             .key(session_key(session_id))
             .invoke_async(&mut conn)
             .await
@@ -816,9 +834,9 @@ impl SessionManager {
         pipe.del(token_key(&r.current_token)).ignore();
         pipe.zrem(user_sessions_key(&r.tenant_id, &r.person_id), session_id)
             .ignore();
-        if !r.impersonator_person_id.is_empty() {
+        if let Some(impersonator) = &r.impersonator {
             pipe.zrem(
-                user_sessions_key(&r.tenant_id, &r.impersonator_person_id),
+                user_sessions_key(&r.tenant_id, &impersonator.person_id),
                 session_id,
             )
             .ignore();
@@ -861,5 +879,64 @@ impl SessionManager {
             }
         }
         Ok(revoked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record_with(impersonator: Option<Impersonator>) -> SessionRecord {
+        SessionRecord {
+            person_id: "p-target".to_owned(),
+            email: "target@example.com".to_owned(),
+            tenant_id: "t-1".to_owned(),
+            roles: vec!["user".to_owned()],
+            idp_iss: "https://idp.example".to_owned(),
+            idp_sub: "sub-1".to_owned(),
+            idp_sid: None,
+            id_token: "id-token".to_owned(),
+            idp_refresh_token: None,
+            idp_access_expires_at: None,
+            created_at: 1,
+            expires_at: 2,
+            absolute_expires_at: 3,
+            user_agent: "agent".to_owned(),
+            ip: "192.0.2.1".to_owned(),
+            csrf_token: "csrf".to_owned(),
+            current_token: "token".to_owned(),
+            impersonator,
+        }
+    }
+
+    #[test]
+    fn the_impersonator_round_trips_through_the_two_redis_hash_fields() {
+        let admin = || Impersonator {
+            person_id: "p-admin".to_owned(),
+            email: "admin@example.com".to_owned(),
+        };
+        for (case, impersonator, stored) in [
+            ("own session", None, ("", "")),
+            (
+                "view-as session",
+                Some(admin()),
+                ("p-admin", "admin@example.com"),
+            ),
+        ] {
+            let fields: HashMap<String, String> = record_with(impersonator.clone())
+                .to_fields()
+                .into_iter()
+                .map(|(field, value)| (field.to_owned(), value))
+                .collect();
+            assert_eq!(fields["impersonator_person_id"], stored.0, "{case}");
+            assert_eq!(fields["impersonator_email"], stored.1, "{case}");
+
+            let read_back = SessionRecord::from_map(&fields).impersonator;
+            assert_eq!(
+                read_back.map(|i| (i.person_id, i.email)),
+                impersonator.map(|i| (i.person_id, i.email)),
+                "{case}"
+            );
+        }
     }
 }

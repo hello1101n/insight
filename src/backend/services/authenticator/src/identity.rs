@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::jwt::{GatewayClaims, KeyStore};
+use crate::jwt::{GatewayClaims, KeyStore, signable_tenant};
 
 const IDENTITY_REQUEST_TIMEOUT_SECS: u64 = 20;
 const IDENTITY_CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -103,7 +103,7 @@ impl IdentityPersonResolver {
             .as_secs();
         let claims = GatewayClaims {
             sub: Uuid::new_v5(&Uuid::NAMESPACE_URL, b"service:authenticator").to_string(),
-            tenant_id: tenant_id.to_owned(),
+            tenant_id: signable_tenant(tenant_id)?,
             roles: vec!["service".to_owned()],
             sub_type: "service".to_owned(),
             sid: "service:authenticator".to_owned(),

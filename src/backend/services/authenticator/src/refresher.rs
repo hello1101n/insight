@@ -197,8 +197,6 @@ async fn refresh_one(state: &Arc<AppState>, metrics: &Metrics, session_id: &str)
     }
 }
 
-// Pedantic length lint: one linear load → grant → outcome flow.
-#[allow(clippy::too_many_lines)]
 async fn do_refresh(
     state: &Arc<AppState>,
     metrics: &Metrics,
@@ -212,7 +210,7 @@ async fn do_refresh(
         sessions.unschedule_refresh(session_id).await?;
         return Ok(());
     };
-    if record.expires_at <= now || record.absolute_expires_at <= now {
+    if record.has_expired(now) {
         sessions.unschedule_refresh(session_id).await?;
         return Ok(());
     }
@@ -223,9 +221,7 @@ async fn do_refresh(
 
     let Some(oidc) = state.oidc.for_stored_issuer(&record.idp_iss) else {
         metrics.record("transient");
-        if let Some(failures) = sessions.bump_refresh_failures(session_id).await? {
-            let retry_at = now + backoff_seconds(failures);
-            sessions.reschedule_refresh(session_id, retry_at).await?;
+        if let Some((failures, retry_at)) = back_off(sessions, session_id, now).await? {
             tracing::warn!(
                 session_id,
                 issuer = %record.idp_iss,
@@ -280,8 +276,8 @@ async fn do_refresh(
                 "IdP refused the refresh grant definitively: session revoked"
             );
             state.audit.emit(crate::audit::AuditEvent {
-                action: "idp_refresh_invalid_grant",
-                outcome: "success",
+                action: crate::audit::AuditAction::IdpRefreshInvalidGrant,
+                outcome: crate::audit::AuditOutcome::Success,
                 tenant_id: record.tenant_id.clone(),
                 actor_person_id: record.person_id.clone(),
                 actor_ip: String::new(),
@@ -294,9 +290,7 @@ async fn do_refresh(
         }
         RefreshOutcome::Transient(detail) => {
             metrics.record("transient");
-            if let Some(failures) = sessions.bump_refresh_failures(session_id).await? {
-                let retry_at = now + backoff_seconds(failures);
-                sessions.reschedule_refresh(session_id, retry_at).await?;
+            if let Some((failures, retry_at)) = back_off(sessions, session_id, now).await? {
                 tracing::warn!(
                     session_id,
                     failures,
@@ -308,6 +302,19 @@ async fn do_refresh(
         }
     }
     Ok(())
+}
+
+async fn back_off(
+    sessions: &SessionManager,
+    session_id: &str,
+    now: u64,
+) -> anyhow::Result<Option<(u64, u64)>> {
+    let Some(failures) = sessions.bump_refresh_failures(session_id).await? else {
+        return Ok(None);
+    };
+    let retry_at = now + backoff_seconds(failures);
+    sessions.reschedule_refresh(session_id, retry_at).await?;
+    Ok(Some((failures, retry_at)))
 }
 
 #[derive(Debug, PartialEq, Eq)]

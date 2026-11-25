@@ -277,8 +277,7 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
         ip: String::new(),
         csrf_token: String::new(),
         current_token: String::new(),
-        impersonator_person_id: String::new(),
-        impersonator_email: String::new(),
+        impersonator: None,
     };
     let code = AuthorizationCodeGrant {
         client_id: original.client_id.clone(),

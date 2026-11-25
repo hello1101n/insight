@@ -34,19 +34,19 @@ import copy
 import json
 from pathlib import Path
 
-TEST_USERS = [
-    "backchannel@example.com",
-    "refresh-victim@example.com",
-    "refresh-survivor@example.com",
-    "viewer-mints@example.com",
-    "target-mints@example.com",
-    "viewer-relogin@example.com",
-    "viewer-switch@example.com",
-    "viewer-unknown@example.com",
-    "viewer-not-admin@example.com",
-    "viewer-disabled@example.com",
-    "roles-stall@example.com",
-]
+TEST_USERS = {
+    "backchannel@example.com": "e2e_backchannel::back_channel_logout_kills_the_users_sessions",
+    "refresh-victim@example.com": "e2e_refresher::refresher_outage_survives_and_invalid_grant_kills",
+    "refresh-survivor@example.com": "e2e_refresher::refresher_outage_survives_and_invalid_grant_kills",
+    "viewer-mints@example.com": "e2e_override::override_mints_the_session_for_the_target_person",
+    "target-mints@example.com": "e2e_override::override_mints_the_session_for_the_target_person",
+    "viewer-relogin@example.com": "e2e_override::override_relogin_swaps_the_target_and_kills_the_old_session",
+    "viewer-switch@example.com": "e2e_override::override_switch_without_logout_revokes_the_presented_session",
+    "viewer-unknown@example.com": "e2e_override::override_with_unknown_target_is_denied",
+    "viewer-not-admin@example.com": "e2e_override::override_by_a_caller_without_the_admin_role_is_denied_and_audited",
+    "viewer-disabled@example.com": "e2e_override::override_is_inert_when_disabled",
+    "roles-stall@example.com": "e2e_refresh::refresh_answers_within_the_client_budget_when_identity_hangs",
+}
 
 NO_TENANT_USER = "no-tenant@example.com"
 

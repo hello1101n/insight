@@ -58,12 +58,10 @@ pub async fn take(
     if spec.burst == 0 {
         return Ok(true);
     }
-    let digest = toolkit_security::crypto::hash::Sha256::digest(key.as_bytes());
-    let key_hex = base16(&digest);
     let mut conn = conn.clone();
     let script = redis::Script::new(TOKEN_BUCKET_LUA);
     let allowed: i64 = script
-        .key(format!("{{asm}}:rl:{class}:{key_hex}"))
+        .key(bucket_key(class, key))
         .arg(spec.burst)
         .arg(spec.refill_per_second())
         .arg(now)
@@ -72,6 +70,11 @@ pub async fn take(
         .await
         .context("token bucket take")?;
     Ok(allowed == 1)
+}
+
+fn bucket_key(class: &str, caller_chosen_key: &str) -> String {
+    let digest = toolkit_security::crypto::hash::Sha256::digest(caller_chosen_key.as_bytes());
+    format!("{{asm}}:rl:{class}:{}", base16(&digest))
 }
 
 fn base16(bytes: &[u8]) -> String {
@@ -99,5 +102,21 @@ mod tests {
             per_minute: 6,
         };
         assert_eq!(spec.ttl_seconds(), 600);
+    }
+
+    #[test]
+    fn a_caller_chosen_key_reaches_redis_only_as_a_fixed_width_digest() {
+        let short = bucket_key("callback", "s");
+        let long_raw = format!("{}\r\nforged", "k".repeat(10 * 1024));
+        let long = bucket_key("callback", &long_raw);
+
+        for key in [&short, &long] {
+            let digest = key.strip_prefix("{asm}:rl:callback:").unwrap_or_default();
+            assert_eq!(digest.len(), 64, "should be a SHA-256 hex digest: {key}");
+            assert!(
+                digest.bytes().all(|b| b.is_ascii_hexdigit()),
+                "should carry only hex digits: {key}"
+            );
+        }
     }
 }

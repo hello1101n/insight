@@ -1,7 +1,7 @@
 use insight_log_context::test_support::capture_output;
 
 use crate::config::{HostIdpConfig, IdpConfig};
-use crate::session::{LoginState, SessionRecord};
+use crate::session::{Impersonator, LoginState, SessionRecord};
 
 const SEEDED_ID_TOKEN: &str = "seeded-id-token-3192";
 const SEEDED_REFRESH_TOKEN: &str = "seeded-refresh-token-3192";
@@ -31,8 +31,10 @@ fn seeded_session_record() -> SessionRecord {
         ip: "192.0.2.1".to_owned(),
         csrf_token: SEEDED_CSRF_TOKEN.to_owned(),
         current_token: SEEDED_COOKIE_CREDENTIAL.to_owned(),
-        impersonator_person_id: String::new(),
-        impersonator_email: SEEDED_EMAIL.to_owned(),
+        impersonator: Some(Impersonator {
+            person_id: "0e0e0e0e-3192-0000-0000-000000000003".to_owned(),
+            email: SEEDED_EMAIL.to_owned(),
+        }),
     }
 }
 
@@ -78,12 +80,12 @@ fn a_logged_idp_config_renders_a_marker_never_the_client_secret() {
     let hosts = std::collections::HashMap::from([(
         "app.example.com".to_owned(),
         HostIdpConfig {
-            client_secret: SEEDED_CLIENT_SECRET.to_owned(),
+            client_secret: Some(SEEDED_CLIENT_SECRET.into()),
             ..HostIdpConfig::default()
         },
     )]);
     let config = IdpConfig {
-        client_secret: SEEDED_CLIENT_SECRET.to_owned(),
+        client_secret: Some(SEEDED_CLIENT_SECRET.into()),
         hosts,
         ..IdpConfig::default()
     };
@@ -94,5 +96,5 @@ fn a_logged_idp_config_renders_a_marker_never_the_client_secret() {
         !output.contains(SEEDED_CLIENT_SECRET),
         "leaked: client_secret in {output}"
     );
-    assert!(output.contains("<redacted>"), "no marker in {output}");
+    assert!(output.contains("[REDACTED]"), "no marker in {output}");
 }
