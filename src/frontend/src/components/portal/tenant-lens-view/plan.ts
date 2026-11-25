@@ -25,8 +25,12 @@ export type TenantViewNeed =
       view: "breakdown";
       metric: string;
       dimensions: readonly string[];
-      merge?: boolean;
       window?: HalfWindow;
+    }
+  | {
+      view: "mergeable-breakdown";
+      metric: string;
+      dimensions: readonly string[];
     };
 
 const MAX_GROUPS = 40;
@@ -49,10 +53,9 @@ export function sectionNeeds(
     case "composition":
       return [
         {
-          view: "breakdown",
+          view: "mergeable-breakdown",
           metric: section.metric,
           dimensions: [section.dimension, ...(section.splitBy ? [section.splitBy] : [])],
-          merge: true,
         },
       ];
     case "histogram":
@@ -125,10 +128,9 @@ export function sectionNeeds(
     case "marginal-impact":
       return [
         {
-          view: "breakdown",
+          view: "mergeable-breakdown",
           metric: "ci.runs",
           dimensions: ["pipeline", "trigger", "outcome"],
-          merge: true,
         },
       ];
     case "callout-pair":
@@ -147,19 +149,17 @@ export function sectionNeeds(
     case "cumulative":
       return [
         {
-          view: "breakdown",
+          view: "mergeable-breakdown",
           metric: section.metric,
           dimensions: [section.dimension],
-          merge: true,
         },
       ];
     case "decomposition":
       return [
         {
-          view: "breakdown",
+          view: "mergeable-breakdown",
           metric: section.metric,
           dimensions: [section.splitBy],
-          merge: true,
         },
       ];
     case "verdict-table":
@@ -196,8 +196,12 @@ interface Slot {
   bucket?: MetricBucket;
   dimensions?: string[];
   groupLimit?: MetricGroupLimit;
-  merge?: boolean;
   halves?: boolean;
+}
+
+interface MergedBreakdown {
+  metric: string;
+  dimensions: string[];
 }
 
 function needSignature(need: TenantViewNeed): string {
@@ -219,8 +223,13 @@ function needSignature(need: TenantViewNeed): string {
         "breakdown",
         need.metric,
         [...need.dimensions].sort().join(","),
-        need.merge ? "merge" : "exact",
         need.window ?? "",
+      ].join("|");
+    case "mergeable-breakdown":
+      return [
+        "mergeable-breakdown",
+        need.metric,
+        [...need.dimensions].sort().join(","),
       ].join("|");
   }
 }
@@ -233,104 +242,100 @@ function slotSignature(slot: Slot): string {
     [...(slot.dimensions ?? [])].sort().join(","),
     slot.groupLimit?.count ?? "",
     slot.groupLimit?.include_remainder ?? "",
-    slot.merge ? "merge" : "",
     slot.halves ? "halves" : "",
   ].join("|");
+}
+
+function covers(outer: readonly string[], inner: readonly string[]): boolean {
+  return inner.every((dimension) => outer.includes(dimension));
+}
+
+function mergeBreakdowns(
+  needs: readonly TenantViewNeed[]
+): Map<string, MergedBreakdown> {
+  const merged: MergedBreakdown[] = [];
+  const mergedFor = new Map<string, MergedBreakdown>();
+  for (const need of needs) {
+    if (need.view !== "mergeable-breakdown") continue;
+    const sig = needSignature(need);
+    if (mergedFor.has(sig)) continue;
+
+    const sameMetric = merged.filter((m) => m.metric === need.metric);
+    let target = sameMetric.find((m) => covers(m.dimensions, need.dimensions));
+    if (!target) {
+      target = sameMetric.find((m) => covers(need.dimensions, m.dimensions));
+      if (target) {
+        target.dimensions = [
+          ...new Set([...target.dimensions, ...need.dimensions]),
+        ];
+      }
+    }
+    if (!target) {
+      target = { metric: need.metric, dimensions: [...need.dimensions] };
+      merged.push(target);
+    }
+    mergedFor.set(sig, target);
+  }
+  return mergedFor;
+}
+
+function slotFor(
+  need: TenantViewNeed,
+  mergedFor: ReadonlyMap<string, MergedBreakdown>
+): Slot {
+  switch (need.view) {
+    case "period":
+    case "histogram":
+      return { view: need.view, metric: need.metric };
+    case "timeseries":
+      return {
+        view: "timeseries",
+        metric: need.metric,
+        bucket: need.bucket,
+        dimensions: need.dimensions ? [...need.dimensions] : undefined,
+        groupLimit: need.groupLimit,
+      };
+    case "breakdown":
+      return {
+        view: "breakdown",
+        metric: need.metric,
+        dimensions: [...need.dimensions],
+        halves: Boolean(need.window),
+      };
+    case "mergeable-breakdown":
+      return {
+        view: "breakdown",
+        metric: need.metric,
+        dimensions: mergedFor.get(needSignature(need))!.dimensions,
+      };
+  }
 }
 
 export function planTenantRequests(
   config: TenantLensConfig,
   bucket: MetricBucket
 ): TenantRequestPlan {
+  const needs = config.sections.flatMap((section) =>
+    sectionNeeds(section, bucket)
+  );
+  const mergedFor = mergeBreakdowns(needs);
   const slots: Slot[] = [];
+  const slotIndex = new Map<string, number>();
   const consumerSlot = new Map<string, number>();
-
-  const findSlot = (candidate: Slot) =>
-    slots.findIndex((slot) => slotSignature(slot) === slotSignature(candidate));
-
-  for (const section of config.sections) {
-    for (const need of sectionNeeds(section, bucket)) {
-      const sig = needSignature(need);
-      if (consumerSlot.has(sig)) continue;
-      if (need.view === "breakdown" && need.merge && !need.window) {
-        const dims = new Set(need.dimensions);
-        let index = slots.findIndex(
-          (slot) =>
-            slot.view === "breakdown" &&
-            slot.metric === need.metric &&
-            slot.merge === true &&
-            !slot.halves &&
-            [...dims].every((d) => slot.dimensions?.includes(d))
-        );
-        if (index < 0) {
-          index = slots.findIndex(
-            (slot) =>
-              slot.view === "breakdown" &&
-              slot.metric === need.metric &&
-              slot.merge === true &&
-              !slot.halves &&
-              (slot.dimensions ?? []).every((d) => dims.has(d))
-          );
-          if (index >= 0) {
-            slots[index].dimensions = [
-              ...new Set([...(slots[index].dimensions ?? []), ...need.dimensions]),
-            ];
-          }
-        }
-        if (index < 0) {
-          index =
-            slots.push({
-              view: "breakdown",
-              metric: need.metric,
-              dimensions: [...need.dimensions],
-              merge: true,
-            }) - 1;
-        }
-        consumerSlot.set(sig, index);
-        continue;
-      }
-      const candidate: Slot =
-        need.view === "period" || need.view === "histogram"
-          ? { view: need.view, metric: need.metric }
-          : need.view === "timeseries"
-            ? {
-                view: "timeseries",
-                metric: need.metric,
-                bucket: need.bucket,
-                dimensions: need.dimensions ? [...need.dimensions] : undefined,
-                groupLimit: need.groupLimit,
-              }
-            : {
-                view: "breakdown",
-                metric: need.metric,
-                dimensions: [...need.dimensions],
-                merge: false,
-                halves: Boolean(need.window),
-              };
-      let index = findSlot(candidate);
-      if (index < 0) index = slots.push(candidate) - 1;
-      consumerSlot.set(sig, index);
+  for (const need of needs) {
+    const sig = needSignature(need);
+    if (consumerSlot.has(sig)) continue;
+    const slot = slotFor(need, mergedFor);
+    const key = slotSignature(slot);
+    let index = slotIndex.get(key);
+    if (index == null) {
+      index = slots.push(slot) - 1;
+      slotIndex.set(key, index);
     }
+    consumerSlot.set(sig, index);
   }
 
-  const canonical = new Map<string, number>();
-  const remap = new Map<number, number>();
-  slots.forEach((slot, index) => {
-    const key = [
-      slot.view,
-      slot.metric,
-      slot.bucket ?? "",
-      [...(slot.dimensions ?? [])].sort().join(","),
-      slot.groupLimit?.count ?? "",
-      slot.groupLimit?.include_remainder ?? "",
-      slot.halves ? "halves" : "",
-    ].join("|");
-    const kept = canonical.get(key);
-    if (kept == null) canonical.set(key, index);
-    remap.set(index, kept ?? index);
-  });
-
-  const orderedSlots = [...new Set(remap.values())].sort((a, b) => {
+  const orderedSlots = [...slots.keys()].sort((a, b) => {
     const rank = (i: number) => (slots[i].view === "period" ? 0 : 1);
     return rank(a) - rank(b) || a - b;
   });
@@ -402,9 +407,8 @@ export function planTenantRequests(
     collections: collections.length ? collections.map(toConfig) : [{ metrics: [] }],
     halves: toConfig(halves),
     locate(need) {
-      const raw = consumerSlot.get(needSignature(need));
-      if (raw == null) return undefined;
-      const index = remap.get(raw) ?? raw;
+      const index = consumerSlot.get(needSignature(need));
+      if (index == null) return undefined;
       const placed = placement.get(index);
       if (placed == null) return undefined;
       if (placed === "halves") {
