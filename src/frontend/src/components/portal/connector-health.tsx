@@ -48,10 +48,7 @@ import {
   panelIdFor,
 } from "@/lib/portal/connector-health";
 import { useConnectorHealth } from "@/queries/connector-health";
-import {
-  activatesRow,
-  activatesRowByKey,
-} from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
 const COLUMNS = 7;
@@ -193,17 +190,9 @@ export function ConnectorHealthPane() {
                     key={key}
                     data-state-name={state.state}
                     data-state={open ? "selected" : undefined}
-                    tabIndex={0}
                     aria-expanded={open}
                     aria-controls={panelId}
-                    onClick={(event) => {
-                      if (activatesRow(event)) toggle(event);
-                    }}
-                    onKeyDown={(event) => {
-                      if (!activatesRowByKey(event)) return;
-                      event.preventDefault();
-                      toggle(event);
-                    }}
+                    {...rowActivation(toggle)}
                     className="cursor-pointer select-text"
                   >
                     <TableCell>

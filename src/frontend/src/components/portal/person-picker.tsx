@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonCell } from "@/components/portal/person-cell";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { Input, Spinner, Card } from "@gears-frontx/ui-kit";
 import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
@@ -126,15 +126,7 @@ export function PersonPicker({
                   {/* WORKAROUND: HTML forbids a <button> inside a <button>, and the card carries its own copy button. */}
                   <div
                     role="button"
-                    tabIndex={0}
-                    onClick={(event) => {
-                      if (activatesRow(event)) onPick(person);
-                    }}
-                    onKeyDown={(event) => {
-                      if (!activatesRowByKey(event)) return;
-                      event.preventDefault();
-                      onPick(person);
-                    }}
+                    {...rowActivation(() => onPick(person))}
                     aria-label={personDisplayName(person)}
                     className="w-full cursor-pointer rounded-md border border-transparent p-2 text-start select-text hover:bg-muted/60"
                   >

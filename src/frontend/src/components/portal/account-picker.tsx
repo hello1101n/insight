@@ -9,7 +9,7 @@ import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey } from "@/lib/identities/account-key";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import {
   listsAnyAccount,
   SEARCH_DEBOUNCE_MS,
@@ -129,15 +129,7 @@ function AccountOption({
     // WORKAROUND: a <button> may not nest the copy control and blocks text selection.
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onPick();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onPick();
-      }}
+      {...rowActivation(onPick)}
       aria-label={[
         label,
         item.source,

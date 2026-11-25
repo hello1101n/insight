@@ -32,7 +32,7 @@ import { accountKey, itemKey } from "@/lib/identities/account-key";
 import { matchesAccountSearch } from "@/lib/identities/account-search";
 import { CONSOLE_SEARCH_MATCH_KIND } from "@/lib/identities/cases";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
@@ -352,15 +352,7 @@ function UnmatchedRow({
   return (
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onOpen();
-      }}
+      {...rowActivation(onOpen)}
       aria-pressed={selected}
       aria-label={[label, item.source, reason, t("identities.accounts.unbound")].join(", ")}
       className={cn(
@@ -401,15 +393,7 @@ function AccountRow({
   return (
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onOpen();
-      }}
+      {...rowActivation(onOpen)}
       aria-pressed={selected}
       aria-label={[
         label,
