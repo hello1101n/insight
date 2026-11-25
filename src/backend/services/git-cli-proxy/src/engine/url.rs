@@ -1,3 +1,5 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
 // SAFETY: `git` treats the URL as a transport selector: `ext::` runs an
 // arbitrary shell command, and a raw path reaches the local filesystem.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -119,7 +121,7 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
         return true;
     }
 
-    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    if let Ok(address) = host.parse::<IpAddr>() {
         return is_public_address(address);
     }
 
@@ -133,26 +135,45 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
         .any(|suffix| host.ends_with(suffix))
 }
 
-fn is_public_address(address: std::net::IpAddr) -> bool {
+fn is_public_address(address: IpAddr) -> bool {
     match address {
-        std::net::IpAddr::V4(v4) => {
-            !(v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])))
-        }
-        std::net::IpAddr::V6(v6) => {
-            !(v6.is_loopback()
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => {
+            let internal = v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
-                || (v6.segments()[0] & 0xfe00) == 0xfc00)
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || is_local_use_nat64(v6);
+            !internal && embedded_ipv4(v6).is_none_or(is_public_v4)
         }
     }
+}
+
+fn is_public_v4(v4: Ipv4Addr) -> bool {
+    !(v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])))
+}
+
+fn embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let octets = v6.octets();
+    let six_to_four = Ipv4Addr::new(octets[2], octets[3], octets[4], octets[5]);
+    let low_32_bits = Ipv4Addr::new(octets[12], octets[13], octets[14], octets[15]);
+    match v6.segments() {
+        [0x2002, ..] => Some(six_to_four),
+        [0, 0, 0, 0, 0, 0 | 0xffff, ..] | [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(low_32_bits),
+        _ => None,
+    }
+}
+
+fn is_local_use_nat64(v6: Ipv6Addr) -> bool {
+    matches!(v6.segments(), [0x64, 0xff9b, 1, ..])
 }
 
 fn scheme_of(raw: &str) -> String {
@@ -195,6 +216,49 @@ mod tests {
                 Err(CloneUrlError::ForbiddenHost(_)) => {}
                 other => panic!("{name}: {raw:?} must be refused, got {other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn refuses_an_internal_ipv4_address_written_as_ipv6() {
+        let cases = [
+            ("v4-mapped private", "http://[::ffff:10.0.0.1]/a.git"),
+            (
+                "v4-mapped metadata",
+                "http://[::ffff:169.254.169.254]/a.git",
+            ),
+            ("v4-mapped loopback, hex", "http://[::ffff:7f00:1]/a.git"),
+            ("v4-compatible private", "http://[::10.0.0.1]/a.git"),
+            ("NAT64 private", "http://[64:ff9b::10.0.0.1]/a.git"),
+            ("NAT64 metadata", "http://[64:ff9b::a9fe:a9fe]/a.git"),
+            ("local-use NAT64", "http://[64:ff9b:1::808:808]/a.git"),
+            ("6to4 private", "http://[2002:a00:1::1]/a.git"),
+            ("6to4 metadata", "http://[2002:a9fe:a9fe::1]/a.git"),
+        ];
+        let accepted: Vec<_> = cases
+            .iter()
+            .filter(|(_, raw)| {
+                !matches!(
+                    CloneUrl::parse(raw, CloneUrlPolicy::http_only()),
+                    Err(CloneUrlError::ForbiddenHost(_))
+                )
+            })
+            .collect();
+        assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+    }
+
+    #[test]
+    fn a_public_ipv4_address_written_as_ipv6_stays_reachable() {
+        for raw in [
+            "http://[::ffff:8.8.8.8]/a.git",
+            "http://[64:ff9b::808:808]/a.git",
+            "http://[2002:808:808::1]/a.git",
+            "http://[2606:4700::1111]/a.git",
+        ] {
+            assert!(
+                CloneUrl::parse(raw, CloneUrlPolicy::http_only()).is_ok(),
+                "should accept: {raw:?}"
+            );
         }
     }
 
