@@ -3,6 +3,8 @@ use std::path::Path;
 
 use crate::engine::runner::{GitCredentials, GitError, GitRunner};
 
+use super::CappedRead;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStat {
     pub filename: String,
@@ -70,19 +72,23 @@ pub async fn read(
     shas: &[String],
     max_files: usize,
     creds: &GitCredentials,
-) -> Result<HashMap<String, Vec<FileStat>>, GitError> {
-    let mut collected: HashMap<String, Vec<FileStat>> = HashMap::new();
+) -> Result<CappedRead<Vec<FileStat>>, GitError> {
+    let mut read = CappedRead {
+        by_sha: HashMap::new(),
+        shas_read: 0,
+    };
     let mut retained = 0usize;
 
     for batch in shas.chunks(STAT_BATCH) {
         let parsed = read_batch(runner, git_dir, batch, creds).await?;
         retained += parsed.values().map(Vec::len).sum::<usize>();
-        collected.extend(parsed);
+        read.by_sha.extend(parsed);
+        read.shas_read += batch.len();
         if retained >= max_files {
             break;
         }
     }
-    Ok(collected)
+    Ok(read)
 }
 
 pub async fn totals(

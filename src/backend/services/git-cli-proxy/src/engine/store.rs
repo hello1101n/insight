@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Notify, OwnedRwLockReadGuard, RwLock, Semaphore, SemaphorePermit, watch};
 use toolkit_security::crypto::hash::Sha256;
 
-use super::author_index::{AuthorIndex, Refresh};
+use super::author_index::{AuthorIndex, Fold, Refresh};
 use super::disk::{Budget, Candidate, Reclaim, dir_size, needs_consolidation};
 use super::key::CacheKey;
 use super::meta::{RepoMeta, now_epoch_s};
@@ -32,40 +32,12 @@ const PURGE_PRESSURE_CAP_DIVISOR: u64 = 2;
 /// unrefreshable, which the connectors skip, instead of a `500` they retry
 /// until the whole sync fails. Any success resets the count.
 const REFRESH_FAILURES_BEFORE_UNREFRESHABLE: u32 = 3;
+const UNCAPPED_REPO_BYTES: u64 = u64::MAX;
 
 #[derive(Debug, Clone)]
 pub enum RefreshFailure {
-    Auth,
-    NotFound,
-    OriginUnavailable,
-    PromisorRefused,
-    AdmissionRejected,
-    Throttled,
-    Timeout,
-    TooLarge { cap_bytes: u64 },
-    Other(String),
+    Git(Arc<GitError>),
     Unrefreshable,
-}
-
-impl From<&GitError> for RefreshFailure {
-    fn from(error: &GitError) -> Self {
-        match error {
-            GitError::AuthRejected => Self::Auth,
-            GitError::NotFound => Self::NotFound,
-            GitError::OriginUnavailable => Self::OriginUnavailable,
-            GitError::PromisorRefused => Self::PromisorRefused,
-            GitError::AdmissionRejected | GitError::TransientlyOverCap => Self::AdmissionRejected,
-            GitError::Throttled => Self::Throttled,
-            GitError::TimedOut(_) => Self::Timeout,
-            GitError::Failed(message) | GitError::RefNameConflict(message) => {
-                Self::Other(message.clone())
-            }
-            GitError::Io(e) => Self::Other(e.to_string()),
-            GitError::TooLarge { cap_bytes } => Self::TooLarge {
-                cap_bytes: *cap_bytes,
-            },
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -97,26 +69,49 @@ pub enum StoreError {
 impl From<RefreshFailure> for StoreError {
     fn from(failure: RefreshFailure) -> Self {
         match failure {
-            RefreshFailure::Auth => Self::AuthRejected,
-            RefreshFailure::NotFound => Self::NotFound,
-            RefreshFailure::OriginUnavailable => Self::OriginUnavailable,
-            RefreshFailure::PromisorRefused => Self::PromisorRefused,
-            RefreshFailure::AdmissionRejected => Self::Busy {
+            RefreshFailure::Git(error) => Self::from(&*error),
+            RefreshFailure::Unrefreshable => Self::Unrefreshable,
+        }
+    }
+}
+
+impl From<&GitError> for StoreError {
+    fn from(error: &GitError) -> Self {
+        match error {
+            GitError::AuthRejected => Self::AuthRejected,
+            GitError::NotFound => Self::NotFound,
+            GitError::OriginUnavailable => Self::OriginUnavailable,
+            GitError::PromisorRefused => Self::PromisorRefused,
+            GitError::AdmissionRejected | GitError::TransientlyOverCap => Self::Busy {
                 retry_after: COLD_RETRY_AFTER,
             },
-            RefreshFailure::Throttled => Self::Throttled,
-            RefreshFailure::Timeout => Self::Git("git timed out".to_owned()),
-            RefreshFailure::TooLarge { cap_bytes } => Self::TooLarge { cap_bytes },
-            RefreshFailure::Other(message) => Self::Git(message),
-            RefreshFailure::Unrefreshable => Self::Unrefreshable,
+            GitError::Throttled => Self::Throttled,
+            GitError::TimedOut(_) => Self::Git("git timed out".to_owned()),
+            GitError::Failed(message) | GitError::RefNameConflict(message) => {
+                Self::Git(message.clone())
+            }
+            GitError::Io(e) => Self::Git(e.to_string()),
+            GitError::TooLarge { cap_bytes } => Self::TooLarge {
+                cap_bytes: *cap_bytes,
+            },
         }
     }
 }
 
 impl From<GitError> for StoreError {
     fn from(error: GitError) -> Self {
-        RefreshFailure::from(&error).into()
+        Self::from(&error)
     }
+}
+
+fn is_unexplained(error: &GitError) -> bool {
+    matches!(
+        error,
+        GitError::Failed(_)
+            | GitError::RefNameConflict(_)
+            | GitError::Io(_)
+            | GitError::TimedOut(_)
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,10 +217,8 @@ impl RepoStore {
             data_dir,
             heavy_ops_concurrency,
             None,
-            Budget {
-                total_bytes: u64::MAX,
-            },
-            u64::MAX,
+            Budget::UNBOUNDED,
+            UNCAPPED_REPO_BYTES,
         )
     }
 
@@ -325,6 +318,7 @@ impl RepoStore {
         entries.entry(key.dir_name()).or_default().clone()
     }
 
+    // INVARIANT: acquired after the entry's write lock, never before; never while holding a permit.
     async fn heavy_permit(&self) -> tokio::sync::SemaphorePermit<'_> {
         match self.heavy.acquire().await {
             Ok(permit) => permit,
@@ -487,10 +481,10 @@ impl RepoStore {
                     "refresh task died before finishing: {join_error}"
                 ))),
             };
-            let published = match &outcome {
+            let published = match outcome {
                 Ok(generation) => {
                     store.refresh_failures.lock().await.remove(&key.dir_name());
-                    Ok(*generation)
+                    Ok(generation)
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -501,9 +495,7 @@ impl RepoStore {
                         kind = ?kind,
                         "background refresh failed"
                     );
-                    Err(store
-                        .tally_failure(&key.dir_name(), RefreshFailure::from(error))
-                        .await)
+                    Err(store.tally_failure(&key.dir_name(), error).await)
                 }
             };
             store.inflight.lock().await.remove(&flight);
@@ -513,8 +505,10 @@ impl RepoStore {
         receiver
     }
 
-    async fn tally_failure(&self, dir_name: &str, failure: RefreshFailure) -> RefreshFailure {
-        if !matches!(failure, RefreshFailure::Other(_) | RefreshFailure::Timeout) {
+    async fn tally_failure(&self, dir_name: &str, error: GitError) -> RefreshFailure {
+        let unexplained = is_unexplained(&error);
+        let failure = RefreshFailure::Git(Arc::new(error));
+        if !unexplained {
             return failure;
         }
 
@@ -657,7 +651,7 @@ impl RepoStore {
             last_accessed_at_epoch_s: now,
             size_bytes: cloned_bytes,
             skeleton_bytes: cloned_bytes,
-            skeleton_packs: pack_names(git_dir).into_iter().collect(),
+            skeleton_packs: Some(pack_names(git_dir).into_iter().collect()),
             generation: 1,
             incarnation: self.mint_incarnation(),
             cred_fingerprints: vec![creds.fingerprint()],
@@ -774,9 +768,7 @@ impl RepoStore {
             cred_fingerprints: RepoMeta::proofs_with(previous.as_ref(), creds.fingerprint()),
             full_clone: previous.as_ref().is_some_and(|m| m.full_clone),
             skeleton_packs: skeleton_packs_after_fetch(
-                previous
-                    .as_ref()
-                    .map_or(&[], |m| m.skeleton_packs.as_slice()),
+                previous.as_ref().and_then(|m| m.skeleton_packs.as_deref()),
                 &packs_before,
                 &pack_names(git_dir),
             ),
@@ -898,7 +890,7 @@ impl RepoStore {
                 .map_or_else(|| self.mint_incarnation(), |m| m.incarnation.clone()),
             cred_fingerprints: RepoMeta::proofs_with(previous.as_ref(), creds.fingerprint()),
             full_clone: true,
-            skeleton_packs: pack_names(&git_dir).into_iter().collect(),
+            skeleton_packs: Some(pack_names(&git_dir).into_iter().collect()),
         };
         self.index_authors(key, &git_dir, creds, &meta).await;
         publish_meta(&meta, &entry_dir)?;
@@ -1063,6 +1055,7 @@ impl RepoStore {
         }
     }
 
+    // INVARIANT: takes no heavy permit and never reclaims; the caller holds this entry's read guard.
     pub async fn prefetch_window(
         self: &Arc<Self>,
         key: &CacheKey,
@@ -1227,7 +1220,7 @@ impl RepoStore {
         if let Some(mut meta) = RepoMeta::load(entry_dir) {
             meta.size_bytes = purged;
             meta.skeleton_bytes = purged;
-            meta.skeleton_packs = pack_names(&git_dir).into_iter().collect();
+            meta.skeleton_packs = Some(pack_names(&git_dir).into_iter().collect());
             if let Err(e) = meta.store(entry_dir) {
                 tracing::warn!(error = %e, "could not record the purged size; the planner will overstate this entry");
             }
@@ -1345,7 +1338,7 @@ impl RepoStore {
     }
 
     async fn headroom_for(&self, entry_dir: &Path, size_hint: Option<u64>) -> u64 {
-        if !self.budget.is_bounded() || self.max_repo_bytes == u64::MAX {
+        if !self.budget.is_bounded() || self.max_repo_bytes == UNCAPPED_REPO_BYTES {
             return 0;
         }
         let git_dir = entry_dir.join("repo.git");
@@ -1413,9 +1406,9 @@ impl RepoStore {
             fingerprints: meta.cred_fingerprints.clone(),
         };
 
-        let authors = if self.authors.needs_fold(&refresh).await {
+        let fold = if self.authors.needs_fold(&refresh).await {
             match crate::engine::read::authors::read(&self.runner, git_dir, creds, None).await {
-                Ok(rows) => Some(rows),
+                Ok(rows) => Fold::Rows(rows),
                 Err(e) => {
                     metrics::record_author_index_failure(metrics::AuthorIndexFailure::Fold);
                     tracing::warn!(error = %e, dir = %refresh.dir_name, "author fold failed; the entry's next refresh retries it");
@@ -1423,10 +1416,10 @@ impl RepoStore {
                 }
             }
         } else {
-            None
+            Fold::CredentialsOnly
         };
 
-        if let Err(e) = self.authors.record(refresh, authors).await {
+        if let Err(e) = self.authors.record(refresh, fold).await {
             tracing::warn!(error = %e, dir = %key.dir_name(), "author index not persisted; its next update persists it");
         }
     }
@@ -1632,13 +1625,13 @@ impl RepoStore {
         let Some(mut meta) = RepoMeta::load(entry_dir) else {
             return WindowShed::Untracked;
         };
-        if meta.skeleton_packs.is_empty() {
+        let Some(skeleton_packs) = &meta.skeleton_packs else {
             return WindowShed::Untracked;
-        }
+        };
 
         let git_dir = entry_dir.join("repo.git");
         let before = dir_size_off_reactor(git_dir.clone()).await;
-        let doomed = window_pack_files(&git_dir, &meta.skeleton_packs);
+        let doomed = window_pack_files(&git_dir, skeleton_packs);
         let remaining = {
             let git_dir = git_dir.clone();
             tokio::task::spawn_blocking(move || {
@@ -1667,18 +1660,18 @@ impl RepoStore {
 }
 
 fn skeleton_packs_after_fetch(
-    recorded: &[String],
+    recorded: Option<&[String]>,
     before: &BTreeSet<String>,
     after: &BTreeSet<String>,
-) -> Vec<String> {
-    if recorded.is_empty() {
-        return Vec::new();
-    }
-    recorded
-        .iter()
-        .cloned()
-        .chain(after.difference(before).cloned())
-        .collect()
+) -> Option<Vec<String>> {
+    let recorded = recorded?;
+    Some(
+        recorded
+            .iter()
+            .cloned()
+            .chain(after.difference(before).cloned())
+            .collect(),
+    )
 }
 
 fn window_pack_files(git_dir: &Path, skeleton_packs: &[String]) -> Vec<PathBuf> {
@@ -2096,7 +2089,7 @@ pub(crate) mod tests {
         let Some(mut meta) = RepoMeta::load(entry_dir) else {
             panic!("meta must exist")
         };
-        meta.skeleton_packs.clear();
+        meta.skeleton_packs = None;
         if let Err(e) = meta.store(entry_dir) {
             panic!("meta store: {e}");
         }
@@ -3047,12 +3040,11 @@ pub(crate) mod tests {
         let Some(before) = RepoMeta::load(&entry_dir) else {
             panic!("meta must exist")
         };
+        let Some(recorded) = &before.skeleton_packs else {
+            panic!("a clone must record its skeleton packs")
+        };
         assert!(
-            !before.skeleton_packs.is_empty(),
-            "a clone must record its skeleton packs"
-        );
-        assert!(
-            pack_count(&git_dir) > before.skeleton_packs.len(),
+            pack_count(&git_dir) > recorded.len(),
             "the prefetch must have added a window pack"
         );
 
@@ -3061,7 +3053,7 @@ pub(crate) mod tests {
             .await;
 
         assert!(git_dir.is_dir(), "a shed is not an eviction");
-        let skeleton_packs: BTreeSet<String> = before.skeleton_packs.iter().cloned().collect();
+        let skeleton_packs: BTreeSet<String> = recorded.iter().cloned().collect();
         assert_eq!(
             pack_names(&git_dir),
             skeleton_packs,
@@ -3120,7 +3112,7 @@ pub(crate) mod tests {
             panic!("meta must exist")
         };
         assert_eq!(
-            meta.skeleton_packs.len(),
+            meta.skeleton_packs.as_ref().map_or(0, Vec::len),
             2,
             "the fetch's pack must join the skeleton: {:?}",
             meta.skeleton_packs
@@ -3202,9 +3194,11 @@ pub(crate) mod tests {
         for case in cases {
             let before: BTreeSet<String> = owned(case.before).into_iter().collect();
             let after: BTreeSet<String> = owned(case.after).into_iter().collect();
+            let recorded = (!case.recorded.is_empty()).then(|| owned(case.recorded));
+            let expected = (!case.expected.is_empty()).then(|| owned(case.expected));
             assert_eq!(
-                skeleton_packs_after_fetch(&owned(case.recorded), &before, &after),
-                owned(case.expected),
+                skeleton_packs_after_fetch(recorded.as_deref(), &before, &after),
+                expected,
                 "{}",
                 case.rule
             );
@@ -3852,7 +3846,7 @@ pub(crate) mod tests {
         let Some(mut meta) = RepoMeta::load(&entry_dir) else {
             panic!("meta must exist")
         };
-        meta.skeleton_packs = pack_names(&git_dir).into_iter().collect();
+        meta.skeleton_packs = Some(pack_names(&git_dir).into_iter().collect());
         if let Err(e) = meta.store(&entry_dir) {
             panic!("meta store: {e}");
         }
@@ -3885,7 +3879,7 @@ pub(crate) mod tests {
             panic!("the entry must survive its purge")
         };
         assert!(
-            !meta.skeleton_packs.is_empty(),
+            meta.skeleton_packs.is_some(),
             "a successful repack records the skeleton it left"
         );
     }

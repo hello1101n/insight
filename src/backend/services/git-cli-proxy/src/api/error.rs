@@ -23,8 +23,8 @@ pub enum ApiError {
     ProxyTokenRejected,
     #[error("every page-serve slot is taken; retry shortly")]
     ServeSaturated,
-    #[error("failed to serialize the response: {0}")]
-    Serialization(String),
+    #[error("internal failure: {0}")]
+    Internal(String),
 }
 
 const REPO_TOO_LARGE: StatusCode = StatusCode::PAYLOAD_TOO_LARGE;
@@ -59,7 +59,7 @@ impl IntoResponse for ApiError {
             | Self::Store(_)
             | Self::Git(_)
             | Self::ProxyTokenRejected
-            | Self::Serialization(_) => {}
+            | Self::Internal(_) => {}
         }
 
         let retry_after = self.retry_after();
@@ -113,7 +113,7 @@ impl ApiError {
             | Self::Git(
                 GitError::AdmissionRejected | GitError::TransientlyOverCap | GitError::Throttled,
             ) => StatusCode::TOO_MANY_REQUESTS.as_u16(),
-            Self::Store(_) | Self::Git(_) | Self::Serialization(_) => {
+            Self::Store(_) | Self::Git(_) | Self::Internal(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16()
             }
         }
@@ -130,7 +130,7 @@ impl ApiError {
             | Self::Git(_)
             | Self::ProxyTokenRejected
             | Self::ServeSaturated
-            | Self::Serialization(_) => None,
+            | Self::Internal(_) => None,
         }
     }
 
@@ -147,7 +147,7 @@ impl ApiError {
             | Self::Store(_)
             | Self::Git(_)
             | Self::ProxyTokenRejected
-            | Self::Serialization(_) => None,
+            | Self::Internal(_) => None,
         }
     }
 
@@ -234,7 +234,7 @@ impl ApiError {
                 internal @ (StoreError::Git(_) | StoreError::Io(_) | StoreError::PromisorRefused),
             ) => internal_error(&internal),
             Self::Git(internal) => internal_error(&internal),
-            Self::Serialization(internal) => internal_error(&internal),
+            Self::Internal(internal) => internal_error(&internal),
         }
     }
 }
@@ -375,7 +375,7 @@ mod tests {
             ),
             (ApiError::ServeSaturated, StatusCode::TOO_MANY_REQUESTS),
             (
-                ApiError::Serialization("boom".to_owned()),
+                ApiError::Internal("boom".to_owned()),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
         ];

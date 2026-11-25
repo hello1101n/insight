@@ -3,6 +3,8 @@ use std::path::Path;
 
 use crate::engine::runner::{GitCredentials, GitError, GitRunner};
 
+use super::CappedRead;
+
 pub type CommitPatches = HashMap<String, Patch>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,9 +27,12 @@ pub async fn read(
     max_bytes: usize,
     total_budget: usize,
     creds: &GitCredentials,
-) -> Result<HashMap<String, CommitPatches>, GitError> {
+) -> Result<CappedRead<CommitPatches>, GitError> {
     let format = format!("--pretty=format:{COMMIT_MARK}%H");
-    let mut collected: HashMap<String, CommitPatches> = HashMap::new();
+    let mut read = CappedRead {
+        by_sha: HashMap::new(),
+        shas_read: 0,
+    };
     let mut retained = 0usize;
 
     for batch in shas.chunks(PATCH_BATCH) {
@@ -55,13 +60,14 @@ pub async fn read(
                 .map(|patch| patch.text.len())
                 .sum(),
         );
-        collected.extend(parsed);
+        read.by_sha.extend(parsed);
+        read.shas_read += batch.len();
 
         if retained >= total_budget {
             break;
         }
     }
-    Ok(collected)
+    Ok(read)
 }
 
 struct Bounded {
