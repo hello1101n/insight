@@ -127,7 +127,7 @@ fn administrator() -> Extension<Parts> {
     let (mut parts, ()) = request.into_parts();
     parts
         .extensions
-        .insert(crate::mcp::auth::McpCaller(ADMIN.to_owned()));
+        .insert(crate::mcp::auth::McpAdministrator(ADMIN.to_owned()));
 
     Extension(parts)
 }

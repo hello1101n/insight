@@ -15,6 +15,7 @@ use toolkit_canonical_errors::{CanonicalError, Http};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::GatewayAuthenticated as _;
 use super::definitions::DefinitionApiError;
 use super::errors::ApiErrors;
 use crate::domain::access::{
@@ -295,7 +296,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
     let list = OperationBuilder::get(format!("/v1/{segment}/{{id}}/grants"))
         .operation_id(format!("insight_v3_core.{segment}.grants.list"))
         .summary(object.listing())
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id())
         .json_response(
@@ -318,7 +319,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .summary(format!(
             "Grant a {noun} to a person or to everyone; granting again sets the level"
         ))
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id())
         .param(grantee())
@@ -341,7 +342,7 @@ fn grant_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>, object: Ob
         .summary(format!(
             "Withdraw a grant of a {noun}; pins and folder entries stay and show again if access returns"
         ))
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id())
         .param(grantee())
@@ -368,7 +369,7 @@ fn orphan_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router
         OperationBuilder::get(format!("/v1/orphaned-{segment}"))
             .operation_id(format!("insight_v3_core.orphaned_{segment}.list"))
             .summary(summary)
-            .anonymous()
+            .gateway_authenticated()
             .exposed()
             .param(
                 ParamSpec::query("limit")
@@ -413,7 +414,7 @@ fn transfer_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Rout
             .summary(format!(
                 "Hand an orphaned {noun} to a current administrator"
             ))
-            .anonymous()
+            .gateway_authenticated()
             .exposed()
             .param(path_param("id", &format!("The {noun}'s id")))
             .json_request::<TransferRequest>(openapi, "Who owns it from now on")

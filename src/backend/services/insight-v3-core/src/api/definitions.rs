@@ -15,6 +15,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::GatewayAuthenticated as _;
 use super::errors::ApiErrors;
 use super::folders::{folder_error, holding_json};
 use super::tags::{names_json, tag_error, tags_in};
@@ -115,7 +116,7 @@ fn register_list(
     let builder = OperationBuilder::get(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.list"))
         .summary("List definitions by id and name, or the ones matching ?q=")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(query_param(
             "q",
@@ -188,7 +189,7 @@ fn register_kind(
     let create = OperationBuilder::post(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.create"))
         .summary("Create a definition under a fresh id")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .json_response(StatusCode::CREATED, "The new definition's id")
@@ -205,7 +206,7 @@ fn register_kind(
     let replace = OperationBuilder::put(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.put"))
         .summary("Replace an existing definition's name and body")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id_param.clone())
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
@@ -224,7 +225,7 @@ fn register_kind(
     let get = OperationBuilder::get(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.get"))
         .summary("Read a definition")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id_param.clone())
         .json_response(
@@ -246,7 +247,7 @@ fn register_kind(
     let remove = OperationBuilder::delete(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.delete"))
         .summary("Remove a definition")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Definition removed")
@@ -496,7 +497,7 @@ fn register_dependents(
     OperationBuilder::get(format!("/v1/{segment}/{{id}}/dependents"))
         .operation_id(format!("insight_v3_core.{segment}.dependents"))
         .summary("Every definition that names this one")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "What would break if this were removed")

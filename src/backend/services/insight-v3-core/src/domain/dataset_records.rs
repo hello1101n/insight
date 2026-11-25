@@ -177,6 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_field_sharing_the_arrival_columns_name_wins_the_order() {
+        let declaration: Declaration = serde_json::from_value(serde_json::json!({
+            "title": "Deliveries",
+            "fields": [{"name": ARRIVED, "path": "meta.received", "type": "int"}],
+        }))
+        .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+        assert_eq!(
+            ordering(&declaration, &look(Some(ARRIVED), true)).ok(),
+            Some(
+                "JSONExtract(raw_data, 'meta', 'received', 'Nullable(Int64)') DESC NULLS LAST"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn a_page_ordered_by_a_field_the_dataset_does_not_declare_is_refused() {
         assert!(ordering(&declaration(), &look(Some("nonsense"), true)).is_err());
     }

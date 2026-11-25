@@ -264,7 +264,7 @@ impl Datasets for LosesTheDataset {
         &self,
         name: &DefinitionId,
         declaration: &Value,
-    ) -> Result<bool, DatasetStoreError> {
+    ) -> Result<Replaced, DatasetStoreError> {
         self.0.replace(name, declaration).await
     }
 
@@ -318,7 +318,7 @@ impl Datasets for StopsAnswering {
         &self,
         name: &DefinitionId,
         declaration: &Value,
-    ) -> Result<bool, DatasetStoreError> {
+    ) -> Result<Replaced, DatasetStoreError> {
         self.0.replace(name, declaration).await
     }
 

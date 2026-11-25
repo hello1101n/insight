@@ -13,6 +13,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::GatewayAuthenticated as _;
 use super::errors::ApiErrors;
 use crate::domain::access::Caller;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
@@ -70,7 +71,7 @@ pub(crate) fn register_routes(
     let page = OperationBuilder::post("/v1/metrics/{id}/drilldown")
         .operation_id("insight_v3_core.metrics.drilldown")
         .summary("Read a metric's rows one ordered page at a time")
-        .anonymous()
+        .gateway_authenticated()
         .exposed()
         .param(ParamSpec::path("id").description("Metric id"))
         .json_request::<DrilldownBody>(openapi, "How the page is ordered, cut and continued")

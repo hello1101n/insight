@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use authenticator_sdk::Bearer;
 use axum::Router;
-use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl};
+use toolkit::api::operation_builder::{HandlerSlot, LicenseState};
+use toolkit::api::state::{AuthNotSet, AuthSet, LicenseSet};
+use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
 
 pub(crate) mod admission;
 pub(crate) mod alerts;
@@ -40,6 +42,25 @@ use crate::domain::tags::Tags;
 use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
+
+pub(crate) trait GatewayAuthenticated {
+    type Authenticated;
+
+    fn gateway_authenticated(self) -> Self::Authenticated;
+}
+
+impl<H, R, S, L> GatewayAuthenticated for OperationBuilder<H, R, S, AuthNotSet, L>
+where
+    H: HandlerSlot<S>,
+    L: LicenseState,
+{
+    type Authenticated = OperationBuilder<H, R, S, AuthSet, LicenseSet>;
+
+    // SAFETY: only the API gateway reaches these routes, and it authenticates the caller first.
+    fn gateway_authenticated(self) -> Self::Authenticated {
+        self.anonymous()
+    }
+}
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 

@@ -15,6 +15,8 @@ use crate::domain::query::metric_query::{CompiledQuery, MetricQuery, MetricQuery
 use crate::domain::query::time_window::Window;
 use crate::domain::violation::{Reason, Violation};
 
+const WRITE_TIME_ENGINE: TableEngine = TableEngine::Other;
+
 pub(crate) async fn check(
     body: &Value,
     definitions: &dyn Lookup,
@@ -36,7 +38,7 @@ async fn check_query(
 ) -> Result<(), KindError> {
     let Some(named) = metric.dataset() else {
         let dated = metric.has_clock().map_err(KindError::Compile)?;
-        return compiles(metric, over.people, None, dated);
+        return validate_by_compiling(metric, over.people, None, dated);
     };
     if metric.addresses_a_relation() {
         return Err(KindError::Compile(MetricQueryError::AddressesARelation));
@@ -63,7 +65,7 @@ async fn check_query(
     };
     let dated = effective_clock(metric, &ready.declaration).is_some();
 
-    compiles(metric, over.people, Some(relation), dated)
+    validate_by_compiling(metric, over.people, Some(relation), dated)
 }
 
 async fn check_composite(
@@ -129,24 +131,34 @@ pub(crate) struct CompileAgainst<'a> {
     pub(crate) people: &'a People,
 }
 
-fn compiles(
+fn validate_by_compiling(
     metric: &MetricQuery,
     people: &People,
     over: Option<Over<'_>>,
     dated: bool,
 ) -> Result<(), KindError> {
     metric
-        .compile_window(people, &Window::legacy(), TableEngine::Other, over)
+        .compile_window(people, &Window::legacy(), WRITE_TIME_ENGINE, over)
         .map_err(KindError::Compile)?;
 
     if dated {
-        metric
-            .compile_window(people, &Window::EMPTY, TableEngine::Other, over)
-            .map_err(KindError::Compile)?;
-        metric
-            .undated_query(TableEngine::Other, over)
-            .map_err(KindError::Compile)?;
+        compiles_windowed(metric, people, over)?;
     }
+
+    Ok(())
+}
+
+fn compiles_windowed(
+    metric: &MetricQuery,
+    people: &People,
+    over: Option<Over<'_>>,
+) -> Result<(), KindError> {
+    metric
+        .compile_window(people, &Window::EMPTY, WRITE_TIME_ENGINE, over)
+        .map_err(KindError::Compile)?;
+    metric
+        .undated_query(WRITE_TIME_ENGINE, over)
+        .map_err(KindError::Compile)?;
 
     Ok(())
 }

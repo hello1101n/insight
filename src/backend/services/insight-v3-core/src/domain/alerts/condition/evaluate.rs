@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::witness::{MAX_WITNESS_ROWS, Witness, kept};
+use super::witness::{Witness, WitnessRows};
 use super::{Comparison, Condition, DateTest, Leaf, Node, NumberTest, Quantifier, Test, TextTest};
 use crate::domain::alerts::scalar::{Number, Outcome, UnknownReason};
 use crate::domain::query::metric_query::RunResult;
@@ -292,19 +292,13 @@ fn witness(
         }
     }
 
-    let rows = result
+    let passing = result
         .rows
         .iter()
         .enumerate()
         .filter(|(index, _)| shown(*index))
-        .take(MAX_WITNESS_ROWS)
-        .map(|(_, row)| {
-            positions
-                .iter()
-                .map(|position| row.get(*position).map_or(Value::Null, kept))
-                .collect()
-        })
-        .collect();
+        .map(|(_, row)| row);
+    let rows = WitnessRows::projected(&positions, passing);
 
     let matched = verdicts
         .iter()

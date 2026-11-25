@@ -35,7 +35,8 @@ fn a_request_carrying_the_ingest_token_logs_none_of_it() -> R {
 #[test]
 fn logging_the_config_renders_markers_rather_than_its_secrets() {
     let config = GearConfig {
-        database_url: format!("mysql://insight:{SEEDED_DB_PASSWORD}@mariadb:3306/insight_v3"),
+        database_url: format!("mysql://insight:{SEEDED_DB_PASSWORD}@mariadb:3306/insight_v3")
+            .into(),
         clickhouse_password: Some(SEEDED_CLICKHOUSE_PASSWORD.to_owned().into()),
         anthropic_token: SEEDED_ANTHROPIC_TOKEN.to_owned().into(),
         ingest_token: SEEDED_INGEST_TOKEN.to_owned().into(),
@@ -54,5 +55,5 @@ fn logging_the_config_renders_markers_rather_than_its_secrets() {
     }
 
     assert!(output.contains("config loaded"), "{output}");
-    assert!(output.contains("<redacted>"), "{output}");
+    assert!(output.contains("[REDACTED]"), "{output}");
 }

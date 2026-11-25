@@ -276,8 +276,9 @@ async fn a_create_over_a_dataset_that_stands_answers_that_it_stands() -> R {
 async fn replacing_a_dataset_nothing_stands_under_writes_nothing() -> R {
     let store = MemoryDatasets::at(at(0));
 
-    assert!(
-        !store.replace(&name("commits"), &declaration()).await?,
+    assert_eq!(
+        store.replace(&name("commits"), &declaration()).await?,
+        Replaced::Gone,
         "there is no dataset to replace"
     );
 
@@ -285,15 +286,19 @@ async fn replacing_a_dataset_nothing_stands_under_writes_nothing() -> R {
         .take_create(&name("commits"), &declaration())
         .await?
         .attempt();
-    assert!(
-        !store.replace(&name("commits"), &declaration()).await?,
+    assert_eq!(
+        store.replace(&name("commits"), &declaration()).await?,
+        Replaced::Gone,
         "one still being made does not stand either"
     );
     store
         .finish(&name("commits"), &claimed.token, Finish::Ready)
         .await?;
 
-    assert!(store.replace(&name("commits"), &declaration()).await?);
+    assert_eq!(
+        store.replace(&name("commits"), &declaration()).await?,
+        Replaced::Done
+    );
 
     Ok(())
 }

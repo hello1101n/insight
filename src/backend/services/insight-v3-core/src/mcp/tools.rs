@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::auth::McpCaller;
+use super::auth::McpAdministrator;
 use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
@@ -700,7 +700,7 @@ impl CustomSurfaces {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<PutRequest>,
     ) -> CallToolResult {
-        let Some(McpCaller(caller)) = parts.extensions.get::<McpCaller>() else {
+        let Some(McpAdministrator(caller)) = parts.extensions.get::<McpAdministrator>() else {
             return refuse("only an administrator declares a dataset");
         };
 
@@ -1411,8 +1411,8 @@ struct VersionRequest {
 fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {
     parts
         .extensions
-        .get::<McpCaller>()
-        .and_then(|McpCaller(subject)| PersonId::parse(subject))
+        .get::<McpAdministrator>()
+        .and_then(|McpAdministrator(subject)| PersonId::parse(subject))
         .map(Caller::administrator)
         .ok_or_else(|| refuse("only an administrator reaches the definitions"))
 }

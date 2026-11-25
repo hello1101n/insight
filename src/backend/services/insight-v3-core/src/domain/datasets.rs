@@ -61,7 +61,7 @@ pub(crate) struct DatasetPage {
 }
 
 impl Dataset {
-    pub(crate) fn holder(&self, now: DateTime<Utc>) -> Option<Operation> {
+    pub(crate) fn live_holder(&self, now: DateTime<Utc>) -> Option<Operation> {
         self.held
             .as_ref()
             .filter(|held| held.until > now)
@@ -125,7 +125,7 @@ pub(crate) fn taking(held: Option<&Dataset>, operation: Operation, now: DateTime
         };
     };
 
-    if let Some(holder) = held.holder(now) {
+    if let Some(holder) = held.live_holder(now) {
         return Taking::Refuse(Refused::Busy(holder));
     }
 
@@ -192,6 +192,12 @@ pub(crate) enum Finish {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Replaced {
+    Done,
+    Gone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owning {
     Held,
     Lost,
@@ -225,7 +231,7 @@ pub(crate) trait Datasets: Send + Sync + fmt::Debug {
         &self,
         name: &DefinitionId,
         declaration: &Value,
-    ) -> Result<bool, DatasetStoreError>;
+    ) -> Result<Replaced, DatasetStoreError>;
 
     async fn finish(
         &self,
