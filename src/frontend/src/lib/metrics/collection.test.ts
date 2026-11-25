@@ -723,11 +723,14 @@ describe("entityObserved", () => {
 
 describe("filterCollectionToDeclaredDimensions", () => {
   const REPO = [{ dimension: "repository", values: ["src:acme/api"] }];
-  const declared = new Map<string, ReadonlySet<string>>([
-    ["git.commits", new Set(["repository", "hour_block"])],
-    ["git.prs_merged", new Set(["repository"])],
-    ["tasks.closed", new Set(["project"])],
-  ]);
+  const declared = {
+    status: "ready",
+    value: new Map<string, ReadonlySet<string>>([
+      ["git.commits", new Set(["repository", "hour_block"])],
+      ["git.prs_merged", new Set(["repository"])],
+      ["tasks.closed", new Set(["project"])],
+    ]),
+  } as const;
   const scoped: MetricCollectionConfig = {
     metrics: [
       { key: "git.commits", filters: REPO, views: [{ view: "period" }] },
@@ -791,9 +794,14 @@ describe("filterCollectionToDeclaredDimensions", () => {
     expect(out.metrics).toEqual([twice.metrics[0]]);
   });
 
-  it("drops nothing while the catalog is unknown", () => {
-    expect(filterCollectionToDeclaredDimensions(scoped, null)).toBe(scoped);
-  });
+  it.each(["pending", "unreadable"] as const)(
+    "drops nothing while the catalog is %s",
+    (status) => {
+      expect(filterCollectionToDeclaredDimensions(scoped, { status })).toBe(
+        scoped
+      );
+    }
+  );
 
   it("returns the SAME object when every filter is supported", () => {
     const fine: MetricCollectionConfig = {
@@ -815,23 +823,32 @@ describe("filterCollectionToAvailable", () => {
   };
 
   it("drops a key the catalog does not offer, keeping the rest", () => {
-    const out = filterCollectionToAvailable(
-      collection,
-      new Set(["git.commits", "ai.cost"]),
-    );
+    const out = filterCollectionToAvailable(collection, {
+      status: "ready",
+      value: new Set(["git.commits", "ai.cost"]),
+    });
     expect(out.metrics.map((m) => m.key)).toEqual(["git.commits", "ai.cost"]);
   });
 
   it("returns the SAME object when every key is available", () => {
-    const all = new Set(["git.commits", "tasks.closed_task", "ai.cost"]);
+    const all = {
+      status: "ready",
+      value: new Set(["git.commits", "tasks.closed_task", "ai.cost"]),
+    } as const;
     expect(filterCollectionToAvailable(collection, all)).toBe(collection);
   });
 
-  it("drops nothing while the catalog is unknown", () => {
-    expect(filterCollectionToAvailable(collection, null)).toBe(collection);
-  });
+  it.each(["pending", "unreadable"] as const)(
+    "drops nothing while the catalog is %s",
+    (status) => {
+      expect(filterCollectionToAvailable(collection, { status })).toBe(
+        collection
+      );
+    }
+  );
 
   it("can empty the collection when the catalog offers none of it", () => {
-    expect(filterCollectionToAvailable(collection, new Set()).metrics).toEqual([]);
+    const none = { status: "ready", value: new Set<string>() } as const;
+    expect(filterCollectionToAvailable(collection, none).metrics).toEqual([]);
   });
 });
