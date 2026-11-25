@@ -1,17 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast, Button, Checkbox } from "@gears-frontx/ui-kit";
+import { Button, Checkbox } from "@gears-frontx/ui-kit";
 
-import type { CorrectionResponse, PersonSummary } from "@/api/identity-client";
+import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonCell } from "@/components/portal/person-cell";
+import { useCorrectionSequence } from "@/hooks/use-correction-sequence";
 import { personDisplayName } from "@/lib/identities/person-display";
-import {
-  combineOutcomes,
-  fullyDecided,
-  refusedCount,
-} from "@/lib/identities/outcomes";
-import { apiErrorReason } from "@/lib/query-console/api-error";
 import {
   useMergePersons,
   usePersonAccountsMany,
@@ -29,9 +24,9 @@ export function MergeCaseDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const merge = useMergePersons();
-  const [running, setRunning] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const sequence = useCorrectionSequence(useMergePersons(), (applied) =>
+    t("identities.outcomes.toast_partial", { count: applied }),
+  );
   const [chosen, setChosen] = useState<ReadonlySet<string>>(
     () => new Set(absorbed.map((person) => person.person_id)),
   );
@@ -47,49 +42,6 @@ export function MergeCaseDialog({
       return next;
     });
 
-  const run = async () => {
-    if (running) return;
-    setRunning(true);
-    setFailure(null);
-
-    const landed: CorrectionResponse[] = [];
-    for (const person of taking) {
-      try {
-        landed.push(
-          await merge.mutateAsync({
-            source_person_id: person.person_id,
-            target_person_id: survivor.person_id,
-          }),
-        );
-      } catch (error) {
-        setRunning(false);
-        reportOutlivingDialog(t, setFailure, apiErrorReason(error, t("identities.dialogs.failed")), landed);
-        return;
-      }
-    }
-    setRunning(false);
-
-    const result = combineOutcomes(landed);
-    if (!fullyDecided(result)) {
-      const refused = refusedCount(result);
-      reportOutlivingDialog(
-        t,
-        setFailure,
-        refused > 0
-          ? t("identities.outcomes.toast_refused", { count: refused })
-          : t("identities.dialogs.failed"),
-        landed,
-      );
-      return;
-    }
-
-    toast.add({
-      type: "success",
-      title: t("identities.outcomes.toast_applied", { count: result.applied }),
-    });
-    onClose();
-  };
-
   const nothingChosen = taking.length === 0;
   const canConfirmMerge =
     !nothingChosen && moving.ready && moving.accounts.length > 0;
@@ -103,10 +55,18 @@ export function MergeCaseDialog({
       })}
       confirmLabel={t("identities.actions.merge_confirm")}
       destructive
-      isPending={running}
+      isPending={sequence.running}
       confirmDisabled={!canConfirmMerge}
-      error={failure}
-      onConfirm={() => void run()}
+      error={sequence.failure}
+      onConfirm={() =>
+        void sequence.run(
+          taking.map((person) => ({
+            source_person_id: person.person_id,
+            target_person_id: survivor.person_id,
+          })),
+          onClose,
+        )
+      }
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
@@ -132,7 +92,7 @@ export function MergeCaseDialog({
                 <Checkbox
                   id={`absorb-${person.person_id}`}
                   checked={chosen.has(person.person_id)}
-                  disabled={running}
+                  disabled={sequence.running}
                   onCheckedChange={() => toggle(person.person_id)}
                 />
                 <PersonCell person={person} className="min-w-0 flex-1" />
@@ -191,23 +151,6 @@ export function MergeCaseDialog({
       </div>
     </ConfirmDialog>
   );
-}
-
-function reportOutlivingDialog(
-  t: (key: string, vars?: Record<string, unknown>) => string,
-  setFailure: (message: string) => void,
-  reason: string,
-  landed: readonly CorrectionResponse[],
-) {
-  const applied = combineOutcomes(landed).applied;
-  setFailure(reason);
-  toast.add({
-    type: "error",
-    title: reason,
-    description: applied > 0
-      ? t("identities.outcomes.toast_partial", { count: applied })
-      : undefined,
-  });
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {

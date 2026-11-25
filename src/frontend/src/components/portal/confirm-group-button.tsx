@@ -1,17 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast, Button, Textarea } from "@gears-frontx/ui-kit";
+import { Button, Textarea } from "@gears-frontx/ui-kit";
 
 import {
   MAX_BINDINGS_PER_CALL,
   toWireAccountRef,
   type AttentionItem,
-  type CorrectionResponse,
   type WireBinding,
 } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { combineOutcomes, fullyDecided, refusedCount } from "@/lib/identities/outcomes";
-import { apiErrorReason } from "@/lib/query-console/api-error";
+import { useCorrectionSequence } from "@/hooks/use-correction-sequence";
 import { useBindAccounts } from "@/queries/identity-resolution";
 
 function chunk(bindings: WireBinding[]): WireBinding[][] {
@@ -30,11 +28,9 @@ export function ConfirmGroupButton({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const bind = useBindAccounts();
+  const sequence = useCorrectionSequence(useBindAccounts());
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState("");
-  const [running, setRunning] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
 
   const bindings: WireBinding[] = items.flatMap((item) =>
     item.bound_to
@@ -50,46 +46,7 @@ export function ConfirmGroupButton({
   const close = () => {
     setOpen(false);
     setComment("");
-    setFailure(null);
-    bind.reset();
-  };
-
-  const run = async () => {
-    if (running) return;
-    setRunning(true);
-    setFailure(null);
-
-    const landed: CorrectionResponse[] = [];
-    for (const call of chunk(bindings)) {
-      try {
-        landed.push(await bind.mutateAsync({ bindings: call, comment }));
-      } catch (error) {
-        setRunning(false);
-        const reason = apiErrorReason(error, t("identities.dialogs.failed"));
-        setFailure(reason);
-        toast.add({ type: "error", title: reason });
-        return;
-      }
-    }
-    setRunning(false);
-
-    const result = combineOutcomes(landed);
-    if (!fullyDecided(result)) {
-      const refused = refusedCount(result);
-      const reason =
-        refused > 0
-          ? t("identities.outcomes.toast_refused", { count: refused })
-          : t("identities.dialogs.failed");
-      setFailure(reason);
-      toast.add({ type: "error", title: reason });
-      return;
-    }
-
-    toast.add({
-      type: "success",
-      title: t("identities.outcomes.toast_applied", { count: result.applied }),
-    });
-    close();
+    sequence.clearFailure();
   };
 
   return (
@@ -112,10 +69,15 @@ export function ConfirmGroupButton({
           })}
           description={t("identities.dialogs.confirm_group_description")}
           confirmLabel={t("identities.actions.confirm")}
-          isPending={running}
+          isPending={sequence.running}
           confirmDisabled={comment.trim().length === 0}
-          error={failure}
-          onConfirm={() => void run()}
+          error={sequence.failure}
+          onConfirm={() =>
+            void sequence.run(
+              chunk(bindings).map((call) => ({ bindings: call, comment })),
+              close,
+            )
+          }
         >
           <Textarea
             value={comment}

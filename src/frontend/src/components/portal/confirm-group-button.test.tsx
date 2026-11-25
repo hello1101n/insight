@@ -8,7 +8,7 @@ import type { AttentionItem, CorrectionResponse } from "@/api/identity-client";
 
 const hooks = vi.hoisted(() => ({
   toast: { add: vi.fn() },
-  bind: { mutateAsync: vi.fn(), reset: vi.fn() },
+  bind: { mutateAsync: vi.fn() },
 }));
 vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
@@ -56,7 +56,6 @@ const confirmIn = (dialog: HTMLElement) =>
 
 beforeEach(() => {
   hooks.toast.add.mockClear();
-  hooks.bind.reset.mockClear();
   hooks.bind.mutateAsync.mockReset();
   hooks.bind.mutateAsync.mockResolvedValue(applied(1));
 });
