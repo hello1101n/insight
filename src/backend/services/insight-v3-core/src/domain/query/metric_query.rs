@@ -525,8 +525,6 @@ pub(crate) enum MetricQueryError {
     Personal(#[from] SettingsError),
     #[error("a personal value needs at least one person")]
     NoPersons,
-    #[error("`{RECORD_TIME_COLUMN}` is reserved for the time of a personal record")]
-    RecordTime,
 }
 
 #[cfg(test)]

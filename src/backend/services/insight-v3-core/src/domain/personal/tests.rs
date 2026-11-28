@@ -248,6 +248,44 @@ fn settings_refuse_a_metric_with_a_name_the_service_keeps_for_itself() {
 }
 
 #[test]
+fn settings_refuse_a_record_column_named_like_the_record_time() {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "spent", "type": "int", "agg": "sum", "as_name": "time" }
+        ],
+        "group_by": ["author"]
+    }));
+
+    assert_eq!(
+        settings("author", "time").check(&metric, None),
+        Err(SettingsError::RecordTime)
+    );
+}
+
+#[test]
+fn a_ratio_may_be_named_like_the_record_time() {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "spent", "type": "int", "agg": "sum", "as_name": "spent" },
+            { "agg": "count", "type": "int", "as_name": "events" },
+            { "divide": ["spent", "events"], "type": "float", "as_name": "time" }
+        ],
+        "group_by": ["author"]
+    }));
+
+    assert_eq!(
+        settings("author", "time").check(&metric, None),
+        Ok(Calculation::Ratio)
+    );
+}
+
+#[test]
 fn a_personal_metric_needs_a_time_source() {
     let clocked: Declaration = serde_json::from_value(json!({
         "title": "Reviews",

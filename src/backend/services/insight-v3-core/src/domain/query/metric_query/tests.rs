@@ -2361,10 +2361,67 @@ fn personal_records_apply_the_value_condition() {
 }
 
 #[test]
-fn personal_records_of_a_ratio_apply_only_the_metric_filters() {
+fn personal_records_of_a_ratio_keep_the_rows_either_side_reads() {
     let compiled = gate_pass_rate()
         .personal_records(
             &personal_metric("author", "pass_rate"),
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+    let (from, to) = september_millis();
+
+    assert!(
+        compiled.sql.ends_with(
+            " AND `__f`.`branch` = ? AND `__p0`.`person_id` = ? AND ((`__f`.`measure_key` = ?) OR (`__f`.`measure_key` = ?))"
+        ),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled
+            .sql
+            .contains(", `__f`.`value` AS `passed`, `__f`.`value` AS `runs` FROM "),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec![
+            from,
+            to,
+            "main".to_owned(),
+            "00000000-0000-0000-0000-000000000001".to_owned(),
+            "gate_passed".to_owned(),
+            "gate_runs".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn personal_records_of_a_ratio_with_a_side_that_reads_every_row_keep_every_row() {
+    let metric = query(json!({
+        "database": "insight",
+        "table": "ci_metric_observations",
+        "time": { "column": "observed_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "value", "type": "int", "agg": "sum", "as_name": "passed",
+              "when": [{ "column": "measure_key", "type": "string", "op": "eq",
+                         "value": "gate_passed" }] },
+            { "agg": "count", "type": "int", "as_name": "observations" },
+            { "divide": ["passed", "observations"], "type": "float", "as_name": "per_observation" }
+        ],
+        "group_by": ["author"],
+        "filters": [{ "column": "branch", "type": "string", "op": "eq", "value": "main" }]
+    }));
+
+    let compiled = metric
+        .personal_records(
+            &personal_metric("author", "per_observation"),
             person(1),
             &september_week(),
             &people(),
@@ -2377,13 +2434,6 @@ fn personal_records_of_a_ratio_apply_only_the_metric_filters() {
         compiled
             .sql
             .ends_with(" AND `__f`.`branch` = ? AND `__p0`.`person_id` = ?"),
-        "{}",
-        compiled.sql
-    );
-    assert!(
-        compiled
-            .sql
-            .contains(", `__f`.`value` AS `passed`, `__f`.`value` AS `runs` FROM "),
         "{}",
         compiled.sql
     );
@@ -2478,7 +2528,10 @@ fn a_record_field_named_like_the_record_time_is_refused() {
     );
 
     assert!(
-        matches!(refusal, Err(MetricQueryError::RecordTime)),
+        matches!(
+            refusal,
+            Err(MetricQueryError::Personal(SettingsError::RecordTime))
+        ),
         "{refusal:?}"
     );
 }

@@ -8,7 +8,9 @@ use thiserror::Error;
 use crate::domain::definition::{DefinitionId, DefinitionStoreError};
 use crate::domain::kinds::dataset::declaration::Declaration;
 use crate::domain::kinds::metric::answerable;
-use crate::domain::query::metric_query::{Agg, ColumnKind, MetricQuery, Output};
+use crate::domain::query::metric_query::{
+    Agg, ColumnKind, MetricQuery, Output, RECORD_TIME_COLUMN,
+};
 
 pub(crate) mod values;
 
@@ -98,6 +100,11 @@ pub(crate) enum SettingsError {
     )]
     ReservedName(String),
     #[error(
+        "`{RECORD_TIME_COLUMN}` names the time of each personal record; \
+         give that field another `as_name`"
+    )]
+    RecordTime,
+    #[error(
         "the metric has no time source, so a period cannot be read from it: \
          give the metric a `time`, or read a dataset with a default clock"
     )]
@@ -138,6 +145,9 @@ impl PersonalSettings {
             .find(|name| name.starts_with(RESERVED_PREFIX))
         {
             return Err(SettingsError::ReservedName(kept.to_owned()));
+        }
+        if query.record_names().any(|name| name == RECORD_TIME_COLUMN) {
+            return Err(SettingsError::RecordTime);
         }
 
         let person = query

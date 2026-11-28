@@ -619,9 +619,6 @@ impl MetricQuery {
             if !is_identifier(&field.as_name) {
                 return Err(MetricQueryError::Identifier(field.as_name.clone()));
             }
-            if time.is_some() && field.as_name == RECORD_TIME_COLUMN {
-                return Err(MetricQueryError::RecordTime);
-            }
 
             let (expression, read_type) = match handle_of(field, over) {
                 Some(handle) => {
@@ -659,10 +656,7 @@ impl MetricQuery {
         ));
         binds.push(FilterBind::Str(person.to_string()));
 
-        let valued = &self.fields[personal.value];
-        if valued.divide.is_none()
-            && let Some(condition) = valued.condition(over, qualifier, &mut binds)?
-        {
+        if let Some(condition) = self.fed_by(personal.value, over, qualifier, &mut binds)? {
             where_parts.push(condition);
         }
 
@@ -896,6 +890,39 @@ impl MetricQuery {
             .enumerate()
             .filter_map(|(index, needed)| needed.then_some(index))
             .collect())
+    }
+
+    fn fed_by(
+        &self,
+        value: usize,
+        over: Option<Over<'_>>,
+        qualifier: Option<&str>,
+        binds: &mut Vec<FilterBind>,
+    ) -> Result<Option<String>, MetricQueryError> {
+        let mut sides = Vec::new();
+        let mut bound = Vec::new();
+        for index in self.needed_for(value)? {
+            let field = &self.fields[index];
+            if field.divide.is_some() {
+                continue;
+            }
+            let Some(condition) = field.condition(over, qualifier, &mut bound)? else {
+                return Ok(None);
+            };
+            sides.push(condition);
+        }
+        binds.append(&mut bound);
+
+        Ok(match sides.len() {
+            0 => None,
+            1 => sides.pop(),
+            _ => Some(format!("(({}))", sides.join(") OR ("))),
+        })
+    }
+
+    pub(crate) fn record_names(&self) -> impl Iterator<Item = &str> {
+        self.record_fields()
+            .map(|(_, field)| field.as_name.as_str())
     }
 
     fn record_fields(&self) -> impl Iterator<Item = (usize, &Field)> {
