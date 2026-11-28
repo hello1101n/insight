@@ -16,21 +16,7 @@ export interface BestCell {
   delta: number | null;
 }
 
-export interface MedianCell {
-  atMedian: boolean;
-  best: boolean;
-  delta: number | null;
-  better: boolean | null;
-}
-
-export interface MedianComparison {
-  median: number | null;
-  present: number;
-  cells: MedianCell[];
-}
-
 const PLAIN_BEST: BestCell = { best: false, delta: null };
-const PLAIN_MEDIAN: MedianCell = { atMedian: false, best: false, delta: null, better: null };
 
 function shownValue(value: number, result: ValueFormat): number {
   return isClockDuration(result.format, result.unit)
@@ -68,36 +54,6 @@ export function compareWithBest(
     if (value === best) return { best: true, delta: null };
     return { best: false, delta: value - best };
   });
-}
-
-function middleOf(sorted: readonly number[]): number {
-  const half = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
-}
-
-export function compareWithMedian(
-  values: ReadonlyArray<number | null>,
-  result: CompareFormat,
-): MedianComparison {
-  const shown = shownValues(values, result);
-  const present = presentOf(shown);
-  const median =
-    present.length === 0
-      ? null
-      : shownValue(middleOf([...present].sort((a, b) => a - b)), result);
-  const best = rankedBest(present, result.direction);
-
-  const cells = shown.map((value): MedianCell => {
-    if (value == null || median == null || result.direction === "neutral") return PLAIN_MEDIAN;
-
-    const isBest = value === best;
-    if (value === median) return { atMedian: true, best: isBest, delta: null, better: null };
-
-    const better = result.direction === "lower_is_better" ? value < median : value > median;
-    return { atMedian: false, best: isBest, delta: value - median, better };
-  });
-
-  return { median, present: present.length, cells };
 }
 
 export interface OverTimeCell {

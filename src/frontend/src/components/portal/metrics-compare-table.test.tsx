@@ -327,74 +327,62 @@ describe("MetricsCompareTable, two people", () => {
 });
 
 describe("MetricsCompareTable, three or more people", () => {
-  it("puts the group median first, over the count of people selected", () => {
+  it("has a column for each person and no group median", () => {
     renderTable({ people: SIX, values: SIX_VALUES });
 
-    expect(personHeaders().slice(0, 3)).toEqual([
+    expect(personHeaders()).toEqual([
       "Metric",
-      "Group median6 selected people",
       "Alex Morgan",
+      "Taylor Kim",
+      "Casey Park",
+      "Jamie Ellis",
+      "Sam Rivera",
+      "Robin Chen",
     ]);
-    expect(cellsOf("PRs merged")[0]).toBe("11");
   });
 
-  it("measures each value from the group median, and marks the best", () => {
+  it("marks the best value Best and measures each other value from it, named after the best person", () => {
     renderTable({ people: SIX, values: SIX_VALUES });
 
     expect(cellsOf("Emails sent")).toEqual([
-      "21",
-      "40 +19 · Best",
-      "24 +3",
-      "12 −9",
-      "0 −21",
-      "18 −3",
-      "24 +3",
+      "40 Best",
+      "24 −16 vs Alex",
+      "12 −28 vs Alex",
+      "0 −40 vs Alex",
+      "18 −22 vs Alex",
+      "24 −16 vs Alex",
     ]);
     expect(cellsOf("PR merge rate")).toEqual([
-      "85%",
-      "90% +5 pp",
-      "75% −10 pp",
-      "85% At median",
-      "80% −5 pp",
-      "95% +10 pp · Best",
-      "85% At median",
+      "90% −5 pp vs Sam",
+      "75% −20 pp vs Sam",
+      "85% −10 pp vs Sam",
+      "80% −15 pp vs Sam",
+      "95% Best",
+      "85% −10 pp vs Sam",
     ]);
   });
 
-  it("writes At median beside a value at the median, and Best after it when it is also the best", () => {
+  it("marks every value tied for the best Best", () => {
     renderTable({ people: [ALEX, TAYLOR, CASEY], values: SIX_VALUES.map(() => [5, 3, 5]) });
 
-    expect(cellsOf("Emails sent")).toEqual([
-      "5",
-      "5 At median · Best",
-      "3 −2",
-      "5 At median · Best",
-    ]);
+    expect(cellsOf("Emails sent")).toEqual(["5 Best", "3 −2 vs Alex", "5 Best"]);
   });
 
-  it("tints a value better than the median green and a worse one red", () => {
+  it("tints the best chip green and the others red", () => {
     renderTable({ people: SIX, values: SIX_VALUES });
 
     const cells = within(within(table()).getByRole("row", { name: /^Emails sent/ }))
       .getAllByRole("cell")
       .map((cell) => cell.firstElementChild!);
 
-    expect(cells[1]).toHaveClass("bg-success/15");
-    expect(cells[3]).toHaveClass("bg-destructive/15");
+    expect(cells[0]).toHaveClass("bg-success/15");
+    expect(cells[1]).toHaveClass("bg-destructive/15");
   });
 
-  it("counts the people with a value beside the median when someone has none", () => {
+  it("shows a neutral metric and a missing value plain", () => {
     renderTable({ people: SIX, values: SIX_VALUES });
 
-    expect(cellsOf("Meeting hours")).toEqual([
-      "10 h n = 5",
-      "10 h",
-      "8 h",
-      "—",
-      "12 h",
-      "14 h",
-      "10 h",
-    ]);
+    expect(cellsOf("Meeting hours")).toEqual(["10 h", "8 h", "—", "12 h", "14 h", "10 h"]);
   });
 
   it("groups the people under their teams when they come from two or more", () => {
@@ -413,7 +401,7 @@ describe("MetricsCompareTable, three or more people", () => {
     });
 
     const [teamRow] = headerRows();
-    expect(within(teamRow!).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["", ""]);
+    expect(within(teamRow!).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([""]);
     expect(
       within(teamRow!)
         .getAllByRole("columnheader")
@@ -424,7 +412,6 @@ describe("MetricsCompareTable, three or more people", () => {
     ]);
     expect(personHeaders()).toEqual([
       "Metric",
-      "Group median3 selected people",
       "Alex MorganBackend engineer",
       "Taylor Kim",
       "Jamie EllisFrontend engineer",
@@ -528,7 +515,7 @@ describe("MetricsCompareTable, Lines column", () => {
     );
   });
 
-  it("puts the median of each part in the group median of three or more people", () => {
+  it("shows lines of three or more people as one plain figure each, with no group median", () => {
     renderLines(
       [ALEX, JAMIE, TAYLOR],
       linesByKey([
@@ -539,7 +526,6 @@ describe("MetricsCompareTable, Lines column", () => {
     );
 
     expect(cellsOf("Lines")).toEqual([
-      "+0.7 / −2.6 KLOC",
       "+1.5 / −0.2 KLOC",
       "+0.1 / −5.0 KLOC",
       "+0.7 / — KLOC",

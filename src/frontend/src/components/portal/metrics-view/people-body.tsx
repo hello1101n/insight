@@ -184,6 +184,5 @@ function comparingNote(t: TFunction, compared: readonly MembersGridMember[]): st
   if (compared.length === 2 && first && second) {
     return t("metrics_view.comparing_two", { first: first.displayName, second: second.displayName });
   }
-  if (compared.length >= 3) return t("metrics_view.comparing_median", { count: compared.length });
   return t("metrics_view.comparing", { count: compared.length });
 }

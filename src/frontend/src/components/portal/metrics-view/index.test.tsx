@@ -316,15 +316,13 @@ describe("MetricsView", () => {
     expect(screen.getByText("Comparing a and b")).toBeInTheDocument();
   });
 
-  it("counts the people and names the group median above a comparison of three or more", async () => {
+  it("counts the people above a comparison of three or more", async () => {
     const user = userEvent.setup();
     render(<MetricsView />);
 
     await compare(user, ["a", "b", "c"]);
 
-    expect(
-      screen.getByText("Comparing 3 people · differences from group median"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Comparing 3 people")).toBeInTheDocument();
   });
 
   it("counts the people compared on the Compare button while a comparison is open", async () => {

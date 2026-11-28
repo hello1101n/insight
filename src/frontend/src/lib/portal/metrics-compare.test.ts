@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   compareOverTime,
   compareWithBest,
-  compareWithMedian,
   formatDelta,
 } from "./metrics-compare";
 
@@ -39,88 +38,6 @@ describe("compareWithBest", () => {
       { best: false, delta: null },
       { best: false, delta: null },
     ]);
-  });
-});
-
-describe("compareWithMedian", () => {
-  it("measures each value from the group median when higher is better", () => {
-    expect(compareWithMedian([40, 24, 12, 0, 18, 24], COUNT)).toEqual({
-      median: 21,
-      present: 6,
-      cells: [
-        { atMedian: false, best: true, delta: 19, better: true },
-        { atMedian: false, best: false, delta: 3, better: true },
-        { atMedian: false, best: false, delta: -9, better: false },
-        { atMedian: false, best: false, delta: -21, better: false },
-        { atMedian: false, best: false, delta: -3, better: false },
-        { atMedian: false, best: false, delta: 3, better: true },
-      ],
-    });
-  });
-
-  it("marks values at the median, and every tie for best, when lower is better", () => {
-    expect(compareWithMedian([12, 15, 12, 9, 9, 15], HOURS_LOWER)).toEqual({
-      median: 12,
-      present: 6,
-      cells: [
-        { atMedian: true, best: false, delta: null, better: null },
-        { atMedian: false, best: false, delta: 3, better: false },
-        { atMedian: true, best: false, delta: null, better: null },
-        { atMedian: false, best: true, delta: -3, better: true },
-        { atMedian: false, best: true, delta: -3, better: true },
-        { atMedian: false, best: false, delta: 3, better: false },
-      ],
-    });
-  });
-
-  it("takes the middle value of an odd count", () => {
-    expect(compareWithMedian([3, 1, 2], COUNT).median).toBe(2);
-  });
-
-  it("counts only the people with a value, and gives a neutral metric no comparison", () => {
-    const neutral = { ...COUNT, direction: "neutral" } as const;
-
-    expect(compareWithMedian([10, 8, null, 12, 14, 10], neutral)).toEqual({
-      median: 10,
-      present: 5,
-      cells: Array.from({ length: 6 }, () => ({
-        atMedian: false,
-        best: false,
-        delta: null,
-        better: null,
-      })),
-    });
-  });
-
-  it("marks a best value that sits at the median", () => {
-    expect(compareWithMedian([5, 3, 5], COUNT).cells).toEqual([
-      { atMedian: true, best: true, delta: null, better: null },
-      { atMedian: false, best: false, delta: -2, better: false },
-      { atMedian: true, best: true, delta: null, better: null },
-    ]);
-  });
-
-  it("names no best when every value is the same", () => {
-    expect(compareWithMedian([4, 4, 4], COUNT).cells.some((cell) => cell.best)).toBe(false);
-  });
-
-  it("rounds the median to the precision the cells show", () => {
-    expect(compareWithMedian([10, 11, null], COUNT)).toEqual({
-      median: 11,
-      present: 2,
-      cells: [
-        { atMedian: false, best: false, delta: -1, better: false },
-        { atMedian: true, best: true, delta: null, better: null },
-        { atMedian: false, best: false, delta: null, better: null },
-      ],
-    });
-  });
-
-  it("gives no median when nobody has a value", () => {
-    expect(compareWithMedian([null, null, null], COUNT)).toMatchObject({
-      median: null,
-      present: 0,
-    });
   });
 });
 
