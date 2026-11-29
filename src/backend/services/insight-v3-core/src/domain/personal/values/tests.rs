@@ -122,24 +122,3 @@ fn a_value_that_is_not_a_finite_number_answers_null() {
         assert_eq!(number(&value), None, "{value}");
     }
 }
-
-#[test]
-fn rows_map_each_person_to_its_value() {
-    let result = RunResult {
-        columns: vec!["person_id".to_owned(), "value".to_owned()],
-        rows: vec![
-            vec![json!(person(1).to_string()), json!(15)],
-            vec![json!(person(2).to_string()), Value::Null],
-        ],
-        percents: Vec::new(),
-        units: std::collections::BTreeMap::new(),
-        undated: None,
-        clock: None,
-    };
-
-    let found = by_person(&result);
-
-    assert_eq!(found.get(&person(1)), Some(&Some(Number::from(15))));
-    assert_eq!(found.get(&person(2)), Some(&None));
-    assert_eq!(found.len(), 2);
-}

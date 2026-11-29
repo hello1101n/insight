@@ -408,62 +408,6 @@ fn only_value(result: &RunResult) -> Value {
 }
 
 #[tokio::test]
-async fn personal_values_answer_only_the_persons_asked_for() {
-    let Some(stand) = stand_or_skip().await else {
-        return;
-    };
-    stand.seed().await;
-    let metric = stand.metric(&lines());
-
-    let compiled = metric
-        .personal_values(
-            &personal_metric("lines"),
-            &[person(1), person(2), person(4)],
-            &september_week(),
-            stand.runner.people(),
-            TableEngine::MergeTree,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("the personal values compile: {error}"));
-    let result = stand.run(&compiled).await;
-
-    assert_eq!(
-        by_person(&result),
-        vec![
-            (person(1).to_string(), json!(15)),
-            (person(2).to_string(), json!(7)),
-        ]
-    );
-
-    stand.drop_database().await;
-}
-
-#[tokio::test]
-async fn a_team_value_is_one_total_over_its_persons() {
-    let Some(stand) = stand_or_skip().await else {
-        return;
-    };
-    stand.seed().await;
-    let metric = stand.metric(&lines());
-
-    let compiled = metric
-        .team_value(
-            &personal_metric("lines"),
-            &[person(1), person(2)],
-            &september_week(),
-            stand.runner.people(),
-            TableEngine::MergeTree,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("the team value compiles: {error}"));
-    let result = stand.run(&compiled).await;
-
-    assert_eq!(only_value(&result), json!(22));
-
-    stand.drop_database().await;
-}
-
-#[tokio::test]
 async fn a_ratio_value_divides_each_persons_own_sums() {
     let Some(stand) = stand_or_skip().await else {
         return;
@@ -508,48 +452,6 @@ async fn a_ratio_value_divides_each_persons_own_sums() {
 }
 
 #[tokio::test]
-async fn personal_records_list_the_rows_behind_one_persons_value() {
-    let Some(stand) = stand_or_skip().await else {
-        return;
-    };
-    stand.seed().await;
-    let metric = stand.metric(&lines());
-
-    let compiled = metric
-        .personal_records(
-            &personal_metric("lines"),
-            person(1),
-            &september_week(),
-            stand.runner.people(),
-            TableEngine::MergeTree,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("the personal records compile: {error}"));
-    let result = stand.run(&compiled).await;
-
-    assert_eq!(result.columns, ["time", "author", "lines"]);
-    let mut rows = result.rows.clone();
-    rows.sort_by_key(|row| row.first().map(Value::to_string));
-    assert_eq!(
-        rows,
-        vec![
-            vec![
-                json!("2026-09-02 10:00:00"),
-                json!("Alice Example"),
-                json!(10)
-            ],
-            vec![
-                json!("2026-09-03 10:00:00"),
-                json!("Alice Example"),
-                json!(5)
-            ],
-        ]
-    );
-
-    stand.drop_database().await;
-}
-
-#[tokio::test]
 async fn a_person_without_a_display_name_still_has_a_value() {
     let Some(stand) = stand_or_skip().await else {
         return;
@@ -581,23 +483,148 @@ async fn a_person_without_a_display_name_still_has_a_value() {
         );
     }
 
-    let records = by_email
-        .personal_records(
+    for (metric, shown) in [
+        (&by_email, "erin@example.com".to_owned()),
+        (&by_id, person(5).to_string()),
+    ] {
+        let records = metric
+            .personal_records(
+                &personal_metric("lines"),
+                person(5),
+                &september_week(),
+                stand.runner.people(),
+                TableEngine::MergeTree,
+                None,
+            )
+            .unwrap_or_else(|error| panic!("the personal records compile: {error}"));
+
+        assert_eq!(
+            stand.run(&records).await.rows,
+            vec![vec![json!("2026-09-06 10:00:00"), json!(shown), json!(9)]]
+        );
+    }
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn a_person_with_two_emails_has_one_value_over_both() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    execute(
+        &stand.client,
+        &format!(
+            "INSERT INTO {}.identity_persons \
+             (value_type, value_effective, person_id, created_at) \
+             VALUES ('email', 'alice.work@example.com', toUUID('{}'), now64(6))",
+            stand.database,
+            person(1)
+        ),
+    )
+    .await;
+    stand
+        .observe(&[(1, "alice.work", "lines", 30, "main", "2026-09-04 10:00:00")])
+        .await;
+
+    let compiled = stand
+        .metric(&lines())
+        .personal_values(
             &personal_metric("lines"),
-            person(5),
+            &[person(1)],
+            &september_week(),
+            stand.runner.people(),
+            TableEngine::MergeTree,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("the personal values compile: {error}"));
+
+    assert_eq!(
+        by_person(&stand.run(&compiled).await),
+        vec![(person(1).to_string(), json!(45))]
+    );
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn a_team_average_is_the_average_over_every_row_of_its_persons() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    let metric = stand.metric(&json!([{
+        "column": "value", "type": "int", "agg": "avg", "as_name": "average",
+        "when": [{ "column": "measure_key", "type": "string", "op": "eq", "value": "lines" }]
+    }]));
+    let persons = [person(1), person(2)];
+
+    let personal = metric
+        .personal_values(
+            &personal_metric("average"),
+            &persons,
+            &september_week(),
+            stand.runner.people(),
+            TableEngine::MergeTree,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("the personal averages compile: {error}"));
+    let team = metric
+        .team_value(
+            &personal_metric("average"),
+            &persons,
+            &september_week(),
+            stand.runner.people(),
+            TableEngine::MergeTree,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("the team average compiles: {error}"));
+
+    let averages: Vec<(String, Option<f64>)> = by_person(&stand.run(&personal).await)
+        .into_iter()
+        .map(|(id, value)| (id, value.as_f64()))
+        .collect();
+    assert_eq!(
+        averages,
+        vec![
+            (person(1).to_string(), Some(7.5)),
+            (person(2).to_string(), Some(7.0)),
+        ]
+    );
+    let together = only_value(&stand.run(&team).await)
+        .as_f64()
+        .unwrap_or_else(|| panic!("the team average is a number"));
+    assert!((together - 22.0 / 3.0).abs() < 1e-9, "{together}");
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn personal_records_of_a_ratio_list_only_the_rows_either_side_reads() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+
+    let compiled = stand
+        .metric(&pass_rate())
+        .personal_records(
+            &personal_metric("pass_rate"),
+            person(1),
             &september_week(),
             stand.runner.people(),
             TableEngine::MergeTree,
             None,
         )
         .unwrap_or_else(|error| panic!("the personal records compile: {error}"));
+    let result = stand.run(&compiled).await;
+
+    assert_eq!(result.columns, ["time", "author", "passed", "runs"]);
+    let times: Vec<&Value> = result.rows.iter().filter_map(|row| row.first()).collect();
     assert_eq!(
-        stand.run(&records).await.rows,
-        vec![vec![
-            json!("2026-09-06 10:00:00"),
-            json!("erin@example.com"),
-            json!(9)
-        ]]
+        times,
+        [&json!("2026-09-04 10:00:00"), &json!("2026-09-04 10:00:00")]
     );
 
     stand.drop_database().await;
@@ -809,7 +836,7 @@ async fn the_records_route_lists_a_persons_rows_newest_first() {
 }
 
 #[tokio::test]
-async fn personal_values_over_a_dataset_read_the_declared_person_and_clock() {
+async fn personal_and_team_values_over_a_dataset_read_the_declared_person_and_clock() {
     let Some(stand) = stand_or_skip().await else {
         return;
     };
@@ -836,7 +863,8 @@ async fn personal_values_over_a_dataset_read_the_declared_person_and_clock() {
             ],
         ),
     ] {
-        let compiled = dataset_metric(person_field)
+        let metric = dataset_metric(person_field);
+        let compiled = metric
             .personal_values(
                 &personal_metric("lines"),
                 &persons,
@@ -846,38 +874,28 @@ async fn personal_values_over_a_dataset_read_the_declared_person_and_clock() {
                 Some(stand.over(&declaration)),
             )
             .unwrap_or_else(|error| panic!("the personal values compile: {error}"));
+        let team = metric
+            .team_value(
+                &personal_metric("lines"),
+                &[person(1), person(2)],
+                &september_week(),
+                stand.runner.people(),
+                TableEngine::Other,
+                Some(stand.over(&declaration)),
+            )
+            .unwrap_or_else(|error| panic!("the team value compiles: {error}"));
 
         assert_eq!(
             by_person(&stand.run(&compiled).await),
             expected,
             "{person_field}"
         );
+        assert_eq!(
+            only_value(&stand.run(&team).await),
+            json!(22),
+            "{person_field}"
+        );
     }
-
-    stand.drop_database().await;
-}
-
-#[tokio::test]
-async fn a_team_value_over_a_dataset_is_one_total_over_its_persons() {
-    let Some(stand) = stand_or_skip().await else {
-        return;
-    };
-    stand.seed().await;
-    stand.seed_dataset().await;
-    let declaration = commits_declaration();
-
-    let compiled = dataset_metric("author")
-        .team_value(
-            &personal_metric("lines"),
-            &[person(1), person(2)],
-            &september_week(),
-            stand.runner.people(),
-            TableEngine::Other,
-            Some(stand.over(&declaration)),
-        )
-        .unwrap_or_else(|error| panic!("the team value compiles: {error}"));
-
-    assert_eq!(only_value(&stand.run(&compiled).await), json!(22));
 
     stand.drop_database().await;
 }

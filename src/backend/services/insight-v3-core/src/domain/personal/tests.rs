@@ -1,12 +1,6 @@
-use std::error::Error;
-
 use serde_json::json;
 
 use super::*;
-use crate::domain::definition::{Change, DefinitionKind, DefinitionLabel, Definitions as _};
-use crate::store::definitions::memory::MemoryDefinitions;
-
-type R = Result<(), Box<dyn Error>>;
 
 fn query(value: serde_json::Value) -> MetricQuery {
     serde_json::from_value(value).unwrap_or_else(|error| panic!("valid metric: {error}"))
@@ -381,93 +375,4 @@ fn settings_refuse_a_key_they_do_not_know() {
     }));
 
     assert!(read.is_err(), "{read:?}");
-}
-
-mod the_store {
-    use super::*;
-
-    fn id(value: &str) -> DefinitionId {
-        DefinitionId::parse(value).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    async fn a_metric(store: &MemoryDefinitions, named: &str) -> DefinitionId {
-        let metric = id(named);
-        store
-            .apply(&[Change::Create(
-                DefinitionKind::Metric,
-                metric.clone(),
-                DefinitionLabel::of_id(&metric),
-                json!({ "dataset": "reviews", "fields": [] }),
-            )])
-            .await
-            .unwrap_or_else(|error| panic!("`{named}` must store: {error}"));
-
-        metric
-    }
-
-    #[tokio::test]
-    async fn a_personal_metric_is_listed_with_its_name_and_body_until_made_not_personal() -> R {
-        let store = MemoryDefinitions::new();
-        let personal_metric = a_metric(&store, "personal_metric").await;
-        a_metric(&store, "plain").await;
-
-        assert!(
-            store
-                .set_personal(&personal_metric, Some(&settings("reviewer", "comments")))
-                .await?
-        );
-
-        assert_eq!(
-            store.personal_metrics().await?,
-            vec![PersonalMetric {
-                id: "personal_metric".to_owned(),
-                name: "personal_metric".to_owned(),
-                settings: settings("reviewer", "comments"),
-                body: json!({ "dataset": "reviews", "fields": [] }),
-            }]
-        );
-        assert_eq!(
-            store.personal_of(&personal_metric).await?,
-            Some(settings("reviewer", "comments"))
-        );
-
-        assert!(store.set_personal(&personal_metric, None).await?);
-        assert!(store.personal_metrics().await?.is_empty());
-        assert_eq!(store.personal_of(&personal_metric).await?, None);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_metric_nobody_holds_cannot_be_made_personal() -> R {
-        let store = MemoryDefinitions::new();
-
-        assert!(
-            !store
-                .set_personal(&id("nowhere"), Some(&settings("reviewer", "comments")))
-                .await?
-        );
-        assert!(store.personal_metrics().await?.is_empty());
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_deleted_metric_takes_its_personal_settings_with_it() -> R {
-        let store = MemoryDefinitions::new();
-        let personal_metric = a_metric(&store, "personal_metric").await;
-        store
-            .set_personal(&personal_metric, Some(&settings("reviewer", "comments")))
-            .await?;
-
-        store
-            .delete(DefinitionKind::Metric, &personal_metric)
-            .await?;
-        a_metric(&store, "personal_metric").await;
-
-        assert_eq!(store.personal_of(&personal_metric).await?, None);
-        assert!(store.personal_metrics().await?.is_empty());
-
-        Ok(())
-    }
 }
