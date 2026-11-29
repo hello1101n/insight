@@ -1243,6 +1243,9 @@ struct ScoringWindow {
     compare_to: Option<String>,
     /// A saved config version. Omit it to use the latest saved config, or the built-in default.
     config_version: Option<u64>,
+    /// Return the summary and do not store a run.
+    #[serde(default)]
+    dry_run: bool,
 }
 
 #[tool_router(router = scoring_tool_router)]
@@ -1287,41 +1290,27 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_scoring_config",
-        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. direction is higher_is_better or lower_is_better. normalization is org_relative. decomposition is shapley. winsor_low and winsor_high span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70."
+        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional expected_version is the version you read. A different current version is refused."
     )]
     async fn set_scoring_config(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(config): Parameters<crate::domain::scoring::ScoringConfig>,
+        Parameters(request): Parameters<SaveScoringConfig>,
     ) -> CallToolResult {
         let caller = match subject(&parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
-        let config = match crate::domain::scoring::ScoringConfig::parse(
-            serde_json::to_value(&config).unwrap_or(serde_json::Value::Null),
-        ) {
-            Ok(config) => config,
-            Err(error) => return refuse(&error.to_string()),
-        };
-        let document = match serde_json::to_value(&config) {
-            Ok(document) => document,
-            Err(error) => {
-                tracing::error!(%error, "a scoring config could not be encoded");
-                return refuse("the request could not be completed");
-            }
-        };
-        match self
-            .state
-            .scoring()
-            .insert_config(&document, &caller.person.to_string())
-            .await
+        match crate::api::scoring::store_config(
+            &self.state,
+            &caller,
+            request.config,
+            request.expected_version,
+        )
+        .await
         {
             Ok(version) => CallToolResult::structured(json!({ "version": version })),
-            Err(error) => {
-                tracing::error!(%error, "a scoring config could not be saved");
-                refuse("the request could not be completed")
-            }
+            Err(error) => refuse(&error.to_string()),
         }
     }
 
@@ -1349,7 +1338,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "recalculate_scores",
-        description = "Calculates a new scoring run for a window and stores it. Earlier runs stay as they were. from and to bound the window, to is the day after the last day. compare_from and compare_to are the previous window, set together, and the change split uses them. The run is org-relative: each factor is a winsorised percentile, lower-is-better factors are inverted, and the score change splits into from_you and from_team by a two-factor Shapley average so the parts sum to the total. People under min_factors, or missing a whole pillar, are not scored. Personal metrics are read with the personal values path. The page then shows this run."
+        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone."
     )]
     async fn recalculate_scores(
         &self,
@@ -1366,11 +1355,44 @@ impl CustomSurfaces {
             compare_from: window.compare_from,
             compare_to: window.compare_to,
             config_version: window.config_version,
+            dry_run: window.dry_run,
         };
         match crate::api::scoring::run_calculation(&self.state, caller, request).await {
             Ok(body) => CallToolResult::structured(body),
             Err(error) => refuse(&error.to_string()),
         }
+    }
+}
+
+#[derive(Debug, JsonSchema)]
+struct SaveScoringConfig {
+    /// The version you last read. Omit it to append the next version.
+    expected_version: Option<u64>,
+    #[schemars(flatten)]
+    config: crate::domain::scoring::ScoringConfig,
+}
+
+impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let expected_version = match value.get("expected_version") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(version) => {
+                Some(serde_json::from_value(version.clone()).map_err(serde::de::Error::custom)?)
+            }
+        };
+        if let Some(object) = value.as_object_mut() {
+            object.remove("expected_version");
+        }
+        let config = crate::domain::scoring::ScoringConfig::deserialize(value)
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            expected_version,
+            config,
+        })
     }
 }
 

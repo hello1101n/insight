@@ -13,6 +13,8 @@ use thiserror::Error;
 pub(crate) enum StoreError {
     #[error("the scoring store failed")]
     Failed,
+    #[error("the scoring config version changed")]
+    Conflict,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +42,12 @@ pub(crate) struct StoredRun {
 
 #[async_trait]
 pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
-    async fn insert_config(&self, document: &Value, by: &str) -> Result<u64, StoreError>;
+    async fn insert_config(
+        &self,
+        document: &Value,
+        by: &str,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError>;
     async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
@@ -69,13 +76,20 @@ impl MemoryScoring {
 
 #[async_trait]
 impl ScoringStore for MemoryScoring {
-    async fn insert_config(&self, document: &Value, by: &str) -> Result<u64, StoreError> {
+    async fn insert_config(
+        &self,
+        document: &Value,
+        by: &str,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError> {
         let mut state = self.lock();
-        let version = state
-            .configs
-            .last()
-            .map_or(0, |config| config.version)
-            .saturating_add(1);
+        let current = state.configs.last().map_or(0, |config| config.version);
+        if let Some(expected) = expected
+            && expected != current
+        {
+            return Err(StoreError::Conflict);
+        }
+        let version = current.saturating_add(1);
         state.configs.push(StoredConfig {
             version,
             document: document.clone(),
@@ -170,7 +184,12 @@ struct RunRow {
 // INVARIANT: every statement inserts a new config version or a new run. Nothing updates a stored row.
 #[async_trait]
 impl ScoringStore for MariaScoring {
-    async fn insert_config(&self, document: &Value, by: &str) -> Result<u64, StoreError> {
+    async fn insert_config(
+        &self,
+        document: &Value,
+        by: &str,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError> {
         let body = serde_json::to_string(document).map_err(|error| {
             tracing::error!(%error, "a scoring config could not be encoded");
             StoreError::Failed
@@ -186,9 +205,13 @@ impl ScoringStore for MariaScoring {
         .map_err(failed)?
         .and_then(|row| row.version)
         .unwrap_or(0);
-        let version = u64::try_from(current)
-            .map_err(|_| StoreError::Failed)?
-            .saturating_add(1);
+        let current_version = u64::try_from(current).map_err(|_| StoreError::Failed)?;
+        if let Some(expected) = expected
+            && expected != current_version
+        {
+            return Err(StoreError::Conflict);
+        }
+        let version = current_version.saturating_add(1);
         let stored = i64::try_from(version).map_err(|_| StoreError::Failed)?;
         transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -323,8 +346,14 @@ mod tests {
         let first = json!({"name": "first"});
         let second = json!({"name": "second"});
 
-        let one = store.insert_config(&first, "admin").await.unwrap_or(0);
-        let two = store.insert_config(&second, "admin").await.unwrap_or(0);
+        let one = store
+            .insert_config(&first, "admin", None)
+            .await
+            .unwrap_or(0);
+        let two = store
+            .insert_config(&second, "admin", Some(one))
+            .await
+            .unwrap_or(0);
         let kept = store.config(one).await.unwrap_or(None);
 
         assert_eq!(one, 1);

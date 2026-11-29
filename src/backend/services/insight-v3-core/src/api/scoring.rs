@@ -11,17 +11,20 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
-use toolkit_canonical_errors::{CanonicalError, resource_error};
+use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
+use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble};
-use crate::domain::scoring::calculate::{Ahead, PersonReport, Report, score};
+use crate::domain::scoring::calculate::{
+    Ahead, PersonReport, Report, empty_reason, score, view_for,
+};
 use crate::domain::scoring::{
     ConfigError, PresetReadings, ScoringConfig, default_config, referenced_metrics,
 };
@@ -111,6 +114,15 @@ pub(crate) struct RecalculateRequest {
     pub(crate) compare_to: Option<String>,
     #[serde(default)]
     pub(crate) config_version: Option<u64>,
+    /// Calculate and return a summary. Do not store a run.
+    #[serde(default)]
+    pub(crate) dry_run: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveQuery {
+    #[serde(default)]
+    expected_version: Option<u64>,
 }
 
 impl toolkit::api::api_dto::RequestApiDto for RecalculateRequest {}
@@ -221,21 +233,57 @@ async fn read_config(
 async fn save_config(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
+    Query(query): Query<SaveQuery>,
     Json(config): Json<ScoringConfig>,
 ) -> Result<Response, CanonicalError> {
     let caller = admin(&state, &headers).await?;
+    let version = store_config(&state, &caller, config, query.expected_version).await?;
+    Ok(Json(json!({ "version": version })).into_response())
+}
+
+pub(crate) async fn store_config(
+    state: &AppState,
+    caller: &Caller,
+    config: ScoringConfig,
+    expected_version: Option<u64>,
+) -> Result<u64, CanonicalError> {
     let config = ScoringConfig::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
         .map_err(|error| config_error(&error))?;
+    require_shared_factors(state, caller, &config).await?;
     let document = serde_json::to_value(&config).map_err(|error| {
         tracing::error!(%error, "a scoring config could not be encoded");
         ScoringApiError::internal()
     })?;
-    let version = state
+    state
         .scoring()
-        .insert_config(&document, &caller.person.to_string())
+        .insert_config(&document, &caller.person.to_string(), expected_version)
         .await
-        .map_err(|error| store_error(&error))?;
-    Ok(Json(json!({ "version": version })).into_response())
+        .map_err(|error| store_error(&error))
+}
+
+async fn require_shared_factors(
+    state: &AppState,
+    caller: &Caller,
+    config: &ScoringConfig,
+) -> Result<(), CanonicalError> {
+    let (_, personal) = referenced_metrics(config);
+    let ids = personal
+        .iter()
+        .map(|id| {
+            DefinitionId::parse(id).map_err(|_| {
+                ScoringApiError::invalid_field(
+                    "config",
+                    format!("personal metric `{id}` is not an id"),
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    state
+        .personal_metrics(*caller)
+        .scoring_metrics(&ids)
+        .await
+        .map(|_| ())
+        .map_err(|error| share_error(&error))
 }
 
 async fn recalculate(
@@ -267,6 +315,14 @@ pub(crate) async fn run_calculation(
             ));
         }
     };
+    if let Some((from, to)) = &compare
+        && window_days(&request.from, &request.to) != window_days(from, to)
+    {
+        return Err(ScoringApiError::invalid_field(
+            "compare_from",
+            "the comparison window has the same length as the scored window".to_owned(),
+        ));
+    }
     let (version, config) = load_config(state, request.config_version).await?;
     let (now, prior) = readings(
         state,
@@ -278,6 +334,24 @@ pub(crate) async fn run_calculation(
     )
     .await?;
     let report = score(&config, &now, &prior);
+    let roster_size = now.len();
+    if report.scored == 0 {
+        let reason = empty_reason(&config, &now);
+        if request.dry_run {
+            return Ok(json!({
+                "dry_run": true,
+                "published": false,
+                "config_version": version,
+                "roster_size": roster_size,
+                "scored": 0,
+                "reason": reason,
+            }));
+        }
+        return Err(ScoringApiError::invalid_field("config", reason));
+    }
+    if request.dry_run {
+        return Ok(dry_summary(&report, version, roster_size));
+    }
     let scored = report.scored;
     let id = Uuid::now_v7().to_string();
     let document = json!({
@@ -287,6 +361,7 @@ pub(crate) async fn run_calculation(
         "compare_from": compare.as_ref().map(|window| &window.0),
         "compare_to": compare.as_ref().map(|window| &window.1),
         "config_version": version,
+        "roster_size": roster_size,
         "report": report,
     });
     state
@@ -297,8 +372,35 @@ pub(crate) async fn run_calculation(
     Ok(json!({
         "run_id": id,
         "config_version": version,
+        "roster_size": roster_size,
         "scored": scored,
     }))
+}
+
+fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Value {
+    let mut counts = std::collections::BTreeMap::<String, u32>::new();
+    for person in &report.people {
+        let Some(id) = person.band_id.as_deref() else {
+            continue;
+        };
+        *counts.entry(id.to_owned()).or_default() += 1;
+    }
+    json!({
+        "dry_run": true,
+        "published": false,
+        "config_version": version,
+        "roster_size": roster_size,
+        "scored": report.scored,
+        "median": report.median,
+        "bands": counts.into_iter().map(|(id, count)| json!({
+            "id": id,
+            "count": count,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn window_days(from: &str, to: &str) -> Option<i64> {
+    Some(days(canonical_date(from)?, canonical_date(to)?))
 }
 
 async fn read_scores(
@@ -321,10 +423,39 @@ async fn read_scores(
         ScoringApiError::internal()
     })?;
     let visible = visible_ids(&state, &headers, &report).await?;
+    let shown: HashSet<String> = report
+        .people
+        .iter()
+        .filter(|person| person_visible(&person.id, &visible))
+        .map(|person| person.id.clone())
+        .collect();
+    let report = view_for(&report, &shown);
     if let Some(person) = query.person.as_deref() {
         let person = PersonId::parse(person).ok_or_else(|| {
             ScoringApiError::invalid_field("person", "person is a person id".to_owned())
         })?;
+        let in_run = report
+            .people
+            .iter()
+            .any(|item| item.id == person.to_string());
+        if !in_run {
+            let header = HeaderValue::from_str(forwarded(&headers)?)
+                .map_err(|_| ScoringApiError::forbidden("the caller could not be identified"))?;
+            let allowed = state
+                .identity()
+                .visible(&header, &[person])
+                .await
+                .map_err(|error| identity_error(&error))?;
+            if !allowed.contains(&person) {
+                return Err(ScoringApiError::forbidden(
+                    "the caller cannot see this person",
+                ));
+            }
+            return Err(ScoringApiError::missing(
+                "person",
+                "this person is not in the run".to_owned(),
+            ));
+        }
         if !visible.contains(&person) {
             return Err(ScoringApiError::forbidden(
                 "the caller cannot see this person",
@@ -337,7 +468,7 @@ async fn read_scores(
             .ok_or_else(|| {
                 ScoringApiError::missing("person", "this person is not in the run".to_owned())
             })?;
-        return Ok(Json(detail_json(&document, found, &visible)).into_response());
+        return Ok(Json(detail_json(&document, &report, found, &visible)).into_response());
     }
     Ok(Json(list_json(&document, &report, &visible)).into_response())
 }
@@ -478,10 +609,11 @@ async fn read_builtin(
     }
     let base = state.analytics_url();
     if base.is_empty() {
-        return Err(ScoringApiError::invalid_field(
-            "analytics_url",
-            "analytics_url is empty, so a built-in factor cannot be read".to_owned(),
-        ));
+        tracing::error!("analytics_url is empty, so a built-in factor cannot be read");
+        return Err(CanonicalError::internal(
+            "analytics_url is empty, so a built-in factor cannot be read",
+        )
+        .create());
     }
     let http = match insight_http_client::client_builder() {
         Ok(builder) => builder
@@ -519,7 +651,14 @@ async fn read_builtin(
                 ScoringApiError::internal()
             })?;
         if !response.status().is_success() {
-            tracing::error!(status = %response.status(), "analytics refused the factor read");
+            let status = response.status();
+            if status.is_client_error() {
+                let body = response.text().await.unwrap_or_default();
+                let detail = analytics_detail(status.as_u16(), &body);
+                tracing::error!(status = %status, detail, "analytics refused the factor read");
+                return Err(ScoringApiError::invalid_field("config", detail));
+            }
+            tracing::error!(status = %status, "analytics refused the factor read");
             return Err(ScoringApiError::internal());
         }
         let answer: Value = response.json().await.map_err(|error| {
@@ -551,18 +690,18 @@ fn builtin_rows(answer: &Value) -> Vec<RawValue> {
                 continue;
             };
             for row in rows {
-                let Some(person) = row.get("entity_id").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(value) = row
-                    .get("value")
-                    .and_then(Value::as_f64)
-                    .filter(|value| value.is_finite())
+                let Some(person) = row
+                    .get("entity_id")
+                    .and_then(Value::as_str)
+                    .and_then(PersonId::parse)
                 else {
                     continue;
                 };
+                let Some(value) = finite_number(row.get("value")) else {
+                    continue;
+                };
                 values.push(RawValue {
-                    person: person.to_owned(),
+                    person: person.to_string(),
                     key: format!("builtin:{key}"),
                     value,
                 });
@@ -597,9 +736,9 @@ async fn read_personal(
     let window = score_window(from, to)?;
     let personal = state.personal_metrics(*caller);
     let metrics = personal
-        .asked(&parsed)
+        .scoring_metrics(&parsed)
         .await
-        .map_err(|error| personal_error(&error))?;
+        .map_err(|error| share_error(&error))?;
     let asked = Asked {
         persons: people.to_vec(),
         teams: Vec::<Team>::new(),
@@ -740,44 +879,30 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
     })
 }
 
-fn detail_json(document: &Value, person: &PersonReport, visible: &HashSet<PersonId>) -> Value {
-    let hidden_ahead = person
+fn detail_json(
+    document: &Value,
+    report: &Report,
+    person: &PersonReport,
+    visible: &HashSet<PersonId>,
+) -> Value {
+    let ahead = person
         .ahead
         .as_ref()
-        .is_some_and(|item| !person_visible(&item.person_id, visible));
-    let mut ahead = person.ahead.clone();
-    if let Some(item) = ahead.as_mut()
-        && hidden_ahead
-    {
-        "the next person".clone_into(&mut item.name);
-        item.person_id.clear();
-        item.them = None;
-        item.you = None;
-    }
-    let mut body = json!({
+        .filter(|item| item.person_id.is_empty() || person_visible(&item.person_id, visible));
+    json!({
         "run_id": document["run_id"].clone(),
         "from": document["from"],
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "experimental": document["report"]["experimental"],
-        "show_ranks": document["report"]["show_ranks"],
-        "normalization": document["report"]["normalization"],
-        "scored": document["report"]["scored"],
-        "median": shown_optional(document["report"]["show_ranks"].as_bool().unwrap_or(true), document["report"]["median"].clone()),
-        "bands": document["report"]["bands"],
-        "person": person_body(
-            person,
-            ahead.as_ref(),
-            document["report"]["show_ranks"].as_bool().unwrap_or(true),
-        ),
-    });
-    // SAFETY: gap is the hidden score minus this score, and rank is that person's place.
-    if hidden_ahead && let Some(item) = body["person"]["ahead"].as_object_mut() {
-        item.insert("gap".to_owned(), Value::Null);
-        item.insert("rank".to_owned(), Value::Null);
-    }
-    body
+        "experimental": report.experimental,
+        "show_ranks": report.show_ranks,
+        "normalization": report.normalization,
+        "scored": report.scored,
+        "median": shown_optional(report.show_ranks, serde_json::to_value(report.median).unwrap_or(Value::Null)),
+        "bands": report.bands,
+        "person": person_body(person, ahead, report.show_ranks),
+    })
 }
 
 fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -> Value {
@@ -789,7 +914,23 @@ fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -
         "band_id": person.band_id,
         "band_label": person.band_label,
         "rank": show_ranks.then_some(person.rank).flatten(),
-        "pillars": person.pillars,
+        "pillars": person.pillars.iter().map(|pillar| json!({
+            "id": pillar.id,
+            "label": pillar.label,
+            "weight": pillar.weight,
+            "points": pillar.points,
+            "level": pillar.level,
+            "band_id": pillar.band_id,
+            "band_label": pillar.band_label,
+            "factors": pillar.factors.iter().map(|factor| json!({
+                "id": factor.id,
+                "label": factor.label,
+                "unit": factor.unit,
+                "raw": factor.raw,
+                "percentile": factor.percentile,
+                "median": show_ranks.then_some(factor.median),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "change": person.change,
         "ahead": show_ranks.then_some(ahead).flatten(),
         "context": person.context,
@@ -812,12 +953,47 @@ fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
     PersonId::parse(id).is_some_and(|person| visible.contains(&person))
 }
 
+fn finite_number(value: Option<&Value>) -> Option<f64> {
+    let value = value?;
+    if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
+        return Some(number);
+    }
+    if let Some(text) = value.as_str() {
+        return text.parse::<f64>().ok().filter(|number| number.is_finite());
+    }
+    value.as_i64().map(|number| {
+        #[expect(clippy::cast_precision_loss)]
+        {
+            number as f64
+        }
+    })
+}
+
+fn analytics_detail(status: u16, body: &str) -> String {
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| value.get("detail").and_then(Value::as_str))
+                .map(|text| text.chars().take(180).collect::<String>())
+        })
+        .unwrap_or_default();
+    if message.is_empty() {
+        format!("analytics refused a built-in factor ({status})")
+    } else {
+        format!("analytics refused a built-in factor ({status}): {message}")
+    }
+}
+
 async fn service_authorization(state: &AppState) -> Result<String, CanonicalError> {
     let Some(service) = state.scoring_service() else {
-        return Err(ScoringApiError::invalid_field(
-            "service_token",
-            "scoring has no service credential, so it cannot read the tenant".to_owned(),
-        ));
+        tracing::error!("scoring has no service credential, so it cannot read the tenant");
+        return Err(CanonicalError::internal(
+            "scoring has no service credential, so it cannot read the tenant",
+        )
+        .create());
     };
     service.bearer().await.map_err(|error| {
         tracing::error!(%error, "the scoring service token was not issued");
@@ -853,6 +1029,16 @@ fn config_error(error: &ConfigError) -> CanonicalError {
 }
 
 fn store_error(error: &StoreError) -> CanonicalError {
+    if matches!(error, StoreError::Conflict) {
+        return ScoringApiError::failed_precondition()
+            .with_precondition_violation(
+                "expected_version",
+                "the scoring config version changed".to_owned(),
+                "CONFLICT",
+            )
+            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+            .create();
+    }
     tracing::error!(%error, "the scoring store failed");
     ScoringApiError::internal()
 }
@@ -861,8 +1047,26 @@ fn identity_error(error: &IdentityError) -> CanonicalError {
     if error.is_about_the_caller() {
         return ScoringApiError::forbidden("the caller could not be identified");
     }
+    if matches!(error, IdentityError::Truncated) {
+        return ScoringApiError::invalid_field(
+            "roster",
+            "the roster is larger than the scoring limit, so the run was not stored".to_owned(),
+        );
+    }
     tracing::error!(%error, "the identity service refused a scoring read");
     ScoringApiError::internal()
+}
+
+fn share_error(error: &ShareError) -> CanonicalError {
+    match error {
+        ShareError::Missing(_) | ShareError::NotEveryone(_) => {
+            ScoringApiError::invalid_field("config", error.to_string())
+        }
+        ShareError::Store(error) => {
+            tracing::error!(%error, "a personal factor grant could not be read");
+            ScoringApiError::internal()
+        }
+    }
 }
 
 fn personal_error(error: &CustomError) -> CanonicalError {
@@ -964,11 +1168,21 @@ mod tests {
         uri: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        send_as(app, method, uri, body, MANAGER).await
+    }
+
+    async fn send_as(
+        app: axum::Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        bearer: &str,
+    ) -> (StatusCode, Value) {
         let request = Request::builder()
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {MANAGER}"))
+            .header("authorization", format!("Bearer {bearer}"))
             .body(Body::from(
                 body.map(|value| value.to_string()).unwrap_or_default(),
             ))
@@ -992,34 +1206,7 @@ mod tests {
             &OpenApiRegistryImpl::new(),
             &Arc::new(state()),
         );
-        let config = serde_json::json!({
-            "notes": "",
-            "experimental": true,
-            "show_ranks": true,
-            "normalization": "org_relative",
-            "decomposition": "shapley",
-            "winsor_low": 0,
-            "winsor_high": 100,
-            "min_factors": 1,
-            "min_peers": 2,
-            "bands": [
-                {"id": "building", "label": "Building", "min": 0},
-                {"id": "solid", "label": "Solid", "min": 50}
-            ],
-            "pillars": [{
-                "id": "flow",
-                "label": "Flow",
-                "weight": 100,
-                "factors": [{
-                    "id": "friction",
-                    "label": "Review wait",
-                    "source": {"kind": "builtin", "metric_key": "git.review_wait_share"},
-                    "direction": "higher_is_better",
-                    "weight": 100
-                }]
-            }],
-            "context": []
-        });
+        let config = sample(2, 100);
         let (status, _) = send(app.clone(), "PUT", "/v1/scoring/config", Some(config)).await;
         assert_eq!(status, StatusCode::OK);
         let (status, created) = send(
@@ -1029,7 +1216,7 @@ mod tests {
             Some(serde_json::json!({
                 "from": "2026-06-06",
                 "to": "2026-07-06",
-                "compare_from": "2026-05-06",
+                "compare_from": "2026-05-07",
                 "compare_to": "2026-06-06",
             })),
         )
@@ -1049,6 +1236,8 @@ mod tests {
         assert!(ids.contains(&REPORT), "{ids:?}");
         assert!(ids.contains(&INDIRECT), "{ids:?}");
         assert!(!ids.contains(&STRANGER), "{ids:?}");
+        assert_eq!(list["scored"], 3, "the count is the visible roster: {list}");
+        assert_eq!(list["people"].as_array().map(Vec::len), Some(3));
 
         let (hidden, _) = send(
             app.clone(),
@@ -1067,19 +1256,261 @@ mod tests {
         .await;
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
-        assert!(detail["person"]["ahead"]["gap"].is_number(), "{detail}");
+        assert_eq!(detail["scored"], 3, "{detail}");
+        assert_eq!(detail["person"]["ahead"]["person_id"], INDIRECT);
+        assert!(
+            detail["person"]["ahead"]["gap"].as_i64().unwrap_or(0) > 0,
+            "{detail}"
+        );
+        assert!(
+            detail["person"]["change"]["from_team"].is_null(),
+            "{detail}"
+        );
+        assert!(detail["person"]["change"]["from_you"].is_null(), "{detail}");
 
-        let (shown, neighbor) = send(
+        let (shown, best) = send(
             app.clone(),
             "GET",
             &format!("/v1/scoring?person={INDIRECT}"),
             None,
         )
         .await;
-        assert_eq!(shown, StatusCode::OK, "{neighbor}");
-        assert_eq!(neighbor["person"]["ahead"]["name"], "the next person");
-        assert!(neighbor["person"]["ahead"]["rank"].is_null(), "{neighbor}");
-        assert!(neighbor["person"]["ahead"]["gap"].is_null(), "{neighbor}");
-        assert!(neighbor["person"]["ahead"]["them"].is_null(), "{neighbor}");
+        assert_eq!(shown, StatusCode::OK, "{best}");
+        assert_eq!(best["person"]["rank"], 1);
+        assert!(best["person"]["ahead"].is_null(), "{best}");
+        assert!(!best.to_string().contains(STRANGER), "{best}");
+        let (missing, _) = send(
+            app,
+            "GET",
+            "/v1/scoring?person=00000000-0000-4000-8000-000000000099",
+            None,
+        )
+        .await;
+        assert_eq!(missing, StatusCode::NOT_FOUND);
+    }
+
+    fn sample(min_peers: u32, winsor_high: u8) -> Value {
+        serde_json::json!({
+            "notes": "",
+            "experimental": true,
+            "show_ranks": true,
+            "normalization": "org_relative",
+            "decomposition": "shapley",
+            "winsor_low": 0,
+            "winsor_high": winsor_high,
+            "min_factors": 1,
+            "min_peers": min_peers,
+            "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "solid", "label": "Solid", "min": 50}
+            ],
+            "pillars": [{
+                "id": "flow",
+                "label": "Flow",
+                "weight": 100,
+                "factors": [{
+                    "id": "friction",
+                    "label": "Review wait",
+                    "source": {"kind": "builtin", "metric_key": "git.review_wait_share"},
+                    "direction": "higher_is_better",
+                    "weight": 100
+                }]
+            }],
+            "context": []
+        })
+    }
+
+    #[tokio::test]
+    async fn a_member_cannot_save_or_recalculate() {
+        let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let stranger = Uuid::parse_str(STRANGER).unwrap_or(Uuid::nil());
+        let identity = IdentityClient::admin(manager)
+            .with_members(&[report])
+            .with_strangers(&[stranger]);
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(member_state(identity)),
+        );
+        let (status, _) = send_as(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+            REPORT,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = send_as(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"})),
+            REPORT,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_private_personal_metric_is_refused_and_a_bad_winsor_is_refused() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, body) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 101)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        let mut personal = sample(2, 100);
+        personal["pillars"][0]["factors"][0]["source"] = serde_json::json!({
+            "kind": "personal",
+            "metric_id": "personal-private"
+        });
+        let (status, body) = send(app, "PUT", "/v1/scoring/config", Some(personal)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body.to_string().contains("not shared with everyone")
+                || body.to_string().contains("was not found"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_config_version_is_a_conflict_and_a_dry_run_is_not_stored() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (status, again) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config?expected_version=9",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{again}");
+
+        let (status, preview) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({
+                "from": "2026-06-06",
+                "to": "2026-07-06",
+                "dry_run": true,
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["published"], false);
+        assert!(
+            preview["roster_size"].as_u64().unwrap_or(0) >= 1,
+            "{preview}"
+        );
+        let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_run_and_an_unequal_window_are_not_published() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(5, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, unequal) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({
+                "from": "2026-06-06",
+                "to": "2026-07-06",
+                "compare_from": "2026-06-01",
+                "compare_to": "2026-06-06",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{unequal}");
+        let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[test]
+    fn builtin_rows_accept_a_canonical_person_id_and_a_numeric_string() {
+        let answer = serde_json::json!({
+            "metrics": [{
+                "metric_key": "git.commits",
+                "views": [{
+                    "view": "period",
+                    "values": [
+                        {"entity_id": "AAAAAAAA-0000-4000-8000-000000000001", "value": "3"},
+                        {"entity_id": "not-a-person", "value": 1}
+                    ]
+                }]
+            }]
+        });
+        let rows = super::builtin_rows(&answer);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].value.to_bits(), 3.0_f64.to_bits());
+        assert_eq!(
+            super::inclusive_end("2026-07-06").ok().as_deref(),
+            Some("2026-07-05")
+        );
+        assert!(super::check_window("2026-06-06", "2026-07-06").is_ok());
+        assert!(super::check_window("2026-01-01", "2027-03-01").is_err());
+    }
+
+    fn member_state(identity: IdentityClient) -> AppState {
+        AppState::new(
+            MetricRunner::new(
+                insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                    "http://clickhouse.invalid",
+                    "insight",
+                )),
+                People::new("identity"),
+            ),
+            Arc::new(MemoryDefinitions::new()),
+            ChatClient::keyless(),
+            identity,
+            crate::api::Datasets::offline("http://offline.invalid"),
+            Catalog::fixed(Vec::new()),
+        )
+        .with_preset_scores(PresetReadings {
+            now: vec![input(MANAGER, 1.0), input(REPORT, 2.0)],
+            prior: Vec::new(),
+        })
     }
 }

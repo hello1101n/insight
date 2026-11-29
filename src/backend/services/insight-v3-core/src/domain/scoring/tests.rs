@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use super::assemble::{RawValue, RosterPerson, assemble};
-use super::calculate::score;
+use super::calculate::{score, view_for};
 use super::{
     Band, ContextMetric, ContextSource, Decomposition, Direction, Factor, FactorSource,
     InputPerson, Normalization, Pillar, ScoringConfig, ValueFormat,
@@ -380,4 +380,129 @@ fn unknown_config_fields_are_refused() {
     };
 
     assert!(error.to_string().contains("not valid"), "{error}");
+}
+
+#[test]
+fn winsor_bounds_stay_inside_0_to_100_and_keep_a_span() {
+    for (low, high) in [(0, 100), (5, 95), (0, 50)] {
+        let mut config = one_factor(2, high);
+        config.winsor_low = low;
+        let Ok(encoded) = serde_json::to_value(&config) else {
+            panic!("config encodes");
+        };
+        assert!(
+            ScoringConfig::parse(encoded).is_ok(),
+            "should accept: {low} {high}"
+        );
+    }
+    for (low, high) in [(5, 101), (0, 255), (60, 100), (100, 100)] {
+        let mut config = one_factor(2, high);
+        config.winsor_low = low;
+        let Ok(encoded) = serde_json::to_value(&config) else {
+            panic!("config encodes");
+        };
+        assert!(
+            ScoringConfig::parse(encoded).is_err(),
+            "should reject: {low} {high}"
+        );
+    }
+}
+
+#[test]
+fn tied_scores_share_a_rank_and_nobody_is_behind_by_zero() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("low", &[("value", 1.0)]),
+        person("tie_a", &[("value", 5.0)]),
+        person("tie_b", &[("value", 5.0)]),
+    ];
+    let report = score(&config, &now, &[]);
+    let of = |id: &str| {
+        report
+            .people
+            .iter()
+            .find(|item| item.id == id)
+            .unwrap_or_else(|| panic!("{id} is present"))
+    };
+    assert_eq!(of("tie_a").rank, of("tie_b").rank);
+    assert_eq!(of("tie_a").rank, Some(1));
+    assert!(of("tie_a").ahead.is_none());
+    assert!(of("tie_b").ahead.is_none());
+    let Some(behind) = of("low").ahead.as_ref() else {
+        panic!("low has someone ahead");
+    };
+    assert!(behind.gap > 0, "{behind:?}");
+}
+
+#[test]
+fn the_score_is_one_rounding_of_the_unrounded_pillars() {
+    let config = ScoringConfig {
+        pillars: (0..4)
+            .map(|index| Pillar {
+                id: format!("p{index}"),
+                label: format!("P{index}"),
+                weight: 25,
+                factors: vec![Factor {
+                    id: format!("f{index}"),
+                    label: format!("F{index}"),
+                    source: FactorSource::Builtin {
+                        metric_key: format!("git.factor_{index}"),
+                    },
+                    direction: Direction::HigherIsBetter,
+                    weight: 100,
+                    unit: None,
+                }],
+            })
+            .collect(),
+        ..one_factor(2, 100)
+    };
+    let now = vec![
+        person("low", &[("f0", 1.0), ("f1", 1.0), ("f2", 1.0), ("f3", 1.0)]),
+        person(
+            "high",
+            &[("f0", 2.0), ("f1", 2.0), ("f2", 2.0), ("f3", 2.0)],
+        ),
+    ];
+    let report = score(&config, &now, &[]);
+    let Some(high) = report.people.iter().find(|item| item.id == "high") else {
+        panic!("high is scored");
+    };
+    let points: i32 = high.pillars.iter().map(|pillar| pillar.points).sum();
+    assert_eq!(high.score, Some(75), "{high:?}");
+    assert_eq!(points, 75, "{high:?}");
+    assert_eq!(high.band_id.as_deref(), Some("strong"));
+}
+
+#[test]
+fn a_caller_who_cannot_see_everyone_does_not_get_the_org_split() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("a", &[("value", 1.0)]),
+        person("b", &[("value", 2.0)]),
+        person("c", &[("value", 3.0)]),
+    ];
+    let prior = vec![
+        person("a", &[("value", 1.0)]),
+        person("b", &[("value", 1.0)]),
+        person("c", &[("value", 1.0)]),
+    ];
+    let report = score(&config, &now, &prior);
+    let visible = ["a".to_owned(), "b".to_owned()].into_iter().collect();
+    let viewed = view_for(&report, &visible);
+    assert_eq!(viewed.scored, 2);
+    assert_eq!(viewed.people.len(), 2);
+    let Some(bee) = viewed.people.iter().find(|item| item.id == "b") else {
+        panic!("b is visible");
+    };
+    let Some(change) = bee.change.as_ref() else {
+        panic!("b has a change");
+    };
+    assert!(change.from_team.is_none(), "{change:?}");
+    assert!(change.from_you.is_none(), "{change:?}");
+    assert!(viewed.people.iter().all(|person| {
+        person
+            .ahead
+            .as_ref()
+            .is_none_or(|ahead| ahead.person_id != "c")
+    }));
 }

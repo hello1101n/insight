@@ -15,7 +15,7 @@ import i18n from "@/i18n";
 
 const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false },
-  detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false },
+  detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
 }));
 
 vi.mock("@/queries/scoring", () => ({
@@ -139,7 +139,7 @@ describe("ScoringScreen", () => {
   beforeEach(async () => {
     portalRouter.reset("/people/manager/team/score");
     mocks.list = { data: list(), isPending: false, isError: false };
-    mocks.detail = { data: undefined, isPending: false, isError: false };
+    mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
     await i18n.changeLanguage("en");
   });
 
@@ -157,7 +157,7 @@ describe("ScoringScreen", () => {
 
   it("shows the person score, the split, and the unscored context", () => {
     portalRouter.set({ focus: REPORT });
-    mocks.detail = { data: detail(), isPending: false, isError: false };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getAllByText("40").length).toBeGreaterThan(0);
@@ -185,11 +185,22 @@ describe("ScoringScreen", () => {
       you: null,
       them: null,
     };
-    mocks.detail = { data: hidden, isPending: false, isError: false };
+    mocks.detail = { data: hidden, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByText(/The next person is ahead, mostly Flow/)).toBeInTheDocument();
     expect(screen.queryByText(/by \d+ pts/)).not.toBeInTheDocument();
+  });
+
+  it("does not call a scored person unscored when the run has no comparison", () => {
+    portalRouter.set({ focus: REPORT });
+    const scored = detail();
+    scored.person.change = null;
+    mocks.detail = { data: scored, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("Bea Report")).toBeInTheDocument();
+    expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {

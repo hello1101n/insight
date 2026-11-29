@@ -46,6 +46,8 @@ pub(crate) struct ScoringConfig {
     pub(crate) context: Vec<ContextMetric>,
 }
 
+// INVARIANT: org_relative is the only scale. A score is a winsorised percentile of the tenant.
+// A second scale needs its own variant, its own test, and a stored-config migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Normalization {
@@ -155,11 +157,13 @@ impl ScoringConfig {
 
     fn normalize(&mut self) -> Result<(), ConfigError> {
         self.notes = trimmed(&self.notes, "notes", MAX_NOTES)?;
-        if self.winsor_low >= self.winsor_high
+        if self.winsor_low > 100
+            || self.winsor_high > 100
+            || self.winsor_low >= self.winsor_high
             || self.winsor_high.saturating_sub(self.winsor_low) < MIN_WINSOR_SPAN
         {
             return Err(invalid(
-                "winsor_low and winsor_high must span at least 50 points, with low below high",
+                "winsor_low and winsor_high are from 0 to 100, low is below high, and they span at least 50 points",
             ));
         }
         if self.min_peers < 2 {

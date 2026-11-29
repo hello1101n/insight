@@ -2,7 +2,9 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Navigate, Outlet } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { useViewer } from "@/auth";
 import { ViewAsBanner } from "@/components/view-as-banner";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { ContextPane, ZonePages } from "@/components/portal/context-pane";
 import {
   LensRail,
@@ -142,8 +144,10 @@ function PaneStateForLayout() {
 }
 
 function ZoneGuard({ children }: { children: ReactNode }) {
-  const { zone } = useNavLocation();
+  const { zone, person } = useNavLocation();
+  const { personId } = useViewer();
   const { canSeeOthers, isPending } = useViewerReach();
+  const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
   const { isAdmin, isPending: adminPending, isError: adminError } = useIsAdmin();
   const adminUnknown = adminPending || adminError;
   const homeShown = bareLandingZone(usePortalShowPlanned()) === "overview";
@@ -154,6 +158,7 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     adminPending: adminUnknown,
     isAdmin,
     homeShown,
+    ownPage: zone === "people" && ownPage,
   });
 
   if (decision.kind === "reset") return <Navigate to="/" search replace />;

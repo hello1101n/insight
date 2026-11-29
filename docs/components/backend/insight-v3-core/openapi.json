@@ -781,6 +781,10 @@
               "null"
             ]
           },
+          "dry_run": {
+            "description": "Calculate and return a summary. Do not store a run.",
+            "type": "boolean"
+          },
           "from": {
             "type": "string"
           },

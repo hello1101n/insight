@@ -47,17 +47,20 @@ struct PeoplePage {
 struct NamedPerson {
     person_id: Uuid,
     display_name: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
     email: Option<String>,
 }
 
 impl NamedPerson {
-    fn shown(self) -> Option<(PersonId, String)> {
-        let name = self
-            .display_name
-            .filter(|name| !name.trim().is_empty())
-            .or(self.email)?;
+    fn shown(self) -> (PersonId, String) {
+        let name = [self.display_name, self.username, self.email]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| self.person_id.to_string());
 
-        Some((PersonId::new(self.person_id), name))
+        (PersonId::new(self.person_id), name)
     }
 }
 
@@ -372,11 +375,7 @@ impl IdentityClient {
         );
         let named: NamedPeople = read(http, &url, authorization).await?;
 
-        Ok(named
-            .items
-            .into_iter()
-            .filter_map(NamedPerson::shown)
-            .collect())
+        Ok(named.items.into_iter().map(NamedPerson::shown).collect())
     }
 
     pub(crate) async fn visible(
@@ -461,9 +460,7 @@ impl IdentityClient {
             }
             let page: PeoplePage = read(http, &url, authorization).await?;
             for person in page.items {
-                let Some((id, name)) = person.shown() else {
-                    continue;
-                };
+                let (id, name) = person.shown();
                 if people.len() == MAX_ROSTER {
                     return Err(IdentityError::Truncated);
                 }

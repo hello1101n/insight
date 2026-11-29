@@ -839,16 +839,16 @@ fn a_partial_service_credential_is_refused_and_a_complete_one_is_kept() {
         "http://authenticator.example.test:8093/internal/token".to_owned();
     complete.service_private_key_path = "/keys/insight-v3.key.pem".to_owned();
     complete.tenant_id = "00000000-0000-4000-8000-000000000001".to_owned();
-    let validated = complete
-        .validate()
-        .expect("a complete credential validates");
-    let credential = validated
-        .service_credential()
-        .expect("credential is present");
+    let Ok(validated) = complete.validate() else {
+        panic!("a complete credential validates");
+    };
+    let Some(credential) = validated.service_credential() else {
+        panic!("credential is present");
+    };
     assert_eq!(credential.name, "insight-v3");
     assert_eq!(credential.tenant_id, "00000000-0000-4000-8000-000000000001");
-    let absent = valid_config()
-        .validate()
-        .expect("an empty credential validates");
+    let Ok(absent) = valid_config().validate() else {
+        panic!("an empty credential validates");
+    };
     assert!(absent.service_credential().is_none());
 }

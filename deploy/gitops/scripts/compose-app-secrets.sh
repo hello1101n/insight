@@ -363,6 +363,9 @@ EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
+# Scoring reads the tenant with a service token. This secret does not set
+# service_token_endpoint, service_private_key_path, or tenant_id. The private
+# key is not in git. An empty credential refuses the run.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \

@@ -114,6 +114,86 @@ struct Scored {
     pillars: Vec<PillarScore>,
 }
 
+pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> String {
+    if people.is_empty() {
+        return "the roster is empty".to_owned();
+    }
+    let active = stabilize(config, people);
+    let quiet: Vec<&str> = config
+        .pillars
+        .iter()
+        .filter(|pillar| {
+            !pillar
+                .factors
+                .iter()
+                .any(|factor| active.contains(&factor.id))
+        })
+        .map(|pillar| pillar.label.as_str())
+        .collect();
+    if !quiet.is_empty() {
+        return format!("these pillars have no active factor: {}", quiet.join(", "));
+    }
+    "nobody has enough factors to score".to_owned()
+}
+
+/// Rank, median, the person ahead, and the change split, over the people this caller can see.
+/// The stored score stays the org-relative number. A caller who cannot see the whole roster
+/// does not receive the org rank, the org median, or the org change split.
+pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
+    let sees_all = report
+        .people
+        .iter()
+        .all(|person| visible.contains(&person.id));
+    let mut people: Vec<PersonReport> = report
+        .people
+        .iter()
+        .filter(|person| visible.contains(&person.id))
+        .cloned()
+        .collect();
+    for person in &mut people {
+        person.rank = None;
+        person.ahead = None;
+        if !sees_all && let Some(change) = person.change.as_mut() {
+            change.from_you = None;
+            change.from_team = None;
+        }
+    }
+    let medians = factor_medians(&people);
+    for person in &mut people {
+        for pillar in &mut person.pillars {
+            for factor in &mut pillar.factors {
+                if let Some(median) = medians.get(&factor.id) {
+                    factor.median = *median;
+                }
+            }
+        }
+    }
+    assign_ranks(&mut people);
+    Report {
+        scored: count_scored(&people),
+        median: median_score(&people),
+        people,
+        ..report.clone()
+    }
+}
+
+fn factor_medians(people: &[PersonReport]) -> HashMap<String, f64> {
+    let mut raws: HashMap<String, Vec<f64>> = HashMap::new();
+    for person in people {
+        for pillar in &person.pillars {
+            for factor in &pillar.factors {
+                raws.entry(factor.id.clone()).or_default().push(factor.raw);
+            }
+        }
+    }
+    raws.into_iter()
+        .map(|(id, mut values)| {
+            values.sort_by(f64::total_cmp);
+            (id, median_of(&values))
+        })
+        .collect()
+}
+
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
     let current = prepare(config, now);
     let earlier = prepare(config, prior);
@@ -336,8 +416,7 @@ fn score_person(
     factors: &std::collections::BTreeMap<String, f64>,
     scales: &HashMap<String, Scale>,
 ) -> Option<Scored> {
-    let mut pillars = Vec::with_capacity(config.pillars.len());
-    let mut total = 0i32;
+    let mut drafts = Vec::with_capacity(config.pillars.len());
     let mut counted = 0usize;
     for pillar in &config.pillars {
         let mut weight = 0.0;
@@ -373,27 +452,76 @@ fn score_person(
         }
         let level_raw = acc / weight;
         let level = round_i32(level_raw).clamp(0, 100);
-        let points = round_i32(level_raw * f64::from(pillar.weight) / 100.0);
-        let band = band_of(&config.bands, level);
-        pillars.push(PillarScore {
-            id: pillar.id.clone(),
-            label: pillar.label.clone(),
-            weight: pillar.weight,
-            points,
-            level,
-            band_id: band.map(|item| item.id.clone()).unwrap_or_default(),
-            band_label: band.map(|item| item.label.clone()).unwrap_or_default(),
-            factors: shown,
-        });
-        total += points;
+        let unrounded = level_raw * f64::from(pillar.weight) / 100.0;
+        drafts.push((pillar, level, unrounded, shown));
     }
     if counted < usize::try_from(config.min_factors).unwrap_or(usize::MAX) {
         return None;
     }
-    Some(Scored {
-        score: total,
-        pillars,
-    })
+    let unrounded: Vec<f64> = drafts.iter().map(|draft| draft.2).collect();
+    let total_raw: f64 = unrounded.iter().sum();
+    let score = round_i32(total_raw);
+    let points = apportion(&unrounded, score);
+    let pillars = drafts
+        .into_iter()
+        .enumerate()
+        .map(|(index, (pillar, level, _, shown))| {
+            let band = band_of(&config.bands, level);
+            PillarScore {
+                id: pillar.id.clone(),
+                label: pillar.label.clone(),
+                weight: pillar.weight,
+                points: points.get(index).copied().unwrap_or(0),
+                level,
+                band_id: band.map(|item| item.id.clone()).unwrap_or_default(),
+                band_label: band.map(|item| item.label.clone()).unwrap_or_default(),
+                factors: shown,
+            }
+        })
+        .collect();
+    Some(Scored { score, pillars })
+}
+
+/// The band of a person follows the score, which is one rounding of the unrounded pillar points.
+/// Pillar points use largest-remainder so they still sum to that score.
+fn apportion(unrounded: &[f64], target: i32) -> Vec<i32> {
+    let mut points: Vec<i32> = unrounded.iter().copied().map(floor_i32).collect();
+    let mut remainder = target - points.iter().sum::<i32>();
+    let mut order: Vec<usize> = (0..unrounded.len()).collect();
+    let fraction = |index: usize| {
+        let value = unrounded.get(index).copied().unwrap_or(0.0);
+        if !value.is_finite() {
+            return 0.0;
+        }
+        value - value.floor()
+    };
+    if remainder > 0 {
+        order.sort_by(|&left, &right| {
+            fraction(right)
+                .total_cmp(&fraction(left))
+                .then(left.cmp(&right))
+        });
+    } else if remainder < 0 {
+        order.sort_by(|&left, &right| {
+            fraction(left)
+                .total_cmp(&fraction(right))
+                .then(left.cmp(&right))
+        });
+    }
+    let mut steps = 0usize;
+    let limit = order.len().saturating_mul(8).max(1);
+    while remainder != 0 && !order.is_empty() && steps < limit {
+        let index = order[steps % order.len()];
+        if remainder > 0 {
+            points[index] += 1;
+            remainder -= 1;
+        } else {
+            points[index] -= 1;
+            remainder += 1;
+        }
+        steps += 1;
+    }
+    points
 }
 
 fn prior_by_id(people: &[InputPerson]) -> HashMap<&str, &InputPerson> {
@@ -478,46 +606,75 @@ fn assign_ranks(people: &mut [PersonReport]) {
             .cmp(&people[left].score.unwrap_or(i32::MIN))
             .then_with(|| people[left].id.cmp(&people[right].id))
     });
+    let mut shared = 0u32;
+    let mut previous: Option<i32> = None;
     for (place, index) in order.iter().enumerate() {
-        let rank = u32::try_from(place + 1).unwrap_or(u32::MAX);
+        let score = people[*index].score.unwrap_or(i32::MIN);
+        let rank = if previous == Some(score) {
+            shared
+        } else {
+            shared = u32::try_from(place + 1).unwrap_or(u32::MAX);
+            shared
+        };
+        previous = Some(score);
         people[*index].rank = Some(rank);
     }
-    let aheads: Vec<Option<Ahead>> = order
-        .iter()
-        .enumerate()
-        .map(|(place, index)| {
-            if place == 0 {
-                return None;
-            }
-            let better = order[place - 1];
-            ahead_of(&people[better], &people[*index])
-        })
-        .collect();
     for (place, index) in order.iter().enumerate() {
-        people[*index].ahead.clone_from(&aheads[place]);
+        let score = people[*index].score.unwrap_or(i32::MIN);
+        let better = order[..place]
+            .iter()
+            .rev()
+            .find(|candidate| people[**candidate].score.unwrap_or(i32::MIN) > score);
+        people[*index].ahead =
+            better.and_then(|better| ahead_of(&people[*better], &people[*index]));
     }
 }
 
 fn ahead_of(better: &PersonReport, person: &PersonReport) -> Option<Ahead> {
     let gap = better.score.unwrap_or(0) - person.score.unwrap_or(0);
-    let pillar = better.pillars.iter().max_by_key(|candidate| {
+    if gap <= 0 {
+        return None;
+    }
+    let gap_of = |candidate: &PillarScore| {
         let yours = person
             .pillars
             .iter()
             .find(|item| item.id == candidate.id)
             .map_or(0, |item| item.points);
         candidate.points - yours
-    })?;
+    };
+    let pillar = better
+        .pillars
+        .iter()
+        .filter(|candidate| gap_of(candidate) > 0)
+        .max_by_key(|candidate| gap_of(candidate));
+    let Some(pillar) = pillar else {
+        return Some(Ahead {
+            person_id: better.id.clone(),
+            name: better.name.clone(),
+            rank: better.rank.unwrap_or(0),
+            gap,
+            pillar_id: String::new(),
+            pillar_label: String::new(),
+            factor_id: None,
+            factor_label: None,
+            unit: None,
+            you: None,
+            them: None,
+        });
+    };
     let yours = person.pillars.iter().find(|item| item.id == pillar.id);
-    let factor = pillar.factors.iter().max_by(|left, right| {
-        let gap_of = |factor: &FactorScore| {
-            let other = yours
-                .and_then(|item| item.factors.iter().find(|one| one.id == factor.id))
-                .map_or(0.0, |one| one.percentile);
-            factor.percentile - other
-        };
-        gap_of(left).total_cmp(&gap_of(right))
-    });
+    let factor_gap = |factor: &FactorScore| {
+        let other = yours
+            .and_then(|item| item.factors.iter().find(|one| one.id == factor.id))
+            .map_or(0.0, |one| one.percentile);
+        factor.percentile - other
+    };
+    let factor = pillar
+        .factors
+        .iter()
+        .filter(|factor| factor_gap(factor) > 0.0)
+        .max_by(|left, right| factor_gap(left).total_cmp(&factor_gap(right)));
     Some(Ahead {
         person_id: better.id.clone(),
         name: better.name.clone(),
@@ -587,9 +744,13 @@ fn band_of(bands: &[super::Band], score: i32) -> Option<&super::Band> {
 }
 
 fn quantile(sorted: &[f64], percent: u8) -> f64 {
-    let last = sorted.len().saturating_sub(1);
-    let product = last.saturating_mul(usize::from(percent));
-    let lo = product / 100;
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let percent = usize::from(percent.min(100));
+    let last = sorted.len() - 1;
+    let product = last.saturating_mul(percent);
+    let lo = (product / 100).min(last);
     let rem = product % 100;
     let hi = if rem == 0 { lo } else { lo + 1 }.min(last);
     let low = sorted.get(lo).copied().unwrap_or(0.0);
@@ -610,6 +771,20 @@ fn median_of(sorted: &[f64]) -> f64 {
     f64::midpoint(sorted[mid - 1], sorted[mid])
 }
 
+fn floor_i32(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    let floored = value.floor();
+    if floored > f64::from(i32::MAX) || floored < f64::from(i32::MIN) {
+        return 0;
+    }
+    #[expect(clippy::cast_possible_truncation)]
+    {
+        floored as i32
+    }
+}
+
 fn round_i32(value: f64) -> i32 {
     if !value.is_finite() {
         return 0;
@@ -626,4 +801,17 @@ fn round_i32(value: f64) -> i32 {
 
 fn usize_as_f64(value: usize) -> f64 {
     u32::try_from(value).map_or(f64::from(u32::MAX), f64::from)
+}
+
+#[cfg(test)]
+mod bounds {
+    use super::quantile;
+
+    #[test]
+    fn a_percent_past_100_stays_inside_the_sample() {
+        let sorted = [1.0, 2.0, 3.0];
+        assert_eq!(quantile(&sorted, 100).to_bits(), 3.0_f64.to_bits());
+        assert_eq!(quantile(&sorted, 255).to_bits(), 3.0_f64.to_bits());
+        assert_eq!(quantile(&[], 100).to_bits(), 0.0_f64.to_bits());
+    }
 }

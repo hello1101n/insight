@@ -47,7 +47,7 @@ export interface ScoreFactor {
   unit: string | null;
   raw: number;
   percentile: number;
-  median: number;
+  median: number | null;
 }
 
 export interface ScorePillar {

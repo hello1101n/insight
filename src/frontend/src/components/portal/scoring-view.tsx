@@ -2,17 +2,13 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { ScoreDetail, ScoreList, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { TEXT_EYEBROW } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
-const BAND_BAR: Record<string, string> = {
-  building: "bg-red-600",
-  developing: "bg-amber-500",
-  solid: "bg-emerald-500",
-  strong: "bg-emerald-700",
-};
+const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
@@ -23,8 +19,8 @@ export function ScoringScreen({ person }: { person: string }) {
   const focus = search.focus;
   const detail = useScoreDetail(focus);
 
-  if (list.isPending) return <Status label="…" />;
-  if (list.isError) return <Status label="The scores could not be loaded." />;
+  if (list.isPending) return <Status labelKey="scoring.loading" />;
+  if (list.isError) return <Status labelKey="scoring.load_failed" />;
   if (!list.data) return <Status labelKey="scoring.empty" />;
 
   if (focus) {
@@ -32,7 +28,7 @@ export function ScoringScreen({ person }: { person: string }) {
       <ScoreDetailView
         detail={detail.data}
         pending={detail.isPending}
-        error={detail.isError}
+        error={detail.error}
         onBack={() => {
           void navigate({
             to: "/people/$person/team/$view",
@@ -75,7 +71,7 @@ export function ScoreListView({
     setSort((current) =>
       current.key === key
         ? { key, dir: current.dir === 1 ? -1 : 1 }
-        : { key, dir: key === "name" ? 1 : -1 },
+        : { key, dir: key === "name" || key === "rank" ? 1 : -1 },
     );
   }
 
@@ -97,7 +93,7 @@ export function ScoreListView({
               <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
               <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
               {list.show_ranks ? (
-                <SortHead label={t("scoring.rank", { rank: "", scored: "" }).split(" ")[0]} onClick={() => toggle("rank")} />
+                <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
               ) : null}
               <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
               {list.pillars.map((pillar) => (
@@ -111,12 +107,12 @@ export function ScoreListView({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr
-                key={row.person_id}
-                className="cursor-pointer border-t hover:bg-muted/30"
-                onClick={() => open(row.person_id)}
-              >
-                <td className="px-3 py-2">{row.name}</td>
+              <tr key={row.person_id} className="border-t hover:bg-muted/30">
+                <td className="px-3 py-2">
+                  <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
+                    {row.name}
+                  </button>
+                </td>
                 <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
                 <td className="px-3 py-2">{row.band_label ?? t("scoring.not_scored")}</td>
                 {list.show_ranks ? (
@@ -145,7 +141,7 @@ export function ScoreDetailView({
 }: {
   detail: ScoreDetail | undefined;
   pending: boolean;
-  error: boolean;
+  error: unknown;
   onBack: () => void;
 }) {
   const { t } = useTranslation();
@@ -155,8 +151,12 @@ export function ScoreDetailView({
     onBack();
   }
 
-  if (pending) return <Status label="…" />;
-  if (error || !detail) return <Status labelKey="scoring.cannot_see" />;
+  if (pending) return <Status labelKey="scoring.loading" />;
+  if (isDenied(error)) return <Status labelKey="scoring.cannot_see" />;
+  if (error instanceof CustomApiError && error.status === 404) {
+    return <Status labelKey="scoring.not_found" />;
+  }
+  if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
   const points = subject.pillars.map((pillar) => pillar.points);
@@ -204,7 +204,7 @@ export function ScoreDetailView({
 
       {subject.scored && subject.change ? (
         <ChangeBlock detail={detail} />
-      ) : (
+      ) : subject.scored ? null : (
         <p className="text-sm text-muted-foreground">{t("scoring.not_scored_why")}</p>
       )}
 
@@ -220,12 +220,10 @@ export function ScoreDetailView({
                   className="flex w-full items-center gap-3 py-3 text-left"
                   onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
                 >
-                  <span className={cn("h-2.5 w-2.5 rounded-full", BAND_BAR[pillar.band_id] ?? "bg-muted")} />
+                  <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
-                      {pillar.weight}% · {pillar.factors.length === 1
-                        ? t("scoring.factor", { count: pillar.factors.length })
-                        : t("scoring.factors", { count: pillar.factors.length })}
+                      {pillar.weight}% · {t("scoring.factor_count", { count: pillar.factors.length })}
                     </span>
                     <span className="font-medium">{pillar.label}</span>
                   </span>
@@ -236,8 +234,8 @@ export function ScoreDetailView({
                   <ul className="mb-3 ml-6 text-sm text-muted-foreground">
                     {pillar.factors.map((factor) => (
                       <li key={factor.id} className="py-1">
-                        {factor.label}: {formatRaw(factor.raw)} {factor.unit ?? ""} · team median{" "}
-                        {formatRaw(factor.median)}
+                        {factor.label}: {formatRaw(factor.raw)} {factor.unit ?? ""} · {t("scoring.team_median")}{" "}
+                        {factor.median == null ? "—" : formatRaw(factor.median)}
                       </li>
                     ))}
                   </ul>
@@ -308,8 +306,16 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
       </h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <Stat label={t("scoring.total")} value={change.total} note={`${change.was} → ${change.now}`} />
-        <Stat label={t("scoring.from_team")} value={change.from_team} note={t("scoring.ranking_shifted")} />
-        <Stat label={t("scoring.from_you")} value={change.from_you} note={t("scoring.numbers_moved")} />
+        {change.from_team != null ? (
+          <Stat label={t("scoring.from_team")} value={change.from_team} note={t("scoring.ranking_shifted")} />
+        ) : null}
+        {change.from_you != null ? (
+          <Stat
+            label={t("scoring.from_person", { name: detail.person.name })}
+            value={change.from_you}
+            note={t("scoring.numbers_moved")}
+          />
+        ) : null}
       </div>
       <table className="mt-4 w-full text-sm">
         <thead className="text-left text-muted-foreground">
@@ -381,7 +387,7 @@ function BandBar({
         {bands.map((band, index) => {
           const next = bands[index + 1]?.min ?? 100;
           return (
-            <span key={band.id} style={{ width: `${next - band.min}%` }}>
+            <span key={band.id} className="truncate" title={band.label} style={{ width: `${next - band.min}%` }}>
               {band.label}
             </span>
           );
@@ -389,6 +395,13 @@ function BandBar({
       </div>
     </div>
   );
+}
+
+function bandClass(bands: Array<{ id: string }>, id: string): string {
+  const index = bands.findIndex((band) => band.id === id);
+  if (index < 0 || bands.length <= 1) return BAND_RAMP[1] ?? "bg-muted";
+  const slot = Math.round((index / (bands.length - 1)) * (BAND_RAMP.length - 1));
+  return BAND_RAMP[slot] ?? "bg-muted";
 }
 
 function SortHead({ label, onClick }: { label: string; onClick: () => void }) {
