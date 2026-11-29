@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { ScoreDetail, ScoreList, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
+import { formatRange } from "@/lib/date-range-label";
 import { TEXT_EYEBROW } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -458,7 +459,7 @@ function formatRaw(value: number): string {
 }
 
 function periodLabel(from: string, to: string): string {
-  return `${from} – ${dayBefore(to)}`;
+  return formatRange(from, dayBefore(to));
 }
 
 function dayBefore(iso: string): string {

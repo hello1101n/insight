@@ -201,6 +201,26 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
   });
 
+  it("labels the period like the period bar", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 6, 10));
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("6 Jun – 6 Jul")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("labels the comparison window like the period bar", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 6, 10));
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("6 May – 5 Jun")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
   it("shows no Experimental badge on a person's score", () => {
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
