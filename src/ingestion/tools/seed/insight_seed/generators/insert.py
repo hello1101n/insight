@@ -388,6 +388,11 @@ def bulk_insert(
     if not rows:
         return 0
 
+    if not schema.startswith("bronze_") and schema != "config":
+        raise ValueError(
+            f"Seed generators can insert only into Bronze and config. Target: {schema}.{table}."
+        )
+
     plan = plan_insert(schema, table, columns, rows, _target_shape(client, schema, table))
 
     if plan.dropped:

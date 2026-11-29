@@ -229,9 +229,9 @@ disagree. Before adding a test, read it for:
 - **the roster and fixtures** — the `fixtures{}` table is the set of stable,
   role-shaped names (`dev_lead`, `admin_operator`, …) a test may declare
   against; a raw email or UUID is never a stable target.
-- **capabilities** — e.g. `ingestion`, which this stand does not have
-  (compose seeds silver/gold directly). A test that needs a capability the
-  stand may lack should carry the matching marker (below), not assume it.
+- **capabilities** — Compose seeds Bronze and builds the derived layers with
+  dbt. Tests that need the `ingestion` capability run on a Kubernetes stand
+  with Airbyte and Argo. Use the matching capability marker.
 
 What it does not describe is an expected value for any metric: the seed
 publishes none, and no test here asserts one. An admissible expectation would
