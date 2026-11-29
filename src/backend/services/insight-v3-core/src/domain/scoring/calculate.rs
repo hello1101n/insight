@@ -136,13 +136,14 @@ pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> St
     "nobody has enough factors to score".to_owned()
 }
 
-/// Rank, median, the person ahead, and the change split, over the people this caller can see.
-/// The stored score stays the org-relative number. A caller who cannot see the whole roster
-/// does not receive the org rank, the org median, or the org change split.
+/// Rank, median, and the person ahead are recomputed over the people this caller can see.
+/// The stored score stays the org-relative number. The change split uses only scored people,
+/// so it stays when every scored person is visible. One hidden unscored row does not clear it.
 pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
-    let sees_all = report
+    let scored_are_visible = report
         .people
         .iter()
+        .filter(|person| person.scored)
         .all(|person| visible.contains(&person.id));
     let mut people: Vec<PersonReport> = report
         .people
@@ -153,7 +154,7 @@ pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
     for person in &mut people {
         person.rank = None;
         person.ahead = None;
-        if !sees_all && let Some(change) = person.change.as_mut() {
+        if !scored_are_visible && let Some(change) = person.change.as_mut() {
             change.from_you = None;
             change.from_team = None;
         }

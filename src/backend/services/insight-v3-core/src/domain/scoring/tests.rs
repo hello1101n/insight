@@ -506,3 +506,50 @@ fn a_caller_who_cannot_see_everyone_does_not_get_the_org_split() {
             .is_none_or(|ahead| ahead.person_id != "c")
     }));
 }
+
+#[test]
+fn an_unscored_hidden_person_does_not_hide_the_change_split() {
+    let config = one_factor(2, 100);
+    let mut now = Vec::new();
+    let mut prior = Vec::new();
+    for index in 0..23 {
+        let id = format!("s{index:02}");
+        now.push(person(&id, &[("value", f64::from(index + 1))]));
+        prior.push(person(&id, &[("value", 1.0)]));
+    }
+    for index in 0..3 {
+        let id = format!("u{index}");
+        now.push(person(&id, &[]));
+        prior.push(person(&id, &[]));
+    }
+    let report = score(&config, &now, &prior);
+    assert_eq!(report.people.len(), 26);
+    assert_eq!(report.scored, 23);
+
+    let mut visible: std::collections::HashSet<String> =
+        (0..23).map(|index| format!("s{index:02}")).collect();
+    visible.insert("u0".to_owned());
+    visible.insert("u1".to_owned());
+    let viewed = view_for(&report, &visible);
+    assert_eq!(viewed.people.len(), 25);
+    assert_eq!(viewed.scored, 23);
+    let Some(person) = viewed.people.iter().find(|item| item.id == "s01") else {
+        panic!("s01 is visible");
+    };
+    let Some(change) = person.change.as_ref() else {
+        panic!("s01 has a change");
+    };
+    assert!(change.from_you.is_some(), "{change:?}");
+    assert!(change.from_team.is_some(), "{change:?}");
+
+    visible.remove("s00");
+    let hidden_scored = view_for(&report, &visible);
+    let Some(person) = hidden_scored.people.iter().find(|item| item.id == "s01") else {
+        panic!("s01 is still visible");
+    };
+    let Some(change) = person.change.as_ref() else {
+        panic!("s01 still has a change");
+    };
+    assert!(change.from_you.is_none(), "{change:?}");
+    assert!(change.from_team.is_none(), "{change:?}");
+}
