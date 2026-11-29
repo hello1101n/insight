@@ -1236,7 +1236,6 @@
     "describe_assistant": "Describe one to the assistant and it will build it."
   },
   "scoring": {
-    "experimental": "Experimental",
     "coaching": "Coaching context. Not a performance rating.",
     "org_relative": "org-relative · this window",
     "of_100": "of 100",

@@ -170,12 +170,7 @@ export function ScoreDetailView({
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
-            {detail.experimental ? (
-              <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
-                {t("scoring.experimental")}
-              </span>
-            ) : null}
-            <p className="mt-2 text-sm text-muted-foreground">{t("scoring.coaching")}</p>
+            <p className="text-sm text-muted-foreground">{t("scoring.coaching")}</p>
             <p className="mt-3 text-5xl font-semibold tabular-nums">
               {subject.score ?? "—"}{" "}
               <span className="text-lg font-normal text-muted-foreground">{t("scoring.of_100")}</span>

@@ -1008,9 +1008,6 @@
           "decomposition": {
             "$ref": "#/components/schemas/Decomposition"
           },
-          "experimental": {
-            "type": "boolean"
-          },
           "min_factors": {
             "format": "int32",
             "minimum": 0,
@@ -1048,7 +1045,6 @@
           }
         },
         "required": [
-          "experimental",
           "show_ranks",
           "normalization",
           "decomposition",

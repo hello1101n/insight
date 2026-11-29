@@ -33,7 +33,6 @@ pub(crate) enum ConfigError {
 pub(crate) struct ScoringConfig {
     #[serde(default)]
     pub(crate) notes: String,
-    pub(crate) experimental: bool,
     pub(crate) show_ranks: bool,
     pub(crate) normalization: Normalization,
     pub(crate) decomposition: Decomposition,
@@ -410,7 +409,6 @@ fn fallback_default() -> ScoringConfig {
 fn default_document() -> ScoringConfig {
     ScoringConfig {
         notes: "Coaching context for one person. Not a performance rating.".to_owned(),
-        experimental: true,
         show_ranks: true,
         normalization: Normalization::OrgRelative,
         decomposition: Decomposition::Shapley,

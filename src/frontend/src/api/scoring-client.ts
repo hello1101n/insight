@@ -33,7 +33,6 @@ export interface ScoreList {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  experimental: boolean;
   show_ranks: boolean;
   scored: number;
   median: number | null;
@@ -112,7 +111,6 @@ export interface ScoreDetail {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  experimental: boolean;
   show_ranks: boolean;
   normalization: string;
   scored: number;

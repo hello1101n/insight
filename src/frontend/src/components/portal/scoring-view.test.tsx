@@ -35,7 +35,6 @@ function list(): ScoreList {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
-    experimental: true,
     show_ranks: true,
     scored: 2,
     median: 50,
@@ -68,7 +67,6 @@ function detail(): ScoreDetail {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
-    experimental: true,
     show_ranks: true,
     normalization: "org_relative",
     scored: 2,
@@ -201,6 +199,14 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByText("Bea Report")).toBeInTheDocument();
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
+  });
+
+  it("shows no Experimental badge on a person's score", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.queryByText("Experimental")).not.toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {

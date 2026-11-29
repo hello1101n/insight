@@ -24,7 +24,6 @@ fn person(id: &str, factors: &[(&str, f64)]) -> InputPerson {
 fn one_factor(min_peers: u32, winsor_high: u8) -> ScoringConfig {
     ScoringConfig {
         notes: String::new(),
-        experimental: true,
         show_ranks: true,
         normalization: Normalization::OrgRelative,
         decomposition: Decomposition::Shapley,

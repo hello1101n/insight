@@ -951,7 +951,6 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "experimental": report.experimental,
         "show_ranks": report.show_ranks,
         "scored": report.scored,
         "median": shown_rank(report, report.median),
@@ -976,7 +975,6 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "experimental": report.experimental,
         "show_ranks": report.show_ranks,
         "normalization": report.normalization,
         "scored": report.scored,
@@ -1373,7 +1371,6 @@ mod tests {
     fn sample(min_peers: u32, winsor_high: u8) -> Value {
         serde_json::json!({
             "notes": "",
-            "experimental": true,
             "show_ranks": true,
             "normalization": "org_relative",
             "decomposition": "shapley",

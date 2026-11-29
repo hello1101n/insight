@@ -6,7 +6,6 @@ use super::{Direction, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Report {
-    pub(crate) experimental: bool,
     pub(crate) show_ranks: bool,
     pub(crate) normalization: String,
     pub(crate) scored: u32,
@@ -243,7 +242,6 @@ pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputP
     }
     assign_ranks(&mut people);
     Report {
-        experimental: config.experimental,
         show_ranks: config.show_ranks,
         normalization: "org_relative".to_owned(),
         scored: count_scored(&people),
