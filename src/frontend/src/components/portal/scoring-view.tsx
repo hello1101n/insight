@@ -1,12 +1,20 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { Info } from "lucide-react";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { ScoreDetail, ScoreList, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { formatRange } from "@/lib/date-range-label";
-import { TEXT_EYEBROW } from "@/lib/type-scale";
+import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
@@ -303,13 +311,19 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <Stat label={t("scoring.total")} value={change.total} note={`${change.was} → ${change.now}`} />
         {change.from_team != null ? (
-          <Stat label={t("scoring.from_team")} value={change.from_team} note={t("scoring.ranking_shifted")} />
+          <Stat
+            label={t("scoring.from_team")}
+            value={change.from_team}
+            note={t("scoring.ranking_shifted")}
+            info={t("scoring.from_team_info", { name: detail.person.name })}
+          />
         ) : null}
         {change.from_you != null ? (
           <Stat
             label={t("scoring.from_person", { name: detail.person.name })}
             value={change.from_you}
             note={t("scoring.numbers_moved")}
+            info={t("scoring.from_person_info", { name: detail.person.name })}
           />
         ) : null}
       </div>
@@ -347,14 +361,19 @@ function Stat({
   label,
   value,
   note,
+  info,
 }: {
   label: string;
   value: number | null;
   note: string;
+  info?: string;
 }) {
   return (
     <div className="rounded-lg bg-muted/40 p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+        {label}
+        {info ? <InfoTip title={label} body={info} /> : null}
+      </p>
       <p className={cn("text-2xl font-semibold tabular-nums", tone(value))}>{signed(value)}</p>
       <p className="text-xs text-muted-foreground">{note}</p>
     </div>
@@ -407,6 +426,30 @@ function SortHead({ label, onClick }: { label: string; onClick: () => void }) {
         {label}
       </button>
     </th>
+  );
+}
+
+function InfoTip({ title, body }: { title: string; body: string }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("metrics_view.about_metric", { label: title })}
+            className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 gap-2 p-3">
+        <PopoverTitle className={TEXT_NAME}>{title}</PopoverTitle>
+        <PopoverDescription className={TEXT_BODY}>{body}</PopoverDescription>
+        <p className={cn(TEXT_BODY, "text-muted-foreground")}>{t("scoring.split_info")}</p>
+      </PopoverContent>
+    </Popover>
   );
 }
 

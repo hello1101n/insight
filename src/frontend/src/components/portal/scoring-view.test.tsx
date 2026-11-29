@@ -229,6 +229,28 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText("Experimental")).not.toBeInTheDocument();
   });
 
+  it("explains the team part of the change", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "About From the team" }));
+
+    expect(await screen.findByText(/because the other people's numbers changed/)).toBeInTheDocument();
+  });
+
+  it("explains the person's own part of the change", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "About From Bea Report" }));
+
+    expect(await screen.findByText(/because Bea Report's own numbers changed/)).toBeInTheDocument();
+  });
+
   it("says when a score has not been published", () => {
     mocks.list = { data: null, isPending: false, isError: false };
     render(<ScoringScreen person={MANAGER} />);
