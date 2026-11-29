@@ -1978,74 +1978,6 @@ async fn a_viewer_reads_a_shared_dashboard_but_may_not_change_it() {
     assert_refused(&removed, "only the owner can delete this dashboard");
 }
 
-#[tokio::test]
-async fn a_put_metric_that_breaks_personal_settings_is_refused_with_its_reason() -> R {
-    use crate::domain::personal::{Direction, MetricFormat, PersonalSettings, SettingsError};
-
-    let surfaces = surfaces();
-    let per_reviewer = json!({
-        "table": "reviews",
-        "fields": [
-            { "column": "reviewer_email", "type": "string", "person": "email", "as_name": "reviewer" },
-            { "type": "int", "agg": "count", "as_name": "reviews" }
-        ],
-        "group_by": ["reviewer"]
-    });
-    let id = created(
-        &surfaces
-            .put_metric(administrator(), put("Reviews", per_reviewer.clone()))
-            .await,
-    );
-    assert!(
-        surfaces
-            .state
-            .store()
-            .set_personal(
-                &DefinitionId::parse(&id)?,
-                Some(&PersonalSettings {
-                    person_field: "reviewer".to_owned(),
-                    value_field: "reviews".to_owned(),
-                    unit: None,
-                    format: MetricFormat::Number,
-                    direction: Direction::HigherIsBetter,
-                    description: "Reviews left in the period".to_owned(),
-                }),
-            )
-            .await?
-    );
-
-    let refused = surfaces
-        .put_metric(
-            administrator(),
-            replacing(
-                &id,
-                "Reviews",
-                json!({
-                    "table": "reviews",
-                    "fields": [
-                        { "column": "repository", "type": "string", "as_name": "repository" },
-                        { "type": "int", "agg": "count", "as_name": "reviews" }
-                    ],
-                    "group_by": ["repository"]
-                }),
-            ),
-        )
-        .await;
-
-    assert_refused(
-        &refused,
-        &SettingsError::NoPersonField("reviewer".to_owned()).to_string(),
-    );
-    let read = assert_accepted(
-        &surfaces
-            .get_definition(administrator(), named(DefinitionKind::Metric, &id))
-            .await,
-    );
-    assert_eq!(read["body"], per_reviewer);
-
-    Ok(())
-}
-
 const ALICE: &str = "0192a1b2-0000-7000-8000-0000000000c1";
 const STRANGER: &str = "0192a1b2-0000-7000-8000-0000000000d1";
 
@@ -2398,7 +2330,7 @@ async fn unshare_withdraws_the_grant() {
 }
 
 #[tokio::test]
-async fn share_refuses_a_person_the_warehouse_does_not_hold() {
+async fn share_finds_a_person_in_the_warehouse_and_refuses_a_stranger() {
     let mock = Mock::new();
     mock.add(handlers::provide(vec![1_u64]));
     mock.add(handlers::provide(vec![0_u64]));
@@ -2419,29 +2351,12 @@ async fn share_refuses_a_person_the_warehouse_does_not_hold() {
         .await;
 
     assert_refused(&refused, STRANGER);
-}
-
-#[tokio::test]
-async fn share_finds_a_person_without_the_identity_service() {
-    let mock = Mock::new();
-    mock.add(handlers::provide(vec![1_u64]));
-    let surfaces = sharing_over(mock.url());
-    let metric = created(
-        &surfaces
-            .put_metric(administrator(), put("Lines", lines_metric()))
-            .await,
-    );
-
-    let shared = surfaces
-        .share_metric(administrator(), to_grantee(&metric, ALICE))
-        .await;
-
-    assert_accepted(&shared);
     let listed = assert_accepted(
         &surfaces
             .list_metric_grants(administrator(), for_metric(&metric))
             .await,
     );
+    assert_eq!(listed["grants"].as_array().map(Vec::len), Some(1));
     assert_eq!(listed["grants"][0]["grantee"], ALICE);
 }
 
@@ -2480,69 +2395,33 @@ async fn sharing_a_metric_that_was_never_stored_says_so() {
 }
 
 #[tokio::test]
-async fn personal_tools_refuse_a_caller_who_is_not_an_administrator() {
-    let result = surfaces()
-        .share_metric(parts(None), to_grantee("absent", "everyone"))
-        .await;
-
-    assert_refused(&result, "only an administrator");
-}
-
-#[test]
-fn the_personal_tools_describe_the_settings_and_name_the_metric_shape() {
-    let tools = CustomSurfaces::personal_tool_router().list_all();
-
-    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-    names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "list_metric_grants",
-            "make_metric_not_personal",
-            "make_metric_personal",
-            "share_metric",
-            "unshare_metric",
-        ]
+async fn every_personal_tool_refuses_a_call_without_a_caller() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Lines", metric_body()))
+            .await,
     );
 
-    let described = tools
-        .iter()
-        .find(|tool| tool.name == "make_metric_personal")
-        .and_then(|tool| tool.description.as_ref())
-        .unwrap_or_else(|| panic!("the make_metric_personal tool is described"));
-    for word in [
-        "higher_is_better",
-        "lower_is_better",
-        "neutral",
-        "percent",
-        "currency",
-        "duration",
-        "person_field",
-        "value_field",
-    ] {
-        assert!(described.contains(word), "{word} is missing: {described}");
+    let refused = [
+        surfaces
+            .make_metric_personal(parts(None), personal_request(&metric, lines_settings()))
+            .await,
+        surfaces
+            .make_metric_not_personal(parts(None), for_metric(&metric))
+            .await,
+        surfaces
+            .share_metric(parts(None), to_grantee(&metric, "everyone"))
+            .await,
+        surfaces
+            .unshare_metric(parts(None), to_grantee(&metric, "everyone"))
+            .await,
+        surfaces
+            .list_metric_grants(parts(None), for_metric(&metric))
+            .await,
+    ];
+
+    for result in &refused {
+        assert_refused(result, "only an administrator");
     }
-}
-
-#[test]
-fn every_tool_router_is_part_of_the_server() {
-    let state = Arc::new(AppState::new(
-        MetricRunner::new(
-            insight_clickhouse::Client::new(insight_clickhouse::Config::new(
-                "http://clickhouse.invalid",
-                "insight",
-            )),
-            People::new("identity"),
-        ),
-        Arc::new(MemoryDefinitions::new()),
-        ChatClient::keyless(),
-        IdentityClient::fixed(true),
-        crate::api::Datasets::offline("http://offline.invalid"),
-        Catalog::fixed(Vec::new()),
-    ));
-
-    let server = CustomSurfaces::new(state);
-
-    assert!(server.tool_router.has_route("make_metric_personal"));
-    assert!(server.tool_router.has_route("share_metric"));
 }

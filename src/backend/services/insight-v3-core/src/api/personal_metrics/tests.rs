@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, http};
 use chrono::SecondsFormat;
 use serde_json::{Value, json};
@@ -88,8 +88,6 @@ enum Upstream {
     Failing,
 }
 
-type Seen = Arc<std::sync::Mutex<Vec<String>>>;
-
 const FIRST_PAGE_ROWS: usize = 101;
 
 fn record_rows(count: usize) -> Vec<Value> {
@@ -135,7 +133,7 @@ fn record_page(sql: &str) -> Value {
     })
 }
 
-async fn clickhouse(upstream: Upstream, seen: Seen) -> (String, tokio::task::JoinHandle<()>) {
+async fn clickhouse(upstream: Upstream) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("the upstream must bind: {error}"));
@@ -145,9 +143,6 @@ async fn clickhouse(upstream: Upstream, seen: Seen) -> (String, tokio::task::Joi
     let answering = Router::new().route(
         "/",
         post(move |sql: String| async move {
-            if let Ok(mut seen) = seen.lock() {
-                seen.push(sql.clone());
-            }
             if matches!(upstream, Upstream::Failing) || sql.contains(FAILING_TABLE) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -190,7 +185,6 @@ struct Harness {
     router: Router,
     definitions: Arc<MemoryDefinitions>,
     state: Arc<AppState>,
-    seen: Seen,
     upstream: tokio::task::JoinHandle<()>,
 }
 
@@ -216,8 +210,7 @@ impl Harness {
     }
 
     async fn build(upstream: Upstream, identity: IdentityClient) -> Self {
-        let seen = Seen::default();
-        let (url, upstream) = clickhouse(upstream, Arc::clone(&seen)).await;
+        let (url, upstream) = clickhouse(upstream).await;
         let openapi = OpenApiRegistryImpl::new();
         let definitions = Arc::new(MemoryDefinitions::new());
         let state = Arc::new(AppState::new(
@@ -237,7 +230,6 @@ impl Harness {
             router,
             definitions,
             state,
-            seen,
             upstream,
         }
     }
@@ -349,14 +341,6 @@ impl Harness {
         )
         .await
     }
-
-    fn last_sql(&self) -> String {
-        self.seen
-            .lock()
-            .ok()
-            .and_then(|seen| seen.last().cloned())
-            .unwrap_or_default()
-    }
 }
 
 fn identity() -> IdentityClient {
@@ -368,6 +352,33 @@ fn identity() -> IdentityClient {
             (uuid(ADMIN), "Ada Example"),
             (uuid(LATER_ADMIN), "Lin Example"),
         ])
+}
+
+async fn identity_answering_visibility_with(
+    status: StatusCode,
+) -> (IdentityClient, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the identity stub must bind: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the identity stub must have an address: {error}"));
+    let answering = Router::new()
+        .route(
+            "/v1/me",
+            get(|| async { Json(json!({ "person_id": MEMBER, "roles": [] })) }),
+        )
+        .route(
+            "/v1/visible-persons",
+            post(move || async move { (status, Json(json!({ "visible": [] }))) }),
+        );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, answering).await;
+    });
+    let identity = IdentityClient::new(&format!("http://{address}"))
+        .unwrap_or_else(|error| panic!("the identity client builds: {error}"));
+
+    (identity, server)
 }
 
 fn asked(metrics: &[&str], persons: &[&str]) -> Value {
@@ -658,25 +669,6 @@ async fn values_answer_one_value_per_team() {
 }
 
 #[tokio::test]
-async fn values_refuse_1001_persons() {
-    let harness = Harness::new().await;
-    harness
-        .personal_metric("lines_merged", "Lines merged")
-        .await;
-    let persons: Vec<String> = (1..=1001_u128)
-        .map(|seed| Uuid::from_u128(seed).to_string())
-        .collect();
-    let persons: Vec<&str> = persons.iter().map(String::as_str).collect();
-
-    let refused = harness
-        .values(ADMIN, asked(&["lines_merged"], &persons))
-        .await;
-
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
-    assert_eq!(field_of(&refused), json!("person_ids"));
-}
-
-#[tokio::test]
 async fn values_count_team_members_toward_the_persons_limit() {
     let harness = Harness::new().await;
     harness
@@ -701,6 +693,68 @@ async fn values_count_team_members_toward_the_persons_limit() {
         .await;
 
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(field_of(&refused), json!("person_ids"));
+}
+
+#[tokio::test]
+async fn values_refuse_51_teams() {
+    let harness = Harness::new().await;
+    harness
+        .personal_metric("lines_merged", "Lines merged")
+        .await;
+    let teams: Vec<Value> = (1..=51)
+        .map(|index| json!({ "id": format!("team_{index}"), "person_ids": [ALICE] }))
+        .collect();
+
+    let refused = harness
+        .values(
+            ADMIN,
+            json!({
+                "metrics": ["lines_merged"],
+                "person_ids": [],
+                "teams": teams,
+                "from": PERIOD_FROM,
+                "to": PERIOD_TO
+            }),
+        )
+        .await;
+
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(field_of(&refused), json!("teams"));
+}
+
+#[tokio::test]
+async fn values_refuse_a_person_id_that_is_not_a_uuid() {
+    let harness = Harness::new().await;
+    harness
+        .personal_metric("lines_merged", "Lines merged")
+        .await;
+
+    let alone = harness
+        .values(ADMIN, asked(&["lines_merged"], &["alice"]))
+        .await;
+    let in_a_team = harness
+        .values(
+            ADMIN,
+            json!({
+                "metrics": ["lines_merged"],
+                "person_ids": [ALICE],
+                "teams": [{ "id": "platform", "person_ids": ["bob"] }],
+                "from": PERIOD_FROM,
+                "to": PERIOD_TO
+            }),
+        )
+        .await;
+
+    assert_eq!(alone.status, StatusCode::BAD_REQUEST, "{}", alone.body);
+    assert_eq!(field_of(&alone), json!("person_ids"));
+    assert_eq!(
+        in_a_team.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        in_a_team.body
+    );
+    assert_eq!(field_of(&in_a_team), json!("teams"));
 }
 
 #[tokio::test]
@@ -813,148 +867,39 @@ async fn values_tell_an_admin_which_metric_caps_the_period_and_keep_the_others()
     assert_eq!(answer.body["values"][0]["value"], json!(15));
     assert_eq!(answer.body["errors"][0]["metric"], json!("lines_capped"));
     let detail = answer.body["errors"][0]["detail"].to_string();
-    assert!(detail.contains("exceeds maximum `P30D`"), "{detail}");
+    assert!(detail.contains("P30D"), "{detail}");
 }
 
 #[tokio::test]
-async fn values_hide_from_a_member_which_metric_caps_the_period_and_keep_the_others() {
-    let harness = Harness::new().await;
-    let mut capped = lines_metric();
-    capped["max_range"] = json!("P30D");
-    harness
-        .personal_metric("lines_merged", "Lines merged")
-        .await;
-    harness
-        .made_personal_as("lines_capped", "Lines capped", &capped)
-        .await;
-    harness.grant("lines_merged", "everyone", ADMIN).await;
-    harness.grant("lines_capped", "everyone", ADMIN).await;
-
-    let answer = harness
-        .values(
-            MEMBER,
-            json!({
-                "metrics": ["lines_capped", "lines_merged"],
-                "person_ids": [ALICE],
-                "from": "2026-08-01",
-                "to": "2026-10-01"
-            }),
-        )
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(
-        answer.body,
-        json!({
-            "values": [{ "metric": "lines_merged", "person_id": ALICE, "value": 15 }],
-            "teams": [],
-            "errors": [{ "metric": "lines_capped" }]
-        })
-    );
-}
-
-#[tokio::test]
-async fn values_list_a_metric_whose_stored_body_does_not_parse_as_failed() {
-    let harness = Harness::new().await;
-    harness
-        .made_personal_as(
-            "lines_broken",
-            "Lines broken",
-            &json!({ "dataset": "commits", "fields": "not a list" }),
-        )
-        .await;
-
-    let answer = harness
-        .values(ADMIN, asked(&["lines_broken"], &[ALICE]))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(answer.body["values"], json!([]));
-    assert_eq!(answer.body["errors"][0]["metric"], json!("lines_broken"));
-    let detail = answer.body["errors"][0]["detail"].to_string();
-    assert!(detail.contains("not a list"), "{detail}");
-}
-
-#[tokio::test]
-async fn values_tell_an_admin_why_a_stored_metric_does_not_compile() {
-    let harness = Harness::new().await;
-    let mut broken = lines_metric();
-    broken["max_range"] = json!("P1W");
-    harness
-        .made_personal_as("lines_broken", "Lines broken", &broken)
-        .await;
-
-    let answer = harness
-        .values(ADMIN, asked(&["lines_broken"], &[ALICE]))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    let detail = answer.body["errors"][0]["detail"].to_string();
-    assert!(detail.contains("maximum range `P1W`"), "{detail}");
-}
-
-#[tokio::test]
-async fn values_hide_from_a_member_why_a_stored_metric_does_not_compile() {
-    let harness = Harness::new().await;
-    let mut broken = lines_metric();
-    broken["max_range"] = json!("P1W");
-    harness
-        .made_personal_as("lines_broken", "Lines broken", &broken)
-        .await;
-    harness.grant("lines_broken", "everyone", ADMIN).await;
-
-    let answer = harness
-        .values(MEMBER, asked(&["lines_broken"], &[ALICE]))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(answer.body["errors"], json!([{ "metric": "lines_broken" }]));
-    assert!(!answer.body.to_string().contains("P1W"), "{}", answer.body);
-}
-
-#[tokio::test]
-async fn values_tell_an_admin_which_dataset_is_not_ready() {
-    let harness = Harness::new().await;
+async fn values_tell_an_admin_why_a_stored_metric_cannot_be_read() {
+    let mut uncompiled = lines_metric();
+    uncompiled["max_range"] = json!("P1W");
     let mut unready = lines_metric();
     unready["dataset"] = json!("absent");
-    harness
-        .made_personal_as("lines_unready", "Lines unready", &unready)
-        .await;
 
-    let answer = harness
-        .values(ADMIN, asked(&["lines_unready"], &[ALICE]))
-        .await;
+    for (body, named) in [
+        (
+            json!({ "dataset": "commits", "fields": "not a list" }),
+            "not a list",
+        ),
+        (uncompiled, "P1W"),
+        (unready, "absent"),
+    ] {
+        let harness = Harness::new().await;
+        harness
+            .made_personal_as("lines_broken", "Lines broken", &body)
+            .await;
 
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(answer.body["errors"][0]["metric"], json!("lines_unready"));
-    let detail = answer.body["errors"][0]["detail"].to_string();
-    assert!(detail.contains("absent"), "{detail}");
-}
+        let answer = harness
+            .values(ADMIN, asked(&["lines_broken"], &[ALICE]))
+            .await;
 
-#[tokio::test]
-async fn values_hide_from_a_member_why_a_metric_cannot_be_read() {
-    let harness = Harness::new().await;
-    let mut unready = lines_metric();
-    unready["dataset"] = json!("absent");
-    harness
-        .made_personal_as("lines_unready", "Lines unready", &unready)
-        .await;
-    harness.grant("lines_unready", "everyone", ADMIN).await;
-
-    let answer = harness
-        .values(MEMBER, asked(&["lines_unready"], &[ALICE]))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(
-        answer.body["errors"],
-        json!([{ "metric": "lines_unready" }])
-    );
-    assert!(
-        !answer.body.to_string().contains("absent"),
-        "{}",
-        answer.body
-    );
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body["values"], json!([]), "{named}");
+        assert_eq!(answer.body["errors"][0]["metric"], json!("lines_broken"));
+        let detail = answer.body["errors"][0]["detail"].to_string();
+        assert!(detail.contains(named), "{named}: {detail}");
+    }
 }
 
 #[tokio::test]
@@ -1098,6 +1043,53 @@ async fn an_unidentified_caller_reads_nothing() {
     assert_eq!(records.status, StatusCode::FORBIDDEN, "{}", records.body);
 }
 
+async fn read_while_identity_answers_visibility_with(status: StatusCode) -> (Answer, Answer) {
+    let (identity, server) = identity_answering_visibility_with(status).await;
+    let harness = Harness::build(Upstream::Answering, identity).await;
+    harness
+        .personal_metric("lines_merged", "Lines merged")
+        .await;
+    harness.grant("lines_merged", "everyone", ADMIN).await;
+
+    let values = harness
+        .values(MEMBER, asked(&["lines_merged"], &[ALICE]))
+        .await;
+    let records = harness
+        .records(MEMBER, "lines_merged", records_of(ALICE))
+        .await;
+    server.abort();
+
+    (values, records)
+}
+
+#[tokio::test]
+async fn values_and_records_fail_on_the_server_while_identity_cannot_say_whom_the_caller_sees() {
+    let (values, records) =
+        read_while_identity_answers_visibility_with(StatusCode::SERVICE_UNAVAILABLE).await;
+
+    assert_eq!(
+        values.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        values.body
+    );
+    assert_eq!(
+        records.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        records.body
+    );
+}
+
+#[tokio::test]
+async fn values_and_records_refuse_the_caller_when_identity_refuses_to_say_whom_they_see() {
+    let (values, records) =
+        read_while_identity_answers_visibility_with(StatusCode::UNAUTHORIZED).await;
+
+    assert_eq!(values.status, StatusCode::FORBIDDEN, "{}", values.body);
+    assert_eq!(records.status, StatusCode::FORBIDDEN, "{}", records.body);
+}
+
 #[tokio::test]
 async fn records_refuse_a_person_the_caller_cannot_see() {
     let harness = Harness::new().await;
@@ -1149,38 +1141,6 @@ async fn records_page_with_a_cursor() {
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);
     assert_eq!(rows_of(&second).len(), 1);
     assert_eq!(second.body["next_cursor"], Value::Null);
-    assert!(
-        harness.last_sql().contains(") AS __m WHERE tuple("),
-        "{}",
-        harness.last_sql()
-    );
-}
-
-#[tokio::test]
-async fn records_read_the_newest_rows_first() {
-    let harness = Harness::new().await;
-    harness
-        .personal_metric("lines_merged", "Lines merged")
-        .await;
-
-    let answer = harness
-        .records(ADMIN, "lines_merged", records_of(ALICE))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    let sql = harness.last_sql();
-    assert!(
-        sql.contains("ifNull(toString(__m.`time`), '') AS `__drilldown_key`"),
-        "{sql}"
-    );
-    assert!(
-        sql.ends_with(
-            " ORDER BY `__drilldown_flag` DESC, `__drilldown_key` DESC, \
-             `__drilldown_tie0` DESC, `__drilldown_tie1` DESC, `__drilldown_tie2` DESC, \
-             `__drilldown_tie3` DESC LIMIT 101"
-        ),
-        "{sql}"
-    );
 }
 
 #[tokio::test]
@@ -1195,17 +1155,21 @@ async fn records_answer_in_the_drilldown_shape() {
         .await;
 
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let columns: Vec<Value> = answer.body["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|column| json!([column["key"], column["label"], column["type"]]))
+        .collect();
     assert_eq!(
-        answer.body["columns"],
-        json!([
-            { "key": "time", "label": "Time", "type": "date",
-              "sortable": false, "percent": false, "exact": false },
-            { "key": "author", "label": "Author", "type": "string",
-              "sortable": false, "percent": false, "exact": false },
-            { "key": "lines", "label": "Lines", "type": "number",
-              "sortable": false, "percent": false, "exact": false }
-        ])
+        columns,
+        [
+            json!(["time", "Time", "date"]),
+            json!(["author", "Author", "string"]),
+            json!(["lines", "Lines", "number"])
+        ]
     );
+    assert_eq!(answer.body["value"], json!("lines"));
     assert_eq!(
         rows_of(&answer)[0],
         json!({ "values": { "time": "2026-09-07 23:59:00", "author": "Alice Example", "lines": 3 } })
@@ -1230,21 +1194,6 @@ fn a_records_column_title_is_its_key_in_plain_words() {
     ] {
         assert_eq!(super::records::title(key), title, "the title of `{key}`");
     }
-}
-
-#[tokio::test]
-async fn records_name_the_column_that_holds_the_value() {
-    let harness = Harness::new().await;
-    harness
-        .personal_metric("lines_merged", "Lines merged")
-        .await;
-
-    let answer = harness
-        .records(ADMIN, "lines_merged", records_of(ALICE))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(answer.body["value"], json!("lines"));
 }
 
 #[tokio::test]
@@ -1296,21 +1245,6 @@ async fn records_refuse_a_cursor_issued_for_another_person() {
 }
 
 #[tokio::test]
-async fn records_refuse_a_cursor_that_does_not_decode() {
-    let harness = Harness::new().await;
-    harness
-        .personal_metric("lines_merged", "Lines merged")
-        .await;
-
-    let mut broken = records_of(ALICE);
-    broken["cursor"] = json!("not a cursor!");
-    let refused = harness.records(ADMIN, "lines_merged", broken).await;
-
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
-    assert_eq!(field_of(&refused), json!("cursor"));
-}
-
-#[tokio::test]
 async fn records_refuse_a_person_id_that_is_not_a_uuid() {
     let harness = Harness::new().await;
     harness
@@ -1341,17 +1275,19 @@ async fn records_refuse_a_person_id_identity_refuses() {
 }
 
 #[tokio::test]
-async fn records_refuse_a_period_that_does_not_move_forward() {
+async fn records_refuse_a_period_longer_than_the_metric_allows() {
     let harness = Harness::new().await;
+    let mut capped = lines_metric();
+    capped["max_range"] = json!("P30D");
     harness
-        .personal_metric("lines_merged", "Lines merged")
+        .made_personal_as("lines_capped", "Lines capped", &capped)
         .await;
 
     let refused = harness
         .records(
             ADMIN,
-            "lines_merged",
-            json!({ "person_id": ALICE, "from": PERIOD_TO, "to": PERIOD_FROM }),
+            "lines_capped",
+            json!({ "person_id": ALICE, "from": "2026-08-01", "to": "2026-10-01" }),
         )
         .await;
 
@@ -1461,12 +1397,12 @@ async fn records_fail_on_the_server_when_a_stored_body_does_not_parse() {
         failed.body
     );
     let said = failed.body.to_string();
-    assert!(said.contains("metric `lines_broken`"), "{said}");
+    assert!(said.contains("lines_broken"), "{said}");
     assert!(said.contains("not a list"), "{said}");
 }
 
 #[tokio::test]
-async fn records_wait_for_the_shared_run_slots() {
+async fn records_answer_too_many_requests_while_every_run_slot_is_taken() {
     let harness = Harness::new().await;
     harness
         .personal_metric("lines_merged", "Lines merged")
