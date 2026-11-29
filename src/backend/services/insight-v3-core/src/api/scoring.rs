@@ -35,6 +35,7 @@ use crate::store::scoring::StoreError;
 const MAX_WINDOW_DAYS: i64 = 400;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
+const METRICS_BATCH: usize = 50;
 
 pub(crate) struct ScoringService {
     client: authenticator_sdk::ServiceTokenClient,
@@ -630,16 +631,7 @@ async fn read_builtin(
     };
     let mut values = Vec::new();
     let inclusive_to = inclusive_end(to)?;
-    for batch in people.chunks(PEOPLE_BATCH) {
-        let ids: Vec<String> = batch.iter().map(ToString::to_string).collect();
-        let body = json!({
-            "entity": { "type": "person", "ids": ids },
-            "period": { "from": from, "to": inclusive_to },
-            "metrics": keys.iter().map(|key| json!({
-                "metric_key": key,
-                "views": [{ "view": "period" }],
-            })).collect::<Vec<_>>(),
-        });
+    for body in factor_requests(keys, people, from, &inclusive_to) {
         let response = http
             .post(format!("{base}/v1/metric-results"))
             .header(axum::http::header::AUTHORIZATION, authorization)
@@ -665,15 +657,53 @@ async fn read_builtin(
             tracing::error!(%error, "the analytics factor read was not json");
             ScoringApiError::internal()
         })?;
-        values.extend(builtin_rows(&answer));
+        let rows = builtin_rows(&answer).map_err(|failure| {
+            tracing::error!(
+                metric_key = failure.metric_key,
+                code = failure.code,
+                message = failure.message,
+                "analytics could not compute a built-in factor"
+            );
+            CanonicalError::internal(format!(
+                "analytics could not compute the built-in factor `{}`, so the run was not stored",
+                failure.metric_key
+            ))
+            .create()
+        })?;
+        values.extend(rows);
     }
     Ok(values)
 }
 
-fn builtin_rows(answer: &Value) -> Vec<RawValue> {
+fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
+    let mut bodies = Vec::new();
+    for batch in people.chunks(PEOPLE_BATCH) {
+        let ids: Vec<String> = batch.iter().map(ToString::to_string).collect();
+        for metrics in keys.chunks(METRICS_BATCH) {
+            bodies.push(json!({
+                "entity": { "type": "person", "ids": ids },
+                "period": { "from": from, "to": to },
+                "metrics": metrics.iter().map(|key| json!({
+                    "metric_key": key,
+                    "views": [{ "view": "period" }],
+                })).collect::<Vec<_>>(),
+            }));
+        }
+    }
+    bodies
+}
+
+#[derive(Debug)]
+struct ViewFailure {
+    metric_key: String,
+    code: String,
+    message: String,
+}
+
+fn builtin_rows(answer: &Value) -> Result<Vec<RawValue>, ViewFailure> {
     let mut values = Vec::new();
     let Some(metrics) = answer.get("metrics").and_then(Value::as_array) else {
-        return values;
+        return Ok(values);
     };
     for metric in metrics {
         let Some(key) = metric.get("metric_key").and_then(Value::as_str) else {
@@ -683,7 +713,21 @@ fn builtin_rows(answer: &Value) -> Vec<RawValue> {
             continue;
         };
         for view in views {
-            if view.get("view").and_then(Value::as_str) != Some("period") {
+            let kind = view.get("view").and_then(Value::as_str);
+            if kind == Some("error") {
+                let text = |field: &str| {
+                    view.get(field)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                return Err(ViewFailure {
+                    metric_key: key.to_owned(),
+                    code: text("code"),
+                    message: text("message"),
+                });
+            }
+            if kind != Some("period") {
                 continue;
             }
             let Some(rows) = view.get("values").and_then(Value::as_array) else {
@@ -708,7 +752,7 @@ fn builtin_rows(answer: &Value) -> Vec<RawValue> {
             }
         }
     }
-    values
+    Ok(values)
 }
 
 async fn read_personal(
@@ -1482,7 +1526,7 @@ mod tests {
                 }]
             }]
         });
-        let rows = super::builtin_rows(&answer);
+        let rows = super::builtin_rows(&answer).unwrap_or_default();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].value.to_bits(), 3.0_f64.to_bits());
         assert_eq!(
@@ -1491,6 +1535,63 @@ mod tests {
         );
         assert!(super::check_window("2026-06-06", "2026-07-06").is_ok());
         assert!(super::check_window("2026-01-01", "2027-03-01").is_err());
+    }
+
+    #[test]
+    fn each_factor_read_asks_for_at_most_50_metrics_and_1000_people() {
+        let keys: Vec<String> = (0..96).map(|index| format!("git.m{index}")).collect();
+        let people: Vec<super::PersonId> = (0..1001_u128)
+            .map(|index| super::PersonId::new(Uuid::from_u128(index + 1)))
+            .collect();
+
+        let bodies = super::factor_requests(&keys, &people, "2026-06-06", "2026-07-05");
+
+        assert_eq!(bodies.len(), 4);
+        let mut asked = Vec::new();
+        for body in &bodies {
+            let metrics = body["metrics"].as_array().map_or(0, Vec::len);
+            let ids = body["entity"]["ids"].as_array().map_or(0, Vec::len);
+            assert!((1..=50).contains(&metrics), "{metrics} metrics");
+            assert!((1..=1000).contains(&ids), "{ids} people");
+            asked.push((metrics, ids));
+        }
+        assert_eq!(
+            asked
+                .iter()
+                .map(|(metrics, ids)| metrics * ids)
+                .sum::<usize>(),
+            96 * 1001
+        );
+    }
+
+    #[test]
+    fn an_error_view_refuses_the_factor_read_and_names_the_metric() {
+        let answer = serde_json::json!({
+            "metrics": [
+                {
+                    "metric_key": "git.commits",
+                    "views": [{
+                        "view": "period",
+                        "values": [{"entity_id": MANAGER, "value": 3}]
+                    }]
+                },
+                {
+                    "metric_key": "git.review_wait_share",
+                    "views": [{
+                        "view": "error",
+                        "code": "QUERY_TIMEOUT",
+                        "message": "This metric needed too many resources to compute."
+                    }]
+                }
+            ]
+        });
+
+        let Err(failure) = super::builtin_rows(&answer) else {
+            panic!("an error view should refuse the read");
+        };
+
+        assert_eq!(failure.metric_key, "git.review_wait_share");
+        assert_eq!(failure.code, "QUERY_TIMEOUT");
     }
 
     fn member_state(identity: IdentityClient) -> AppState {
