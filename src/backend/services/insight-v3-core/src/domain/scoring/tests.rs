@@ -24,6 +24,7 @@ fn person(id: &str, factors: &[(&str, f64)]) -> InputPerson {
 fn one_factor(min_peers: u32, winsor_high: u8) -> ScoringConfig {
     ScoringConfig {
         notes: String::new(),
+        scoring_version: None,
         show_ranks: true,
         normalization: Normalization::OrgRelative,
         decomposition: Decomposition::Shapley,
@@ -162,6 +163,119 @@ fn a_personal_metric_is_a_factor() {
 #[test]
 fn the_default_config_shows_no_context_metric() {
     assert!(super::default_config().context.is_empty());
+}
+
+#[test]
+fn the_default_config_is_scoring_version_1_0() {
+    let config = super::default_config();
+
+    assert_eq!(config.scoring_version.as_deref(), Some("1.0"));
+    assert_eq!(config.label(), "1.0");
+}
+
+#[test]
+fn a_scoring_version_is_trimmed() {
+    let mut config = one_factor(2, 100);
+    config.scoring_version = Some("  2.1 ".to_owned());
+
+    let Ok(parsed) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
+        panic!("the config should be accepted");
+    };
+
+    assert_eq!(parsed.scoring_version.as_deref(), Some("2.1"));
+}
+
+#[test]
+fn a_blank_scoring_version_is_refused() {
+    let mut config = one_factor(2, 100);
+    config.scoring_version = Some("   ".to_owned());
+
+    let Err(error) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
+        panic!("the config should be refused");
+    };
+
+    assert!(error.to_string().contains("scoring_version"), "{error}");
+}
+
+#[test]
+fn a_scoring_version_over_24_characters_is_refused() {
+    let mut config = one_factor(2, 100);
+    config.scoring_version = Some("v".repeat(25));
+
+    let Err(error) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
+        panic!("the config should be refused");
+    };
+
+    assert!(error.to_string().contains("scoring_version"), "{error}");
+}
+
+#[test]
+fn a_config_without_a_scoring_version_still_parses() {
+    let mut value = serde_json::to_value(one_factor(2, 100)).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("scoring_version");
+    }
+
+    let Ok(parsed) = ScoringConfig::parse(value) else {
+        panic!("an older config should still parse");
+    };
+
+    assert_eq!(parsed.scoring_version, None);
+    assert_eq!(parsed.label(), "1.0");
+}
+
+fn two_people() -> Vec<InputPerson> {
+    vec![
+        person("a", &[("value", 1.0)]),
+        person("b", &[("value", 2.0)]),
+    ]
+}
+
+#[test]
+fn a_report_carries_the_scoring_version_and_the_clip_limits() {
+    let mut config = one_factor(2, 90);
+    config.scoring_version = Some("2.0".to_owned());
+
+    let report = score(&config, &two_people(), &[]);
+
+    assert_eq!(report.scoring_version, "2.0");
+    assert_eq!(report.winsor_low, Some(0));
+    assert_eq!(report.winsor_high, Some(90));
+}
+
+#[test]
+fn a_factor_score_carries_its_weight_and_direction() {
+    let config = one_factor(2, 100);
+
+    let report = score(&config, &two_people(), &[]);
+
+    let factor = &report.people[0].pillars[0].factors[0];
+    assert_eq!(factor.weight, Some(100));
+    assert_eq!(factor.direction, Some(Direction::HigherIsBetter));
+}
+
+#[test]
+fn a_stored_report_without_the_new_fields_still_reads() {
+    let report = score(&one_factor(2, 100), &two_people(), &[]);
+    let mut value = serde_json::to_value(&report).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("scoring_version");
+        object.remove("winsor_low");
+        object.remove("winsor_high");
+    }
+    if let Some(factor) = value["people"][0]["pillars"][0]["factors"][0].as_object_mut() {
+        factor.remove("weight");
+        factor.remove("direction");
+    }
+
+    let Ok(read) = serde_json::from_value::<super::calculate::Report>(value) else {
+        panic!("an older run should still read");
+    };
+
+    assert_eq!(read.scoring_version, "1.0");
+    assert_eq!(read.winsor_low, None);
+    assert_eq!(read.people[0].pillars[0].factors[0].weight, None);
+    assert_eq!(read.people[0].pillars[0].factors[0].direction, None);
 }
 
 #[test]

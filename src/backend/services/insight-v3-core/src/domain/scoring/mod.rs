@@ -20,7 +20,10 @@ const MAX_BANDS: usize = 8;
 const MAX_LABEL: usize = 80;
 const MAX_NOTES: usize = 500;
 const MAX_UNIT: usize = 24;
+const MAX_SCORING_VERSION: usize = 24;
 const MIN_WINSOR_SPAN: u8 = 50;
+
+pub(crate) const DEFAULT_SCORING_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ConfigError {
@@ -33,6 +36,8 @@ pub(crate) enum ConfigError {
 pub(crate) struct ScoringConfig {
     #[serde(default)]
     pub(crate) notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scoring_version: Option<String>,
     pub(crate) show_ranks: bool,
     pub(crate) normalization: Normalization,
     pub(crate) decomposition: Decomposition,
@@ -154,8 +159,21 @@ impl ScoringConfig {
         Ok(config)
     }
 
+    pub(crate) fn label(&self) -> &str {
+        self.scoring_version
+            .as_deref()
+            .unwrap_or(DEFAULT_SCORING_VERSION)
+    }
+
     fn normalize(&mut self) -> Result<(), ConfigError> {
         self.notes = trimmed(&self.notes, "notes", MAX_NOTES)?;
+        if let Some(version) = self.scoring_version.take() {
+            let version = trimmed(&version, "scoring_version", MAX_SCORING_VERSION)?;
+            if version.is_empty() {
+                return Err(invalid("scoring_version is empty; omit it instead"));
+            }
+            self.scoring_version = Some(version);
+        }
         if self.winsor_low > 100
             || self.winsor_high > 100
             || self.winsor_low >= self.winsor_high
@@ -409,6 +427,7 @@ fn fallback_default() -> ScoringConfig {
 fn default_document() -> ScoringConfig {
     ScoringConfig {
         notes: "Coaching context for one person. Not a performance rating.".to_owned(),
+        scoring_version: Some(DEFAULT_SCORING_VERSION.to_owned()),
         show_ranks: true,
         normalization: Normalization::OrgRelative,
         decomposition: Decomposition::Shapley,

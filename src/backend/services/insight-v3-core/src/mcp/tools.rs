@@ -1243,6 +1243,8 @@ struct ScoringWindow {
     compare_to: Option<String>,
     /// A saved config version. Omit it to use the latest saved config, or the built-in default.
     config_version: Option<u64>,
+    /// A new scoring version label, for example 1.1. A value that differs from the config's saves a copy of the config with it. Omit it to keep the current label.
+    scoring_version: Option<String>,
     /// Return the summary and do not store a run.
     #[serde(default)]
     dry_run: bool,
@@ -1290,7 +1292,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_scoring_config",
-        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional expected_version is the version you read. A different current version is refused."
+        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
     )]
     async fn set_scoring_config(
         &self,
@@ -1338,7 +1340,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "recalculate_scores",
-        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone."
+        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone. scoring_version is optional: a new label saves a copy of the config with that label, and the run uses it."
     )]
     async fn recalculate_scores(
         &self,
@@ -1355,6 +1357,7 @@ impl CustomSurfaces {
             compare_from: window.compare_from,
             compare_to: window.compare_to,
             config_version: window.config_version,
+            scoring_version: window.scoring_version,
             dry_run: window.dry_run,
         };
         match crate::api::scoring::run_calculation(&self.state, caller, request).await {

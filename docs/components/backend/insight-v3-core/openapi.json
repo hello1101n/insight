@@ -788,6 +788,13 @@
           "from": {
             "type": "string"
           },
+          "scoring_version": {
+            "description": "A new scoring version for this run. A value that differs from the config's saves a copy of the config with it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "to": {
             "type": "string"
           }
@@ -1029,6 +1036,12 @@
               "$ref": "#/components/schemas/Pillar"
             },
             "type": "array"
+          },
+          "scoring_version": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "show_ranks": {
             "type": "boolean"

@@ -26,7 +26,8 @@ use crate::domain::scoring::calculate::{
     Ahead, PersonReport, Report, empty_reason, score, view_for,
 };
 use crate::domain::scoring::{
-    ConfigError, FactorSource, PresetReadings, ScoringConfig, default_config, referenced_metrics,
+    ConfigError, DEFAULT_SCORING_VERSION, FactorSource, PresetReadings, ScoringConfig,
+    default_config, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -116,6 +117,9 @@ pub(crate) struct RecalculateRequest {
     pub(crate) compare_to: Option<String>,
     #[serde(default)]
     pub(crate) config_version: Option<u64>,
+    /// A new scoring version for this run. A value that differs from the config's saves a copy of the config with it.
+    #[serde(default)]
+    pub(crate) scoring_version: Option<String>,
     /// Calculate and return a summary. Do not store a run.
     #[serde(default)]
     pub(crate) dry_run: bool,
@@ -250,8 +254,21 @@ pub(crate) async fn store_config(
     config: ScoringConfig,
     expected_version: Option<u64>,
 ) -> Result<u64, CanonicalError> {
-    let config = ScoringConfig::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
+    let mut config = ScoringConfig::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
         .map_err(|error| config_error(&error))?;
+    if config.scoring_version.is_none() {
+        let latest = state
+            .scoring()
+            .latest_config()
+            .await
+            .map_err(|error| store_error(&error))?;
+        let kept = latest
+            .as_ref()
+            .and_then(|stored| stored.document.get("scoring_version"))
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_SCORING_VERSION);
+        config.scoring_version = Some(kept.to_owned());
+    }
     require_shared_factors(state, caller, &config).await?;
     let document = serde_json::to_value(&config).map_err(|error| {
         tracing::error!(%error, "a scoring config could not be encoded");
@@ -338,6 +355,7 @@ pub(crate) async fn run_calculation(
             .create()
         })?;
     let (version, config) = load_config(state, request.config_version).await?;
+    let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
     let (now, prior) = readings(
         state,
         &caller,
@@ -356,6 +374,7 @@ pub(crate) async fn run_calculation(
                 "dry_run": true,
                 "published": false,
                 "config_version": version,
+                "scoring_version": config.label(),
                 "roster_size": roster_size,
                 "scored": 0,
                 "reason": reason,
@@ -366,6 +385,11 @@ pub(crate) async fn run_calculation(
     if request.dry_run {
         return Ok(dry_summary(&report, version, roster_size));
     }
+    let version = if relabelled {
+        Some(store_config(state, &caller, config, None).await?)
+    } else {
+        version
+    };
     let scored = report.scored;
     let id = Uuid::now_v7().to_string();
     let document = json!({
@@ -386,9 +410,25 @@ pub(crate) async fn run_calculation(
     Ok(json!({
         "run_id": id,
         "config_version": version,
+        "scoring_version": report.scoring_version,
         "roster_size": roster_size,
         "scored": scored,
     }))
+}
+
+fn relabel(
+    config: ScoringConfig,
+    requested: Option<&str>,
+) -> Result<(ScoringConfig, bool), CanonicalError> {
+    let Some(requested) = requested else {
+        return Ok((config, false));
+    };
+    let mut wanted = config.clone();
+    wanted.scoring_version = Some(requested.to_owned());
+    let wanted = ScoringConfig::parse(serde_json::to_value(&wanted).unwrap_or(Value::Null))
+        .map_err(|error| ScoringApiError::invalid_field("scoring_version", error.to_string()))?;
+    let changed = wanted.label() != config.label();
+    Ok((wanted, changed))
 }
 
 fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Value {
@@ -403,6 +443,7 @@ fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Val
         "dry_run": true,
         "published": false,
         "config_version": version,
+        "scoring_version": report.scoring_version,
         "roster_size": roster_size,
         "scored": report.scored,
         "median": report.median,
@@ -951,6 +992,8 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "scoring_version": report.scoring_version,
+        "config_version": document["config_version"].clone(),
         "show_ranks": report.show_ranks,
         "scored": report.scored,
         "median": shown_rank(report, report.median),
@@ -975,8 +1018,12 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
+        "scoring_version": report.scoring_version,
+        "config_version": document["config_version"].clone(),
         "show_ranks": report.show_ranks,
         "normalization": report.normalization,
+        "winsor_low": report.winsor_low,
+        "winsor_high": report.winsor_high,
         "scored": report.scored,
         "median": shown_optional(report.show_ranks, serde_json::to_value(report.median).unwrap_or(Value::Null)),
         "bands": report.bands,
@@ -1008,6 +1055,8 @@ fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -
                 "raw": factor.raw,
                 "percentile": factor.percentile,
                 "median": show_ranks.then_some(factor.median),
+                "weight": factor.weight,
+                "direction": factor.direction,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "change": person.change,
@@ -1366,6 +1415,208 @@ mod tests {
         )
         .await;
         assert_eq!(missing, StatusCode::NOT_FOUND);
+    }
+
+    fn labelled(version: &str) -> Value {
+        let mut config = sample(2, 100);
+        config["scoring_version"] = Value::from(version);
+        config
+    }
+
+    fn window(extra: Value) -> Value {
+        let mut body = serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"});
+        if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
+            body.extend(extra);
+        }
+        body
+    }
+
+    async fn current_config(app: axum::Router) -> Value {
+        let (status, body) = send(app, "GET", "/v1/scoring/config", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    #[tokio::test]
+    async fn a_save_without_a_scoring_version_keeps_the_last_one() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            current_config(app.clone()).await["config"]["scoring_version"],
+            "1.0"
+        );
+
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("2.0")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let read = current_config(app).await;
+        assert_eq!(read["version"], 3, "{read}");
+        assert_eq!(read["config"]["scoring_version"], "2.0", "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_a_new_scoring_version_saves_a_new_config_version() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"scoring_version": " 2.1 "}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["config_version"], 2, "{run}");
+        assert_eq!(run["scoring_version"], "2.1", "{run}");
+        let read = current_config(app.clone()).await;
+        assert_eq!(read["version"], 2, "{read}");
+        assert_eq!(read["config"]["scoring_version"], "2.1", "{read}");
+        assert_eq!(read["config"]["pillars"][0]["id"], "flow", "{read}");
+
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["scoring_version"], "2.1", "{list}");
+        assert_eq!(list["config_version"], 2, "{list}");
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["scoring_version"], "2.1", "{detail}");
+        assert_eq!(detail["config_version"], 2, "{detail}");
+        assert_eq!(detail["winsor_low"], 0, "{detail}");
+        assert_eq!(detail["winsor_high"], 100, "{detail}");
+        let factor = &detail["person"]["pillars"][0]["factors"][0];
+        assert_eq!(factor["weight"], 100, "{detail}");
+        assert_eq!(factor["direction"], "higher_is_better", "{detail}");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_the_same_scoring_version_saves_no_config() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("1.4")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"scoring_version": "1.4"}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["config_version"], 1, "{run}");
+        assert_eq!(run["scoring_version"], "1.4", "{run}");
+        assert_eq!(current_config(app).await["version"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_with_a_new_scoring_version_saves_nothing() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, preview) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(
+                serde_json::json!({"scoring_version": "3.0", "dry_run": true}),
+            )),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["scoring_version"], "3.0", "{preview}");
+        let read = current_config(app).await;
+        assert_eq!(read["version"], 1, "{read}");
+        assert_eq!(read["config"]["scoring_version"], "1.0", "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_a_blank_scoring_version_is_refused() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, body) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"scoring_version": "  "}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(current_config(app).await["version"], 1);
     }
 
     fn sample(min_peers: u32, winsor_high: u8) -> Value {

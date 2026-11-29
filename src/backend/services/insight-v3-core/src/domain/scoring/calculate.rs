@@ -6,8 +6,14 @@ use super::{Direction, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Report {
+    #[serde(default = "default_scoring_version")]
+    pub(crate) scoring_version: String,
     pub(crate) show_ranks: bool,
     pub(crate) normalization: String,
+    #[serde(default)]
+    pub(crate) winsor_low: Option<u8>,
+    #[serde(default)]
+    pub(crate) winsor_high: Option<u8>,
     pub(crate) scored: u32,
     pub(crate) median: Option<i32>,
     pub(crate) bands: Vec<super::Band>,
@@ -59,6 +65,14 @@ pub(crate) struct FactorScore {
     pub(crate) raw: f64,
     pub(crate) percentile: f64,
     pub(crate) median: f64,
+    #[serde(default)]
+    pub(crate) weight: Option<u16>,
+    #[serde(default)]
+    pub(crate) direction: Option<Direction>,
+}
+
+fn default_scoring_version() -> String {
+    super::DEFAULT_SCORING_VERSION.to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,8 +256,11 @@ pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputP
     }
     assign_ranks(&mut people);
     Report {
+        scoring_version: config.label().to_owned(),
         show_ranks: config.show_ranks,
         normalization: "org_relative".to_owned(),
+        winsor_low: Some(config.winsor_low),
+        winsor_high: Some(config.winsor_high),
         scored: count_scored(&people),
         median: median_score(&people),
         bands: config.bands.clone(),
@@ -447,6 +464,8 @@ fn score_person(
                 raw,
                 percentile,
                 median: scale.median,
+                weight: Some(factor.weight),
+                direction: Some(factor.direction),
             });
         }
         if weight == 0.0 {
