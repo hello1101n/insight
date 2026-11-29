@@ -264,17 +264,17 @@ export function computationWord(
   return COMPUTATION_LABEL[result.computation];
 }
 
+function formulaUnit(result: Pick<NormalizedMetricResult, "format" | "unit">): string | null {
+  if (isClockDuration(result.format, result.unit)) return "h min";
+  if (result.format === "percent") return "%";
+  if (result.format === "currency") return "USD";
+  return result.unit;
+}
+
 export function columnFormula(
   result: Pick<NormalizedMetricResult, "computation" | "format" | "unit">,
 ): string {
-  const unit = isClockDuration(result.format, result.unit)
-    ? "h min"
-    : result.format === "percent"
-      ? "%"
-      : result.format === "currency"
-        ? "USD"
-        : result.unit;
-
+  const unit = formulaUnit(result);
   const word = COMPUTATION_LABEL[result.computation];
   if (unit != null) return `${word} · ${unit}`;
 
