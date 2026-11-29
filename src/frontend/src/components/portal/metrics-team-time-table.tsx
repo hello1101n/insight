@@ -5,8 +5,11 @@ import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import { compareOverTime, formatChange } from "@/lib/portal/metrics-compare";
 import {
   formatPeriodRange,
+  NO_TEAM_VALUES,
   teamSum,
+  teamValue,
   type TeamTimePeriods,
+  type TeamValues,
 } from "@/lib/portal/metrics-team-time";
 import { computationWord, directionNote } from "@/lib/portal/metrics-view";
 import {
@@ -26,12 +29,16 @@ export function MetricsTeamTimeTable({
   before,
   memberIds,
   periods,
+  afterTeam = NO_TEAM_VALUES,
+  beforeTeam = NO_TEAM_VALUES,
 }: {
   keys: readonly string[];
   after: ReadonlyMap<string, NormalizedMetricResult>;
   before: ReadonlyMap<string, NormalizedMetricResult>;
   memberIds: readonly string[];
   periods: TeamTimePeriods;
+  afterTeam?: TeamValues;
+  beforeTeam?: TeamValues;
 }) {
   const { t } = useTranslation();
 
@@ -60,8 +67,12 @@ export function MetricsTeamTimeTable({
             if (!result) return [];
 
             const column = combinedColumn(key);
-            const afterValue = afterResult ? teamSum(afterResult, memberIds) : null;
-            const beforeValue = beforeResult ? teamSum(beforeResult, memberIds) : null;
+            const afterValue = afterResult
+              ? teamValue(key, afterResult, memberIds, afterTeam)
+              : null;
+            const beforeValue = beforeResult
+              ? teamValue(key, beforeResult, memberIds, beforeTeam)
+              : null;
             const change = column ? null : compareOverTime(afterValue, beforeValue, result);
             const total = (
               value: number | null,

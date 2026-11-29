@@ -43,6 +43,8 @@ const mocks = vi.hoisted(() => ({
   requestedIds: [] as readonly string[],
   requestedPeriods: [] as Array<{ ids: readonly string[]; from: string; to: string }>,
   byPeriod: new Map<string, Map<string, NormalizedMetricResult>>(),
+  teamByPeriod: new Map<string, Map<string, number | null>>(),
+  requestedTeams: [] as Array<string | null>,
   definitionsError: false,
   refetchDefinitions: vi.fn(),
   downloadBlob: vi.fn<(blob: Blob, filename: string) => void>(),
@@ -105,6 +107,8 @@ vi.mock("@/queries/metrics-view", () => ({
     keys: readonly string[],
     ids: readonly string[],
     range: { from: string; to: string },
+    _personal?: unknown,
+    team?: { id: string } | null,
   ) => {
     if (ids.length === 0) {
       return { byKey: new Map(), isPending: false, isError: false, refetch: vi.fn() };
@@ -112,8 +116,10 @@ vi.mock("@/queries/metrics-view", () => ({
     mocks.requestedKeys = keys;
     mocks.requestedIds = ids;
     mocks.requestedPeriods.push({ ids, from: range.from, to: range.to });
+    mocks.requestedTeams.push(team?.id ?? null);
     const byKey = mocks.byPeriod.get(range.from);
-    return byKey ? { ...mocks.data, byKey } : mocks.data;
+    const teamValues = mocks.teamByPeriod.get(range.from) ?? new Map();
+    return byKey ? { ...mocks.data, byKey, teamValues } : { ...mocks.data, teamValues };
   },
   usePersonalMetricDefinitions: () => ({
     data: mocks.personalCatalogError ? undefined : mocks.personal,
@@ -272,6 +278,8 @@ beforeEach(() => {
   mocks.personalCatalogError = false;
   mocks.requestedPeriods = [];
   mocks.byPeriod = new Map();
+  mocks.teamByPeriod = new Map();
+  mocks.requestedTeams = [];
   mocks.data.byKey = new Map([
     [
       "git.default_branch_commits",
@@ -1336,6 +1344,26 @@ describe("MetricsView", () => {
           .map((header) => header.textContent),
       ).toEqual(["Metric", "After · 15–28 Oct", "Before · 1–14 Oct"]);
       expect(teamCells()).toEqual(["70 +30%", "54"]);
+    });
+
+    it("shows a personal metric with the team value insight-v3 gives for each period", () => {
+      mocks.personal = [personalDefinition(personalMetric())];
+      const load = (values: Array<[string, number | null]>) =>
+        new Map([["personal.load", result("personal.load", "Support load", values)]]);
+      mocks.byPeriod.set("2026-10-15", load([[pid("a"), 10], [pid("c"), 2]]));
+      mocks.byPeriod.set("2026-10-01", load([[pid("a"), 8]]));
+      mocks.teamByPeriod.set("2026-10-15", new Map([["personal.load", 4]]));
+      mocks.teamByPeriod.set("2026-10-01", new Map([["personal.load", 3]]));
+      act(() => portalRouter.set({ ...TEAM_A, metrics: "personal.load" }));
+      render(<MetricsView />);
+
+      const cells = within(
+        within(screen.getByRole("table")).getByRole("row", { name: /^Support load/ }),
+      )
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+      expect(cells).toEqual(["4 +33%", "3"]);
+      expect(new Set(mocks.requestedTeams)).toEqual(new Set([pid("a")]));
     });
 
     it("puts the Compare button first and Exit compare and Download last", () => {

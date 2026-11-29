@@ -14,7 +14,7 @@ import {
   type NormalizedMetricResult,
 } from "@/lib/metrics/collection";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { chunkKeys } from "@/lib/portal/metrics-view";
+import { chunkKeys, type CompareTeam } from "@/lib/portal/metrics-view";
 import {
   exclusiveEnd,
   failedPersonalKeys,
@@ -40,6 +40,7 @@ export interface MetricsViewData {
   isError: boolean;
   personalPending: ReadonlySet<string>;
   personalFailed: ReadonlySet<string>;
+  teamValues: ReadonlyMap<string, number | null>;
   refetch: () => void;
 }
 
@@ -61,6 +62,7 @@ export function useMetricsViewData(
   personIds: string[],
   range: DateRange,
   personal: readonly PersonalMetricDefinition[] = NO_PERSONAL,
+  team: CompareTeam | null = null,
 ): MetricsViewData {
   const analyticsKeys = useMemo(
     () => metricKeys.filter((key) => !isPersonalKey(key)),
@@ -83,7 +85,7 @@ export function useMetricsViewData(
   );
 
   const set = useMetricCollectionSet(collections, entity, range);
-  const own = usePersonalValues(personalKeys, personIds, range, personal);
+  const own = usePersonalValues(personalKeys, personIds, range, personal, team);
 
   const results = [...set.values()];
 
@@ -93,6 +95,7 @@ export function useMetricsViewData(
     isError: results.some((result) => result.isError),
     personalPending: own.pending,
     personalFailed: own.failed,
+    teamValues: own.teamValues,
     refetch: () => {
       for (const result of results) result.refetch();
       own.refetch();
@@ -105,26 +108,43 @@ function usePersonalValues(
   personIds: readonly string[],
   range: DateRange,
   definitions: readonly PersonalMetricDefinition[],
+  team: CompareTeam | null,
 ) {
+  const teamId = team?.id;
+  const teamMembers = team?.memberIds;
   const requests = useMemo(() => {
     if (!range.from || !range.to) return [];
 
-    const ids = [...new Set(personIds.map(normalizePersonId).filter(Boolean))].sort();
+    const ids = uniqueIds(personIds);
     if (ids.length === 0) return [];
 
     const { from, to } = exclusiveEnd(range);
-    return chunkKeys(keys, MAX_METRICS_PER_REQUEST).flatMap((chunk) =>
-      chunkEntityIds(ids, MAX_PEOPLE_PER_PERSONAL_REQUEST).map((chunkIds) => ({
+    const members = teamMembers ? uniqueIds(teamMembers) : [];
+    return chunkKeys(keys, MAX_METRICS_PER_REQUEST).flatMap((chunk) => {
+      const metrics = chunk.map((key) => key.slice(PERSONAL_PREFIX.length));
+      const forPersons = chunkEntityIds(ids, MAX_PEOPLE_PER_PERSONAL_REQUEST).map((chunkIds) => ({
         keys: chunk,
-        request: {
-          metrics: chunk.map((key) => key.slice(PERSONAL_PREFIX.length)),
-          person_ids: chunkIds,
-          from,
-          to,
-        } satisfies PersonalValuesRequest,
-      })),
-    );
-  }, [keys, personIds, range]);
+        team: false,
+        request: { metrics, person_ids: chunkIds, from, to } satisfies PersonalValuesRequest,
+      }));
+      if (teamId == null || members.length === 0) return forPersons;
+
+      return [
+        ...forPersons,
+        {
+          keys: chunk,
+          team: true,
+          request: {
+            metrics,
+            person_ids: [],
+            teams: [{ id: teamId, person_ids: members }],
+            from,
+            to,
+          } satisfies PersonalValuesRequest,
+        },
+      ];
+    });
+  }, [keys, personIds, range, teamId, teamMembers]);
 
   const queries = useQueries({
     queries: requests.map(({ request }) => ({
@@ -134,11 +154,22 @@ function usePersonalValues(
   });
 
   const merged = mergeNormalizedResults(
-    requests.map(({ keys: chunk }, index) => {
-      const data = queries[index]?.data;
+    requests.map(({ keys: chunk, team: forTeam }, index) => {
+      const data = forTeam ? undefined : queries[index]?.data;
       return data ? personalResults(data, chunk) : new Map<string, NormalizedMetricResult>();
     }),
   );
+  const teamValues = new Map<string, number | null>();
+  requests.forEach(({ keys: chunk, team: forTeam }, index) => {
+    if (!forTeam) return;
+
+    const rows = queries[index]?.data?.teams ?? [];
+    for (const key of chunk) {
+      const id = key.slice(PERSONAL_PREFIX.length);
+      const row = rows.find((one) => one.metric === id && one.team === teamId);
+      teamValues.set(key, row?.value ?? null);
+    }
+  });
   const byKey = new Map<string, NormalizedMetricResult>();
   for (const definition of definitions) {
     if (!keys.includes(definition.metric_key)) continue;
@@ -168,8 +199,13 @@ function usePersonalValues(
     byKey,
     pending,
     failed,
+    teamValues,
     refetch: () => {
       for (const query of queries) void query.refetch();
     },
   };
+}
+
+function uniqueIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.map(normalizePersonId).filter(Boolean))].sort();
 }

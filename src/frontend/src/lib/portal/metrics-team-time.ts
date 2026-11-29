@@ -68,6 +68,19 @@ export function formatPeriodRange({ from, to }: DateRange): string {
   return `${start.getDate()}–${formatChangeDay(to)}`;
 }
 
+export type TeamValues = ReadonlyMap<string, number | null>;
+
+export const NO_TEAM_VALUES: TeamValues = new Map();
+
+export function teamValue(
+  key: string,
+  result: NormalizedMetricResult,
+  memberIds: readonly string[],
+  given: TeamValues,
+): number | null {
+  return given.has(key) ? (given.get(key) ?? null) : teamSum(result, memberIds);
+}
+
 // Known bug: only sum metrics get a team value; medians, rates and distinct counts show "—".
 // https://github.com/hello1101n/insight/issues/194
 export function teamSum(

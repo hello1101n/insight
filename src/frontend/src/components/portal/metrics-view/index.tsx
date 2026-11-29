@@ -193,6 +193,7 @@ export function MetricsView() {
     timeTeam ? timeTeam.memberIds : memberIds,
     timeTeam ? periods.after : dateRange,
     personalDefinitions,
+    timeTeam,
   );
   // Known bug: Before uses today's team members, not the team before the change date.
   // https://github.com/hello1101n/insight/issues/193
@@ -201,6 +202,7 @@ export function MetricsView() {
     timeTeam ? timeTeam.memberIds : NO_IDS,
     periods.before,
     personalDefinitions,
+    timeTeam,
   );
   const byKey = useMemo(() => withCombinedResults(data.byKey), [data.byKey]);
   const beforeByKey = useMemo(() => withCombinedResults(before.byKey), [before.byKey]);

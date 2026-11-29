@@ -49,13 +49,25 @@ export function TeamTimeBody({
 }) {
   const { t } = useTranslation();
   const setSearch = useSetPortalSearch();
-  const loading = after.isPending || before.isPending;
+  const loading =
+    after.isPending ||
+    before.isPending ||
+    after.personalPending.size > 0 ||
+    before.personalPending.size > 0;
   const withData = new Set([
     ...keysWithData(metricKeys, after.byKey, team.memberIds),
     ...keysWithData(metricKeys, before.byKey, team.memberIds),
   ]);
   const keys = metricKeys.filter((key) => withData.has(key));
-  const view = { keys, after: after.byKey, before: before.byKey, memberIds: team.memberIds, periods };
+  const view = {
+    keys,
+    after: after.byKey,
+    before: before.byKey,
+    afterTeam: after.teamValues,
+    beforeTeam: before.teamValues,
+    memberIds: team.memberIds,
+    periods,
+  };
 
   return (
     <section className="flex flex-col gap-3">

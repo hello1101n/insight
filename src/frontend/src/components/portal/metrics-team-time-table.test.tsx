@@ -121,6 +121,23 @@ describe("MetricsTeamTimeTable", () => {
     );
   });
 
+  it("writes a personal metric's team value from insight-v3, not the sum of its members", () => {
+    const average = (values: Values) => metric("personal.review", "Review hours", values);
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average([["alex", 10], ["jamie", 2]])]])}
+        before={new Map([["personal.review", average([["alex", 8]])]])}
+        afterTeam={new Map([["personal.review", 4]])}
+        beforeTeam={new Map([["personal.review", null]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+      />,
+    );
+
+    expect(cellsOf("Review hours")).toEqual(["4", "—"]);
+  });
+
   it("sums the team's values in each period and writes the change after the After value", () => {
     renderTable([PRS_MERGED]);
 
