@@ -13,7 +13,6 @@ import {
   columnFormula,
   defaultMetricKeys,
   directionNote,
-  formatViewValue,
   rolesById,
   teamsById,
   keysWithData,
@@ -325,17 +324,6 @@ describe("teamsById", () => {
 
   it("knows no team without a tree", () => {
     expect(teamsById(null)).toEqual(new Map());
-  });
-});
-
-describe("formatViewValue", () => {
-  it.each([
-    ["hours in the clock form", 2.0333, "decimal", "h", "2 h 02 min"],
-    ["a count with its unit", 149, "integer", "lines", "149 lines"],
-    ["a percent", 80.4, "percent", null, "80%"],
-    ["a bare number", 40, "integer", null, "40"],
-  ] as const)("writes %s", (_case, value, format, unit, text) => {
-    expect(formatViewValue(value, { format, unit })).toBe(text);
   });
 });
 

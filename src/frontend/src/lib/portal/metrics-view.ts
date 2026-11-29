@@ -1,10 +1,6 @@
 import type { MetricDefinition } from "@/api/metric-definitions-client";
 import type { MetricDirection } from "@/api/metric-results-client";
-import {
-  formatClockDuration,
-  formatMetricValue,
-  isClockDuration,
-} from "@/lib/format";
+import { isClockDuration } from "@/lib/format";
 import {
   personDisplayName,
   type PersonNaming,
@@ -222,15 +218,6 @@ export function compareTeams(root: IdentityPerson | null): CompareTeam[] {
     },
     ...root.subordinates.flatMap(compareTeams),
   ];
-}
-
-export function formatViewValue(
-  value: number,
-  result: Pick<NormalizedMetricResult, "format" | "unit">,
-): string {
-  return isClockDuration(result.format, result.unit)
-    ? formatClockDuration(value)
-    : formatMetricValue(value, result.format, result.unit);
 }
 
 export interface PersonTeam {

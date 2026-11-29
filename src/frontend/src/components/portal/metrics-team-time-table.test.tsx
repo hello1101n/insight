@@ -190,7 +190,7 @@ describe("MetricsTeamTimeTable", () => {
       },
     ]);
 
-    expect(cellsOf("Meeting hours")).toEqual(["2 h 05 min −79%", "10 h"]);
+    expect(cellsOf("Meeting hours")).toEqual(["2 h 5 min −79%", "10 h"]);
     expect(cellsOf("Active person-days")).toEqual(["43 person-days +2%", "42 person-days"]);
   });
 

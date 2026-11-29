@@ -1,7 +1,7 @@
 import type { MetricDirection } from "@/api/metric-results-client";
 import {
-  formatClockDuration,
   formatMetricNumber,
+  formatMetricValue,
   isClockDuration,
   roundMetricValue,
 } from "@/lib/format";
@@ -81,11 +81,7 @@ export function formatDelta(delta: number, result: ValueFormat): string {
   const size = Math.abs(delta);
 
   if (result.format === "percent") return `${sign}${formatMetricNumber(size, "percent")} pp`;
-  if (result.format === "currency") return `${sign}${formatMetricNumber(size, "currency")}`;
-  if (isClockDuration(result.format, result.unit)) return `${sign}${formatClockDuration(size)}`;
-
-  const number = formatMetricNumber(size, result.format);
-  return result.unit ? `${sign}${number} ${result.unit}` : `${sign}${number}`;
+  return `${sign}${formatMetricValue(size, result.format, result.unit)}`;
 }
 
 export function formatChange(delta: number, base: number, result: ValueFormat): string {

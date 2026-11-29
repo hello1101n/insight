@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { MetricCell } from "@/components/portal/metrics-table";
 import type { MembersGridMember } from "@/components/widgets/dashboard/members-grid";
+import { LOCALE } from "@/config/constants";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
 import {
   compareWithBest,
@@ -20,6 +21,7 @@ const TEAM_ROW_CELL = "sticky top-0 z-10 h-8 border-b bg-muted";
 const BODY_CELL = "border-b px-3 py-2 text-start whitespace-nowrap tabular-nums";
 const MUTED_LINE = "block text-xs font-normal text-muted-foreground";
 const SIDE_BY_SIDE = "inline-flex items-baseline gap-1.5";
+const NAME_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
 
 type Person = MembersGridMember;
 
@@ -148,8 +150,9 @@ interface CellsProps {
 function BestCells({ metricKey, byKey, result, people, values }: CellsProps) {
   const { t } = useTranslation();
   const cells = compareWithBest(values, result);
-  const bestPerson = people[cells.findIndex((cell) => cell.best)];
-  const bestName = bestPerson ? firstName(bestPerson.displayName) : "";
+  const bestName = NAME_LIST.format(
+    people.filter((_, index) => cells[index]!.best).map((person) => firstName(person.displayName)),
+  );
 
   return people.map((person, index) => {
     const cell = cells[index]!;

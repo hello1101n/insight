@@ -48,7 +48,7 @@ describe("formatDelta", () => {
     ["hours alone for a whole number of hours", 3, "decimal", "h", "+3 h"],
     ["minutes alone for less than an hour", -0.05, "decimal", "h", "−3 min"],
     ["minutes alone, with no zero hours, for six minutes", 0.1, "decimal", "h", "+6 min"],
-    ["the clock form for an hour and minutes", 1 + 7 / 60, "decimal", "h", "+1 h 07 min"],
+    ["hours and minutes for an hour or more", 1 + 7 / 60, "decimal", "h", "+1 h 7 min"],
     ["0 min for no change in a duration", 0, "decimal", "h", "0 min"],
     ["the unit after the number", 109, "integer", "lines", "+109 lines"],
     ["a bare number with no unit", -40, "integer", null, "−40"],

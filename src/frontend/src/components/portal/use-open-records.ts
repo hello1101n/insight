@@ -1,8 +1,8 @@
 import { evidenceSelection } from "@/api/metric-drilldown-client";
 import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
 import { formatRange } from "@/lib/date-range-label";
+import { formatMetricValue } from "@/lib/format";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
-import { formatViewValue } from "@/lib/portal/metrics-view";
 
 export function useOpenRecords(
   result: NormalizedMetricResult | undefined,
@@ -20,7 +20,7 @@ export function useOpenRecords(
       title: [
         result.label,
         personName,
-        formatViewValue(value, result),
+        formatMetricValue(value, result.format, result.unit),
         formatRange(selection.period.from, selection.period.to),
       ].join(" · "),
     });

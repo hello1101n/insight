@@ -362,10 +362,10 @@ describe("MetricsCompareTable, three or more people", () => {
     ]);
   });
 
-  it("marks every value tied for the best Best", () => {
+  it("marks every value tied for the best Best, and names each of them", () => {
     renderTable({ people: [ALEX, TAYLOR, CASEY], values: SIX_VALUES.map(() => [5, 3, 5]) });
 
-    expect(cellsOf("Emails sent")).toEqual(["5 Best", "3 −40% vs Alex", "5 Best"]);
+    expect(cellsOf("Emails sent")).toEqual(["5 Best", "3 −40% vs Alex and Casey", "5 Best"]);
   });
 
   it("tints the best chip green and the others red", () => {

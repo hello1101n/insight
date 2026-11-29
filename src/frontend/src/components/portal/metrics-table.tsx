@@ -6,7 +6,7 @@ import { evidenceSelection } from "@/api/metric-drilldown-client";
 import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
 import { useOpenRecords } from "@/components/portal/use-open-records";
 import { formatRange } from "@/lib/date-range-label";
-import { formatMetricFigure, isClockDuration } from "@/lib/format";
+import { formatMetricFigure, formatMetricValue } from "@/lib/format";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
 import {
   combinedColumn,
@@ -15,7 +15,6 @@ import {
 } from "@/lib/portal/metrics-view-combined";
 import {
   columnFormula,
-  formatViewValue,
   type MetricGroup,
   type MetricsRow,
   type SortDirection,
@@ -222,11 +221,8 @@ export function MetricValue({
     return <span className="text-muted-foreground">—</span>;
   }
 
-  const fullText = formatViewValue(value, result);
-  const text =
-    withUnit || isClockDuration(result.format, result.unit)
-      ? fullText
-      : formatMetricFigure(value, result.format, result.unit);
+  const fullText = formatMetricValue(value, result.format, result.unit);
+  const text = withUnit ? fullText : formatMetricFigure(value, result.format, result.unit);
   if (!openRecords) return <span>{text}</span>;
 
   return (

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { formatMetricValue } from "@/lib/format";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import { compareOverTime, formatChange } from "@/lib/portal/metrics-compare";
 import {
@@ -7,11 +8,7 @@ import {
   teamSum,
   type TeamTimePeriods,
 } from "@/lib/portal/metrics-team-time";
-import {
-  computationWord,
-  directionNote,
-  formatViewValue,
-} from "@/lib/portal/metrics-view";
+import { computationWord, directionNote } from "@/lib/portal/metrics-view";
 import {
   combinedColumn,
   combinedFigureBy,
@@ -123,7 +120,7 @@ function MetricNote({ result }: { result: NormalizedMetricResult }) {
 
 function TeamValue({ value, result }: { value: number | null; result: NormalizedMetricResult }) {
   if (value == null) return <span className="text-muted-foreground">{NO_VALUE}</span>;
-  return <>{formatViewValue(value, result)}</>;
+  return <>{formatMetricValue(value, result.format, result.unit)}</>;
 }
 
 function CombinedTotal({
