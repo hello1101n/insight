@@ -383,6 +383,26 @@ fn unknown_config_fields_are_refused() {
 }
 
 #[test]
+fn a_band_starts_below_100() {
+    for start in [100, 101, 255] {
+        let mut config = one_factor(2, 100);
+        config.bands[3].min = start;
+        let Ok(encoded) = serde_json::to_value(&config) else {
+            panic!("config encodes");
+        };
+
+        let Err(error) = ScoringConfig::parse(encoded) else {
+            panic!("a band that starts at {start} should be refused");
+        };
+
+        assert!(
+            error.to_string().contains("below 100"),
+            "should name the bound: {error}"
+        );
+    }
+}
+
+#[test]
 fn winsor_bounds_stay_inside_0_to_100_and_keep_a_span() {
     for (low, high) in [(0, 100), (5, 95), (0, 50)] {
         let mut config = one_factor(2, high);

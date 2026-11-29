@@ -305,7 +305,7 @@ fn check_bands(bands: &mut [Band]) -> Result<(), ConfigError> {
         {
             return Err(invalid("band thresholds increase"));
         }
-        if band.min == 100 {
+        if band.min >= 100 {
             return Err(invalid("a band starts below 100"));
         }
         previous = Some(band.min);
