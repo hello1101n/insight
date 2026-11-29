@@ -676,7 +676,7 @@ describe("MetricsView", () => {
       within(within(table).getByRole("row", { name: /Default branch commits/ }))
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
-    ).toEqual(["10 −10 vs b", "20 Best"]);
+    ).toEqual(["10 −50% vs b", "20 Best"]);
   });
 
   it("marks the smallest value best when lower is better", async () => {
@@ -697,7 +697,7 @@ describe("MetricsView", () => {
       within(within(screen.getByRole("table")).getByRole("row", { name: /PR cycle time/ }))
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
-    ).toEqual(["10 Best", "40 +30 vs a"]);
+    ).toEqual(["10 Best", "40 +300% vs a"]);
   });
 
   it("writes the team of the manager two compared people share once, above the table", async () => {
@@ -1301,7 +1301,7 @@ describe("MetricsView", () => {
           .getAllByRole("columnheader")
           .map((header) => header.textContent),
       ).toEqual(["Metric", "After · 15–28 Oct", "Before · 1–14 Oct"]);
-      expect(teamCells()).toEqual(["70 +16", "54"]);
+      expect(teamCells()).toEqual(["70 +30%", "54"]);
     });
 
     it("puts the Compare button first and Exit compare and Download last", () => {

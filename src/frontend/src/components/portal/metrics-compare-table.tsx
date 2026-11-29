@@ -7,7 +7,7 @@ import type { MembersGridMember } from "@/components/widgets/dashboard/members-g
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
 import {
   compareWithBest,
-  formatDelta,
+  formatChange,
   groupByTeam,
   sharedTeam,
 } from "@/lib/portal/metrics-compare";
@@ -161,11 +161,14 @@ function BestCells({ metricKey, byKey, result, people, values }: CellsProps) {
           <Chip better>
             {value} <ChipNote>{t("metrics_view.best")}</ChipNote>
           </Chip>
-        ) : cell.delta != null ? (
+        ) : cell.delta != null && cell.base != null ? (
           <Chip better={false}>
             {value}{" "}
             <ChipNote>
-              {t("metrics_view.versus", { delta: formatDelta(cell.delta, result), name: bestName })}
+              {t("metrics_view.versus", {
+                delta: formatChange(cell.delta, cell.base, result),
+                name: bestName,
+              })}
             </ChipNote>
           </Chip>
         ) : (

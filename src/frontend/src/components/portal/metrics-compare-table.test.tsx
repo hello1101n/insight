@@ -221,12 +221,12 @@ describe("MetricsCompareTable, two people", () => {
     renderTable({ people: [ALEX, JAMIE], values: TWO_VALUES });
 
     expect(cellsOf("PR cycle time")).toEqual([
-      "12 h +3 h vs Jamie",
+      "12 h +33% vs Jamie",
       "9 h Best",
     ]);
     expect(cellsOf("PR merge rate")).toEqual(["90% Best", "80% −10 pp vs Alex"]);
-    expect(cellsOf("Commit size")).toEqual(["149 lines +109 lines vs Jamie", "40 lines Best"]);
-    expect(cellsOf("Emails sent")).toEqual(["40 Best", "0 −40 vs Alex"]);
+    expect(cellsOf("Commit size")).toEqual(["149 lines +273% vs Jamie", "40 lines Best"]);
+    expect(cellsOf("Emails sent")).toEqual(["40 Best", "0 −100% vs Alex"]);
   });
 
   it("tints the better chip green and the worse chip red", () => {
@@ -346,11 +346,11 @@ describe("MetricsCompareTable, three or more people", () => {
 
     expect(cellsOf("Emails sent")).toEqual([
       "40 Best",
-      "24 −16 vs Alex",
-      "12 −28 vs Alex",
-      "0 −40 vs Alex",
-      "18 −22 vs Alex",
-      "24 −16 vs Alex",
+      "24 −40% vs Alex",
+      "12 −70% vs Alex",
+      "0 −100% vs Alex",
+      "18 −55% vs Alex",
+      "24 −40% vs Alex",
     ]);
     expect(cellsOf("PR merge rate")).toEqual([
       "90% −5 pp vs Sam",
@@ -365,7 +365,7 @@ describe("MetricsCompareTable, three or more people", () => {
   it("marks every value tied for the best Best", () => {
     renderTable({ people: [ALEX, TAYLOR, CASEY], values: SIX_VALUES.map(() => [5, 3, 5]) });
 
-    expect(cellsOf("Emails sent")).toEqual(["5 Best", "3 −2 vs Alex", "5 Best"]);
+    expect(cellsOf("Emails sent")).toEqual(["5 Best", "3 −40% vs Alex", "5 Best"]);
   });
 
   it("tints the best chip green and the others red", () => {

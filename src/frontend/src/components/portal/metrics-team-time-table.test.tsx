@@ -124,7 +124,7 @@ describe("MetricsTeamTimeTable", () => {
   it("sums the team's values in each period and writes the change after the After value", () => {
     renderTable([PRS_MERGED]);
 
-    expect(cellsOf("PRs merged")).toEqual(["70 +16", "54"]);
+    expect(cellsOf("PRs merged")).toEqual(["70 +30%", "54"]);
   });
 
   it("colours a change green when it is better, red when it is worse, and mutes it for a neutral metric", () => {
@@ -145,16 +145,16 @@ describe("MetricsTeamTimeTable", () => {
       },
     ]);
 
-    expect(deltaOf("Tasks reopened", "−2")).toHaveClass("text-success");
-    expect(deltaOf("Reviews given", "−4")).toHaveClass("text-destructive");
-    expect(deltaOf("PRs merged", "+16")).toHaveClass("text-muted-foreground");
+    expect(deltaOf("Tasks reopened", "−40%")).toHaveClass("text-success");
+    expect(deltaOf("Reviews given", "−29%")).toHaveClass("text-destructive");
+    expect(deltaOf("PRs merged", "+30%")).toHaveClass("text-muted-foreground");
   });
 
-  it("writes a muted 0 when both periods show the same value", () => {
+  it("writes a muted 0% when both periods show the same value", () => {
     renderTable([EMAILS_SENT]);
 
-    expect(cellsOf("Emails sent")).toEqual(["371 0", "371"]);
-    expect(deltaOf("Emails sent", "0")).toHaveClass("text-muted-foreground");
+    expect(cellsOf("Emails sent")).toEqual(["371 0%", "371"]);
+    expect(deltaOf("Emails sent", "0%")).toHaveClass("text-muted-foreground");
   });
 
   it.each(["ratio", "median", "percentile", "stddev", "distinct_count"] as const)(
@@ -190,8 +190,8 @@ describe("MetricsTeamTimeTable", () => {
       },
     ]);
 
-    expect(cellsOf("Meeting hours")).toEqual(["2 h 05 min −7 h 55 min", "10 h"]);
-    expect(cellsOf("Active person-days")).toEqual(["43 person-days +1 person-days", "42 person-days"]);
+    expect(cellsOf("Meeting hours")).toEqual(["2 h 05 min −79%", "10 h"]);
+    expect(cellsOf("Active person-days")).toEqual(["43 person-days +2%", "42 person-days"]);
   });
 
   it("sums the team's lines added and removed apart in the Lines row, in KLOC, with no change", () => {

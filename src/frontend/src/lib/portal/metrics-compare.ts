@@ -14,9 +14,10 @@ type CompareFormat = Pick<NormalizedMetricResult, "direction" | "format" | "unit
 export interface BestCell {
   best: boolean;
   delta: number | null;
+  base: number | null;
 }
 
-const PLAIN_BEST: BestCell = { best: false, delta: null };
+const PLAIN_BEST: BestCell = { best: false, delta: null, base: null };
 
 function shownValue(value: number, result: ValueFormat): number {
   return isClockDuration(result.format, result.unit)
@@ -51,13 +52,14 @@ export function compareWithBest(
 
   return shown.map((value) => {
     if (best == null || value == null) return PLAIN_BEST;
-    if (value === best) return { best: true, delta: null };
-    return { best: false, delta: value - best };
+    if (value === best) return { best: true, delta: null, base: null };
+    return { best: false, delta: value - best, base: best };
   });
 }
 
 export interface OverTimeCell {
   delta: number;
+  base: number;
   better: boolean | null;
 }
 
@@ -68,9 +70,10 @@ export function compareOverTime(
 ): OverTimeCell | null {
   if (after == null || before == null) return null;
 
-  const delta = shownValue(after, result) - shownValue(before, result);
-  if (delta === 0 || result.direction === "neutral") return { delta, better: null };
-  return { delta, better: result.direction === "lower_is_better" ? delta < 0 : delta > 0 };
+  const base = shownValue(before, result);
+  const delta = shownValue(after, result) - base;
+  if (delta === 0 || result.direction === "neutral") return { delta, base, better: null };
+  return { delta, base, better: result.direction === "lower_is_better" ? delta < 0 : delta > 0 };
 }
 
 function formatDurationDelta(hours: number): string {
@@ -88,6 +91,17 @@ export function formatDelta(delta: number, result: ValueFormat): string {
 
   const number = formatMetricNumber(size, result.format);
   return result.unit ? `${sign}${number} ${result.unit}` : `${sign}${number}`;
+}
+
+export function formatChange(delta: number, base: number, result: ValueFormat): string {
+  if (result.format === "percent" || base === 0) return formatDelta(delta, result);
+  if (delta === 0) return "0%";
+
+  const percent = Math.round((Math.abs(delta) * 100) / Math.abs(base));
+  if (percent === 0) return "<1%";
+
+  const sign = delta > 0 ? "+" : "−";
+  return `${sign}${formatMetricNumber(percent, "integer")}%`;
 }
 
 export function sharedTeam(

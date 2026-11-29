@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareOverTime,
   compareWithBest,
+  formatChange,
   formatDelta,
 } from "./metrics-compare";
 
@@ -14,15 +15,15 @@ describe("compareWithBest", () => {
     expect(
       compareWithBest([80, 90], { direction: "higher_is_better", format: "percent", unit: null }),
     ).toEqual([
-      { best: false, delta: -10 },
-      { best: true, delta: null },
+      { best: false, delta: -10, base: 90 },
+      { best: true, delta: null, base: null },
     ]);
   });
 
   it("marks the smaller value best when lower is better, and measures the other from it", () => {
     expect(compareWithBest([12, 9], HOURS_LOWER)).toEqual([
-      { best: false, delta: 3 },
-      { best: true, delta: null },
+      { best: false, delta: 3, base: 9 },
+      { best: true, delta: null, base: null },
     ]);
   });
 
@@ -35,8 +36,8 @@ describe("compareWithBest", () => {
     ["durations that show the same minute", [2.001, 2.002], HOURS_LOWER],
   ] as const)("names no best with %s", (_case, values, result) => {
     expect(compareWithBest(values, result)).toEqual([
-      { best: false, delta: null },
-      { best: false, delta: null },
+      { best: false, delta: null, base: null },
+      { best: false, delta: null, base: null },
     ]);
   });
 });
@@ -57,15 +58,30 @@ describe("formatDelta", () => {
   });
 });
 
+describe("formatChange", () => {
+  it.each([
+    ["a rise in percent of the base", 16, 54, "integer", null, "+30%"],
+    ["a fall in percent of the base", -10, 20, "integer", "reviews", "−50%"],
+    ["a duration in percent of the base", 3, 9, "decimal", "h", "+33%"],
+    ["thousands separators for a big change", 125, 10, "integer", null, "+1,250%"],
+    ["0% when nothing changed", 0, 371, "integer", null, "0%"],
+    ["less than 1% for a change that rounds to 0", 1, 4582, "integer", null, "<1%"],
+    ["percentage points for a percent metric", -49, 75, "percent", null, "−49 pp"],
+    ["the plain difference when the base is 0", 3, 0, "integer", "tasks", "+3 tasks"],
+  ] as const)("writes %s", (_case, delta, base, format, unit, text) => {
+    expect(formatChange(delta, base, { format, unit })).toBe(text);
+  });
+});
+
 describe("compareOverTime", () => {
   it.each([
-    ["better when a higher-is-better value rises", 371, 300, COUNT, { delta: 71, better: true }],
-    ["worse when a higher-is-better value falls", 54, 70, COUNT, { delta: -16, better: false }],
-    ["better when a lower-is-better value falls", 10, 12, HOURS_LOWER, { delta: -2, better: true }],
-    ["worse when a lower-is-better value rises", 12, 10, HOURS_LOWER, { delta: 2, better: false }],
-    ["neither for a neutral metric", 70, 54, { ...COUNT, direction: "neutral" }, { delta: 16, better: null }],
-    ["neither when the values are equal", 371, 371, COUNT, { delta: 0, better: null }],
-    ["neither when the values show the same", 10.04, 9.96, COUNT, { delta: 0, better: null }],
+    ["better when a higher-is-better value rises", 371, 300, COUNT, { delta: 71, base: 300, better: true }],
+    ["worse when a higher-is-better value falls", 54, 70, COUNT, { delta: -16, base: 70, better: false }],
+    ["better when a lower-is-better value falls", 10, 12, HOURS_LOWER, { delta: -2, base: 12, better: true }],
+    ["worse when a lower-is-better value rises", 12, 10, HOURS_LOWER, { delta: 2, base: 10, better: false }],
+    ["neither for a neutral metric", 70, 54, { ...COUNT, direction: "neutral" }, { delta: 16, base: 54, better: null }],
+    ["neither when the values are equal", 371, 371, COUNT, { delta: 0, base: 371, better: null }],
+    ["neither when the values show the same", 10.04, 9.96, COUNT, { delta: 0, base: 10, better: null }],
   ] as const)("measures After from Before, %s", (_case, after, before, result, cell) => {
     expect(compareOverTime(after, before, result)).toEqual(cell);
   });

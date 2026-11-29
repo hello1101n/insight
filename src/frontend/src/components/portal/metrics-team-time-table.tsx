@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
-import { compareOverTime, formatDelta } from "@/lib/portal/metrics-compare";
+import { compareOverTime, formatChange } from "@/lib/portal/metrics-compare";
 import {
   formatPeriodRange,
   teamSum,
@@ -97,7 +97,7 @@ export function MetricsTeamTimeTable({
                               : "text-muted-foreground",
                         )}
                       >
-                        {formatDelta(change.delta, result)}
+                        {formatChange(change.delta, change.base, result)}
                       </span>
                     </>
                   ) : null}
