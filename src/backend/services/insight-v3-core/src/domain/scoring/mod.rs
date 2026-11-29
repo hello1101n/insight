@@ -532,18 +532,7 @@ fn default_document() -> ScoringConfig {
                 ],
             ),
         ],
-        context: vec![ContextMetric {
-            id: "ai_leverage".to_owned(),
-            label: "AI leverage".to_owned(),
-            description:
-                "Share of pull requests the coding assistant touched. Context, not scored."
-                    .to_owned(),
-            format: ValueFormat::Percent,
-            source: ContextSource::Ratio {
-                numerator: builtin("ai.prs_with_assistant"),
-                denominator: builtin("ai.prs_total"),
-            },
-        }],
+        context: Vec::new(),
     }
 }
 

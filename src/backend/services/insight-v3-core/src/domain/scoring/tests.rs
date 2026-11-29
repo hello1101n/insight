@@ -91,13 +91,6 @@ fn the_default_config_is_saved_as_written() {
             .collect::<Vec<_>>(),
         ["flow", "delivery", "craft", "engagement"]
     );
-    assert!(
-        config
-            .context
-            .iter()
-            .any(|metric| metric.id == "ai_leverage"),
-        "AI leverage stays out of the score"
-    );
     assert!(super::ScoringConfig::parse(serde_json::to_value(&config).unwrap_or_default()).is_ok());
 }
 
@@ -165,6 +158,11 @@ fn a_personal_metric_is_a_factor() {
     let people = assemble(&config, &roster, &values);
 
     assert_eq!(people[0].factors.get("value"), Some(&12.0));
+}
+
+#[test]
+fn the_default_config_shows_no_context_metric() {
+    assert!(super::default_config().context.is_empty());
 }
 
 #[test]
