@@ -1815,6 +1815,16 @@ describe("MetricsView personal metrics", () => {
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   });
 
+  it("opens on a personal metric the stand lists as a default", () => {
+    window.__INSIGHT_CONFIG__ = {
+      metricsView: { defaultMetrics: ["personal.load", "collab.messages_sent"] },
+    };
+    act(() => portalRouter.set({ metrics: undefined }));
+    render(<MetricsView />);
+
+    expect(mocks.requestedKeys).toEqual(["personal.load", "collab.messages_sent"]);
+  });
+
   it("keeps the built-in metrics when the personal catalog fails", () => {
     mocks.personalCatalogError = true;
     render(<MetricsView />);
