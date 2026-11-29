@@ -1,0 +1,383 @@
+use std::collections::BTreeMap;
+
+use serde_json::json;
+
+use super::assemble::{RawValue, RosterPerson, assemble};
+use super::calculate::score;
+use super::{
+    Band, ContextMetric, ContextSource, Decomposition, Direction, Factor, FactorSource,
+    InputPerson, Normalization, Pillar, ScoringConfig, ValueFormat,
+};
+
+fn person(id: &str, factors: &[(&str, f64)]) -> InputPerson {
+    InputPerson {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        factors: factors
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), *value))
+            .collect(),
+        context: BTreeMap::new(),
+    }
+}
+
+fn one_factor(min_peers: u32, winsor_high: u8) -> ScoringConfig {
+    ScoringConfig {
+        notes: String::new(),
+        experimental: true,
+        show_ranks: true,
+        normalization: Normalization::OrgRelative,
+        decomposition: Decomposition::Shapley,
+        winsor_low: 0,
+        winsor_high,
+        min_factors: 1,
+        min_peers,
+        bands: vec![
+            Band {
+                id: "building".to_owned(),
+                label: "Building".to_owned(),
+                min: 0,
+            },
+            Band {
+                id: "developing".to_owned(),
+                label: "Developing".to_owned(),
+                min: 30,
+            },
+            Band {
+                id: "solid".to_owned(),
+                label: "Solid".to_owned(),
+                min: 50,
+            },
+            Band {
+                id: "strong".to_owned(),
+                label: "Strong".to_owned(),
+                min: 70,
+            },
+        ],
+        pillars: vec![Pillar {
+            id: "only".to_owned(),
+            label: "Only".to_owned(),
+            weight: 100,
+            factors: vec![Factor {
+                id: "value".to_owned(),
+                label: "Value".to_owned(),
+                source: FactorSource::Builtin {
+                    metric_key: "git.commits".to_owned(),
+                },
+                direction: Direction::HigherIsBetter,
+                weight: 100,
+                unit: None,
+            }],
+        }],
+        context: Vec::new(),
+    }
+}
+
+#[test]
+fn the_default_config_is_saved_as_written() {
+    let config = super::default_config();
+    let weights: u32 = config
+        .pillars
+        .iter()
+        .map(|pillar| u32::from(pillar.weight))
+        .sum();
+
+    assert_eq!(weights, 100, "pillar weights sum to 100");
+    assert_eq!(
+        config
+            .pillars
+            .iter()
+            .map(|pillar| pillar.id.as_str())
+            .collect::<Vec<_>>(),
+        ["flow", "delivery", "craft", "engagement"]
+    );
+    assert!(
+        config
+            .context
+            .iter()
+            .any(|metric| metric.id == "ai_leverage"),
+        "AI leverage stays out of the score"
+    );
+    assert!(super::ScoringConfig::parse(serde_json::to_value(&config).unwrap_or_default()).is_ok());
+}
+
+#[test]
+fn a_config_rejects_weights_that_do_not_sum_to_100() {
+    let mut config = one_factor(2, 100);
+    config.pillars[0].weight = 40;
+    let value = serde_json::to_value(config).unwrap_or_default();
+
+    let Err(error) = ScoringConfig::parse(value) else {
+        panic!("the config should be refused");
+    };
+
+    assert!(
+        error.to_string().contains("pillar weights"),
+        "should name the weights: {error}"
+    );
+}
+
+#[test]
+fn a_missing_factor_is_not_stored_as_zero() {
+    let config = one_factor(2, 100);
+    let roster = vec![
+        RosterPerson {
+            id: "a".to_owned(),
+            name: "Ada".to_owned(),
+        },
+        RosterPerson {
+            id: "b".to_owned(),
+            name: "  ".to_owned(),
+        },
+    ];
+    let values = vec![RawValue {
+        person: "a".to_owned(),
+        key: "builtin:git.commits".to_owned(),
+        value: 4.0,
+    }];
+
+    let people = assemble(&config, &roster, &values);
+
+    assert_eq!(people[0].factors.get("value"), Some(&4.0));
+    assert!(
+        !people[1].factors.contains_key("value"),
+        "a gap stays a gap"
+    );
+    assert_eq!(people[1].name, "b");
+}
+
+#[test]
+fn a_personal_metric_is_a_factor() {
+    let mut config = one_factor(2, 100);
+    config.pillars[0].factors[0].source = FactorSource::Personal {
+        metric_id: "lines".to_owned(),
+    };
+    let roster = vec![RosterPerson {
+        id: "a".to_owned(),
+        name: "Ada".to_owned(),
+    }];
+    let values = vec![RawValue {
+        person: "a".to_owned(),
+        key: "personal:lines".to_owned(),
+        value: 12.0,
+    }];
+
+    let people = assemble(&config, &roster, &values);
+
+    assert_eq!(people[0].factors.get("value"), Some(&12.0));
+}
+
+#[test]
+fn a_context_ratio_stays_out_of_the_factors() {
+    let mut config = one_factor(2, 100);
+    config.context.push(ContextMetric {
+        id: "ai_leverage".to_owned(),
+        label: "AI leverage".to_owned(),
+        description: "Share of assisted pull requests.".to_owned(),
+        format: ValueFormat::Percent,
+        source: ContextSource::Ratio {
+            numerator: FactorSource::Builtin {
+                metric_key: "ai.prs_with_assistant".to_owned(),
+            },
+            denominator: FactorSource::Builtin {
+                metric_key: "ai.prs_total".to_owned(),
+            },
+        },
+    });
+    let roster = vec![RosterPerson {
+        id: "a".to_owned(),
+        name: "Ada".to_owned(),
+    }];
+    let values = vec![
+        RawValue {
+            person: "a".to_owned(),
+            key: "builtin:git.commits".to_owned(),
+            value: 3.0,
+        },
+        RawValue {
+            person: "a".to_owned(),
+            key: "builtin:ai.prs_with_assistant".to_owned(),
+            value: 1.0,
+        },
+        RawValue {
+            person: "a".to_owned(),
+            key: "builtin:ai.prs_total".to_owned(),
+            value: 4.0,
+        },
+    ];
+
+    let people = assemble(&config, &roster, &values);
+
+    assert_eq!(people[0].context.get("ai_leverage"), Some(&25.0));
+    assert!(!people[0].factors.contains_key("ai_leverage"));
+}
+
+#[test]
+fn someone_below_the_sample_floor_is_not_ranked() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("a", &[("value", 10.0)]),
+        person("b", &[("value", 30.0)]),
+        person("thin", &[]),
+    ];
+
+    let report = score(&config, &now, &[]);
+    let thin = report
+        .people
+        .iter()
+        .find(|item| item.id == "thin")
+        .unwrap_or_else(|| panic!("thin is listed"));
+
+    assert!(!thin.scored, "a person with no factor is not scored");
+    assert!(thin.rank.is_none());
+    assert_eq!(report.scored, 2);
+    assert!(report.median.is_some());
+}
+
+#[test]
+fn an_outlier_does_not_outrank_the_next_person_once_winsorized() {
+    let config = one_factor(2, 50);
+    let now = vec![
+        person("a", &[("value", 1.0)]),
+        person("b", &[("value", 2.0)]),
+        person("c", &[("value", 3.0)]),
+        person("d", &[("value", 4.0)]),
+        person("outlier", &[("value", 1000.0)]),
+    ];
+
+    let report = score(&config, &now, &[]);
+    let score_of = |id: &str| {
+        report
+            .people
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| item.score)
+            .unwrap_or_else(|| panic!("{id} is scored"))
+    };
+
+    assert_eq!(
+        score_of("outlier"),
+        score_of("d"),
+        "winsor ties the extreme with the next value"
+    );
+}
+
+#[test]
+fn shapley_parts_sum_to_the_total_when_only_the_team_moves() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("a", &[("value", 15.0)]),
+        person("b", &[("value", 10.0)]),
+        person("c", &[("value", 20.0)]),
+        person("d", &[("value", 100.0)]),
+    ];
+    let prior = vec![
+        person("a", &[("value", 15.0)]),
+        person("b", &[("value", 12.0)]),
+        person("c", &[("value", 14.0)]),
+        person("d", &[("value", 16.0)]),
+    ];
+
+    let report = score(&config, &now, &prior);
+    let change = report
+        .people
+        .iter()
+        .find(|item| item.id == "a")
+        .and_then(|item| item.change.as_ref())
+        .unwrap_or_else(|| panic!("a has a change"));
+
+    assert_eq!(change.from_you, Some(0), "a did not move: {change:?}");
+    assert_eq!(
+        change.from_you.unwrap_or(0) + change.from_team.unwrap_or(0),
+        change.total,
+        "{change:?}"
+    );
+}
+
+#[test]
+fn shapley_parts_sum_to_the_total_when_one_person_moves() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("a", &[("value", 30.0)]),
+        person("b", &[("value", 10.0)]),
+        person("c", &[("value", 20.0)]),
+        person("d", &[("value", 40.0)]),
+    ];
+    let prior = vec![
+        person("a", &[("value", 10.0)]),
+        person("b", &[("value", 10.0)]),
+        person("c", &[("value", 20.0)]),
+        person("d", &[("value", 40.0)]),
+    ];
+
+    let report = score(&config, &now, &prior);
+    for item in &report.people {
+        let Some(change) = &item.change else {
+            continue;
+        };
+        assert_eq!(
+            change.from_you.unwrap_or(0) + change.from_team.unwrap_or(0),
+            change.total,
+            "{} {change:?}",
+            item.id
+        );
+    }
+    let ada = report
+        .people
+        .iter()
+        .find(|item| item.id == "a")
+        .and_then(|item| item.change.as_ref())
+        .unwrap_or_else(|| panic!("a changed"));
+    assert_ne!(ada.from_you, Some(0), "a moved: {ada:?}");
+}
+
+#[test]
+fn a_lower_is_better_factor_ranks_the_smaller_value_higher() {
+    let mut config = one_factor(2, 100);
+    config.pillars[0].factors[0].direction = Direction::LowerIsBetter;
+    let now = vec![
+        person("low", &[("value", 1.0)]),
+        person("high", &[("value", 9.0)]),
+    ];
+
+    let report = score(&config, &now, &[]);
+    let rank = |id: &str| {
+        report
+            .people
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| item.rank)
+    };
+
+    assert!(rank("low") < rank("high"), "{:?}", report.people);
+}
+
+#[test]
+fn the_person_ahead_names_the_pillar_gap() {
+    let config = one_factor(2, 100);
+    let now = vec![
+        person("low", &[("value", 1.0)]),
+        person("high", &[("value", 9.0)]),
+    ];
+
+    let report = score(&config, &now, &[]);
+    let behind = report
+        .people
+        .iter()
+        .find(|item| item.id == "low")
+        .and_then(|item| item.ahead.as_ref())
+        .unwrap_or_else(|| panic!("low has someone ahead"));
+
+    assert_eq!(behind.person_id, "high");
+    assert!(behind.gap > 0);
+    assert_eq!(behind.pillar_id, "only");
+}
+
+#[test]
+fn unknown_config_fields_are_refused() {
+    let Err(error) = ScoringConfig::parse(json!({"extra": true})) else {
+        panic!("the config should be refused");
+    };
+
+    assert!(error.to_string().contains("not valid"), "{error}");
+}

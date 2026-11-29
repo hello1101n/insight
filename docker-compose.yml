@@ -546,6 +546,7 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
       APP__gears__insight_v3_core__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/insight_v3"
       APP__gears__insight_v3_core__config__identity_url: "http://${IDENTITY_RESOLUTION_HOST:-identity-resolution}:${IDENTITY_RESOLUTION_INTERNAL_PORT:-8082}"
+      APP__gears__insight_v3_core__config__analytics_url: "http://analytics:8081"
       # Dev-only value — see .env.compose.example.
       APP__gears__insight_v3_core__config__ingest_token: "${INSIGHT_V3_INGEST_TOKEN:-insight-v3-core-local-dev-ingest-token}"
       APP__gears__insight_v3_core__config__anthropic_token: "${ANTHROPIC_API_KEY:-}"

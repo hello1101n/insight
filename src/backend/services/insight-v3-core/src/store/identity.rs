@@ -15,6 +15,8 @@ const ASSIGNMENTS_PAGE: usize = 500;
 
 const VISIBLE_PERSONS_BATCH: usize = 1000;
 
+const MAX_ROSTER: usize = 2000;
+
 #[cfg(test)]
 const FIXED_CALLER: Uuid = Uuid::nil();
 
@@ -32,6 +34,13 @@ struct MeRole {
 #[derive(Debug, Deserialize)]
 struct NamedPeople {
     items: Vec<NamedPerson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PeoplePage {
+    items: Vec<NamedPerson>,
+    #[serde(default)]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -415,6 +424,61 @@ impl IdentityClient {
         Ok(visible)
     }
 
+    pub(crate) async fn tenant_people(
+        &self,
+        authorization: Option<&str>,
+    ) -> Result<Vec<(PersonId, String)>, IdentityError> {
+        let (http, base_url) = match &self.mode {
+            Mode::Live { http, base_url } => (http, base_url.as_str()),
+            #[cfg(test)]
+            Mode::Fixed(fixed) => {
+                if !fixed.names.is_empty() {
+                    return Ok(fixed
+                        .names
+                        .iter()
+                        .map(|(person, name)| (PersonId::new(*person), name.clone()))
+                        .collect());
+                }
+                return match &fixed.roster {
+                    Roster::Whole(people) | Roster::CutShort(people) => Ok(people
+                        .iter()
+                        .copied()
+                        .map(|person| (PersonId::new(person), person.to_string()))
+                        .collect()),
+                    Roster::Unreachable => Err(IdentityError::Refused(503)),
+                };
+            }
+        };
+
+        let mut people = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = HashSet::new();
+        loop {
+            let mut url = format!("{base_url}/v1/people?visibility=tenant&limit=500");
+            if let Some(cursor) = &cursor {
+                url.push_str("&cursor=");
+                url.push_str(&encode_query(cursor));
+            }
+            let page: PeoplePage = read(http, &url, authorization).await?;
+            for person in page.items {
+                let Some((id, name)) = person.shown() else {
+                    continue;
+                };
+                if people.len() == MAX_ROSTER {
+                    return Err(IdentityError::Truncated);
+                }
+                people.push((id, name));
+            }
+            let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
+                return Ok(people);
+            };
+            if !seen.insert(next.clone()) {
+                return Err(IdentityError::Truncated);
+            }
+            cursor = Some(next);
+        }
+    }
+
     pub(crate) async fn holds_admin(
         &self,
         authorization: Option<&str>,
@@ -461,6 +525,22 @@ impl IdentityClient {
 
         administrators_in(&listed)
     }
+}
+
+fn encode_query(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            _ => {
+                let _ = std::write!(&mut encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
 }
 
 fn administrators_in(listed: &AssignmentList) -> Result<Vec<PersonId>, IdentityError> {

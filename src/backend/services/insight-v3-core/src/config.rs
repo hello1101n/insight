@@ -269,6 +269,7 @@ pub(crate) struct GearConfig {
     pub(crate) chat_model: String,
     pub(crate) database_url: String,
     pub(crate) identity_url: String,
+    pub(crate) analytics_url: String,
     pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
     pub(crate) external_sources: Vec<ExternalSourceConfig>,
@@ -294,6 +295,7 @@ impl Default for GearConfig {
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
             database_url: String::new(),
             identity_url: String::new(),
+            analytics_url: String::new(),
             mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
             external_sources: Vec::new(),
@@ -338,6 +340,7 @@ pub(crate) struct ValidatedConfig {
     chat_model: String,
     database_url: String,
     identity_url: String,
+    analytics_url: String,
     mcp: McpConfig,
     alerts: AlertsConfig,
     external_sources: ExternalSourceRegistry,
@@ -364,6 +367,7 @@ impl fmt::Debug for GearConfig {
             .field("chat_model", &self.chat_model)
             .field("database_url", &REDACTED)
             .field("identity_url", &self.identity_url)
+            .field("analytics_url", &self.analytics_url)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
             .field("external_sources", &self.external_sources)
@@ -417,6 +421,7 @@ impl fmt::Debug for ValidatedConfig {
             .field("chat_model", &self.chat_model)
             .field("database_url", &REDACTED)
             .field("identity_url", &self.identity_url)
+            .field("analytics_url", &self.analytics_url)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
             .field("external_sources", &self.external_sources)
@@ -500,6 +505,10 @@ impl ValidatedConfig {
 
     pub(crate) fn identity_url(&self) -> &str {
         &self.identity_url
+    }
+
+    pub(crate) fn analytics_url(&self) -> &str {
+        self.analytics_url.trim_end_matches('/')
     }
 
     pub(crate) fn clickhouse_database(&self) -> &str {
@@ -632,6 +641,7 @@ impl GearConfig {
             chat_model: self.chat_model,
             database_url: self.database_url,
             identity_url: self.identity_url,
+            analytics_url: self.analytics_url,
             mcp: self.mcp,
             alerts,
             external_sources,

@@ -30,6 +30,7 @@ export interface IdentitiesSearch {
 export interface MetricsViewSearch {
   metrics?: string;
   compare?: string;
+  focus?: string;
 }
 
 export interface DashboardListSearch {
@@ -125,9 +126,11 @@ export function validateIdentitiesSearch(raw: Record<string, unknown>): Identiti
 }
 
 export function validateMetricsViewSearch(raw: Record<string, unknown>): MetricsViewSearch {
+  const focus = str(raw.focus)?.toLowerCase();
   return {
     metrics: list(raw.metrics, METRIC_KEY),
     compare: list(str(raw.compare)?.toLowerCase(), PERSON_ID),
+    focus: focus && PERSON_ID.test(focus) ? focus : undefined,
   };
 }
 

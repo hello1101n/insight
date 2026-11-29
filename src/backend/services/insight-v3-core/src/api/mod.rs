@@ -17,6 +17,7 @@ pub(crate) mod metric_run;
 pub(crate) mod personal_metrics;
 pub(crate) mod pins;
 pub(crate) mod raw_data;
+pub(crate) mod scoring;
 pub(crate) mod sharing;
 pub(crate) mod tables;
 pub(crate) mod tags;
@@ -106,6 +107,9 @@ pub(crate) struct AppState {
     widget_run_slots: Arc<tokio::sync::Semaphore>,
     alerts: Option<Alerts>,
     record_links: RecordLinks,
+    scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    analytics_url: String,
+    preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
 }
 
 #[derive(Debug)]
@@ -216,7 +220,50 @@ impl AppState {
             )),
             alerts: None,
             record_links: RecordLinks::default(),
+            scoring: Arc::new(crate::store::scoring::MemoryScoring::default()),
+            analytics_url: String::new(),
+            preset_scores: std::sync::Mutex::new(None),
         }
+    }
+
+    pub(crate) fn with_scoring(
+        mut self,
+        scoring: Arc<dyn crate::store::scoring::ScoringStore>,
+    ) -> Self {
+        self.scoring = scoring;
+        self
+    }
+
+    pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
+        self.analytics_url = analytics_url;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_preset_scores(
+        self,
+        readings: crate::domain::scoring::PresetReadings,
+    ) -> Self {
+        *self
+            .preset_scores
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(readings);
+        self
+    }
+
+    pub(crate) fn scoring(&self) -> &dyn crate::store::scoring::ScoringStore {
+        self.scoring.as_ref()
+    }
+
+    pub(crate) fn analytics_url(&self) -> &str {
+        &self.analytics_url
+    }
+
+    pub(crate) fn preset_scores(&self) -> Option<crate::domain::scoring::PresetReadings> {
+        self.preset_scores
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn with_alerts(mut self, alerts: Alerts) -> Self {
@@ -468,6 +515,7 @@ pub(crate) fn register_routes(
     let api = datasets::register_routes(api, openapi, &state);
     let api = tables::register_routes(api, openapi, &state);
     let api = personal_metrics::register_routes(api, openapi, &state);
+    let api = scoring::register_routes(api, openapi, &state);
     let api = metric_run::register_routes(api, openapi, state.clone());
     let api = metric_drilldown::register_routes(api, openapi, state.clone());
     let api = alerts::register_routes(api, openapi, &state);

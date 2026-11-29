@@ -2545,4 +2545,6 @@ fn every_tool_router_is_part_of_the_server() {
 
     assert!(server.tool_router.has_route("make_metric_personal"));
     assert!(server.tool_router.has_route("share_metric"));
+    assert!(server.tool_router.has_route("set_scoring_config"));
+    assert!(server.tool_router.has_route("recalculate_scores"));
 }
