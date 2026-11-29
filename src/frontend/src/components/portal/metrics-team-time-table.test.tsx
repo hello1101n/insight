@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { NormalizedMetricResult } from "@/lib/metrics/collection";
 import { teamTimePeriods } from "@/lib/portal/metrics-team-time";
 import { LINES_KEY, withCombinedResults } from "@/lib/portal/metrics-view-combined";
+import { personalDefinition } from "@/lib/portal/personal-metrics";
 
 import { MetricsTeamTimeTable } from "./metrics-team-time-table";
 
@@ -136,6 +137,53 @@ describe("MetricsTeamTimeTable", () => {
     );
 
     expect(cellsOf("Review hours")).toEqual(["4", "—"]);
+  });
+
+  it("never sums a personal metric's members when insight-v3 gave no team value", () => {
+    const average = metric("personal.review", "Review hours", [["alex", 10], ["jamie", 2]]);
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average]])}
+        before={new Map([["personal.review", average]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+      />,
+    );
+
+    expect(cellsOf("Review hours")).toEqual(["—", "—"]);
+  });
+
+  it("names a neutral personal metric by its own calculation", () => {
+    const review = personalDefinition({
+      id: "review",
+      label: "Review hours",
+      unit: null,
+      format: "number",
+      direction: "neutral",
+      description: null,
+      calculation: "avg",
+      shared_by: null,
+    });
+    const average = metric("personal.review", "Review hours", [["alex", 10]], {
+      direction: "neutral",
+    });
+    render(
+      <MetricsTeamTimeTable
+        keys={["personal.review"]}
+        after={new Map([["personal.review", average]])}
+        before={new Map([["personal.review", average]])}
+        afterTeam={new Map([["personal.review", 4]])}
+        beforeTeam={new Map([["personal.review", 3]])}
+        memberIds={TEAM}
+        periods={PERIODS}
+        personal={new Map([["personal.review", review]])}
+      />,
+    );
+
+    expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
+      "Review hours · Average",
+    ]);
   });
 
   it("sums the team's values in each period and writes the change after the After value", () => {

@@ -2,6 +2,7 @@ import { addDays, subDays } from "date-fns";
 
 import { parseISOCalendarDate, toISODate, type DateRange } from "@/api/period-to-date-range";
 import { finiteValue, type NormalizedMetricResult } from "@/lib/metrics/collection";
+import { isPersonalKey } from "@/lib/portal/personal-metrics";
 
 export const TEAM_TIME_WEEKS = [1, 2, 4] as const;
 
@@ -78,7 +79,8 @@ export function teamValue(
   memberIds: readonly string[],
   given: TeamValues,
 ): number | null {
-  return given.has(key) ? (given.get(key) ?? null) : teamSum(result, memberIds);
+  if (given.has(key) || isPersonalKey(key)) return given.get(key) ?? null;
+  return teamSum(result, memberIds);
 }
 
 // Known bug: only sum metrics get a team value; medians, rates and distinct counts show "—".

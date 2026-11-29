@@ -300,6 +300,7 @@ export function MetricsView() {
             members={members}
             teams={teams}
             metricKeys={metricKeys}
+            personal={personalByKey}
             after={{ ...data, byKey }}
             before={{ ...before, byKey: beforeByKey }}
             periods={periods}
