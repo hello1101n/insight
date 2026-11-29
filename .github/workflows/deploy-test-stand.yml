@@ -533,6 +533,49 @@ jobs:
           echo "lines above."
           exit 1
 
+      # A deploy that cut the stand over to the canonical tenant submits the
+      # tenant-cutover-rebuild Workflow (deploy/TENANT_IDENTITY_UPGRADE.md). Until
+      # it ends, the identity inputs still hold the old tenant and the identity
+      # map is empty, so gold below would answer no one. Wait for it and say how
+      # it ended; a failed rebuild is not resubmitted, so it fails the run here.
+      - name: 'Stage 3/5 — wait for the tenant cutover rebuild'
+        id: cutover_rebuild
+        if: steps.stages.outputs.run_seed == 'true' && inputs.candidate_artifact != ''
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          kube_context="$(yq -r '.kubeContext' "$INVENTORY_FILE")"
+          k() { kubectl --context "$kube_context" -n "$STAND_NAMESPACE" "$@"; }
+          label=insight.cyberfabric.com/tenant-cutover=rebuild
+          latest() {
+            k get workflows -l "$label" -o json \
+              | jq -r '.items | sort_by(.metadata.creationTimestamp) | last // empty
+                  | "\(.metadata.name) \(.status.phase // "Pending")"'
+          }
+          if ! out="$(latest)"; then
+            echo "::warning::could not list the stand's Workflows; not waiting for a tenant cutover rebuild."
+            exit 0
+          fi
+          if [ -z "$out" ]; then
+            echo "==> no tenant cutover rebuild on the stand"
+            exit 0
+          fi
+          read -r name phase <<<"$out"
+          while [ "$phase" = "Pending" ] || [ "$phase" = "Running" ]; do
+            echo "==> $name is $phase; waiting"
+            sleep 60
+            read -r name phase <<<"$(latest)"
+          done
+          echo "==> $name ended $phase"
+          k get workflow "$name" -o json \
+            | jq -r '.status.nodes[] | select(.type == "Pod" or .type == "Retry")
+                | "    \(.displayName): \(.phase)"' | sort -u
+          if [ "$phase" != "Succeeded" ]; then
+            echo "::error::the tenant cutover rebuild $name ended $phase; gold over the old identity inputs answers no one."
+            echo "Read its failed step operator-side: argo -n $STAND_NAMESPACE logs $name"
+            exit 1
+          fi
+
       # INVARIANT: a candidate keeps the stand's data and a deploy never runs dbt;
       # rebuild gold here, as a sync would, so the suite reads the gold it ships.
       - name: 'Stage 3/5 — rebuild gold over the retained dataset'
