@@ -269,7 +269,7 @@ describe("MetricsTable header", () => {
 });
 
 describe("MetricsTable duration cell", () => {
-  it("writes a duration as hours and minutes", () => {
+  it("writes a duration under an hour as minutes only", () => {
     const hours = {
       ...metaFor("collab.meeting_hours"),
       unit: "h",
@@ -285,6 +285,6 @@ describe("MetricsTable duration cell", () => {
       { wrapper: Providers }
     );
 
-    expect(screen.getByText("0 h 47 min")).toBeInTheDocument();
+    expect(screen.getByText("47 min")).toBeInTheDocument();
   });
 });
