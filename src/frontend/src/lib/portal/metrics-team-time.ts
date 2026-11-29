@@ -69,7 +69,7 @@ export function formatPeriodRange({ from, to }: DateRange): string {
 }
 
 // Known bug: only sum metrics get a team value; medians, rates and distinct counts show "—".
-// https://github.com/constructorfabric/insight/issues/4412
+// https://github.com/hello1101n/insight/issues/194
 export function teamSum(
   result: NormalizedMetricResult,
   memberIds: readonly string[],
