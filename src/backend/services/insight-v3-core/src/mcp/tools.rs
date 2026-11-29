@@ -1367,9 +1367,7 @@ impl CustomSurfaces {
             compare_to: window.compare_to,
             config_version: window.config_version,
         };
-        match crate::api::scoring::run_calculation(&self.state, caller, &parts.headers, request)
-            .await
-        {
+        match crate::api::scoring::run_calculation(&self.state, caller, request).await {
             Ok(body) => CallToolResult::structured(body),
             Err(error) => refuse(&error.to_string()),
         }

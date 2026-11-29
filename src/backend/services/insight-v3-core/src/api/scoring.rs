@@ -33,6 +33,40 @@ const MAX_WINDOW_DAYS: i64 = 400;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
 
+pub(crate) struct ScoringService {
+    client: authenticator_sdk::ServiceTokenClient,
+    tenant_id: String,
+}
+
+impl std::fmt::Debug for ScoringService {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScoringService")
+            .field("tenant_id", &self.tenant_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScoringService {
+    pub(crate) fn open(
+        name: &str,
+        key_path: &std::path::Path,
+        endpoint: &str,
+        tenant_id: &str,
+    ) -> Result<Self, CanonicalError> {
+        let client =
+            authenticator_sdk::ServiceTokenClient::from_key_file(name, key_path, endpoint)?;
+        Ok(Self {
+            client,
+            tenant_id: tenant_id.to_owned(),
+        })
+    }
+
+    async fn bearer(&self) -> Result<String, CanonicalError> {
+        self.client.bearer(&self.tenant_id).await
+    }
+}
+
 #[resource_error("gts.cf.insight.insight_v3_core.scoring.v1~")]
 struct ScoringApiError;
 
@@ -210,14 +244,13 @@ async fn recalculate(
     Json(request): Json<RecalculateRequest>,
 ) -> Result<Response, CanonicalError> {
     let caller = admin(&state, &headers).await?;
-    let body = run_calculation(&state, caller, &headers, request).await?;
+    let body = run_calculation(&state, caller, request).await?;
     Ok(Json(body).into_response())
 }
 
 pub(crate) async fn run_calculation(
     state: &AppState,
     caller: Caller,
-    headers: &HeaderMap,
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
     check_window(&request.from, &request.to).map_err(field("from"))?;
@@ -238,7 +271,6 @@ pub(crate) async fn run_calculation(
     let (now, prior) = readings(
         state,
         &caller,
-        headers,
         &config,
         &request.from,
         &request.to,
@@ -342,7 +374,6 @@ async fn load_config(
 async fn readings(
     state: &AppState,
     caller: &Caller,
-    headers: &HeaderMap,
     config: &ScoringConfig,
     from: &str,
     to: &str,
@@ -357,39 +388,26 @@ async fn readings(
     if let Some(PresetReadings { now, prior }) = state.preset_scores() {
         return Ok((now, prior));
     }
-    let authorization = forwarded(headers)?;
-    let header = HeaderValue::from_str(authorization)
-        .map_err(|_| ScoringApiError::forbidden("the caller could not be identified"))?;
+    let authorization = service_authorization(state).await?;
     let roster = state
         .identity()
-        .tenant_people(Some(authorization))
-        .await
-        .map_err(|error| identity_error(&error))?;
-    let asked: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
-    // WORKAROUND: analytics refuses a batch that names a person the caller cannot see.
-    let visible = state
-        .identity()
-        .visible(&header, &asked)
+        .tenant_people(Some(&authorization))
         .await
         .map_err(|error| identity_error(&error))?;
     let people: Vec<RosterPerson> = roster
         .iter()
-        .filter(|(id, _)| visible.contains(id))
         .map(|(id, name)| RosterPerson {
             id: id.to_string(),
             name: name.clone(),
         })
         .collect();
-    let ids: Vec<PersonId> = people
-        .iter()
-        .filter_map(|person| PersonId::parse(&person.id))
-        .collect();
+    let ids: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
     let now = read_window(
         state,
         caller,
         config,
         WindowRead {
-            authorization,
+            authorization: &authorization,
             roster: &people,
             ids: &ids,
             from,
@@ -404,7 +422,7 @@ async fn readings(
                 caller,
                 config,
                 WindowRead {
-                    authorization,
+                    authorization: &authorization,
                     roster: &people,
                     ids: &ids,
                     from,
@@ -792,6 +810,19 @@ fn shown_optional(show: bool, value: Value) -> Value {
 
 fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
     PersonId::parse(id).is_some_and(|person| visible.contains(&person))
+}
+
+async fn service_authorization(state: &AppState) -> Result<String, CanonicalError> {
+    let Some(service) = state.scoring_service() else {
+        return Err(ScoringApiError::invalid_field(
+            "service_token",
+            "scoring has no service credential, so it cannot read the tenant".to_owned(),
+        ));
+    };
+    service.bearer().await.map_err(|error| {
+        tracing::error!(%error, "the scoring service token was not issued");
+        ScoringApiError::internal()
+    })
 }
 
 fn forwarded(headers: &HeaderMap) -> Result<&str, CanonicalError> {

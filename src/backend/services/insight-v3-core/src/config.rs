@@ -270,6 +270,10 @@ pub(crate) struct GearConfig {
     pub(crate) database_url: String,
     pub(crate) identity_url: String,
     pub(crate) analytics_url: String,
+    pub(crate) service_name: String,
+    pub(crate) service_token_endpoint: String,
+    pub(crate) service_private_key_path: String,
+    pub(crate) tenant_id: String,
     pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
     pub(crate) external_sources: Vec<ExternalSourceConfig>,
@@ -296,6 +300,10 @@ impl Default for GearConfig {
             database_url: String::new(),
             identity_url: String::new(),
             analytics_url: String::new(),
+            service_name: "insight-v3".to_owned(),
+            service_token_endpoint: String::new(),
+            service_private_key_path: String::new(),
+            tenant_id: String::new(),
             mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
             external_sources: Vec::new(),
@@ -323,6 +331,13 @@ impl StoreConfig {
     }
 }
 
+pub(crate) struct ServiceCredential<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) endpoint: &'a str,
+    pub(crate) key_path: &'a str,
+    pub(crate) tenant_id: &'a str,
+}
+
 pub(crate) struct ValidatedConfig {
     clickhouse_url: String,
     clickhouse_database: String,
@@ -341,6 +356,10 @@ pub(crate) struct ValidatedConfig {
     database_url: String,
     identity_url: String,
     analytics_url: String,
+    service_name: String,
+    service_token_endpoint: String,
+    service_private_key_path: String,
+    tenant_id: String,
     mcp: McpConfig,
     alerts: AlertsConfig,
     external_sources: ExternalSourceRegistry,
@@ -368,6 +387,10 @@ impl fmt::Debug for GearConfig {
             .field("database_url", &REDACTED)
             .field("identity_url", &self.identity_url)
             .field("analytics_url", &self.analytics_url)
+            .field("service_name", &self.service_name)
+            .field("service_token_endpoint", &self.service_token_endpoint)
+            .field("service_private_key_path", &self.service_private_key_path)
+            .field("tenant_id", &self.tenant_id)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
             .field("external_sources", &self.external_sources)
@@ -422,6 +445,10 @@ impl fmt::Debug for ValidatedConfig {
             .field("database_url", &REDACTED)
             .field("identity_url", &self.identity_url)
             .field("analytics_url", &self.analytics_url)
+            .field("service_name", &self.service_name)
+            .field("service_token_endpoint", &self.service_token_endpoint)
+            .field("service_private_key_path", &self.service_private_key_path)
+            .field("tenant_id", &self.tenant_id)
             .field("mcp", &self.mcp)
             .field("alerts", &RedactedAlerts(&self.alerts))
             .field("external_sources", &self.external_sources)
@@ -509,6 +536,18 @@ impl ValidatedConfig {
 
     pub(crate) fn analytics_url(&self) -> &str {
         self.analytics_url.trim_end_matches('/')
+    }
+
+    pub(crate) fn service_credential(&self) -> Option<ServiceCredential<'_>> {
+        if self.service_token_endpoint.is_empty() {
+            return None;
+        }
+        Some(ServiceCredential {
+            name: &self.service_name,
+            endpoint: &self.service_token_endpoint,
+            key_path: &self.service_private_key_path,
+            tenant_id: &self.tenant_id,
+        })
     }
 
     pub(crate) fn clickhouse_database(&self) -> &str {
@@ -620,6 +659,11 @@ impl GearConfig {
             return Err(ConfigError::IncompleteQueryCredentials);
         }
         validate_mcp(&self.mcp)?;
+        validate_service_credential(
+            &self.service_token_endpoint,
+            &self.service_private_key_path,
+            &self.tenant_id,
+        )?;
         let alerts = validate_alerts(self.alerts)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
@@ -642,6 +686,10 @@ impl GearConfig {
             database_url: self.database_url,
             identity_url: self.identity_url,
             analytics_url: self.analytics_url,
+            service_name: self.service_name,
+            service_token_endpoint: self.service_token_endpoint,
+            service_private_key_path: self.service_private_key_path,
+            tenant_id: self.tenant_id,
             mcp: self.mcp,
             alerts,
             external_sources,
@@ -694,6 +742,18 @@ fn require_non_empty(field: &'static str, value: &str) -> Result<(), ConfigError
         return Err(ConfigError::Empty(field));
     }
 
+    Ok(())
+}
+
+fn validate_service_credential(
+    endpoint: &str,
+    key_path: &str,
+    tenant_id: &str,
+) -> Result<(), ConfigError> {
+    let any = !endpoint.is_empty() || !key_path.is_empty() || !tenant_id.is_empty();
+    if any && (endpoint.is_empty() || key_path.is_empty() || tenant_id.is_empty()) {
+        return Err(ConfigError::IncompleteServiceCredential);
+    }
     Ok(())
 }
 
@@ -810,6 +870,10 @@ pub(crate) enum ConfigError {
     EmptyCredentials,
     #[error("clickhouse_query_user and clickhouse_query_password must both be set or both empty")]
     IncompleteQueryCredentials,
+    #[error(
+        "service_token_endpoint, service_private_key_path and tenant_id must all be set or all empty"
+    )]
+    IncompleteServiceCredential,
     #[error("ingest_token must be at least {MIN_INGEST_TOKEN_BYTES} bytes")]
     IngestTokenTooShort,
     #[error("ingest_token must be at most {MAX_INGEST_TOKEN_BYTES} bytes")]

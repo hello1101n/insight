@@ -109,6 +109,7 @@ pub(crate) struct AppState {
     record_links: RecordLinks,
     scoring: Arc<dyn crate::store::scoring::ScoringStore>,
     analytics_url: String,
+    scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
 }
 
@@ -222,6 +223,7 @@ impl AppState {
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoring::default()),
             analytics_url: String::new(),
+            scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
         }
     }
@@ -236,6 +238,11 @@ impl AppState {
 
     pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
         self.analytics_url = analytics_url;
+        self
+    }
+
+    pub(crate) fn with_scoring_service(mut self, service: scoring::ScoringService) -> Self {
+        self.scoring_service = Some(Arc::new(service));
         self
     }
 
@@ -257,6 +264,10 @@ impl AppState {
 
     pub(crate) fn analytics_url(&self) -> &str {
         &self.analytics_url
+    }
+
+    pub(crate) fn scoring_service(&self) -> Option<&scoring::ScoringService> {
+        self.scoring_service.as_deref()
     }
 
     pub(crate) fn preset_scores(&self) -> Option<crate::domain::scoring::PresetReadings> {
