@@ -274,8 +274,6 @@ export function ScoreDetailView({
               })}`
             : null}
         </p>
-      ) : detail.show_ranks && subject.rank === 1 ? (
-        <p className="text-sm">{t("scoring.first", { scored: detail.scored })}</p>
       ) : null}
 
       {subject.context.map((item) => (

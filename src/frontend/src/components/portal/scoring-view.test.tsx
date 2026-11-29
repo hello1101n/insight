@@ -251,6 +251,17 @@ describe("ScoringScreen", () => {
     expect(await screen.findByText(/because Bea Report's own numbers changed/)).toBeInTheDocument();
   });
 
+  it("adds no line under the first-ranked person's score", () => {
+    portalRouter.set({ focus: REPORT });
+    const first = detail();
+    first.person.rank = 1;
+    first.person.ahead = null;
+    mocks.detail = { data: first, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.queryByText(/First of/)).not.toBeInTheDocument();
+  });
+
   it("says when a score has not been published", () => {
     mocks.list = { data: null, isPending: false, isError: false };
     render(<ScoringScreen person={MANAGER} />);
