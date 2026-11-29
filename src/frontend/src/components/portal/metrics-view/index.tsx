@@ -180,6 +180,8 @@ export function MetricsView() {
     timeTeam ? timeTeam.memberIds : memberIds,
     timeTeam ? periods.after : dateRange,
   );
+  // Known bug: Before uses today's team members, not the team before the change date.
+  // https://github.com/constructorfabric/insight/issues/4411
   const before = useMetricsViewData(
     timeTeam ? requestKeys : NO_KEYS,
     timeTeam ? timeTeam.memberIds : NO_IDS,
