@@ -28,6 +28,8 @@ pub(crate) struct PersonReport {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) scored: bool,
+    #[serde(default)]
+    pub(crate) scored_before: bool,
     pub(crate) score: Option<i32>,
     pub(crate) band_id: Option<String>,
     pub(crate) band_label: Option<String>,
@@ -137,13 +139,13 @@ pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> St
 }
 
 /// Rank, median, and the person ahead are recomputed over the people this caller can see.
-/// The stored score stays the org-relative number. The change split uses only scored people,
-/// so it stays when every scored person is visible. One hidden unscored row does not clear it.
+/// The stored score stays the org-relative number. The change split uses the people scored in
+/// either window, so it stays when all of them are visible. One hidden unscored row does not clear it.
 pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
     let scored_are_visible = report
         .people
         .iter()
-        .filter(|person| person.scored)
+        .filter(|person| person.scored || person.scored_before)
         .all(|person| visible.contains(&person.id));
     let mut people: Vec<PersonReport> = report
         .people
@@ -228,6 +230,7 @@ pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputP
             id: person.id.clone(),
             name: person.name.clone(),
             scored,
+            scored_before: earlier.eligible.contains(person.id.as_str()),
             score: score_value,
             band_id,
             band_label,

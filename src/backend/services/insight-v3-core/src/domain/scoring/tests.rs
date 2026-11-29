@@ -573,3 +573,31 @@ fn an_unscored_hidden_person_does_not_hide_the_change_split() {
     assert!(change.from_you.is_none(), "{change:?}");
     assert!(change.from_team.is_none(), "{change:?}");
 }
+
+#[test]
+fn a_hidden_person_scored_only_in_the_prior_window_hides_the_change_split() {
+    let config = one_factor(2, 100);
+    let mut now = Vec::new();
+    let mut prior = Vec::new();
+    for index in 0..23 {
+        let id = format!("s{index:02}");
+        now.push(person(&id, &[("value", f64::from(index + 1))]));
+        prior.push(person(&id, &[("value", 1.0)]));
+    }
+    now.push(person("gone", &[]));
+    prior.push(person("gone", &[("value", 50.0)]));
+    let report = score(&config, &now, &prior);
+    assert_eq!(report.scored, 23);
+
+    let visible: std::collections::HashSet<String> =
+        (0..23).map(|index| format!("s{index:02}")).collect();
+    let hidden_scored = view_for(&report, &visible);
+    let Some(person) = hidden_scored.people.iter().find(|item| item.id == "s01") else {
+        panic!("s01 is still visible");
+    };
+    let Some(change) = person.change.as_ref() else {
+        panic!("s01 still has a change");
+    };
+    assert!(change.from_you.is_none(), "{change:?}");
+    assert!(change.from_team.is_none(), "{change:?}");
+}
