@@ -105,6 +105,7 @@ pub(crate) struct AppState {
     drilldown_slots: Arc<tokio::sync::Semaphore>,
     preview_slots: Arc<tokio::sync::Semaphore>,
     widget_run_slots: Arc<tokio::sync::Semaphore>,
+    scoring_slots: Arc<tokio::sync::Semaphore>,
     alerts: Option<Alerts>,
     record_links: RecordLinks,
     scoring: Arc<dyn crate::store::scoring::ScoringStore>,
@@ -219,6 +220,7 @@ impl AppState {
             widget_run_slots: Arc::new(tokio::sync::Semaphore::new(
                 dashboard_widgets::MAX_CONCURRENT_WIDGET_RUNS,
             )),
+            scoring_slots: Arc::new(tokio::sync::Semaphore::new(scoring::MAX_CONCURRENT_RUNS)),
             alerts: None,
             record_links: RecordLinks::default(),
             scoring: Arc::new(crate::store::scoring::MemoryScoring::default()),
@@ -343,6 +345,10 @@ impl AppState {
 
     pub(crate) fn widget_run_slots(&self) -> &Arc<tokio::sync::Semaphore> {
         &self.widget_run_slots
+    }
+
+    pub(crate) fn scoring_slots(&self) -> &Arc<tokio::sync::Semaphore> {
+        &self.scoring_slots
     }
 
     #[cfg(test)]

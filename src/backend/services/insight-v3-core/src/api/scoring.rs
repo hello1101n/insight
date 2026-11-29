@@ -36,6 +36,7 @@ const MAX_WINDOW_DAYS: i64 = 400;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
+pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
 
 pub(crate) struct ScoringService {
     client: authenticator_sdk::ServiceTokenClient,
@@ -197,6 +198,7 @@ pub(crate) fn register_routes(
         .error_400(openapi)
         .error_403(openapi)
         .error_404(openapi)
+        .error_429(openapi)
         .error_500(openapi)
         .handler(recalculate)
         .register(Router::new(), openapi)
@@ -324,6 +326,17 @@ pub(crate) async fn run_calculation(
             "the comparison window has the same length as the scored window".to_owned(),
         ));
     }
+    // INVARIANT: the permit lives until the run answers; it is what caps
+    // concurrent scoring runs at MAX_CONCURRENT_RUNS.
+    let _permit = Arc::clone(state.scoring_slots())
+        .try_acquire_owned()
+        .map_err(|_| {
+            ScoringApiError::resource_exhausted(
+                "a scoring run is in progress; try again when it ends",
+            )
+            .with_quota_violation("scoring runs", "concurrency limit reached")
+            .create()
+        })?;
     let (version, config) = load_config(state, request.config_version).await?;
     let (now, prior) = readings(
         state,
@@ -1494,6 +1507,30 @@ mod tests {
         );
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[tokio::test]
+    async fn a_run_is_refused_while_another_run_holds_the_slot() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let run = serde_json::json!({"from": "2026-06-06", "to": "2026-07-06", "dry_run": true});
+        let held = Arc::clone(state.scoring_slots()).try_acquire_owned();
+        assert!(held.is_ok());
+
+        let (status, body) = send(app.clone(), "POST", "/v1/scoring/runs", Some(run.clone())).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+
+        drop(held);
+        let (status, body) = send(app, "POST", "/v1/scoring/runs", Some(run)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     #[tokio::test]
