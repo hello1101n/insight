@@ -11,7 +11,7 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
-import type { ScoreDetail, ScoreList, ScoreRow } from "@/api/scoring-client";
+import type { ScoreDetail, ScoreFactor, ScoreList, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { formatRange } from "@/lib/date-range-label";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
@@ -91,7 +91,10 @@ export function ScoreListView({
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-6">
       <header className="flex items-baseline justify-between gap-4">
-        <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
+        <h1 className="text-xl font-semibold">
+          {t("nav.items.scoring")}{" "}
+          <span className="font-normal text-muted-foreground">{list.scoring_version}</span>
+        </h1>
         <p className="text-sm text-muted-foreground">{periodLabel(list.from, list.to)}</p>
       </header>
       <div className="overflow-x-auto rounded-xl border">
@@ -187,6 +190,7 @@ export function ScoreDetailView({
             <p className="mt-1 text-sm">{subject.name}</p>
           </div>
           <div className="text-right text-sm">
+            <FormulaTip detail={detail} />
             <p className="text-muted-foreground">{t("scoring.org_relative")}</p>
             {subject.band_label ? (
               <p className="mt-2 font-medium">{subject.band_label}</p>
@@ -446,6 +450,104 @@ function InfoTip({ title, body }: { title: string; body: string }) {
         <PopoverTitle className={TEXT_NAME}>{title}</PopoverTitle>
         <PopoverDescription className={TEXT_BODY}>{body}</PopoverDescription>
         <p className={cn(TEXT_BODY, "text-muted-foreground")}>{t("scoring.split_info")}</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function FormulaTip({ detail }: { detail: ScoreDetail }) {
+  const { t } = useTranslation();
+  const subject = detail.person;
+  const version = detail.scoring_version;
+
+  function parts(factors: ScoreFactor[]): string {
+    const weighted = factors.every((factor) => factor.weight != null);
+    const total = factors.reduce((sum, factor) => sum + (factor.weight ?? 0), 0);
+    return factors
+      .map((factor) => {
+        const percentile = Math.round(factor.percentile);
+        if (!weighted || total === 0) {
+          return t("scoring.formula.part_unweighted", { label: factor.label, percentile });
+        }
+        const share = Math.round(((factor.weight ?? 0) / total) * 100);
+        return t("scoring.formula.part", { share, label: factor.label, percentile });
+      })
+      .join(" + ");
+  }
+
+  function factorLine(factor: ScoreFactor): string {
+    const value = `${formatRaw(factor.raw)} ${factor.unit ?? ""}`.trim();
+    const percentile = Math.round(factor.percentile);
+    if (factor.direction == null) {
+      return t("scoring.formula.factor_plain", { label: factor.label, value, percentile });
+    }
+    return t("scoring.formula.factor", {
+      label: factor.label,
+      value,
+      direction: t(`scoring.formula.${factor.direction}`),
+      percentile,
+    });
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className="cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 hover:text-foreground"
+          />
+        }
+      >
+        {t("scoring.formula.version", { version })}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-[70vh] w-96 gap-2 overflow-y-auto p-3 text-left">
+        <PopoverTitle className={TEXT_NAME}>{t("scoring.formula.title")}</PopoverTitle>
+        <p className={cn(TEXT_BODY, "text-muted-foreground")}>
+          {detail.config_version == null
+            ? t("scoring.formula.default_config", { version })
+            : t("scoring.formula.config", { version, config: detail.config_version })}
+        </p>
+        {subject.scored && subject.score != null ? (
+          <div className={cn(TEXT_BODY, "flex flex-col gap-2 tabular-nums")}>
+            <p className="font-medium">
+              {t("scoring.formula.score", {
+                sum: subject.pillars.map((pillar) => pillar.points).join(" + "),
+                score: subject.score,
+              })}
+            </p>
+            {subject.pillars.map((pillar) => (
+              <div key={pillar.id}>
+                <p>
+                  {t("scoring.formula.pillar", {
+                    label: pillar.label,
+                    weight: pillar.weight,
+                    level: pillar.level,
+                    points: pillar.points,
+                  })}
+                </p>
+                <p className="pl-3 text-muted-foreground">
+                  {t("scoring.formula.level", { level: pillar.level, parts: parts(pillar.factors) })}
+                </p>
+                {pillar.factors.map((factor) => (
+                  <p key={factor.id} className="pl-3 text-muted-foreground">
+                    {factorLine(factor)}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <ul className={cn(TEXT_BODY, "list-disc pl-4 text-muted-foreground")}>
+          <li>{t("scoring.formula.percentile_rule")}</li>
+          {detail.winsor_low != null && detail.winsor_high != null ? (
+            <li>
+              {t("scoring.formula.clip_rule", { low: detail.winsor_low, high: detail.winsor_high })}
+            </li>
+          ) : null}
+          <li>{t("scoring.formula.level_rule")}</li>
+          <li>{t("scoring.formula.rounding_rule")}</li>
+        </ul>
       </PopoverContent>
     </Popover>
   );

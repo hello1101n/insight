@@ -10,12 +10,16 @@ const MANAGER = "00000000-0000-4000-8000-000000000001";
 const REPORT = "00000000-0000-4000-8000-000000000002";
 const INDIRECT = "00000000-0000-4000-8000-000000000003";
 
+const LOWER_IS_BETTER = new Set(["friction", "abandonment", "unreviewed"]);
+
 const LIST: ScoreList = {
   run_id: "run-1",
   from: "2026-06-06",
   to: "2026-07-07",
   compare_from: "2026-05-06",
   compare_to: "2026-06-06",
+  scoring_version: "1.0",
+  config_version: 4,
   show_ranks: true,
   scored: 3,
   median: 58,
@@ -66,8 +70,12 @@ const DETAIL: ScoreDetail = {
   to: "2026-07-07",
   compare_from: "2026-05-06",
   compare_to: "2026-06-06",
+  scoring_version: "1.0",
+  config_version: 4,
   show_ranks: true,
   normalization: "org_relative",
+  winsor_low: 5,
+  winsor_high: 95,
   scored: 3,
   median: 58,
   bands: [
@@ -167,6 +175,8 @@ function pillar(
       raw,
       percentile: level,
       median,
+      weight: Math.round(100 / factors.length),
+      direction: LOWER_IS_BETTER.has(factorId) ? "lower_is_better" : "higher_is_better",
     })),
   };
 }

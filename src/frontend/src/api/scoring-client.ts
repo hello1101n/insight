@@ -33,6 +33,8 @@ export interface ScoreList {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
+  scoring_version: string;
+  config_version: number | null;
   show_ranks: boolean;
   scored: number;
   median: number | null;
@@ -47,6 +49,8 @@ export interface ScoreFactor {
   raw: number;
   percentile: number;
   median: number | null;
+  weight: number | null;
+  direction: "higher_is_better" | "lower_is_better" | null;
 }
 
 export interface ScorePillar {
@@ -111,8 +115,12 @@ export interface ScoreDetail {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
+  scoring_version: string;
+  config_version: number | null;
   show_ranks: boolean;
   normalization: string;
+  winsor_low: number | null;
+  winsor_high: number | null;
   scored: number;
   median: number | null;
   bands: Array<{ id: string; label: string; min: number }>;

@@ -35,6 +35,8 @@ function list(): ScoreList {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
+    scoring_version: "1.2",
+    config_version: 3,
     show_ranks: true,
     scored: 2,
     median: 50,
@@ -67,8 +69,12 @@ function detail(): ScoreDetail {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
+    scoring_version: "1.2",
+    config_version: 3,
     show_ranks: true,
     normalization: "org_relative",
+    winsor_low: 5,
+    winsor_high: 95,
     scored: 2,
     median: 50,
     bands: [
@@ -95,7 +101,16 @@ function detail(): ScoreDetail {
           band_id: "developing",
           band_label: "Developing",
           factors: [
-            { id: "friction", label: "Review wait", unit: "share", raw: 0.43, percentile: 40, median: 0.2 },
+            {
+              id: "friction",
+              label: "Review wait",
+              unit: "share",
+              raw: 0.43,
+              percentile: 40,
+              median: 0.2,
+              weight: 100,
+              direction: "lower_is_better",
+            },
           ],
         },
       ],
@@ -260,6 +275,95 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.queryByText(/First of/)).not.toBeInTheDocument();
+  });
+
+  it("shows the scoring version next to the title", () => {
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("heading", { name: "Scoring 1.2" })).toBeInTheDocument();
+  });
+
+  it("opens the formula with the person's numbers", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "Scoring 1.2" }));
+
+    expect(await screen.findByText("How this score is calculated")).toBeInTheDocument();
+    expect(screen.getByText("Score: 40 = 40")).toBeInTheDocument();
+    expect(screen.getByText("Flow: 100% × level 40 ≈ 40 pts")).toBeInTheDocument();
+    expect(screen.getByText("Level 40 = 100% × Review wait 40")).toBeInTheDocument();
+    expect(screen.getByText("Review wait: 0.43 share, lower is better → percentile 40")).toBeInTheDocument();
+    expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
+  });
+
+  it("names the config version in the formula", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "Scoring 1.2" }));
+
+    expect(await screen.findByText("Scoring 1.2 · config v3")).toBeInTheDocument();
+  });
+
+  it("names the built-in default when the run used no saved config", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const builtin = detail();
+    builtin.config_version = null;
+    mocks.detail = { data: builtin, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "Scoring 1.2" }));
+
+    expect(await screen.findByText("Scoring 1.2 · built-in default")).toBeInTheDocument();
+  });
+
+  it("shares a pillar's weight among the factors that have a value", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const partial = detail();
+    partial.person.pillars[0].factors = [
+      { ...partial.person.pillars[0].factors[0], weight: 30 },
+      {
+        id: "pickup",
+        label: "Pickup time",
+        unit: "d",
+        raw: 2,
+        percentile: 60,
+        median: 3,
+        weight: 20,
+        direction: "lower_is_better",
+      },
+    ];
+    mocks.detail = { data: partial, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "Scoring 1.2" }));
+
+    expect(await screen.findByText("Level 40 = 60% × Review wait 40 + 40% × Pickup time 60")).toBeInTheDocument();
+  });
+
+  it("shows the version and no person lines for a person who is not scored", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const unscored = detail();
+    unscored.person.scored = false;
+    unscored.person.score = null;
+    unscored.person.pillars = [];
+    unscored.person.change = null;
+    mocks.detail = { data: unscored, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "Scoring 1.2" }));
+
+    expect(await screen.findByText("How this score is calculated")).toBeInTheDocument();
+    expect(screen.queryByText(/^Score:/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A percentile is the share/)).toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {
