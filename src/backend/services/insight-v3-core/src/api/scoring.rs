@@ -26,7 +26,7 @@ use crate::domain::scoring::calculate::{
     Ahead, PersonReport, Report, empty_reason, score, view_for,
 };
 use crate::domain::scoring::{
-    ConfigError, PresetReadings, ScoringConfig, default_config, referenced_metrics,
+    ConfigError, FactorSource, PresetReadings, ScoringConfig, default_config, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -587,6 +587,7 @@ async fn read_window(
         state,
         window.authorization,
         &builtin,
+        &scored_builtin_keys(config),
         window.ids,
         window.from,
         window.to,
@@ -597,10 +598,23 @@ async fn read_window(
     Ok(assemble(config, window.roster, &values))
 }
 
+fn scored_builtin_keys(config: &ScoringConfig) -> HashSet<String> {
+    config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .filter_map(|factor| match &factor.source {
+            FactorSource::Builtin { metric_key } => Some(metric_key.clone()),
+            FactorSource::Personal { .. } => None,
+        })
+        .collect()
+}
+
 async fn read_builtin(
     state: &AppState,
     authorization: &str,
     keys: &[String],
+    scored: &HashSet<String>,
     people: &[PersonId],
     from: &str,
     to: &str,
@@ -657,7 +671,7 @@ async fn read_builtin(
             tracing::error!(%error, "the analytics factor read was not json");
             ScoringApiError::internal()
         })?;
-        let rows = builtin_rows(&answer).map_err(|failure| {
+        let rows = builtin_rows(&answer, scored).map_err(|failure| {
             tracing::error!(
                 metric_key = failure.metric_key,
                 code = failure.code,
@@ -700,7 +714,7 @@ struct ViewFailure {
     message: String,
 }
 
-fn builtin_rows(answer: &Value) -> Result<Vec<RawValue>, ViewFailure> {
+fn builtin_rows(answer: &Value, scored: &HashSet<String>) -> Result<Vec<RawValue>, ViewFailure> {
     let mut values = Vec::new();
     let Some(metrics) = answer.get("metrics").and_then(Value::as_array) else {
         return Ok(values);
@@ -721,11 +735,21 @@ fn builtin_rows(answer: &Value) -> Result<Vec<RawValue>, ViewFailure> {
                         .unwrap_or_default()
                         .to_owned()
                 };
-                return Err(ViewFailure {
+                let failure = ViewFailure {
                     metric_key: key.to_owned(),
                     code: text("code"),
                     message: text("message"),
-                });
+                };
+                if scored.contains(key) {
+                    return Err(failure);
+                }
+                tracing::warn!(
+                    metric_key = failure.metric_key,
+                    code = failure.code,
+                    message = failure.message,
+                    "analytics could not compute a context metric, so it stays empty"
+                );
+                continue;
             }
             if kind != Some("period") {
                 continue;
@@ -1526,7 +1550,8 @@ mod tests {
                 }]
             }]
         });
-        let rows = super::builtin_rows(&answer).unwrap_or_default();
+        let scored = std::collections::HashSet::from(["git.commits".to_owned()]);
+        let rows = super::builtin_rows(&answer, &scored).unwrap_or_default();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].value.to_bits(), 3.0_f64.to_bits());
         assert_eq!(
@@ -1586,12 +1611,41 @@ mod tests {
             ]
         });
 
-        let Err(failure) = super::builtin_rows(&answer) else {
+        let scored = std::collections::HashSet::from([
+            "git.commits".to_owned(),
+            "git.review_wait_share".to_owned(),
+        ]);
+
+        let Err(failure) = super::builtin_rows(&answer, &scored) else {
             panic!("an error view should refuse the read");
         };
 
         assert_eq!(failure.metric_key, "git.review_wait_share");
         assert_eq!(failure.code, "QUERY_TIMEOUT");
+    }
+
+    #[test]
+    fn an_error_view_on_a_context_metric_keeps_the_factor_rows() {
+        let answer = serde_json::json!({
+            "metrics": [
+                {
+                    "metric_key": "git.commits",
+                    "views": [{
+                        "view": "period",
+                        "values": [{"entity_id": MANAGER, "value": 3}]
+                    }]
+                },
+                {
+                    "metric_key": "ai.prs_total",
+                    "views": [{"view": "error", "code": "QUERY_FAILED", "message": ""}]
+                }
+            ]
+        });
+        let scored = std::collections::HashSet::from(["git.commits".to_owned()]);
+
+        let rows = super::builtin_rows(&answer, &scored);
+
+        assert_eq!(rows.map(|rows| rows.len()).ok(), Some(1));
     }
 
     fn member_state(identity: IdentityClient) -> AppState {
