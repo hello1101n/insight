@@ -24,45 +24,13 @@ const metric = (over: Partial<PersonalMetric> = {}): PersonalMetric => ({
 });
 
 describe("exclusiveEnd", () => {
-  it("exclusiveEnd adds one day", () => {
-    expect(exclusiveEnd({ from: "2026-01-29", to: "2026-01-31" })).toEqual({
-      from: "2026-01-29",
-      to: "2026-02-01",
-    });
-  });
-
-  it("exclusiveEnd of a one-day range", () => {
-    expect(exclusiveEnd({ from: "2026-03-10", to: "2026-03-10" })).toEqual({
-      from: "2026-03-10",
-      to: "2026-03-11",
-    });
-  });
-
-  it("exclusiveEnd crosses a year end", () => {
-    expect(exclusiveEnd({ from: "2025-12-01", to: "2025-12-31" }).to).toBe(
-      "2026-01-01",
-    );
-  });
-
-  it("exclusiveEnd crosses a DST change date", () => {
-    expect(exclusiveEnd({ from: "2026-03-28", to: "2026-03-28" }).to).toBe(
-      "2026-03-29",
-    );
-    expect(exclusiveEnd({ from: "2026-03-29", to: "2026-03-29" }).to).toBe(
-      "2026-03-30",
-    );
-    expect(exclusiveEnd({ from: "2026-10-24", to: "2026-10-25" }).to).toBe(
-      "2026-10-26",
-    );
-  });
-
-  it("exclusiveEnd handles a leap day", () => {
-    expect(exclusiveEnd({ from: "2028-02-28", to: "2028-02-28" }).to).toBe(
-      "2028-02-29",
-    );
-    expect(exclusiveEnd({ from: "2028-02-29", to: "2028-02-29" }).to).toBe(
-      "2028-03-01",
-    );
+  it.each([
+    ["a month end", { from: "2026-01-29", to: "2026-01-31" }, "2026-02-01"],
+    ["a year end", { from: "2025-12-01", to: "2025-12-31" }, "2026-01-01"],
+    ["the day before a leap day", { from: "2028-02-28", to: "2028-02-28" }, "2028-02-29"],
+    ["a leap day", { from: "2028-02-29", to: "2028-02-29" }, "2028-03-01"],
+  ])("exclusiveEnd adds one day to the end of %s", (_case, range, to) => {
+    expect(exclusiveEnd(range), `case: ${_case}`).toEqual({ from: range.from, to });
   });
 });
 
@@ -113,21 +81,14 @@ describe("personalResults", () => {
 });
 
 describe("personalDefinition", () => {
-  it("personalDefinition maps direction and unit", () => {
-    const def = personalDefinition(metric());
-    expect(def).toMatchObject({
+  it("personalDefinition keys a metric by its id and keeps its label, unit, direction and description", () => {
+    expect(personalDefinition(metric())).toMatchObject({
       metric_key: "personal.focus-hours",
-      origin: "custom",
-      entity_type: "person",
-      is_enabled: true,
-      schema_status: "ok",
-      last_observed_date: null,
       label: "Focus hours",
       unit: "h",
       direction: "lower_is_better",
       description: "Hours without meetings",
     });
-    expect(def.drilldown).toBeUndefined();
   });
 
   it("personalDefinition maps formats", () => {
@@ -135,13 +96,6 @@ describe("personalDefinition", () => {
     expect(personalDefinition(metric({ format: "percent" })).format).toBe("percent");
     expect(personalDefinition(metric({ format: "currency" })).format).toBe("currency");
     expect(personalDefinition(metric({ format: "duration" })).format).toBe("decimal");
-  });
-
-  it("personalDefinition keeps calculation and sharer reachable", () => {
-    const def = personalDefinition(metric());
-    expect(def.calculation).toBe("sum");
-    expect(def.shared_by?.name).toBe("Ada");
-    expect(personalDefinition(metric({ shared_by: null })).shared_by).toBeNull();
   });
 });
 

@@ -125,6 +125,7 @@ describe("useMetricsViewData", () => {
       { entity_id: "b@x.com", value: 7 },
     ]);
     expect(result.current.byKey.get("git.commits")?.period?.values).toHaveLength(2);
+    expect(result.current.teamValues.size).toBe(0);
   });
 
   it("takes a personal column's label, unit, format, direction and description from its definition", async () => {
@@ -178,19 +179,6 @@ describe("useMetricsViewData", () => {
       to: "2026-05-01",
     });
     expect(result.current.teamValues).toEqual(new Map([["personal.pass", 0.2]]));
-  });
-
-  it("gives a personal key no team value when no team is asked for", async () => {
-    const focus = personalDefinition(personalMetric("focus"));
-    const { result } = renderHook(
-      () => useMetricsViewData([focus.metric_key], ["a@x.com"], RANGE, [focus]),
-      { wrapper: wrapper() },
-    );
-
-    await waitFor(() => expect(result.current.personalPending.size).toBe(0));
-
-    expect(personalMock).toHaveBeenCalledTimes(1);
-    expect(result.current.teamValues.size).toBe(0);
   });
 
   it("counts a personal key as failed when its team request fails", async () => {

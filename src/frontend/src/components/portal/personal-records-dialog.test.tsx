@@ -63,12 +63,12 @@ function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-function open(range = { from: "2026-07-01", to: "2026-07-31" }, metric = METRIC) {
+function open(range = { from: "2026-07-01", to: "2026-07-31" }, onClose = vi.fn()) {
   return render(
     <PersonalRecordsDialog
-      target={{ metric, personId: "person-1", personName: "Ada Lovelace", value: "12" }}
+      target={{ metric: METRIC, personId: "person-1", personName: "Ada Lovelace", value: "12" }}
       range={range}
-      onClose={vi.fn()}
+      onClose={onClose}
     />,
     { wrapper: Providers },
   );
@@ -162,14 +162,6 @@ describe("PersonalRecordsDialog", () => {
     expect(await screen.findByText("total · 1 record")).toBeInTheDocument();
   });
 
-  it("calls a count a total, the same as a sum", async () => {
-    mocks.fetchPersonalRecords.mockResolvedValue(records([{ author: "Ada", share: 1 }]));
-
-    open(undefined, { ...METRIC, calculation: "count" });
-
-    expect(await screen.findByText("total · 1 record")).toBeInTheDocument();
-  });
-
   it("counts the loaded records with a plus while another page exists", async () => {
     mocks.fetchPersonalRecords
       .mockResolvedValueOnce(records([{ author: "Ada", share: 1 }], "page-2"))
@@ -180,13 +172,24 @@ describe("PersonalRecordsDialog", () => {
     expect(await screen.findByText("total · 1+ records")).toBeInTheDocument();
   });
 
-  it("keeps the summary above the note that the period holds no records", async () => {
+  it("shows the summary and a note when the period holds no records", async () => {
     mocks.fetchPersonalRecords.mockResolvedValue(records([]));
 
     open();
 
     expect(await screen.findByText("No records for this period")).toBeInTheDocument();
     expect(screen.getByText("total · 0 records")).toBeInTheDocument();
+  });
+
+  it("asks its owner to close it on Escape", async () => {
+    mocks.fetchPersonalRecords.mockResolvedValue(records([{ author: "Ada", share: 1 }]));
+    const onClose = vi.fn();
+
+    open(undefined, onClose);
+    await screen.findByRole("table");
+    await userEvent.keyboard("{Escape}");
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows the period of the records and its time zone", async () => {

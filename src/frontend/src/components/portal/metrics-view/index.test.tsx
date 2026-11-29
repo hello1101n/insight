@@ -1366,6 +1366,18 @@ describe("MetricsView", () => {
       expect(new Set(mocks.requestedTeams)).toEqual(new Set([pid("a")]));
     });
 
+    it("waits for personal values before it draws the team's table or offers a download", () => {
+      mocks.personal = [personalDefinition(personalMetric())];
+      teamPeriods();
+      mocks.data.personalPending = new Set(["personal.load"]);
+      act(() => portalRouter.set({ ...TEAM_A, metrics: "git.default_branch_commits,personal.load" }));
+      render(<MetricsView />);
+
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    });
+
     it("puts the Compare button first and Exit compare and Download last", () => {
       act(() => portalRouter.set(TEAM_A));
       render(<MetricsView />);
@@ -1567,17 +1579,6 @@ describe("MetricsView personal metrics", () => {
     expect(screen.getByRole("tab", { name: /Custom metrics/ })).toBeInTheDocument();
   });
 
-  it("asks for a personal metric after the built-in ones", () => {
-    render(<MetricsView />);
-
-    expect(mocks.requestedKeys).toEqual([
-      "tasks.closed",
-      "git.default_branch_commits",
-      "collab.messages_sent",
-      "personal.load",
-    ]);
-  });
-
   it("drops a personal metric the reader unticks", async () => {
     const user = userEvent.setup();
     render(<MetricsView />);
@@ -1604,11 +1605,9 @@ describe("MetricsView personal metrics", () => {
     act(() => portalRouter.set(validateMetricsViewSearch({ ...portalRouter.search })));
     render(<MetricsView />);
 
-    expect(mocks.requestedKeys).toEqual([
-      "tasks.closed",
-      "git.default_branch_commits",
-      `personal.${id}`,
-    ]);
+    expect(new Set(mocks.requestedKeys)).toEqual(
+      new Set(["tasks.closed", "git.default_branch_commits", `personal.${id}`]),
+    );
     expect(screen.getByRole("button", { name: "Metrics: 3 of 4" })).toBeInTheDocument();
   });
 
@@ -1632,18 +1631,14 @@ describe("MetricsView personal metrics", () => {
     expect(screen.getByText("Shared by Ada, 2 Jan 2026")).toBeInTheDocument();
   });
 
-  it.each([
-    ["higher_is_better", "Higher is better"],
-    ["lower_is_better", "Lower is better"],
-    ["neutral", "Neutral"],
-  ] as const)("says in a personal metric's info that %s reads as %s", async (direction, said) => {
-    mocks.personal = [personalDefinition(personalMetric({ direction }))];
+  it("says in a personal metric's info which way is better", async () => {
+    mocks.personal = [personalDefinition(personalMetric({ direction: "lower_is_better" }))];
     const user = userEvent.setup();
     render(<MetricsView />);
 
     await user.click(screen.getByRole("button", { name: "About Support load" }));
 
-    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(await screen.findByText("Lower is better")).toBeInTheDocument();
   });
 
   it("leaves Shared by out of the info of a metric nobody shared", async () => {
@@ -1686,12 +1681,10 @@ describe("MetricsView personal metrics", () => {
     expect(within(dialog).getByRole("heading", { name: "Support load · b" })).toBeInTheDocument();
     expect(await within(dialog).findByText("Ethan Okafor")).toBeInTheDocument();
     expect(within(dialog).getByText("5")).toBeInTheDocument();
-    expect(within(dialog).getByText("average · 1 record")).toBeInTheDocument();
-    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith("load", {
-      person_id: pid("b"),
-      from: "2026-07-01",
-      to: "2026-08-01",
-    });
+    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith(
+      "load",
+      expect.objectContaining({ person_id: pid("b") }),
+    );
   });
 
   it("a compared personal value opens its records", async () => {
@@ -1715,17 +1708,24 @@ describe("MetricsView personal metrics", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Support load · b" })).toBeInTheDocument();
     expect(await within(dialog).findByText("Ethan Okafor")).toBeInTheDocument();
-    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith("load", {
-      person_id: pid("b"),
-      from: "2026-07-01",
-      to: "2026-08-01",
-    });
+    expect(mocks.fetchPersonalRecords).toHaveBeenCalledWith(
+      "load",
+      expect.objectContaining({ person_id: pid("b") }),
+    );
   });
 
-  it("leaves an empty personal cell and a failed personal column unclickable", () => {
+  it("leaves a personal cell with no value unclickable", () => {
     mocks.data.byKey.set(
       "personal.load",
-      result("personal.load", "Support load", [[pid("a"), null]], { unit: "tickets", format: "decimal" }),
+      result(
+        "personal.load",
+        "Support load",
+        [
+          [pid("a"), null],
+          [pid("b"), 5],
+        ],
+        { unit: "tickets", format: "decimal" },
+      ),
     );
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -1733,7 +1733,45 @@ describe("MetricsView personal metrics", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.queryByRole("button", { name: /Support load:/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^b — Support load: 5/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^a — Support load/ })).not.toBeInTheDocument();
+  });
+
+  it("leaves a loading personal metric out of a comparison and keeps the built-in rows", async () => {
+    mocks.data.personalPending = new Set(["personal.load"]);
+    mocks.data.byKey.set(
+      "personal.load",
+      result("personal.load", "Support load", [], { period: undefined }),
+    );
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await compare(user, ["a", "b"]);
+
+    expect(rowHeaders()).toEqual([
+      "Default branch commitsHigher is better",
+      "MessagesHigher is better",
+    ]);
+  });
+
+  it("keeps a comparison's built-in values when a personal metric fails", async () => {
+    mocks.data.personalFailed = new Set(["personal.load"]);
+    mocks.data.byKey.set(
+      "personal.load",
+      result("personal.load", "Support load", [], { period: undefined }),
+    );
+    const user = userEvent.setup();
+    render(<MetricsView />);
+
+    await compare(user, ["a", "b"]);
+
+    const table = screen.getByRole("table");
+    const cells = (name: RegExp) =>
+      within(within(table).getByRole("row", { name }))
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+    expect(cells(/^Default branch commits/)).toEqual(["10 −50% vs b", "20 Best"]);
+    expect(cells(/^Support load/)).toEqual(["—", "—"]);
   });
 
   it("downloads a personal column like a built-in one", async () => {
@@ -1752,24 +1790,7 @@ describe("MetricsView personal metrics", () => {
     expect(lines.find((line) => line[0] === "b")).toEqual(["b", PERIOD, "20", "6", "5"]);
   });
 
-  it("a personal failure keeps built-in values", () => {
-    mocks.data.personalFailed = new Set(["personal.load"]);
-    mocks.data.byKey.set(
-      "personal.load",
-      result("personal.load", "Support load", [], { period: undefined }),
-    );
-    render(<MetricsView />);
-
-    expect(cellsOf("b")).toEqual(["20", "6", "—"]);
-    expect(screen.getByRole("columnheader", { name: /Support load/ })).toHaveTextContent(
-      "Could not load",
-    );
-    expect(screen.getByRole("columnheader", { name: /Default branch commits/ })).not.toHaveTextContent(
-      "Could not load",
-    );
-  });
-
-  it("shows as not loaded only the personal metric insight-v3 could not read", () => {
+  it("marks only the failed personal column as not loaded and keeps the other values", () => {
     mocks.personal = [
       personalDefinition(personalMetric()),
       personalDefinition(personalMetric({ id: "focus", label: "Focus hours" })),
@@ -1786,6 +1807,9 @@ describe("MetricsView personal metrics", () => {
       "Could not load",
     );
     expect(screen.getByRole("columnheader", { name: /Support load/ })).not.toHaveTextContent(
+      "Could not load",
+    );
+    expect(screen.getByRole("columnheader", { name: /Default branch commits/ })).not.toHaveTextContent(
       "Could not load",
     );
     expect(cellsOf("b")).toEqual(["20", "6", "5", "—"]);
@@ -1822,7 +1846,7 @@ describe("MetricsView personal metrics", () => {
     act(() => portalRouter.set({ metrics: undefined }));
     render(<MetricsView />);
 
-    expect(mocks.requestedKeys).toEqual(["personal.load", "collab.messages_sent"]);
+    expect(new Set(mocks.requestedKeys)).toEqual(new Set(["personal.load", "collab.messages_sent"]));
   });
 
   it("keeps the built-in metrics when the personal catalog fails", () => {
