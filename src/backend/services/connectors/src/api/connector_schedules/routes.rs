@@ -110,13 +110,19 @@ fn register_suspension(router: Router, openapi: &dyn OpenApiRegistry) -> Router 
         .param(
             ParamSpec::header("If-Match")
                 .required(true)
-                .description("Suspension ETag from live.suspension_etag. Read it again after the CronWorkflow changes."),
+                .description("ETag of the manual pause from suspension.etag"),
         )
         .json_request::<SuspensionRequest>(openapi, "Desired suspension state")
         .json_response_with_schema::<ScheduleResponse>(
             openapi,
             StatusCode::OK,
             "Schedule state after confirming the live suspension",
+        )
+        .response_header(etag())
+        .json_response_with_schema::<ScheduleResponse>(
+            openapi,
+            StatusCode::ACCEPTED,
+            "Manual pause saved. The live suspension awaits confirmation.",
         )
         .response_header(etag())
         .standard_errors(openapi)

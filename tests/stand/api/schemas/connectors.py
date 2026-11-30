@@ -116,6 +116,17 @@ class SuspensionRequest(BaseModel):
     suspended: bool
 
 
+class SuspensionState(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    etag: str
+    legacy: bool
+    manual: bool
+    pending: bool
+    technical: bool
+
+
 class SyncFact(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -210,6 +221,7 @@ class ScheduleResponse(BaseModel):
     revision: int = Field(..., ge=0)
     source_id: str
     status: ScheduleStatus | None = None
+    suspension: SuspensionState | None = None
 
 
 class StageWait(BaseModel):

@@ -124,6 +124,7 @@ def test_successful_apply_logs_a_release_failure_without_failing(caller: str, tm
         "print('example apply stdout that is not JSON')\n"
         "print('schedule lock release failed: ScheduleReadError', file=sys.stderr)\n"
     )
+    (tmp_path / "connector_suspension.py").write_text("")
     overrides = f"""
     export CONNECTOR_SCHEDULES_DB_NAME=example
     ARGO_PY_DIR={shlex.quote(str(tmp_path))}

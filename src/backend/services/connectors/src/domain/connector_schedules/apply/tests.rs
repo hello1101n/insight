@@ -83,71 +83,14 @@ async fn suspension_rejects_a_recreated_workflow_even_if_the_flag_matches() -> R
     Ok(())
 }
 
-#[tokio::test]
-async fn suspension_rejects_an_old_etag_after_pause_and_resume() -> R {
-    let instance = Instance::parse("example-tracker", "main")?;
-    let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
-    let original_etag = suspension_etag(&stub).await?;
-    let (pause, _) = set_suspension(&stub.cluster, &instance, true, &original_etag).await?;
-    let pause_etag = pause
-        .live
-        .and_then(|live| live.suspension_etag)
-        .ok_or("pause etag")?;
-    let (resume, _) = set_suspension(&stub.cluster, &instance, false, &pause_etag).await?;
-    let resume_etag = resume
-        .live
-        .and_then(|live| live.suspension_etag)
-        .ok_or("resume etag")?;
-    assert_ne!(resume_etag, original_etag);
-    assert!(matches!(
-        set_suspension(&stub.cluster, &instance, true, &original_etag).await,
-        Err(Error::SuspensionStale)
-    ));
-    assert_eq!(stub.object().await["spec"]["suspend"], false);
-    assert_eq!(stub.patches().await.len(), 2);
-    Ok(())
-}
-
-#[tokio::test]
-async fn suspension_rejects_old_etags_after_external_pause_and_resume() -> R {
-    let instance = Instance::parse("example-tracker", "main")?;
-    let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
-    let original = suspension_etag(&stub).await?;
-    let mut job = stub.object().await;
-    for (suspended, generation, resource_version) in [(true, 2, "8"), (false, 3, "9")] {
-        job["spec"]["suspend"] = serde_json::json!(suspended);
-        job["metadata"]["generation"] = serde_json::json!(generation);
-        job["metadata"]["resourceVersion"] = serde_json::json!(resource_version);
-        stub.replace(job.clone(), Scenario::Accept).await;
-    }
-    assert!(matches!(
-        set_suspension(&stub.cluster, &instance, true, &original).await,
-        Err(Error::SuspensionStale)
-    ));
-    assert_eq!(stub.object().await["spec"]["suspend"], false);
-    assert!(stub.patches().await.is_empty());
-    Ok(())
-}
-
-async fn suspension_etag(stub: &Stub) -> Result<String, Error> {
-    let object = serde_json::from_value(stub.object().await).map_err(Error::StoredCrons)?;
-    workflow::live(&object)?
-        .suspension_etag
-        .ok_or(Error::ClusterIdentity)
-}
-
 async fn suspend(
     stub: &Stub,
     instance: &Instance,
     suspended: bool,
 ) -> Result<(Observation, bool), Error> {
-    set_suspension(
-        &stub.cluster.for_save(),
-        instance,
-        suspended,
-        &suspension_etag(stub).await?,
-    )
-    .await
+    let cluster = stub.cluster.for_save();
+    let object = require_suspension_target(&cluster, instance).await?;
+    confirm_suspension(&cluster, instance, object, suspended, "test-choice").await
 }
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -429,6 +372,12 @@ async fn refused_or_mismatched_resets_never_report_inherited_from_origin_alone()
                 updated_by: uuid::Uuid::from_u128(1),
                 updated_at: now,
             }]])
+            .append_query_results([[std::collections::BTreeMap::from([
+                ("manual", sea_orm::Value::from(0_u64)),
+                ("revision", sea_orm::Value::from(None::<String>)),
+                ("legacy", sea_orm::Value::from(0_u64)),
+                ("technical", sea_orm::Value::from(0_u64)),
+            ])]])
             .append_exec_results([MockExecResult::default()])
             .into_connection();
         assert!(matches!(

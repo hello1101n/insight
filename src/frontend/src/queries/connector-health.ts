@@ -21,7 +21,7 @@ import {
   type ConnectorInstanceRef,
   type ConnectorSyncHistory,
 } from "@/api/connector-health-client";
-import { ConnectorsApiError } from "@/api/connectors-client";
+import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 import { instanceKey } from "@/lib/portal/connector-health";
@@ -202,14 +202,17 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
         etag,
         suspended
       ).then(
-        () => ({ ok: true }) as const,
+        (read) => ({ ok: true, read }) as const,
         (error: unknown) => ({ ok: false, error }) as const
       );
       const refused = !result.ok && isSuspensionRefusal(result.error);
       try {
         let confirmed: ScheduleRead;
         try {
-          confirmed = await getConnectorSchedule(instance);
+          confirmed =
+            result.ok && result.read.schedule.suspension
+              ? result.read
+              : await getConnectorSchedule(instance);
         } catch (error) {
           const before =
             client.getQueryState(scheduleKey)?.dataUpdateCount ?? 0;
@@ -241,10 +244,13 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
         );
         if (
           !result.ok &&
-          (refused || read.schedule.live?.suspended !== suspended)
+          (refused ||
+            (read.schedule.suspension?.manual ??
+              read.schedule.live?.suspended) !== suspended)
         )
           throw result.error;
-        if (!read.schedule.live) throw new Error("Live schedule unavailable");
+        if (!read.schedule.live && !read.schedule.suspension?.pending)
+          throw new Error("Live schedule unavailable");
       } finally {
         await client.invalidateQueries({ queryKey: summaryKey, exact: true });
       }
@@ -259,10 +265,11 @@ export function useConnectorScheduleSuspension(instance: ConnectorInstanceRef) {
 
 function isSuspensionRefusal(error: unknown): boolean {
   return (
-    error instanceof ConnectorsApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408
+    isScheduleBusy(error) ||
+    (error instanceof ConnectorsApiError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408)
   );
 }
 
@@ -334,7 +341,9 @@ export function schedulePollInterval(
   read: ScheduleRead | undefined,
   polling: boolean
 ): number | false {
-  return polling || scheduleNeedsPolling(read?.schedule.status)
+  return polling ||
+    read?.schedule.suspension?.pending ||
+    scheduleNeedsPolling(read?.schedule.status)
     ? PENDING_POLL_MS
     : false;
 }

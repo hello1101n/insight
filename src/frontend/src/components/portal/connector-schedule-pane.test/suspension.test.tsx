@@ -90,5 +90,31 @@ it("shows a conflict even when the current job is already paused", () => {
   mocks.suspension.variables = { suspended: true, etag: '"suspend-current"' };
   mocks.suspension.submittedAt = 1;
   render(pane());
-  expect(screen.getByRole("alert")).toHaveTextContent("The sync job changed.");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Someone changed the manual pause."
+  );
+});
+
+it("shows the saved manual choice separately from the effective technical pause", async () => {
+  const paused = read();
+  paused.schedule.live!.suspended = true;
+  paused.schedule.status = "paused";
+  paused.schedule.suspension = {
+    manual: false,
+    technical: true,
+    legacy: false,
+    etag: '"suspend-manual-choice"',
+    pending: true,
+  };
+  mocks.query.data = paused;
+  render(pane());
+
+  expect(screen.getByText(/tenant migration is holding/)).toBeVisible();
+  expect(screen.getByText(/Waiting for Argo/)).toBeVisible();
+  expect(screen.queryByText(/Manual pause is on/)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
+  expect(mocks.suspend).toHaveBeenLastCalledWith({
+    suspended: true,
+    etag: '"suspend-manual-choice"',
+  });
 });

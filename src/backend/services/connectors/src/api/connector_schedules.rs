@@ -5,7 +5,7 @@ mod routes;
 use std::sync::Arc;
 
 use axum::extract::{Extension, Path};
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, body::Bytes};
 use toolkit::api::OpenApiRegistry;
@@ -133,11 +133,17 @@ async fn put_suspension(
     let response =
         domain::set_suspension(&state, &instance, request.suspended, etag, ctx.subject_id())
             .await
-            .map_err(|error| match error {
-                domain::Error::LockBusy => domain_error(domain::Error::SuspensionUnconfirmed),
-                error => domain_error(error),
-            })?;
-    Ok(reply(response))
+            .map_err(domain_error)?;
+    let status = if response
+        .suspension
+        .as_ref()
+        .is_some_and(|pause| pause.pending)
+    {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, reply(response)).into_response())
 }
 
 fn if_match(headers: &HeaderMap) -> Result<Revision, domain::Error> {

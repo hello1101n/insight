@@ -125,8 +125,17 @@ export interface ConnectorResourceState {
   read_error: string | null;
 }
 
+export interface ScheduleSuspension {
+  manual: boolean;
+  technical: boolean;
+  legacy: boolean;
+  etag: string;
+  pending: boolean;
+}
+
 export interface ConnectorSchedule {
   resources?: ConnectorResourceState;
+  suspension?: ScheduleSuspension | null;
   connector: string;
   source_id: string;
   revision: number;

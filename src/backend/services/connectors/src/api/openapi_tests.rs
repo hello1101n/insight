@@ -60,7 +60,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
                 })
             })
     );
-    for status in ["412", "428"] {
+    for status in ["200", "202", "409", "412", "428", "503"] {
         assert!(suspension["responses"][status].is_object());
     }
 
@@ -76,6 +76,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         "IngestionPoint",
         "ScheduleOrigin",
         "SuspensionRequest",
+        "SuspensionState",
         "Series",
         "SyncFact",
         "SyncHistoryResponse",

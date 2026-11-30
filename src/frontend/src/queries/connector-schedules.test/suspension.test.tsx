@@ -264,3 +264,26 @@ it("does not accept the cached detail when the browser goes offline during confi
   }
   await waitFor(() => expect(hook.result.current.detail.data).toEqual(paused));
 });
+
+it("uses the stored acknowledgement while the cluster change is pending", async () => {
+  const { hook } = await mount();
+  const saved: api.ScheduleRead = observed(false, etag);
+  saved.schedule.suspension = {
+    manual: true,
+    technical: false,
+    legacy: false,
+    etag: '"suspend-saved"',
+    pending: true,
+  };
+  vi.mocked(api.putConnectorScheduleSuspension).mockResolvedValue(saved);
+  vi.mocked(api.getConnectorSchedule).mockClear();
+  act(() => hook.result.current.suspension.mutate({ etag, suspended: true }));
+  await waitFor(() =>
+    expect(hook.result.current.suspension.isSuccess).toBe(true)
+  );
+  expect(hook.result.current.detail.data?.schedule.suspension).toEqual(
+    saved.schedule.suspension
+  );
+  expect(hook.result.current.detail.data?.schedule.live?.suspended).toBe(false);
+  expect(api.getConnectorSchedule).not.toHaveBeenCalled();
+});

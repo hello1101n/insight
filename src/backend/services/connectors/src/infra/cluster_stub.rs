@@ -301,9 +301,14 @@ fn commit(state: &mut StateData, patch: &Value) -> bool {
         && let Some(suspended) = patch.pointer("/spec/suspend")
     {
         state.object["spec"]["suspend"] = suspended.clone();
-        let annotation = "insight.cyberfabric.com/suspension-revision";
-        if let Some(revision) = patch["metadata"]["annotations"].get(annotation) {
-            state.object["metadata"]["annotations"][annotation] = revision.clone();
+        for annotation in [
+            "insight.cyberfabric.com/suspension-revision",
+            "insight.cyberfabric.com/suspension-managed",
+            "insight.cyberfabric.com/suspension-choice",
+        ] {
+            if let Some(value) = patch["metadata"]["annotations"].get(annotation) {
+                state.object["metadata"]["annotations"][annotation] = value.clone();
+            }
         }
     }
     if patch["spec"].get("schedules").is_some() && state.scenario != Scenario::Mismatch {

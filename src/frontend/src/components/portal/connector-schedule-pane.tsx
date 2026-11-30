@@ -6,7 +6,7 @@ import type {
   ConnectorHealth,
   ScheduleRead,
 } from "@/api/connector-health-client";
-import { ConnectorsApiError } from "@/api/connectors-client";
+import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
 import { Alert, Button, toast } from "@gears-frontx/ui-kit";
 import { ConnectorScheduleHeader } from "./connector-schedule-header";
 import { ConnectorScheduleStatus } from "./connector-schedule-status";
@@ -173,7 +173,9 @@ export function ConnectorSchedulePane({
   const differs = schedule?.status === "pending" || schedule?.status === null;
   const live = schedule ? schedule.live : row.schedule;
   const suspended = schedule?.live?.suspended;
-  const suspensionETag = schedule?.live?.suspension_etag;
+  const pauseState = schedule?.suspension;
+  const manualPaused = pauseState?.manual ?? suspended;
+  const suspensionETag = pauseState?.etag ?? schedule?.live?.suspension_etag;
   const suspensionObserved =
     !query.isError &&
     suspensionETag &&
@@ -182,8 +184,8 @@ export function ConnectorSchedulePane({
   const suspensionConfirmed =
     suspensionObserved &&
     !suspension.isRefused &&
-    suspended !== undefined &&
-    suspension.variables?.suspended === suspended;
+    manualPaused !== undefined &&
+    suspension.variables?.suspended === manualPaused;
   const suspensionNeedsRead =
     suspension.isError &&
     suspension.variables !== undefined &&
@@ -232,6 +234,7 @@ export function ConnectorSchedulePane({
             {schedule && (
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {suspensionETag &&
+                  manualPaused !== undefined &&
                   suspended !== undefined &&
                   schedule.status !== null &&
                   !query.isError && (
@@ -246,13 +249,13 @@ export function ConnectorSchedulePane({
                       }
                       onClick={() =>
                         suspension.mutate({
-                          suspended: !suspended,
+                          suspended: !manualPaused,
                           etag: suspensionETag,
                         })
                       }
                     >
                       {t(
-                        suspended
+                        manualPaused
                           ? "connectors.schedule.resume"
                           : "connectors.schedule.pause"
                       )}
@@ -274,6 +277,29 @@ export function ConnectorSchedulePane({
               </div>
             )}
           </ConnectorScheduleHeader>
+          {pauseState &&
+            (pauseState.manual ||
+              pauseState.technical ||
+              pauseState.legacy ||
+              pauseState.pending) && (
+              <div
+                className="space-y-1 text-sm text-muted-foreground"
+                aria-live="polite"
+              >
+                {pauseState.manual && (
+                  <p>{t("connectors.schedule.pause_manual")}</p>
+                )}
+                {pauseState.technical && (
+                  <p>{t("connectors.schedule.pause_cutover")}</p>
+                )}
+                {pauseState.legacy && (
+                  <p>{t("connectors.schedule.pause_legacy")}</p>
+                )}
+                {pauseState.pending && (
+                  <p>{t("connectors.schedule.pause_pending")}</p>
+                )}
+              </div>
+            )}
           {override && (
             <p className="text-xs text-muted-foreground">
               {t("connectors.schedule.request_author", {
@@ -323,7 +349,9 @@ export function ConnectorSchedulePane({
               {t(
                 suspensionConflict
                   ? "connectors.schedule.suspension_conflict"
-                  : "connectors.schedule.suspension_error"
+                  : isScheduleBusy(suspension.error)
+                    ? "connectors.schedule.suspension_busy"
+                    : "connectors.schedule.suspension_error"
               )}
             </Alert>
           )}

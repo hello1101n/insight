@@ -66,12 +66,23 @@ pub(crate) struct ScheduleResponse {
     pub resources: super::resources::ResourceState,
     pub requested: Option<RequestedSchedule>,
     pub live: Option<LiveSchedule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suspension: Option<SuspensionState>,
     pub inherited: Option<InheritedSchedule>,
     pub status: Option<ScheduleStatus>,
     pub read_error: Option<String>,
     pub pending_reason: Option<PendingReason>,
     pub next_reconcile_at: Option<DateTime<Utc>>,
     pub reconcile_interval_secs: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct SuspensionState {
+    pub manual: bool,
+    pub technical: bool,
+    pub legacy: bool,
+    pub etag: String,
+    pub pending: bool,
 }
 
 impl toolkit::api::api_dto::RequestApiDto for ScheduleRequest {}

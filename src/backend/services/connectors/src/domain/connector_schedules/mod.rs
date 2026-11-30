@@ -6,6 +6,7 @@ mod membership;
 mod repository;
 pub(crate) mod resources;
 mod resources_capacity;
+mod suspension;
 mod timing;
 pub(crate) mod validation;
 pub(crate) mod workflow;
@@ -133,8 +134,12 @@ pub(crate) async fn get(
 ) -> Result<ScheduleResponse, Error> {
     require_readable(db, ch, instance).await?;
     let row = repository::read(db, instance).await?;
+    let mut suspension = suspension::read(db, instance).await?;
     let observed = apply::observe(cluster, instance).await?;
+    suspension.take_legacy(&observed);
+    let pending = suspension.pending(&observed);
     let mut response = response(instance, row, observed)?;
+    suspension.attach(&mut response, pending);
     timing::enrich(&mut response, cluster).await;
     Ok(response)
 }
@@ -182,18 +187,43 @@ async fn set_suspension_locked(
     let cluster = state.cluster.for_save();
     let result = async {
         let row = repository::read(&state.db, instance).await?;
-        let (observed, changed) =
-            apply::set_suspension(&cluster, instance, suspended, etag).await?;
-        if changed {
-            tracing::info!(
-                connector = instance.connector.as_str(),
-                source_id = instance.source_id.as_str(),
-                %caller,
-                suspended,
-                "The sync job suspension changed."
-            );
+        let mut suspension = suspension::read(&state.db, instance).await?;
+        let object = apply::require_suspension_target(&cluster, instance).await?;
+        if suspension.etag() != etag {
+            return Err(Error::SuspensionStale);
         }
-        response(instance, row, observed)
+
+        let original = apply::observation(Some(&object))?;
+        suspension.take_legacy(&original);
+        drop(response(instance, row.clone(), original)?);
+        suspension::save(&state.db, instance, &mut suspension, suspended).await?;
+        tracing::info!(
+            connector = instance.connector.as_str(),
+            source_id = instance.source_id.as_str(),
+            %caller,
+            suspended,
+            "The manual schedule suspension was saved."
+        );
+
+        let (observed, pending) = match apply::confirm_suspension(
+            &cluster,
+            instance,
+            object,
+            suspension.expected(),
+            suspension.choice(),
+        )
+        .await
+        {
+            Ok((observed, _)) => (observed, false),
+            Err(error) => {
+                tracing::warn!(%error, "The saved schedule suspension awaits confirmation.");
+                (apply::observe(&cluster, instance).await?, true)
+            }
+        };
+        let pending = pending || suspension.pending(&observed);
+        let mut response = response(instance, row, observed)?;
+        suspension.attach(&mut response, pending);
+        Ok(response)
     }
     .await;
     release(guard.release().await);
@@ -352,6 +382,7 @@ fn response(
         resources,
         requested,
         live: observed.live,
+        suspension: None,
         inherited: observed.inherited,
         status: readable.then_some(status),
         read_error: observed.read_error,

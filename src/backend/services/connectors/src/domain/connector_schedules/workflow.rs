@@ -11,6 +11,8 @@ mod tests;
 pub(super) const DEPLOYMENT: &str = "insight.cyberfabric.com/deployment-schedule";
 pub(super) const ORIGIN: &str = "insight.cyberfabric.com/schedule-origin";
 const SUSPENSION_REVISION: &str = "insight.cyberfabric.com/suspension-revision";
+const SUSPENSION_CHOICE: &str = "insight.cyberfabric.com/suspension-choice";
+const SUSPENSION_MANAGED: &str = "insight.cyberfabric.com/suspension-managed";
 
 pub(crate) fn identity_matches(
     object: &DynamicObject,
@@ -152,10 +154,30 @@ pub(super) fn suspension_revision(object: &DynamicObject) -> Uuid {
         .unwrap_or_default()
 }
 
+pub(super) fn suspension_choice(object: &DynamicObject) -> Option<&str> {
+    object
+        .metadata
+        .annotations
+        .as_ref()?
+        .get(SUSPENSION_CHOICE)
+        .map(String::as_str)
+}
+
+pub(super) fn unmanaged_pause(object: &DynamicObject) -> bool {
+    object.data["spec"]["suspend"].as_bool() == Some(true)
+        && !object
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(SUSPENSION_MANAGED))
+            .is_some_and(|value| value == "true")
+}
+
 pub(super) fn patch_suspension(
     object: &DynamicObject,
     suspended: bool,
     revision: Uuid,
+    choice: &str,
 ) -> Result<Value, Error> {
     let uid = object
         .metadata
@@ -172,7 +194,7 @@ pub(super) fn patch_suspension(
     Ok(json!({
         "metadata": {
             "uid": uid, "resourceVersion": version,
-            "annotations": {SUSPENSION_REVISION: revision}
+            "annotations": {SUSPENSION_REVISION: revision, SUSPENSION_MANAGED: "true", SUSPENSION_CHOICE: choice}
         },
         "spec": {"suspend": suspended}
     }))

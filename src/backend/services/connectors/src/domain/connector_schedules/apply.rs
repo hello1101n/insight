@@ -14,6 +14,8 @@ pub(crate) struct Observation {
     pub(crate) live: Option<LiveSchedule>,
     pub(crate) inherited: Option<InheritedSchedule>,
     pub(crate) read_error: Option<String>,
+    pub(super) unmanaged_pause: bool,
+    pub(super) suspension_choice: Option<String>,
     pub(crate) resources: Option<Resources>,
     pub(super) pod_patches: [Option<String>; 2],
     pub(crate) resource_defaults: Option<Resources>,
@@ -39,6 +41,10 @@ pub(crate) fn observation(object: Option<&DynamicObject>) -> Result<Observation,
         live: object.map(workflow::live).transpose()?,
         inherited: object.and_then(workflow::inherited),
         read_error: None,
+        unmanaged_pause: object.is_some_and(workflow::unmanaged_pause),
+        suspension_choice: object
+            .and_then(workflow::suspension_choice)
+            .map(str::to_owned),
         resources: resources.ok().flatten(),
         pod_patches: object.map_or_else(Default::default, workflow::live_pod_patches),
         resource_defaults: resource_defaults.ok().flatten(),
@@ -61,26 +67,31 @@ async fn read(cluster: &Cluster, instance: &Instance) -> Result<Option<DynamicOb
     Ok(object)
 }
 
-pub(super) async fn set_suspension(
+pub(super) async fn require_suspension_target(
     cluster: &Cluster,
     instance: &Instance,
-    suspended: bool,
-    expected_etag: &str,
-) -> Result<(Observation, bool), Error> {
-    let mut object = read(cluster, instance)
+) -> Result<DynamicObject, Error> {
+    read(cluster, instance)
         .await?
-        .ok_or(Error::SuspensionUnavailable)?;
+        .ok_or(Error::SuspensionUnavailable)
+}
+
+pub(super) async fn confirm_suspension(
+    cluster: &Cluster,
+    instance: &Instance,
+    mut object: DynamicObject,
+    suspended: bool,
+    choice: &str,
+) -> Result<(Observation, bool), Error> {
     let initial = workflow::live(&object)?;
-    if initial.suspension_etag.as_deref() != Some(expected_etag) {
-        return Err(Error::SuspensionStale);
-    }
+    let expected_etag = initial.suspension_etag.as_deref();
     let uid = object.metadata.uid.clone();
     let revision = Uuid::now_v7();
     let name = instance.workflow_name(&cluster.tenant_id)?;
     let changed = initial.suspended != suspended;
 
     for attempt in 0..=1 {
-        let patch = workflow::patch_suspension(&object, suspended, revision)?;
+        let patch = workflow::patch_suspension(&object, suspended, revision, choice)?;
         let result = cluster.patch(&name, &patch).await;
         let retryable = result
             .as_ref()
@@ -91,7 +102,7 @@ pub(super) async fn set_suspension(
         }
         object = read_suspension_target(cluster, instance).await?;
         let mut live = workflow::live(&object)?;
-        if ambiguous && live.suspension_etag.as_deref() == Some(expected_etag) {
+        if ambiguous && live.suspension_etag.as_deref() == expected_etag {
             fence(cluster, &object).await.ok();
             object = read_suspension_target(cluster, instance).await?;
             live = workflow::live(&object)?;
@@ -100,11 +111,12 @@ pub(super) async fn set_suspension(
         if etag.is_some()
             && object.metadata.uid == uid
             && workflow::suspension_revision(&object) == revision
+            && workflow::suspension_choice(&object) == Some(choice)
             && live.suspended == suspended
         {
             return Ok((observation(Some(&object))?, changed));
         }
-        if etag != Some(expected_etag) {
+        if etag != expected_etag {
             return Err(Error::SuspensionStale);
         }
         if !retryable || attempt == 1 {
@@ -155,6 +167,7 @@ pub(super) async fn stored(
     resources_only: bool,
 ) -> Result<ScheduleResponse, Error> {
     let row = repository::read(db, instance).await?;
+    let mut suspension = super::suspension::read(db, instance).await?;
     let revision = row.as_ref().map_or(0, |r| r.revision);
     let requested = row
         .as_ref()
@@ -175,7 +188,11 @@ pub(super) async fn stored(
             Error::NotChanged(reason)
         });
     }
-    super::response(instance, row, observed)
+    suspension.take_legacy(&observed);
+    let pending = suspension.pending(&observed);
+    let mut response = super::response(instance, row, observed)?;
+    suspension.attach(&mut response, pending);
+    Ok(response)
 }
 
 #[derive(Debug, Clone, Copy)]
