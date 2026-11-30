@@ -36,6 +36,10 @@ pub(crate) enum Error {
     MissingMatch,
     #[error("If-Match must be a single quoted decimal ETag")]
     InvalidMatch,
+    #[error("If-Match must be a single quoted suspension ETag")]
+    InvalidSuspensionMatch,
+    #[error("The sync job suspension changed since it was last read.")]
+    SuspensionStale,
     #[error("schedule revision does not match If-Match")]
     Stale(u64),
     #[error("schedule revision is exhausted")]
@@ -70,6 +74,10 @@ pub(crate) enum Error {
     RestoreFailed(String),
     #[error("Reset requires the deployment schedule annotation; run reconcile before resetting")]
     ResetUnavailable,
+    #[error("The connector has no scheduled sync job yet")]
+    SuspensionUnavailable,
+    #[error("The sync job suspension could not be confirmed. Reload its state and try again.")]
+    SuspensionUnconfirmed,
     #[error("schedule save task failed")]
     Task(#[from] tokio::task::JoinError),
     #[error("sync job name requires a tenant prefix and must be at most 52 characters")]
@@ -141,6 +149,57 @@ async fn require_readable(
         Err(Error::NotFound { .. }) if repository::read(db, instance).await?.is_some() => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+pub(crate) async fn set_suspension(
+    state: &Arc<crate::api::AppState>,
+    instance: &Instance,
+    suspended: bool,
+    etag: String,
+    caller: Uuid,
+) -> Result<ScheduleResponse, Error> {
+    membership::require(&state.ch, instance).await?;
+    let state = Arc::clone(state);
+    let instance = instance.clone();
+    tokio::spawn(
+        async move { set_suspension_locked(&state, &instance, suspended, &etag, caller).await }
+            .in_current_span(),
+    )
+    .await?
+}
+
+async fn set_suspension_locked(
+    state: &crate::api::AppState,
+    instance: &Instance,
+    suspended: bool,
+    etag: &str,
+    caller: Uuid,
+) -> Result<ScheduleResponse, Error> {
+    let _permit = slot(&state.schedule_slots).await?;
+    let guard = lock::acquire(&state.db, instance)
+        .await
+        .map_err(Error::before_write)?;
+    let cluster = state.cluster.for_save();
+    let result = async {
+        let row = repository::read(&state.db, instance).await?;
+        let (observed, changed) =
+            apply::set_suspension(&cluster, instance, suspended, etag).await?;
+        if changed {
+            tracing::info!(
+                connector = instance.connector.as_str(),
+                source_id = instance.source_id.as_str(),
+                %caller,
+                suspended,
+                "The sync job suspension changed."
+            );
+        }
+        response(instance, row, observed)
+    }
+    .await;
+    release(guard.release().await);
+    let mut response = result?;
+    timing::enrich(&mut response, &cluster).await;
+    Ok(response)
 }
 
 pub(crate) async fn save(

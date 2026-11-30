@@ -314,3 +314,22 @@ it.each(["pending", "read_error"])(
     ).toBeNull();
   }
 );
+
+it("preserves the suspension ETag when health loads before the detail", async () => {
+  mocks.summary("example-tracker", "main", {
+    crons: ["0 3 * * *"],
+    suspended: false,
+  });
+  const initial = await (await fetch(url)).json();
+  expect(initial.live.suspension_etag).toEqual(expect.any(String));
+  const pause = await fetch(url + "/suspension", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "If-Match": initial.live.suspension_etag,
+    },
+    body: JSON.stringify({ suspended: true }),
+  });
+  expect(pause.status).toBe(200);
+  expect((await pause.json()).live.suspended).toBe(true);
+});

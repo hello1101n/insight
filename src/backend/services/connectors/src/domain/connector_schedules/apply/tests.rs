@@ -1,9 +1,215 @@
 use super::*;
 use crate::infra::cluster_stub::{Scenario, Stub};
 
+#[tokio::test]
+async fn suspension_retries_status_only_conflicts_including_noop() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    for intent in [true, false] {
+        let stub = Stub::start(Scenario::Conflict, "example-tracker", "main").await?;
+        let (observed, changed) = suspend(&stub, &instance, intent).await?;
+        assert_eq!(observed.live.ok_or("live")?.suspended, intent);
+        assert_eq!(changed, intent);
+        assert_eq!(stub.patches().await.len(), 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_confirms_a_patch_that_commits_during_fence() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let stub = Stub::start(Scenario::LatePatch(true), "example-tracker", "main").await?;
+    let (observed, changed) = suspend(&stub, &instance, true).await?;
+    assert!(changed);
+    assert!(observed.live.ok_or("live")?.suspended);
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_confirms_a_lost_response_only_when_readable() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    for readable in [true, false] {
+        let scenario = if readable {
+            Scenario::LostResponse
+        } else {
+            Scenario::LostUnreadable
+        };
+        let stub = Stub::start(scenario, "example-tracker", "main").await?;
+        let result = suspend(&stub, &instance, true).await;
+        if readable {
+            assert!(result?.0.live.ok_or("live")?.suspended);
+        } else {
+            assert!(matches!(result, Err(Error::SuspensionUnconfirmed)));
+        }
+        assert_eq!(stub.object().await["spec"]["suspend"], true);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_noop_fences_an_older_write_after_read_failure() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let stub = Stub::start(Scenario::LatePatchUnreadable, "example-tracker", "main").await?;
+    assert!(matches!(
+        suspend(&stub, &instance, true).await,
+        Err(Error::SuspensionUnconfirmed)
+    ));
+    stub.replace(stub.object().await, Scenario::Accept).await;
+    let (observation, changed) = suspend(&stub, &instance, false).await?;
+    assert!(!changed);
+    assert!(!observation.live.ok_or("live")?.suspended);
+    stub.finish_pending_patch().await;
+    assert_eq!(stub.object().await["spec"]["suspend"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_rejects_a_recreated_workflow_even_if_the_flag_matches() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    for replacement_state in [false, true] {
+        let stub = Stub::start(
+            Scenario::RecreatedOnPatch(replacement_state),
+            "example-tracker",
+            "main",
+        )
+        .await?;
+        assert!(matches!(
+            suspend(&stub, &instance, true).await,
+            Err(Error::SuspensionStale)
+        ));
+        assert_eq!(stub.object().await["spec"]["suspend"], replacement_state);
+        assert_eq!(stub.object().await["metadata"]["uid"], "replacement-uid");
+        assert_eq!(stub.patches().await.len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_rejects_an_old_etag_after_pause_and_resume() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+    let original_etag = suspension_etag(&stub).await?;
+    let (pause, _) = set_suspension(&stub.cluster, &instance, true, &original_etag).await?;
+    let pause_etag = pause
+        .live
+        .and_then(|live| live.suspension_etag)
+        .ok_or("pause etag")?;
+    let (resume, _) = set_suspension(&stub.cluster, &instance, false, &pause_etag).await?;
+    let resume_etag = resume
+        .live
+        .and_then(|live| live.suspension_etag)
+        .ok_or("resume etag")?;
+    assert_ne!(resume_etag, original_etag);
+    assert!(matches!(
+        set_suspension(&stub.cluster, &instance, true, &original_etag).await,
+        Err(Error::SuspensionStale)
+    ));
+    assert_eq!(stub.object().await["spec"]["suspend"], false);
+    assert_eq!(stub.patches().await.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_rejects_old_etags_after_external_pause_and_resume() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+    let original = suspension_etag(&stub).await?;
+    let mut job = stub.object().await;
+    for (suspended, generation, resource_version) in [(true, 2, "8"), (false, 3, "9")] {
+        job["spec"]["suspend"] = serde_json::json!(suspended);
+        job["metadata"]["generation"] = serde_json::json!(generation);
+        job["metadata"]["resourceVersion"] = serde_json::json!(resource_version);
+        stub.replace(job.clone(), Scenario::Accept).await;
+    }
+    assert!(matches!(
+        set_suspension(&stub.cluster, &instance, true, &original).await,
+        Err(Error::SuspensionStale)
+    ));
+    assert_eq!(stub.object().await["spec"]["suspend"], false);
+    assert!(stub.patches().await.is_empty());
+    Ok(())
+}
+
+async fn suspension_etag(stub: &Stub) -> Result<String, Error> {
+    let object = serde_json::from_value(stub.object().await).map_err(Error::StoredCrons)?;
+    workflow::live(&object)?
+        .suspension_etag
+        .ok_or(Error::ClusterIdentity)
+}
+
+async fn suspend(
+    stub: &Stub,
+    instance: &Instance,
+    suspended: bool,
+) -> Result<(Observation, bool), Error> {
+    set_suspension(
+        &stub.cluster.for_save(),
+        instance,
+        suspended,
+        &suspension_etag(stub).await?,
+    )
+    .await
+}
+
 type R = Result<(), Box<dyn std::error::Error>>;
 
 mod logging;
+
+#[tokio::test]
+async fn suspension_preserves_the_schedule_and_is_idempotent() -> R {
+    let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+    let instance = Instance::parse("example-tracker", "main")?;
+    let mut expected = stub.object().await["spec"].clone();
+
+    for (suspended, changed) in [(true, true), (true, false), (false, true)] {
+        let (observed, did_change) = suspend(&stub, &instance, suspended).await?;
+        assert_eq!(did_change, changed);
+        assert_eq!(observed.live.ok_or("live schedule")?.suspended, suspended);
+        expected["suspend"] = serde_json::json!(suspended);
+        assert_eq!(stub.object().await["spec"], expected);
+    }
+
+    let patches = stub.patches().await;
+    assert_eq!(patches.len(), 3);
+    assert_eq!(patches[1]["spec"], serde_json::json!({"suspend": true}));
+    assert_eq!(
+        patches[0]["metadata"]["uid"],
+        stub.object().await["metadata"]["uid"]
+    );
+    assert_eq!(patches[0]["metadata"]["resourceVersion"], "7");
+    assert_eq!(patches[0]["spec"], serde_json::json!({"suspend": true}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn suspension_does_not_report_success_after_a_refusal_or_missing_job() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let refused = Stub::start(Scenario::Refuse(403), "example-tracker", "main").await?;
+    assert!(matches!(
+        suspend(&refused, &instance, true).await,
+        Err(Error::SuspensionUnconfirmed)
+    ));
+    let missing = Stub::start(Scenario::Missing, "example-tracker", "main").await?;
+    assert!(matches!(
+        suspend(&missing, &instance, true).await,
+        Err(Error::SuspensionUnavailable)
+    ));
+    assert!(missing.patches().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unconfirmed_suspension_is_fenced_before_the_next_request() -> R {
+    let instance = Instance::parse("example-tracker", "main")?;
+    let stub = Stub::start(Scenario::LatePatch(false), "example-tracker", "main").await?;
+    assert!(matches!(
+        suspend(&stub, &instance, true).await,
+        Err(Error::SuspensionUnconfirmed)
+    ));
+    stub.finish_pending_patch().await;
+    assert_ne!(stub.object().await["spec"]["suspend"], true);
+    assert_eq!(stub.patches().await.len(), 2);
+    Ok(())
+}
 
 #[test]
 fn change_logs_name_the_instance_revision_and_changed_crons() -> R {
@@ -13,6 +219,7 @@ fn change_logs_name_the_instance_revision_and_changed_crons() -> R {
         timezone: Some("UTC".to_owned()),
         origin: None,
         suspended: false,
+        suspension_etag: None,
         observed_at: chrono::DateTime::UNIX_EPOCH,
     };
     let before = live("0 4 * * *");

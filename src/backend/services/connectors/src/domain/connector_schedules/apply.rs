@@ -1,5 +1,6 @@
 use kube::api::DynamicObject;
 use sea_orm::DatabaseConnection;
+use uuid::Uuid;
 
 use super::dto::{InheritedSchedule, LiveSchedule, ScheduleResponse};
 use super::{Error, Instance, Resources, repository, workflow};
@@ -58,6 +59,69 @@ async fn read(cluster: &Cluster, instance: &Instance) -> Result<Option<DynamicOb
         return Err(Error::ClusterIdentity);
     }
     Ok(object)
+}
+
+pub(super) async fn set_suspension(
+    cluster: &Cluster,
+    instance: &Instance,
+    suspended: bool,
+    expected_etag: &str,
+) -> Result<(Observation, bool), Error> {
+    let mut object = read(cluster, instance)
+        .await?
+        .ok_or(Error::SuspensionUnavailable)?;
+    let initial = workflow::live(&object)?;
+    if initial.suspension_etag.as_deref() != Some(expected_etag) {
+        return Err(Error::SuspensionStale);
+    }
+    let uid = object.metadata.uid.clone();
+    let revision = Uuid::now_v7();
+    let name = instance.workflow_name(&cluster.tenant_id)?;
+    let changed = initial.suspended != suspended;
+
+    for attempt in 0..=1 {
+        let patch = workflow::patch_suspension(&object, suspended, revision)?;
+        let result = cluster.patch(&name, &patch).await;
+        let retryable = result
+            .as_ref()
+            .is_err_and(crate::infra::cluster::Error::conflict);
+        let ambiguous = result.as_ref().is_err_and(|error| !error.refused());
+        if let Err(error) = &result {
+            tracing::warn!(%error, "The sync job suspension patch failed.");
+        }
+        object = read_suspension_target(cluster, instance).await?;
+        let mut live = workflow::live(&object)?;
+        if ambiguous && live.suspension_etag.as_deref() == Some(expected_etag) {
+            fence(cluster, &object).await.ok();
+            object = read_suspension_target(cluster, instance).await?;
+            live = workflow::live(&object)?;
+        }
+        let etag = live.suspension_etag.as_deref();
+        if etag.is_some()
+            && object.metadata.uid == uid
+            && workflow::suspension_revision(&object) == revision
+            && live.suspended == suspended
+        {
+            return Ok((observation(Some(&object))?, changed));
+        }
+        if etag != Some(expected_etag) {
+            return Err(Error::SuspensionStale);
+        }
+        if !retryable || attempt == 1 {
+            break;
+        }
+    }
+    Err(Error::SuspensionUnconfirmed)
+}
+
+async fn read_suspension_target(
+    cluster: &Cluster,
+    instance: &Instance,
+) -> Result<DynamicObject, Error> {
+    read(cluster, instance)
+        .await
+        .map_err(|_| Error::SuspensionUnconfirmed)?
+        .ok_or(Error::SuspensionUnconfirmed)
 }
 
 pub(super) async fn observe(cluster: &Cluster, instance: &Instance) -> Result<Observation, Error> {

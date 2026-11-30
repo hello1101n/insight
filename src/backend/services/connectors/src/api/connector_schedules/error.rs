@@ -71,7 +71,7 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
             .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
             .with_override(Http::status_code(409))
             .create(),
-        Error::ResetUnavailable => {
+        Error::ResetUnavailable | Error::SuspensionUnavailable => {
             let canonical = ConnectorScheduleError::failed_precondition()
                 .with_precondition_violation("schedule", error.to_string(), "EDIT_UNAVAILABLE")
                 .with_override(Http::status_code(409))
@@ -96,12 +96,16 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
                 revision: Some(revision),
             };
         }
-        Error::InvalidMatch => ConnectorScheduleError::invalid_argument()
+        Error::SuspensionStale => ConnectorScheduleError::failed_precondition()
+            .with_precondition_violation("If-Match", error.to_string(), "STALE")
+            .with_override(Http::status_code(412))
+            .create(),
+        Error::InvalidMatch | Error::InvalidSuspensionMatch => ConnectorScheduleError::invalid_argument()
             .with_field_violation("If-Match", error.to_string(), "INVALID")
             .create(),
         Error::Invalid(problem) => invalid(&problem.field, problem.problem),
         Error::UnschedulableResources(problem) => unschedulable(problem),
-        Error::NotChanged(_) | Error::ResourcesNotChanged(_) | Error::RestoreFailed(_) | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
+        Error::SuspensionUnconfirmed | Error::NotChanged(_) | Error::ResourcesNotChanged(_) | Error::RestoreFailed(_) | Error::ResourceRestoreFailed(_) => CanonicalError::service_unavailable()
             .with_detail(error.to_string())
             .create(),
         Error::Database(error) => unavailable(&error),

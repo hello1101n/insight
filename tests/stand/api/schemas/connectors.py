@@ -109,6 +109,13 @@ class Series(StrEnum):
     total = 'total'
 
 
+class SuspensionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    suspended: bool
+
+
 class SyncFact(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -164,6 +171,7 @@ class LiveSchedule(BaseModel):
     observed_at: AwareDatetime
     origin: ScheduleOrigin | None = None
     suspended: bool
+    suspension_etag: str | None = None
     timezone: str | None = None
 
 

@@ -20,6 +20,7 @@ vi.mock("@/queries/connector-health", () => ({
   useConnectorHealth: () => ({ data: mocks.health }),
   useConnectorSchedule: () => ({ data: mocks.schedule }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
+  useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
   useConnectorSyncs: () => ({
     data: {
       ...instance,

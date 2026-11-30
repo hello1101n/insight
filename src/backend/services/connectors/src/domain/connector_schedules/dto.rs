@@ -9,6 +9,12 @@ pub(crate) struct ScheduleRequest {
     pub crons: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SuspensionRequest {
+    pub suspended: bool,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct RequestedSchedule {
     pub crons: Vec<String>,
@@ -31,6 +37,7 @@ pub(crate) struct LiveSchedule {
     pub timezone: Option<String>,
     pub origin: Option<ScheduleOrigin>,
     pub suspended: bool,
+    pub suspension_etag: Option<String>,
     pub observed_at: DateTime<Utc>,
 }
 
@@ -68,6 +75,7 @@ pub(crate) struct ScheduleResponse {
 }
 
 impl toolkit::api::api_dto::RequestApiDto for ScheduleRequest {}
+impl toolkit::api::api_dto::RequestApiDto for SuspensionRequest {}
 impl toolkit::api::api_dto::ResponseApiDto for ScheduleResponse {}
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
