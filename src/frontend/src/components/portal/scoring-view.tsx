@@ -463,7 +463,6 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const subject = detail.person;
-  const version = detail.scoring_version;
 
   function parts(factors: ScoreFactor[]): string {
     const weighted = factors.every((factor) => factor.weight != null);
@@ -510,11 +509,6 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
       </button>
       {expanded ? (
         <div className="mt-3 flex flex-col gap-3">
-          <p className={cn(TEXT_BODY, "text-muted-foreground")}>
-            {detail.config_version == null
-              ? t("scoring.formula.default_config", { version })
-              : t("scoring.formula.config", { version, config: detail.config_version })}
-          </p>
           {subject.scored && subject.score != null ? (
             <div className={cn(TEXT_BODY, "flex flex-col gap-2 tabular-nums")}>
               <p className="font-medium">

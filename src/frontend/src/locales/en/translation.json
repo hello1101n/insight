@@ -1282,8 +1282,6 @@
     "formula": {
       "version": "Scoring {{version}}",
       "toggle": "How it was calculated",
-      "config": "Scoring {{version}} · config v{{config}}",
-      "default_config": "Scoring {{version}} · built-in default",
       "score": "Score: {{sum}} = {{score}}",
       "pillar": "{{label}}: {{weight}}% × level {{level}} ≈ {{points}} pts",
       "level": "Level {{level}} = {{parts}}",

@@ -318,7 +318,7 @@ describe("ScoringScreen", () => {
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
   });
 
-  it("names the config version in the formula", async () => {
+  it("shows no config version in the calculation", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -326,20 +326,9 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
-    expect(await screen.findByText("Scoring 1.2 · config v3")).toBeInTheDocument();
-  });
-
-  it("names the built-in default when the run used no saved config", async () => {
-    const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
-    const builtin = detail();
-    builtin.config_version = null;
-    mocks.detail = { data: builtin, isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
-
-    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
-
-    expect(await screen.findByText("Scoring 1.2 · built-in default")).toBeInTheDocument();
+    expect(screen.getByText("Score: 40 = 40")).toBeInTheDocument();
+    expect(screen.queryByText(/config v/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/built-in default/)).not.toBeInTheDocument();
   });
 
   it("shares a pillar's weight among the factors that have a value", async () => {
