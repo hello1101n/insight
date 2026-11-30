@@ -461,6 +461,46 @@ jobs:
             cargo test -p ${{ matrix.entry.package }} $feats
           fi
 
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        if: ${{ matrix.entry.name == 'connectors' && matrix.entry.test }}
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.0
+        if: ${{ matrix.entry.name == 'connectors' && matrix.entry.test }}
+        with:
+          version: '4.3.2'
+
+      - name: Connector pause on Kubernetes
+        if: ${{ matrix.entry.name == 'connectors' && matrix.entry.test }}
+        working-directory: ${{ matrix.entry.root }}
+        env:
+          INTEGRATION_TESTS_MARIADB_URL: mysql://insight:insight@127.0.0.1:3306/connectors
+          SCHEDULE_TEST_KUBE_NAMESPACE: connector-pause-ci
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d)"
+          cluster="connector-pause-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            "$fixture/k3d" cluster delete "$cluster" || true
+            rm -rf "$fixture"
+          }
+
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$fixture/k3d"
+          printf '%s  %s\n' 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0 "$fixture/k3d" | sha256sum --check
+          chmod +x "$fixture/k3d"
+          trap cleanup EXIT
+          export KUBECONFIG="$fixture/kubeconfig"
+
+          "$fixture/k3d" cluster create "$cluster" --image rancher/k3s:v1.36.1-k3s1 \
+            --k3s-arg '--disable=traefik@server:0' \
+            --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 120s
+          "$fixture/k3d" kubeconfig get "$cluster" > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          helm pull argo-workflows --repo https://argoproj.github.io/argo-helm --version 1.0.13 --untar --untardir "$fixture"
+          kubectl apply --server-side -f "$fixture/argo-workflows/files/crds/minimal/argoproj.io_cronworkflows.yaml"
+          kubectl wait crd/cronworkflows.argoproj.io --for=condition=Established --timeout=60s
+          kubectl create namespace "$SCHEDULE_TEST_KUBE_NAMESPACE"
+          cargo test -p connectors --bin connectors manual_pause_api_changes_a_real_cronworkflow -- --ignored
+
       - name: Live integration test (${{ matrix.entry.name }})
         if: ${{ matrix.entry.test && matrix.entry.live_test != '' }}
         working-directory: ${{ matrix.entry.root }}

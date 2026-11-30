@@ -127,14 +127,28 @@ async fn manual_pause_api_changes_a_real_cronworkflow() -> R {
         .ok_or("CronWorkflow name missing")?;
     jobs.create(&PostParams::default(), &job).await?;
     let result: R = async {
-        let (status, paused) =
-            put_pause(&h.app, &history, &uri, Some("\"suspend-0\""), true).await?;
+        let (status, missing) = put_pause(&h.app, &history, &uri, None, true).await?;
+        if status != StatusCode::PRECONDITION_REQUIRED {
+            return Err(format!("Pause without If-Match returned {status}: {missing}").into());
+        }
+        if jobs.get(&name).await?.data["spec"]["suspend"] != false {
+            return Err("Pause without If-Match changed the CronWorkflow".into());
+        }
+        let initial = "\"suspend-0\"";
+        let (status, paused) = put_pause(&h.app, &history, &uri, Some(initial), true).await?;
         if status != StatusCode::OK || paused["suspension"]["manual"] != true {
             return Err(format!("Pause returned {status}: {paused}").into());
         }
         let observed = jobs.get(&name).await?;
         if observed.data["spec"]["suspend"] != true {
             return Err("CronWorkflow did not pause".into());
+        }
+        let (status, stale) = put_pause(&h.app, &history, &uri, Some(initial), false).await?;
+        if status != StatusCode::PRECONDITION_FAILED {
+            return Err(format!("Resume with stale If-Match returned {status}: {stale}").into());
+        }
+        if jobs.get(&name).await?.data["spec"]["suspend"] != true {
+            return Err("Resume with stale If-Match changed the CronWorkflow".into());
         }
         let etag = paused["suspension"]["etag"]
             .as_str()
