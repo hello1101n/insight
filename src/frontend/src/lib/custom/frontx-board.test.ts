@@ -440,10 +440,15 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("labels every bar and lets FrontX turn the labels only when the names do not fit level", () => {
-    const [bar, stacked] = cells([{ widget: "bar" }, { widget: "stacked" }]);
+  it("labels every x of a line, an area and a bar, and lets FrontX turn the labels only when they do not fit level", () => {
+    const [line, area, bar, stacked] = cells([
+      { widget: "line" },
+      { widget: "area" },
+      { widget: "bar" },
+      { widget: "stacked" },
+    ]);
 
-    for (const cell of [bar, stacked]) {
+    for (const cell of [line, area, bar, stacked]) {
       expect(cell.widget.render, cell.widget.title).toMatchObject({
         x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       });
@@ -466,10 +471,6 @@ describe("frontxBoard", () => {
       x_axis: { type: "category" },
       y_axis: { type: "value" },
     });
-    expect(line.widget.render).toMatchObject({
-      x_axis: { type: "category" },
-    });
-    expect(line.widget.render).not.toHaveProperty("x_axis.tick_angle");
     for (const cell of [line, bar, stacked]) {
       const render = cell.widget.render as Record<string, object>;
       expect(render.x_axis, cell.widget.title).not.toHaveProperty("label");
@@ -581,6 +582,7 @@ describe("frontxAnswer", () => {
         outcome: [null, "failed", "ok"],
         runs: [null, 1, 3, 10],
       },
+      seriesGrid: [],
       shownRows: result.rows,
     });
   });
@@ -591,6 +593,7 @@ describe("frontxAnswer", () => {
       rows: [],
       at: { a: 0 },
       distinct: { a: [] },
+      seriesGrid: [],
       shownRows: [],
     });
   });
@@ -686,24 +689,133 @@ describe("frontxBoard data", () => {
       ],
     };
 
+    const at = (ys: (number | null)[]) =>
+      ["Atlas", "Borealis", "Cobalt", "Delta", "Ember"].map((x, index) => ({
+        x,
+        y: ys[index],
+      }));
+
     expect(drawnData(stacked, [], answer).data).toEqual({
       series: [
-        { name: "—", points: [{ x: "Delta", y: 5 }] },
-        { name: "7", points: [{ x: "Ember", y: 6 }] },
-        {
-          name: "failed",
-          points: [
-            { x: "Atlas", y: 1 },
-            { x: "Cobalt", y: null },
-          ],
-        },
-        {
-          name: "ok",
-          points: [
-            { x: "Atlas", y: 3 },
-            { x: "Borealis", y: 2 },
-          ],
-        },
+        { name: "—", points: at([null, null, null, 5, null]) },
+        { name: "7", points: at([null, null, null, null, 6]) },
+        { name: "failed", points: at([1, null, null, null, null]) },
+        { name: "ok", points: at([3, 2, null, null, null]) },
+      ],
+    });
+  });
+
+  it("gives every series each x in row order, so the dates of a series that starts later stay in place", () => {
+    const stacked: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "bucket",
+      y: "runs",
+      series: "outcome",
+    };
+    const answer = {
+      columns: ["bucket", "outcome", "runs"],
+      rows: [
+        ["2026-11-01", "ok", 3],
+        ["2026-11-02", "failed", 1],
+        ["2026-11-02", "ok", 2],
+        ["2026-11-03", "failed", 4],
+      ],
+    };
+
+    const { series } = drawnData(stacked, [], answer).data as {
+      series: { name: string; points: { x: unknown; y: unknown }[] }[];
+    };
+    // FrontX lists the categories of a category axis in the order the series first deliver them.
+    const categories = [
+      ...new Set(series.flatMap(({ points }) => points.map(({ x }) => x))),
+    ];
+
+    expect(categories).toEqual(["Nov 1", "Nov 2", "Nov 3"]);
+    expect(series).toEqual([
+      {
+        name: "failed",
+        points: [
+          { x: "Nov 1", y: null },
+          { x: "Nov 2", y: 1 },
+          { x: "Nov 3", y: 4 },
+        ],
+      },
+      {
+        name: "ok",
+        points: [
+          { x: "Nov 1", y: 3 },
+          { x: "Nov 2", y: 2 },
+          { x: "Nov 3", y: null },
+        ],
+      },
+    ]);
+  });
+
+  it("writes a labelled bar's value with at most one decimal, as the current chart does", () => {
+    const answer = {
+      columns: ["team", "spend"],
+      rows: [
+        ["Atlas", 17.377],
+        ["Borealis", 1.492],
+        ["Cobalt", -0.25],
+        ["Delta", 2],
+        ["Ember", null],
+      ],
+    };
+    const ys = (body: Widget, percents: string[] = []) =>
+      (
+        drawnData(body, percents, answer).data as {
+          series: { points: { y: unknown }[] }[];
+        }
+      ).series[0].points.map(({ y }) => y);
+    const bar: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "spend",
+      labels: true,
+    };
+
+    expect(ys(bar)).toEqual([17.4, 1.5, -0.3, 2, null]);
+    expect(ys({ ...bar, labels: false })).toEqual([
+      17.377,
+      1.492,
+      -0.25,
+      2,
+      null,
+    ]);
+    expect(ys(bar, ["spend"])).toEqual([
+      expect.closeTo(0.17377),
+      expect.closeTo(0.01492),
+      expect.closeTo(-0.0025),
+      expect.closeTo(0.02),
+      null,
+    ]);
+  });
+
+  it("adds up the rows a series repeats at one x, as the current stacked chart does", () => {
+    const stacked: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "runs",
+      series: "outcome",
+    };
+    const answer = {
+      columns: ["team", "outcome", "runs"],
+      rows: [
+        ["Atlas", "ok", 3],
+        ["Atlas", "ok", 2],
+        ["Atlas", "failed", null],
+        ["Atlas", "failed", null],
+      ],
+    };
+
+    expect(drawnData(stacked, [], answer).data).toEqual({
+      series: [
+        { name: "failed", points: [{ x: "Atlas", y: null }] },
+        { name: "ok", points: [{ x: "Atlas", y: 5 }] },
       ],
     });
   });
@@ -1307,7 +1419,7 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "area",
       unlisted_stack_group: "outcome",
-      x_axis: { type: "category" },
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
@@ -1340,12 +1452,18 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "line",
       reference_lines: [{ value: 2 }],
-      x_axis: { type: "category" },
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
-        { name: "failed", points: [{ x: "Atlas", y: 1 }] },
+        {
+          name: "failed",
+          points: [
+            { x: "Atlas", y: 1 },
+            { x: "Borealis", y: null },
+          ],
+        },
         {
           name: "ok",
           points: [
