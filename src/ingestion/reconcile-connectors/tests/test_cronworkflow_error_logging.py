@@ -68,7 +68,10 @@ def run_caller(caller: str, tmp_path: Path, overrides: str = "") -> subprocess.C
     """
     return subprocess.run(
         ["bash", "-c", script],
-        env={**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"},
+        env={
+            **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        },
         capture_output=True,
         text=True,
         check=False,
