@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
-import { ScoreDetailView, ScoreListView } from "@/components/portal/scoring-view";
+import {
+  ScoreDetailView,
+  ScoreListView,
+} from "@/components/portal/scoring-view";
 import i18n from "@/i18n";
 
 void i18n.changeLanguage("en");
@@ -42,7 +45,7 @@ function row(
   score: number,
   rank: number,
   delta: number,
-  points: number[],
+  points: number[]
 ): ScoreList["people"][number] {
   const ids = ["flow", "delivery", "craft", "engagement"];
   return {
@@ -158,7 +161,7 @@ function pillar(
   level: number,
   band: string,
   bandLabel: string,
-  factors: Array<[string, string, string, number, number]>,
+  factors: Array<[string, string, string, number, number]>
 ): ScoreDetail["person"]["pillars"][number] {
   return {
     id,
@@ -176,7 +179,9 @@ function pillar(
       percentile: level,
       median,
       weight: Math.round(100 / factors.length),
-      direction: LOWER_IS_BETTER.has(factorId) ? "lower_is_better" : "higher_is_better",
+      direction: LOWER_IS_BETTER.has(factorId)
+        ? "lower_is_better"
+        : "higher_is_better",
     })),
   };
 }
@@ -202,6 +207,11 @@ export const ManagerList: ListStory = {};
 
 export const PersonScore: ListStory = {
   render: () => (
-    <ScoreDetailView detail={DETAIL} pending={false} error={false} onBack={() => undefined} />
+    <ScoreDetailView
+      detail={DETAIL}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
   ),
 };

@@ -1260,7 +1260,7 @@
     "split_info": "The two parts add up to the total.",
     "formula": {
       "version": "Scoring {{version}}",
-      "title": "How this score is calculated",
+      "toggle": "How it was calculated",
       "config": "Scoring {{version}} · config v{{config}}",
       "default_config": "Scoring {{version}} · built-in default",
       "score": "Score: {{sum}} = {{score}}",

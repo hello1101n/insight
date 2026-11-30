@@ -138,6 +138,8 @@ export async function fetchScoreList(): Promise<ScoreList | null> {
 }
 
 export async function fetchScoreDetail(personId: string): Promise<ScoreDetail> {
-  const res = await readScore(`/scoring?person=${encodeURIComponent(personId)}`);
+  const res = await readScore(
+    `/scoring?person=${encodeURIComponent(personId)}`
+  );
   return readJson<ScoreDetail>(res);
 }

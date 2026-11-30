@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Info } from "lucide-react";
+import { ChevronRight, Info } from "lucide-react";
 import {
   Popover,
   PopoverContent,
@@ -11,13 +11,23 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
-import type { ScoreDetail, ScoreFactor, ScoreList, ScoreRow } from "@/api/scoring-client";
+import type {
+  ScoreDetail,
+  ScoreFactor,
+  ScoreList,
+  ScoreRow,
+} from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { formatRange } from "@/lib/date-range-label";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
-const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
+const BAND_RAMP = [
+  "bg-red-600",
+  "bg-amber-500",
+  "bg-emerald-500",
+  "bg-emerald-700",
+];
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
@@ -80,7 +90,7 @@ export function ScoreListView({
     setSort((current) =>
       current.key === key
         ? { key, dir: current.dir === 1 ? -1 : 1 }
-        : { key, dir: key === "name" || key === "rank" ? 1 : -1 },
+        : { key, dir: key === "name" || key === "rank" ? 1 : -1 }
     );
   }
 
@@ -93,21 +103,37 @@ export function ScoreListView({
       <header className="flex items-baseline justify-between gap-4">
         <h1 className="text-xl font-semibold">
           {t("nav.items.scoring")}{" "}
-          <span className="font-normal text-muted-foreground">{list.scoring_version}</span>
+          <span className="font-normal text-muted-foreground">
+            {list.scoring_version}
+          </span>
         </h1>
-        <p className="text-sm text-muted-foreground">{periodLabel(list.from, list.to)}</p>
+        <p className="text-sm text-muted-foreground">
+          {periodLabel(list.from, list.to)}
+        </p>
       </header>
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left">
             <tr>
-              <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
-              <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
+              <SortHead
+                label={t("scoring.person")}
+                onClick={() => toggle("name")}
+              />
+              <SortHead
+                label={t("scoring.score")}
+                onClick={() => toggle("score")}
+              />
               <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
               {list.show_ranks ? (
-                <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
+                <SortHead
+                  label={t("scoring.rank_column")}
+                  onClick={() => toggle("rank")}
+                />
               ) : null}
-              <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
+              <SortHead
+                label={t("scoring.delta")}
+                onClick={() => toggle("delta")}
+              />
               {list.pillars.map((pillar) => (
                 <SortHead
                   key={pillar.id}
@@ -121,19 +147,30 @@ export function ScoreListView({
             {rows.map((row) => (
               <tr key={row.person_id} className="border-t hover:bg-muted/30">
                 <td className="px-3 py-2">
-                  <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
+                  <button
+                    type="button"
+                    className="hover:underline"
+                    onClick={() => open(row.person_id)}
+                  >
                     {row.name}
                   </button>
                 </td>
-                <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
-                <td className="px-3 py-2">{row.band_label ?? t("scoring.not_scored")}</td>
+                <td className="px-3 py-2 tabular-nums">
+                  {row.scored ? row.score : "—"}
+                </td>
+                <td className="px-3 py-2">
+                  {row.band_label ?? t("scoring.not_scored")}
+                </td>
                 {list.show_ranks ? (
                   <td className="px-3 py-2 tabular-nums">{row.rank ?? "—"}</td>
                 ) : null}
-                <td className={cn("px-3 py-2 tabular-nums", tone(row.delta))}>{signed(row.delta)}</td>
+                <td className={cn("px-3 py-2 tabular-nums", tone(row.delta))}>
+                  {signed(row.delta)}
+                </td>
                 {list.pillars.map((pillar) => (
                   <td key={pillar.id} className="px-3 py-2 tabular-nums">
-                    {row.pillars.find((item) => item.id === pillar.id)?.points ?? "—"}
+                    {row.pillars.find((item) => item.id === pillar.id)
+                      ?.points ?? "—"}
                   </td>
                 ))}
               </tr>
@@ -176,21 +213,33 @@ export function ScoreDetailView({
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-      <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
+      <button
+        type="button"
+        className="self-start text-sm text-muted-foreground"
+        onClick={back}
+      >
         ← {t("scoring.all_scores")}
       </button>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm text-muted-foreground">{t("scoring.coaching")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("scoring.coaching")}
+            </p>
             <p className="mt-3 text-5xl font-semibold tabular-nums">
               {subject.score ?? "—"}{" "}
-              <span className="text-lg font-normal text-muted-foreground">{t("scoring.of_100")}</span>
+              <span className="text-lg font-normal text-muted-foreground">
+                {t("scoring.of_100")}
+              </span>
             </p>
             <p className="mt-1 text-sm">{subject.name}</p>
           </div>
           <div className="text-right text-sm">
-            <FormulaTip detail={detail} />
+            <p className="text-muted-foreground">
+              {t("scoring.formula.version", {
+                version: detail.scoring_version,
+              })}
+            </p>
             <p className="text-muted-foreground">{t("scoring.org_relative")}</p>
             {subject.band_label ? (
               <p className="mt-2 font-medium">{subject.band_label}</p>
@@ -202,9 +251,14 @@ export function ScoreDetailView({
         <BandBar score={subject.score} bands={detail.bands} />
         {detail.show_ranks && subject.rank != null ? (
           <div className="mt-2 flex justify-between text-sm text-muted-foreground">
-            <span>{t("scoring.rank", { rank: subject.rank, scored: detail.scored })}</span>
             <span>
-              {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
+              {t("scoring.rank", { rank: subject.rank, scored: detail.scored })}
+            </span>
+            <span>
+              {t("scoring.median", {
+                scored: detail.scored,
+                median: detail.median ?? "—",
+              })}
             </span>
           </div>
         ) : null}
@@ -213,36 +267,57 @@ export function ScoreDetailView({
       {subject.scored && subject.change ? (
         <ChangeBlock detail={detail} />
       ) : subject.scored ? null : (
-        <p className="text-sm text-muted-foreground">{t("scoring.not_scored_why")}</p>
+        <p className="text-sm text-muted-foreground">
+          {t("scoring.not_scored_why")}
+        </p>
       )}
 
       {subject.scored ? (
         <section className="rounded-xl border p-5">
           <h2 className="font-medium">{t("scoring.ingredients")}</h2>
-          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help")}</p>
+          <p className="text-sm text-muted-foreground">
+            {t("scoring.ingredients_help")}
+          </p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
                   type="button"
                   className="flex w-full items-center gap-3 py-3 text-left"
-                  onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
+                  onClick={() =>
+                    setOpen((current) =>
+                      current === pillar.id ? null : pillar.id
+                    )
+                  }
                 >
-                  <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
+                  <span
+                    className={cn(
+                      "h-2.5 w-2.5 rounded-full",
+                      bandClass(detail.bands, pillar.band_id)
+                    )}
+                  />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
-                      {pillar.weight}% · {t("scoring.factor_count", { count: pillar.factors.length })}
+                      {pillar.weight}% ·{" "}
+                      {t("scoring.factor_count", {
+                        count: pillar.factors.length,
+                      })}
                     </span>
                     <span className="font-medium">{pillar.label}</span>
                   </span>
-                  <span className="text-sm text-muted-foreground">{pillar.band_label}</span>
-                  <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
+                  <span className="text-sm text-muted-foreground">
+                    {pillar.band_label}
+                  </span>
+                  <span className="w-16 text-right tabular-nums">
+                    {pillar.points} pts
+                  </span>
                 </button>
                 {open === pillar.id ? (
                   <ul className="mb-3 ml-6 text-sm text-muted-foreground">
                     {pillar.factors.map((factor) => (
                       <li key={factor.id} className="py-1">
-                        {factor.label}: {formatRaw(factor.raw)} {factor.unit ?? ""} · {t("scoring.team_median")}{" "}
+                        {factor.label}: {formatRaw(factor.raw)}{" "}
+                        {factor.unit ?? ""} · {t("scoring.team_median")}{" "}
                         {factor.median == null ? "—" : formatRaw(factor.median)}
                       </li>
                     ))}
@@ -291,6 +366,8 @@ export function ScoreDetailView({
           — {item.description} — {t("scoring.context_only")}
         </p>
       ))}
+
+      <Calculation detail={detail} />
     </div>
   );
 }
@@ -311,7 +388,11 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
         </span>
       </h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <Stat label={t("scoring.total")} value={change.total} note={`${change.was} → ${change.now}`} />
+        <Stat
+          label={t("scoring.total")}
+          value={change.total}
+          note={`${change.was} → ${change.now}`}
+        />
         {change.from_team != null ? (
           <Stat
             label={t("scoring.from_team")}
@@ -345,11 +426,15 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
               <tr key={pillar.id} className="border-t">
                 <td className="py-2">
                   {pillar.label}
-                  <span className="ml-2 text-muted-foreground">{pillar.weight}%</span>
+                  <span className="ml-2 text-muted-foreground">
+                    {pillar.weight}%
+                  </span>
                 </td>
                 <td className="tabular-nums">{was?.was ?? "—"}</td>
                 <td className="tabular-nums">{pillar.points}</td>
-                <td className={cn("tabular-nums", tone(was?.delta ?? null))}>{signed(was?.delta ?? null)}</td>
+                <td className={cn("tabular-nums", tone(was?.delta ?? null))}>
+                  {signed(was?.delta ?? null)}
+                </td>
               </tr>
             );
           })}
@@ -376,7 +461,9 @@ function Stat({
         {label}
         {info ? <InfoTip title={label} body={info} /> : null}
       </p>
-      <p className={cn("text-2xl font-semibold tabular-nums", tone(value))}>{signed(value)}</p>
+      <p className={cn("text-2xl font-semibold tabular-nums", tone(value))}>
+        {signed(value)}
+      </p>
       <p className="text-xs text-muted-foreground">{note}</p>
     </div>
   );
@@ -404,7 +491,12 @@ function BandBar({
         {bands.map((band, index) => {
           const next = bands[index + 1]?.min ?? 100;
           return (
-            <span key={band.id} className="truncate" title={band.label} style={{ width: `${next - band.min}%` }}>
+            <span
+              key={band.id}
+              className="truncate"
+              title={band.label}
+              style={{ width: `${next - band.min}%` }}
+            >
               {band.label}
             </span>
           );
@@ -417,7 +509,9 @@ function BandBar({
 function bandClass(bands: Array<{ id: string }>, id: string): string {
   const index = bands.findIndex((band) => band.id === id);
   if (index < 0 || bands.length <= 1) return BAND_RAMP[1] ?? "bg-muted";
-  const slot = Math.round((index / (bands.length - 1)) * (BAND_RAMP.length - 1));
+  const slot = Math.round(
+    (index / (bands.length - 1)) * (BAND_RAMP.length - 1)
+  );
   return BAND_RAMP[slot] ?? "bg-muted";
 }
 
@@ -449,28 +543,41 @@ function InfoTip({ title, body }: { title: string; body: string }) {
       <PopoverContent align="start" className="w-72 gap-2 p-3">
         <PopoverTitle className={TEXT_NAME}>{title}</PopoverTitle>
         <PopoverDescription className={TEXT_BODY}>{body}</PopoverDescription>
-        <p className={cn(TEXT_BODY, "text-muted-foreground")}>{t("scoring.split_info")}</p>
+        <p className={cn(TEXT_BODY, "text-muted-foreground")}>
+          {t("scoring.split_info")}
+        </p>
       </PopoverContent>
     </Popover>
   );
 }
 
-function FormulaTip({ detail }: { detail: ScoreDetail }) {
+function Calculation({ detail }: { detail: ScoreDetail }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const subject = detail.person;
   const version = detail.scoring_version;
 
   function parts(factors: ScoreFactor[]): string {
     const weighted = factors.every((factor) => factor.weight != null);
-    const total = factors.reduce((sum, factor) => sum + (factor.weight ?? 0), 0);
+    const total = factors.reduce(
+      (sum, factor) => sum + (factor.weight ?? 0),
+      0
+    );
     return factors
       .map((factor) => {
         const percentile = Math.round(factor.percentile);
         if (!weighted || total === 0) {
-          return t("scoring.formula.part_unweighted", { label: factor.label, percentile });
+          return t("scoring.formula.part_unweighted", {
+            label: factor.label,
+            percentile,
+          });
         }
         const share = Math.round(((factor.weight ?? 0) / total) * 100);
-        return t("scoring.formula.part", { share, label: factor.label, percentile });
+        return t("scoring.formula.part", {
+          share,
+          label: factor.label,
+          percentile,
+        });
       })
       .join(" + ");
   }
@@ -479,7 +586,11 @@ function FormulaTip({ detail }: { detail: ScoreDetail }) {
     const value = `${formatRaw(factor.raw)} ${factor.unit ?? ""}`.trim();
     const percentile = Math.round(factor.percentile);
     if (factor.direction == null) {
-      return t("scoring.formula.factor_plain", { label: factor.label, value, percentile });
+      return t("scoring.formula.factor_plain", {
+        label: factor.label,
+        value,
+        percentile,
+      });
     }
     return t("scoring.formula.factor", {
       label: factor.label,
@@ -490,78 +601,103 @@ function FormulaTip({ detail }: { detail: ScoreDetail }) {
   }
 
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            className="cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 hover:text-foreground"
-          />
-        }
+    <section className="rounded-xl border p-5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="flex w-full cursor-pointer items-center gap-2 text-left font-medium"
+        onClick={() => setExpanded((current) => !current)}
       >
-        {t("scoring.formula.version", { version })}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[70vh] w-96 gap-2 overflow-y-auto p-3 text-left">
-        <PopoverTitle className={TEXT_NAME}>{t("scoring.formula.title")}</PopoverTitle>
-        <p className={cn(TEXT_BODY, "text-muted-foreground")}>
-          {detail.config_version == null
-            ? t("scoring.formula.default_config", { version })
-            : t("scoring.formula.config", { version, config: detail.config_version })}
-        </p>
-        {subject.scored && subject.score != null ? (
-          <div className={cn(TEXT_BODY, "flex flex-col gap-2 tabular-nums")}>
-            <p className="font-medium">
-              {t("scoring.formula.score", {
-                sum: subject.pillars.map((pillar) => pillar.points).join(" + "),
-                score: subject.score,
-              })}
-            </p>
-            {subject.pillars.map((pillar) => (
-              <div key={pillar.id}>
-                <p>
-                  {t("scoring.formula.pillar", {
-                    label: pillar.label,
-                    weight: pillar.weight,
-                    level: pillar.level,
-                    points: pillar.points,
-                  })}
-                </p>
-                <p className="pl-3 text-muted-foreground">
-                  {t("scoring.formula.level", { level: pillar.level, parts: parts(pillar.factors) })}
-                </p>
-                {pillar.factors.map((factor) => (
-                  <p key={factor.id} className="pl-3 text-muted-foreground">
-                    {factorLine(factor)}
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-90"
+          )}
+        />
+        {t("scoring.formula.toggle")}
+      </button>
+      {expanded ? (
+        <div className="mt-3 flex flex-col gap-3">
+          <p className={cn(TEXT_BODY, "text-muted-foreground")}>
+            {detail.config_version == null
+              ? t("scoring.formula.default_config", { version })
+              : t("scoring.formula.config", {
+                  version,
+                  config: detail.config_version,
+                })}
+          </p>
+          {subject.scored && subject.score != null ? (
+            <div className={cn(TEXT_BODY, "flex flex-col gap-2 tabular-nums")}>
+              <p className="font-medium">
+                {t("scoring.formula.score", {
+                  sum: subject.pillars
+                    .map((pillar) => pillar.points)
+                    .join(" + "),
+                  score: subject.score,
+                })}
+              </p>
+              {subject.pillars.map((pillar) => (
+                <div key={pillar.id}>
+                  <p>
+                    {t("scoring.formula.pillar", {
+                      label: pillar.label,
+                      weight: pillar.weight,
+                      level: pillar.level,
+                      points: pillar.points,
+                    })}
                   </p>
-                ))}
-              </div>
-            ))}
-          </div>
-        ) : null}
-        <ul className={cn(TEXT_BODY, "list-disc pl-4 text-muted-foreground")}>
-          <li>{t("scoring.formula.percentile_rule")}</li>
-          {detail.winsor_low != null && detail.winsor_high != null ? (
-            <li>
-              {t("scoring.formula.clip_rule", { low: detail.winsor_low, high: detail.winsor_high })}
-            </li>
+                  <p className="pl-3 text-muted-foreground">
+                    {t("scoring.formula.level", {
+                      level: pillar.level,
+                      parts: parts(pillar.factors),
+                    })}
+                  </p>
+                  {pillar.factors.map((factor) => (
+                    <p key={factor.id} className="pl-3 text-muted-foreground">
+                      {factorLine(factor)}
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </div>
           ) : null}
-          <li>{t("scoring.formula.level_rule")}</li>
-          <li>{t("scoring.formula.rounding_rule")}</li>
-        </ul>
-      </PopoverContent>
-    </Popover>
+          <ul className={cn(TEXT_BODY, "list-disc pl-4 text-muted-foreground")}>
+            <li>{t("scoring.formula.percentile_rule")}</li>
+            {detail.winsor_low != null && detail.winsor_high != null ? (
+              <li>
+                {t("scoring.formula.clip_rule", {
+                  low: detail.winsor_low,
+                  high: detail.winsor_high,
+                })}
+              </li>
+            ) : null}
+            <li>{t("scoring.formula.level_rule")}</li>
+            <li>{t("scoring.formula.rounding_rule")}</li>
+          </ul>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
 function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
   const { t } = useTranslation();
-  return <p className="p-8 text-sm text-muted-foreground">{labelKey ? t(labelKey) : label}</p>;
+  return (
+    <p className="p-8 text-sm text-muted-foreground">
+      {labelKey ? t(labelKey) : label}
+    </p>
+  );
 }
 
-function sortRows(rows: ScoreRow[], sort: { key: SortKey; dir: 1 | -1 }): ScoreRow[] {
+function sortRows(
+  rows: ScoreRow[],
+  sort: { key: SortKey; dir: 1 | -1 }
+): ScoreRow[] {
   const copy = [...rows];
   copy.sort((left, right) => {
-    if (sort.key === "name") return sort.dir * left.name.localeCompare(right.name);
+    if (sort.key === "name")
+      return sort.dir * left.name.localeCompare(right.name);
     const a = numberOf(left, sort.key);
     const b = numberOf(right, sort.key);
     if (a == null && b == null) return left.name.localeCompare(right.name);
@@ -574,7 +710,8 @@ function sortRows(rows: ScoreRow[], sort: { key: SortKey; dir: 1 | -1 }): ScoreR
 }
 
 function numberOf(row: ScoreRow, key: SortKey): number | null {
-  if (key.startsWith("pillar:")) return pointsOf(row, key.slice("pillar:".length));
+  if (key.startsWith("pillar:"))
+    return pointsOf(row, key.slice("pillar:".length));
   if (key === "score") return row.score;
   if (key === "rank") return row.rank;
   if (key === "delta") return row.delta;
