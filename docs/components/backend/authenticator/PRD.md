@@ -265,7 +265,7 @@ The system **MUST**:
 1. **Persist sessions** -- record every active session server-side with all fields needed to validate, refresh, and revoke it (person, tenants, roles snapshot, IdP linkage, IdP refresh token and expiries, timestamps, hard cap, CSRF token). Key family `{asm}:session:{session_id}`.
 2. **Maintain the token-credential mapping** `{asm}:token:{token}` to `session_id`, TTL-bounded (see 5.2, 5.4).
 3. **Store the linked JWT** at `{asm}:jwt:{session_id}` (see 5.6).
-4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:{person_id}`.
+4. **Maintain a per-user session index** for "list my devices" and "log out everywhere" in sub-linear time. Key family `{asm}:user_sessions:{tenant_id}:{person_id}`, so a revoke in one tenant never reaches another tenant.
 5. **Maintain an IdP-sid lookup** resolving `(iss, idp_sid)` from back-channel logout tokens to local sessions. Key family `{asm}:sid_index:*`.
 6. **Maintain the IdP refresh schedule** `{asm}:idp_refresh_due` so the background refresher can find sessions due for refresh without scanning (see 5.12).
 7. **Make create / refresh / revoke atomic** -- session record, token mapping, linked JWT, and all indexes change in one pipeline; a partial failure **MUST NOT** leave them out of sync. Revocation deletes session **and** linked JWT together.

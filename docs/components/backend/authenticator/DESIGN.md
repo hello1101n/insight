@@ -260,7 +260,7 @@ The authenticator is an idiomatic gears-rust gear built on the published `cf-gea
 | `Session` | Active login of one user on one device; stable identity (`session_id`, UUIDv7); holds person, tenants, roles snapshot, IdP linkage, IdP refresh token, expiries, CSRF token | Redis HASH `{asm}:session:{session_id}` |
 | `SessionToken` | Rotating cookie credential; maps token to `session_id` | Redis STRING `{asm}:token:{token}` |
 | `LinkedJwt` | The signed gateway JWT linked 1:1 to the session | Redis STRING `{asm}:jwt:{session_id}` |
-| `UserSessionIndex` | All `session_id`s for one person, scored by expiry | Redis ZSET `{asm}:user_sessions:{person_id}` |
+| `UserSessionIndex` | All `session_id`s for one person, scored by expiry | Redis ZSET `{asm}:user_sessions:{tenant_id}:{person_id}` |
 | `SidIndex` | Map (OIDC issuer, OIDC sid) to local sessions | Redis SET `{asm}:sid_index:{iss}:{idp_sid}` |
 | `LoginState` | Per-login transient state (PKCE verifier, nonce) | Redis HASH `{asm}:login_state:{state}`, TTL 5 min |
 | `IdpRefreshSchedule` | Sessions due for IdP token refresh, scored by due time | Redis ZSET `{asm}:idp_refresh_due` |
@@ -735,7 +735,7 @@ This module's "database" is Redis. All keys carry the `{asm}:` prefix (authentic
 ```mermaid
 graph LR
     P[person_id]
-    IDX["{asm}:user_sessions:{person_id}<br/>ZSET - score = expires_at"]
+    IDX["{asm}:user_sessions:{tenant_id}:{person_id}<br/>ZSET - score = expires_at"]
     S["{asm}:session:{session_id}<br/>HASH"]
     T1["{asm}:token:{token}<br/>STRING -> session_id"]
     T2["{asm}:token:{old_token}<br/>STRING -> session_id (grace TTL)"]
@@ -796,9 +796,11 @@ graph LR
 
 **TTL**: `jwt_reissue_after_seconds` on NX fill; bounded overall by the session's lifecycle.
 
-#### Key: `{asm}:user_sessions:{person_id}`
+#### Key: `{asm}:user_sessions:{tenant_id}:{person_id}`
 
 **Type**: Redis ZSET. Member: `session_id`. Score: `expires_at`.
+
+**Tenant scope**: the key holds the tenant of the session. "Log out everywhere", admin revoke by person, and the back-channel `sub` fallback revoke sessions in one tenant only. Admin revoke uses the tenant of the caller's `SecurityContext`. Indexes from builds that keyed by person only are not read; their sessions expire at their TTL.
 
 **Why ZSET, not SET** (DD-BFF-03): active sessions, expired entries, and inline cleanup are each one `ZRANGEBYSCORE` / `ZREMRANGEBYSCORE`. Rotation never touches this index -- members are stable `session_id`s; only refresh updates the score.
 
@@ -935,7 +937,7 @@ Service tokens (DD-AUTH-05) are configured under a nested `service_tokens` secti
 | `service_tokens.public_key_dir` | *(empty)* | Directory that relative `public_key_paths` resolve against. Env-overridable so dev/e2e can point it at a generated-key dir without committing key material. |
 | `service_tokens.services` | `{}` | The registry: service name -> entry (below). |
 
-Each registry entry names the service's public key(s) either **inline** (`public_keys`, used by prod/gitops -- public keys are not secrets) or by **file** (`public_key_paths`, resolved against `public_key_dir`, used by dev/e2e so no key material is committed); the two are merged. There is **no per-service tenant flag** -- service tokens are always tenant-scoped (see DD-AUTH-05):
+Each registry entry names the service's public key(s) either **inline** (`public_keys`, used by prod/gitops -- public keys are not secrets) or by **file** (`public_key_paths`, resolved against `public_key_dir`, used by dev/e2e so no key material is committed); the two are merged. Service tokens are always tenant-scoped (see DD-AUTH-05). Each entry lists the tenant UUIDs the service may mint a token for in `tenants`. The token endpoint refuses a tenant that is not a UUID (400) or not in the list (403):
 
 ```yaml
 service_tokens:
@@ -954,9 +956,10 @@ service_tokens:
           -----END PUBLIC KEY-----
       # public_key_paths: ["<service>.pub.pem"]
       roles: ["service"]      # baked into the token; "service" is always added
+      tenants: ["<tenant-uuid>"]  # required; a list or one space-separated string
 ```
 
-Validation at boot: every registered entry must carry at least one key (inline or by path) -- each is parsed into a verifier, so a malformed or missing key fails the gear at boot, not on the first request -- and `audience` must be non-empty whenever `services` is non-empty, and `token_bind_addr` must differ from the main `bind_addr`. The assertion `jti` replay guard reuses the `logout_jti` `SET NX EX` pattern under `{asm}:svc_jti:{service}:{jti}` (see 3.7). Dev/compose seed a single `testclient` entry via `public_key_paths`; the keypair is **generated at bring-up** (like the gateway signing key) and never committed. No real registry entry ships in the chart by default.
+Validation at boot: every registered entry must carry at least one key (inline or by path) and at least one tenant UUID -- each is parsed into a verifier, so a malformed or missing key fails the gear at boot, not on the first request -- and `audience` must be non-empty whenever `services` is non-empty, and `token_bind_addr` must differ from the main `bind_addr`. The assertion `jti` replay guard reuses the `logout_jti` `SET NX EX` pattern under `{asm}:svc_jti:{service}:{jti}` (see 3.7). Dev/compose seed a single `testclient` entry via `public_key_paths`; the keypair is **generated at bring-up** (like the gateway signing key) and never committed. No real registry entry ships in the chart by default.
 
 ### 3.10 Gear Anatomy
 

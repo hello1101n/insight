@@ -143,7 +143,8 @@ impl ServiceTokenClient {
     ///
     /// # Errors
     /// Returns `ServiceUnavailable` on a transport failure and `Internal` when
-    /// the endpoint answers non-2xx or an undecodable body.
+    /// `tenant_id` is empty or the endpoint answers non-2xx or an undecodable
+    /// body.
     pub async fn fetch(&self, tenant_id: &str) -> Result<FetchedToken, CanonicalError> {
         let assertion = self.make_assertion()?;
         self.post(&assertion, tenant_id).await
@@ -158,17 +159,21 @@ impl ServiceTokenClient {
         assertion: &str,
         tenant_id: &str,
     ) -> Result<FetchedToken, CanonicalError> {
-        let mut form = vec![
-            ("grant_type", "client_credentials".to_owned()),
+        if tenant_id.trim().is_empty() {
+            return Err(CanonicalError::internal(
+                "service-token request names no tenant (exactly one is required)",
+            )
+            .create());
+        }
+        let form = [
+            ("grant_type", "client_credentials"),
             (
                 "client_assertion_type",
-                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".to_owned(),
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             ),
-            ("client_assertion", assertion.to_owned()),
+            ("client_assertion", assertion),
+            ("tenant_id", tenant_id),
         ];
-        if !tenant_id.is_empty() {
-            form.push(("tenant_id", tenant_id.to_owned()));
-        }
 
         let resp = self
             .http
@@ -251,4 +256,30 @@ fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use p256::elliptic_curve::Generate as _;
+    use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
+
+    #[tokio::test]
+    async fn an_empty_tenant_is_refused_before_any_request() {
+        let pem = p256::SecretKey::generate()
+            .to_pkcs8_pem(LineEnding::LF)
+            .unwrap();
+        let client =
+            ServiceTokenClient::from_key_pem("svc", &pem, "http://127.0.0.1:9/internal/token")
+                .unwrap();
+        for tenant in ["", "  "] {
+            let err = client.fetch(tenant).await.unwrap_err();
+            assert!(
+                matches!(err, CanonicalError::Internal { .. }),
+                "{tenant:?} must be refused client-side, got {err:?}"
+            );
+            assert!(format!("{err:?}").contains("no tenant"), "{err:?}");
+        }
+    }
 }

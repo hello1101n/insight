@@ -6,6 +6,9 @@ use authenticator_sdk::ServiceTokenClient;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use serde::Deserialize;
 
+const ALLOWED_TENANT: &str = "00000000-df51-5b42-9538-d2b56b7ee953";
+const OTHER_TENANT: &str = "00000000-0000-4000-8000-00000000000b";
+
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
 }
@@ -74,7 +77,7 @@ async fn service_token_full_loop() {
     let endpoint = token_endpoint();
     let client =
         ServiceTokenClient::from_key_file("testclient", testclient_key_path(), &endpoint).unwrap();
-    let tenant = "tenant-a";
+    let tenant = ALLOWED_TENANT;
 
     let bearer = client
         .bearer(tenant)
@@ -120,6 +123,23 @@ async fn service_token_full_loop() {
     assert!(
         client.fetch("").await.is_err(),
         "a service token must name a tenant; an unscoped request is rejected"
+    );
+
+    let refused = client
+        .fetch(OTHER_TENANT)
+        .await
+        .expect_err("a tenant outside the service's allowlist must be refused");
+    assert!(
+        format!("{refused:?}").contains("403"),
+        "refusal must be 403, got {refused:?}"
+    );
+    let malformed = client
+        .fetch("tenant-a")
+        .await
+        .expect_err("a tenant that is not a UUID must be refused");
+    assert!(
+        format!("{malformed:?}").contains("400"),
+        "refusal must be 400, got {malformed:?}"
     );
 }
 
