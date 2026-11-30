@@ -14,15 +14,12 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).resolve()
-SUBCHART = HERE.parents[1]  # .../identity-resolution/helm
+SUBCHART = HERE.parents[1]
 REPO_ROOT = HERE.parents[6]
 UMBRELLA = REPO_ROOT / "charts" / "insight"
 
 TENANT = "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab"
 
-# Minimum viable umbrella install on the credentials.autoGenerate path (the
-# only path where the umbrella composes the identity-resolution config Secret
-# and can therefore vouch for the tenant inside it).
 UMBRELLA_BASE = [
     "--set",
     "identityResolution.deploy=true",
@@ -50,8 +47,6 @@ UMBRELLA_BASE = [
     "redis.password=rp",
     "--set",
     "redpanda.brokers=rp:9092",
-    "--set",
-    "ingestion.reconcile.tenantId=default",
     "--set",
     "authenticator.oidc.issuerUrl=https://idp",
     "--set",
@@ -85,11 +80,7 @@ def umbrella_deps() -> Path:
     this, and each run rewrites `charts/insight/charts/`.
     """
     proc = subprocess.run(
-        ["helm", "dependency", "update", str(UMBRELLA)],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
+        ["helm", "dependency", "update", str(UMBRELLA)], capture_output=True, text=True, timeout=300, check=False
     )
     assert proc.returncode == 0, proc.stderr
     return UMBRELLA

@@ -19,11 +19,6 @@ pub(crate) enum Bounds {
     },
 }
 
-/// The window a run reads over.
-///
-/// A caller who named no range gets [`Window::Unwindowed`], which is not the
-/// same as an unbounded one they did name: `inf` buckets its rows and leaves
-/// out the undated, and a maximum range refuses it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Window {
     Unwindowed,
@@ -53,6 +48,28 @@ impl Window {
             Self::Unwindowed => None,
             Self::Requested { grain, .. } => *grain,
         }
+    }
+
+    fn previous(self) -> Result<Self, WindowError> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, to },
+            grain,
+        } = self
+        else {
+            return Err(WindowError::NoPreviousPeriod);
+        };
+        let length = to.signed_duration_since(from);
+        let earlier = from
+            .checked_sub_signed(length)
+            .ok_or(WindowError::Overflow)?;
+
+        Ok(Self::Requested {
+            bounds: Bounds::Finite {
+                from: earlier,
+                to: from,
+            },
+            grain,
+        })
     }
 }
 
@@ -157,7 +174,6 @@ impl RequestedRange {
                     .ok_or(WindowError::Overflow)?;
                 (midnight(previous)?, midnight(this_quarter)?)
             }
-            // Both answered above, before the clock was needed.
             Self::AllTime | Self::Interval { .. } => return Ok(Bounds::Unbounded),
         };
 
@@ -176,7 +192,7 @@ impl RequestedRange {
     }
 }
 
-fn canonical_date(value: &str) -> Option<NaiveDate> {
+pub(crate) fn canonical_date(value: &str) -> Option<NaiveDate> {
     if value.len() != 10 {
         return None;
     }
@@ -200,12 +216,11 @@ fn midnight(date: NaiveDate) -> Result<DateTime<Utc>, WindowError> {
         .and_utc())
 }
 
-/// What a caller asked a run for, before any data is read. Naming no
-/// range asks for the legacy window: unbounded, unbucketed and UTC.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WindowRequest {
     range: Option<RequestedRange>,
     bucketed: bool,
+    previous: bool,
 }
 
 impl WindowRequest {
@@ -213,7 +228,18 @@ impl WindowRequest {
         Ok(Self {
             range: range.map(RequestedRange::parse).transpose()?,
             bucketed: bucketed.unwrap_or(true),
+            previous: false,
         })
+    }
+
+    pub(crate) fn previous(self) -> Result<Self, WindowError> {
+        match self.range {
+            None | Some(RequestedRange::AllTime) => Err(WindowError::NoPreviousPeriod),
+            Some(_) => Ok(Self {
+                previous: true,
+                ..self
+            }),
+        }
     }
 
     pub(crate) fn is_ranged(&self) -> bool {
@@ -225,7 +251,12 @@ impl WindowRequest {
             return Ok(Window::legacy());
         };
 
-        let window = range.resolve(now)?;
+        let current = range.resolve(now)?;
+        let window = if self.previous {
+            current.previous()?
+        } else {
+            current
+        };
 
         Ok(if self.bucketed {
             window
@@ -264,8 +295,6 @@ impl MaximumRange {
         }
     }
 
-    /// Whether this cap admits the window. A run that named no range is
-    /// not capped.
     pub(crate) fn allows(self, window: &Window) -> bool {
         let Window::Requested { bounds, .. } = window else {
             return true;
@@ -297,6 +326,11 @@ pub(crate) enum WindowError {
     Maximum(String),
     #[error("time range arithmetic overflowed")]
     Overflow,
+    #[error(
+        "a previous period moves a bounded range back by its own length; this run names no \
+         range, or the unbounded `inf`"
+    )]
+    NoPreviousPeriod,
 }
 
 #[cfg(test)]

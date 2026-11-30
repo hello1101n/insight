@@ -1,36 +1,33 @@
-//! The widgets a dashboard draws, reached through the dashboard so that
-//! whoever sees it can draw it without reading the library.
+use std::collections::BTreeMap;
 
+use serde::Serialize;
 use serde_json::Value;
 
 use super::{CustomError, Surfaces, not_found};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
+use crate::domain::query::metric_query::{CompiledQuery, Unit};
 
-/// One widget a dashboard draws, as its reader is given it.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) struct DrawnWidget {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) body: Value,
-    /// The clock of the metric it draws, which decides whether it follows
-    /// the board's window.
-    pub(crate) clock: Option<EffectiveClock>,
+    id: String,
+    name: String,
+    body: Value,
+    clock: Option<EffectiveClock>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    percents: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    units: BTreeMap<String, Unit>,
 }
 
-/// Which metric of a drawn widget a reader asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reading {
-    /// The metric it draws.
     Drawn,
-    /// Its detail, or the metric it draws when it names none.
     Drilled,
 }
 
 impl Surfaces<'_> {
-    /// Every widget a dashboard the caller sees draws, each once and in its
-    /// order. One it names that is no longer stored is left out.
     pub(crate) async fn drawn_widgets(
         &self,
         dashboard: &DefinitionId,
@@ -50,21 +47,24 @@ impl Surfaces<'_> {
             else {
                 continue;
             };
-            let clock = self.drawn_clock(&stored.body).await?;
+            let (clock, compiled) = self.drawn_reading(&named, &stored.body).await?;
+            let (percents, units) = compiled
+                .map(|compiled| (compiled.percents().to_vec(), compiled.units().clone()))
+                .unwrap_or_default();
 
             drawn.push(DrawnWidget {
                 id: named,
                 name: stored.name,
                 body: stored.body,
                 clock,
+                percents,
+                units,
             });
         }
 
         Ok(drawn)
     }
 
-    /// The metric a reader of a dashboard the caller sees asks one of its
-    /// widgets for. A widget the dashboard does not draw is not found.
     pub(crate) async fn drawn_metric(
         &self,
         dashboard: &DefinitionId,
@@ -109,11 +109,15 @@ impl Surfaces<'_> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
     }
 
-    async fn drawn_clock(&self, widget: &Value) -> Result<Option<EffectiveClock>, CustomError> {
+    async fn drawn_reading(
+        &self,
+        widget_id: &str,
+        widget: &Value,
+    ) -> Result<(Option<EffectiveClock>, Option<CompiledQuery>), CustomError> {
         let Some(metric) =
             kinds::widget::drawn_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
         else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let Some(body) = self
             .definitions
@@ -121,9 +125,26 @@ impl Surfaces<'_> {
             .await
             .map_err(CustomError::Store)?
         else {
-            return Ok(None);
+            return Ok((None, None));
         };
 
-        Ok(self.clock_of(DefinitionKind::Metric, &body).await)
+        let clock = self.clock_of(DefinitionKind::Metric, &body).await;
+        let compiling =
+            kinds::metric::compiled(&body, self.definitions, self.datasets, self.over).await;
+        let compiled = match compiling {
+            Ok(compiled) => Some(compiled),
+            Err(error) => {
+                tracing::warn!(
+                    widget_id,
+                    metric_id = metric.as_str(),
+                    error_kind = error.kind(),
+                    %error,
+                    "the metric of a listed widget did not compile; the list omits its percents and units"
+                );
+                None
+            }
+        };
+
+        Ok((clock, compiled))
     }
 }

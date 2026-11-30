@@ -63,6 +63,16 @@ Contract per dep (all infra is external — out-of-chart L2):
 {{- required "clickhouse.database is required" .Values.clickhouse.database -}}
 {{- end -}}
 
+{{- define "insight.clickhouse.destinationDatabase" -}}
+{{- if .Values.ingestion.reconcile.destinationDatabase -}}
+{{- .Values.ingestion.reconcile.destinationDatabase -}}
+{{- else if .Values.clickhouse.clusterMode -}}
+default
+{{- else -}}
+{{- include "insight.clickhouse.database" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Wire protocol (http|https) for the Bronze ClickHouse destination.
      Defaults to plain HTTP (matching the http:// in insight.clickhouse.url
      above); override clickhouse.protocol for a TLS CH. */}}
@@ -106,6 +116,16 @@ Contract per dep (all infra is external — out-of-chart L2):
 {{- end -}}
 {{- end -}}
 
+{{- define "insight.clickhouse.syncPasswordNeedsBootstrap" -}}
+{{- $ref := .Values.clickhouse.syncUser.passwordSecret -}}
+{{- if and .Values.credentials.autoGenerate .Values.clickhouse.provisionAccess (eq $ref.name "insight-db-creds") (eq $ref.key "clickhouse-sync-password") -}}
+  {{- $secret := lookup "v1" "Secret" .Release.Namespace $ref.name -}}
+  {{- if or (not $secret) (and (eq (dig "metadata" "labels" "app.kubernetes.io/managed-by" "" $secret) "Helm") (not (index ($secret.data | default dict) $ref.key | default "" | b64dec))) -}}
+true
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* The environment a toolbox Job needs to issue ClickHouse DDL: the
      connection, the topology, and the password of every grant-less user
      create-databases.sh provisions. Shared by the two Jobs that run it — the
@@ -113,6 +133,8 @@ Contract per dep (all infra is external — out-of-chart L2):
      `clickhouse-migrate` Hook, which reaches it through apply-ch-migrations.sh
      — so neither can drift into provisioning a different set of users. */}}
 {{- define "insight.clickhouse.ddlEnv" -}}
+{{- $bootstrap := .bootstrap }}
+{{- with .root }}
 # CLICKHOUSE_URL selects the HTTP backend in lib/ch-exec.sh.
 - name: CLICKHOUSE_URL
   value: {{ include "insight.clickhouse.url" . | quote }}
@@ -143,6 +165,30 @@ Contract per dep (all infra is external — out-of-chart L2):
       name: {{ default "insight-db-creds" .Values.clickhouse.passwordSecret.name | quote }}
       key:  "clickhouse-presentation-password"
       optional: true
+{{- if .Values.clickhouse.provisionAccess }}
+- name: CLICKHOUSE_SYNC_USER
+  value: {{ include "insight.clickhouse.syncUser" . | quote }}
+- name: CLICKHOUSE_SYNC_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      {{- $ref := .Values.clickhouse.syncUser.passwordSecret }}
+      {{- if $bootstrap }}
+      name: {{ include "insight.fullname" . }}-clickhouse-sync-bootstrap
+      key: password
+      {{- else }}
+      name: {{ $ref.name | quote }}
+      key: {{ $ref.key | quote }}
+      {{- end }}
+      optional: true
+{{- with .Values.clickhouse.syncUser.totalMemoryBytes }}
+- name: CLICKHOUSE_SYNC_TOTAL_MEMORY_BYTES
+  value: {{ int64 . | quote }}
+{{- end }}
+{{- with .Values.clickhouse.syncUser.queryMemoryBytes }}
+- name: CLICKHOUSE_SYNC_QUERY_MEMORY_BYTES
+  value: {{ int64 . | quote }}
+{{- end }}
+{{- end }}
 - name: MCP_ENABLED
   value: {{ .Values.global.mcp.enabled | quote }}
 - name: SQL_API_ENABLED
@@ -181,6 +227,7 @@ Contract per dep (all infra is external — out-of-chart L2):
       key:  "clickhouse-grafana-password"
       optional: true
 {{- end -}}
+{{- end -}}
 
 {{/* ---------- MariaDB (external) ---------- */}}
 {{- define "insight.mariadb.host" -}}
@@ -217,6 +264,17 @@ redis://{{ include "insight.redis.host" . }}:{{ include "insight.redis.port" . }
 {{- required "redpanda.brokers is required" .Values.redpanda.brokers -}}
 {{- end -}}
 
+{{- define "insight.clickhouse.syncUser" -}}
+{{- required "clickhouse.syncUser.username is required" .Values.clickhouse.syncUser.username -}}
+{{- end -}}
+
+{{- define "insight.clickhouse.syncPasswordRef" -}}
+valueFrom:
+  secretKeyRef:
+    name: {{ required "clickhouse.syncUser.passwordSecret.name is required" .Values.clickhouse.syncUser.passwordSecret.name | quote }}
+    key: {{ required "clickhouse.syncUser.passwordSecret.key is required" .Values.clickhouse.syncUser.passwordSecret.key | quote }}
+{{- end -}}
+
 {{/*
 ==============================================================================
  AIRBYTE (separate release; airbyte.namespace="" = same namespace as the app)
@@ -226,12 +284,49 @@ redis://{{ include "insight.redis.host" . }}:{{ include "insight.redis.port" . }
 {{- default .Release.Namespace .Values.airbyte.namespace -}}
 {{- end -}}
 
+{{- define "insight.airbyteCapacity.namespaces" -}}
+{{- $airbyte := include "insight.airbyte.namespace" . -}}
+{{- $namespaces := .Values.ingestion.airbyteSync.capacityCheck.podNamespaces | default (list .Release.Namespace $airbyte) | uniq -}}
+{{- if not (has $airbyte $namespaces) -}}
+{{- fail "ingestion.airbyteSync.capacityCheck.podNamespaces must include the Airbyte namespace." -}}
+{{- end -}}
+{{- join "," $namespaces -}}
+{{- end -}}
+
 {{- define "insight.airbyte.url" -}}
 {{- if .Values.airbyte.apiUrl -}}
 {{- .Values.airbyte.apiUrl -}}
 {{- else -}}
 http://{{ .Values.airbyte.releaseName }}-airbyte-server-svc.{{ include "insight.airbyte.namespace" . }}.svc.cluster.local:8001
 {{- end -}}
+{{- end -}}
+
+{{/*
+==============================================================================
+ TENANT
+==============================================================================
+insight.tenantId is the install's one tenant, a lowercase UUID read from
+authenticator.oidc.defaultTenantId only. Every consumer takes it from here, and
+a key that used to carry a copy of it fails the render instead of being ignored.
+*/}}
+{{- define "insight.tenantId" -}}
+{{- $removed := dict
+      "global.tenantDefaultId" (((.Values.global | default dict).tenantDefaultId) | default "")
+      "ingestion.reconcile.tenantId" ((((.Values.ingestion | default dict).reconcile | default dict).tenantId) | default "")
+      "identityResolution.seed.tenantDefaultId" ((((.Values.identityResolution | default dict).seed | default dict).tenantDefaultId) | default "") -}}
+{{- range $key := keys $removed | sortAlpha -}}
+{{- if get $removed $key -}}
+{{- fail (printf "%s is removed: the tenant is set once, in authenticator.oidc.defaultTenantId, as a lowercase UUID. Move the value there and delete %s." $key $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $tenant := ((((.Values.authenticator | default dict).oidc | default dict).defaultTenantId) | default "") -}}
+{{- if not $tenant -}}
+{{- fail "authenticator.oidc.defaultTenantId is required: the install's tenant as a lowercase UUID, the same value the IdP stamps as the tenant_id claim. Data, identity, sign-in and authorization all key on it." -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $tenant) -}}
+{{- fail (printf "authenticator.oidc.defaultTenantId must be a lowercase UUID, got %q." $tenant) -}}
+{{- end -}}
+{{- $tenant -}}
 {{- end -}}
 
 {{/*
@@ -360,4 +455,44 @@ Invoked from NOTES.txt so they fire on every install.
       {{- end -}}
     {{- end -}}
   {{- end -}}
+{{- end -}}
+
+{{- define "insight.connectorSchedulesUsername" -}}
+{{- $name := .Values.global.connectorSchedules.database.username -}}
+{{- if not $name -}}
+{{- $name = printf "insight_schedule_%s" (dig "connectors" "databaseName" "connectors" .Values.AsMap) -}}
+{{- if gt (len $name) 80 -}}
+{{- $name = printf "%s_%s" (trunc 67 $name) (trunc 12 (sha256sum $name)) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-zA-Z0-9_]{1,80}$" $name) -}}
+{{- fail "global.connectorSchedules.database.username must contain 1 to 80 letters, digits or underscores" -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+
+{{- define "insight.connectorSchedulesEnv" -}}
+- name: CONNECTOR_SCHEDULES_DB_HOST
+  value: {{ include "insight.mariadb.host" . | quote }}
+- name: CONNECTOR_SCHEDULES_DB_PORT
+  value: {{ include "insight.mariadb.port" . | quote }}
+- name: CONNECTOR_SCHEDULES_DB_NAME
+  value: {{ dig "connectors" "databaseName" "connectors" .Values.AsMap | quote }}
+{{- range $env, $key := dict "USER" .Values.global.connectorSchedules.database.userKey "PASSWORD" .Values.global.connectorSchedules.database.passwordKey }}
+- name: CONNECTOR_SCHEDULES_DB_{{ $env }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $.Values.global.connectorSchedules.database.secretName | quote }}
+      key: {{ $key | quote }}
+{{- end }}
+{{- end -}}
+
+{{/* The env every tenant-cutover.sh step reads: where its state lives and the tenant. */}}
+{{- define "insight.tenantCutover.env" -}}
+- name: INSIGHT_NAMESPACE
+  value: {{ .Release.Namespace | quote }}
+- name: CUTOVER_CONFIGMAP
+  value: {{ printf "%s-tenant-cutover" (include "insight.fullname" .) | quote }}
+- name: INSIGHT_TENANT_ID
+  value: {{ include "insight.tenantId" . | quote }}
 {{- end -}}

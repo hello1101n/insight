@@ -2,12 +2,10 @@ use serde_json::json;
 
 use super::*;
 
-/// A dataset store holding nothing, for the kinds that never read one.
 fn datasets() -> crate::store::datasets::memory::MemoryDatasets {
     crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now())
 }
 
-/// Where a metric would be compiled, for the kinds that are never compiled.
 fn nowhere() -> crate::domain::query::metric_query::People {
     crate::domain::query::metric_query::People::new("identity")
 }
@@ -38,6 +36,19 @@ fn a_metric_names_no_definition() {
     let body = json!({ "table": "events", "fields": [] });
 
     assert!(refers_to(DefinitionKind::Metric, &body).is_empty());
+}
+
+#[test]
+fn a_composite_names_each_metric_it_combines_once() {
+    let body = json!({ "combine": { "a": "incidents", "b": "deploys", "c": "incidents" } });
+
+    assert_eq!(
+        refers_to(DefinitionKind::Metric, &body),
+        vec![
+            Reference::new(DefinitionKind::Metric, "incidents"),
+            Reference::new(DefinitionKind::Metric, "deploys"),
+        ]
+    );
 }
 
 #[test]
@@ -83,6 +94,11 @@ fn renaming_rewrites_every_place_a_kind_may_name_another() {
             json!({ "widgets": "old" }),
             json!({ "widgets": "new" }),
         ),
+        (
+            DefinitionKind::Metric,
+            json!({ "combine": { "a": "old", "b": "kept" } }),
+            json!({ "combine": { "a": "new", "b": "kept" } }),
+        ),
     ];
 
     for (kind, before, after) in cases {
@@ -117,7 +133,7 @@ fn renaming_several_at_once_renames_each_reference_once() {
 fn only_the_kinds_that_can_name_a_kind_are_worth_reading() {
     assert_eq!(
         referred_to_by(DefinitionKind::Metric),
-        &[DefinitionKind::Widget]
+        &[DefinitionKind::Widget, DefinitionKind::Metric]
     );
     assert_eq!(
         referred_to_by(DefinitionKind::Widget),
@@ -132,6 +148,10 @@ fn every_kind_a_body_names_lists_the_naming_kind_among_its_holders() {
         (
             DefinitionKind::Metric,
             json!({ "table": "events", "fields": [] }),
+        ),
+        (
+            DefinitionKind::Metric,
+            json!({ "combine": { "a": "incidents", "b": "deploys" } }),
         ),
         (
             DefinitionKind::Widget,
@@ -171,8 +191,6 @@ async fn a_dashboard_is_checked_through_the_kind_it_was_stored_under() {
     );
 }
 
-/// A widget stored under a detail nobody can read would open on an empty
-/// dialog; the write is where that is caught.
 #[tokio::test]
 async fn a_widget_naming_a_detail_that_is_not_there_is_refused() {
     let store = crate::store::definitions::memory::MemoryDefinitions::new();

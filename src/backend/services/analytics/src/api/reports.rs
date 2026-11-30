@@ -73,7 +73,6 @@ async fn build_preview(
         &preview_profiles,
         ReportExecutionContext {
             tenant_id: ctx.subject_tenant_id(),
-            enforce_tenant_scope: state.config.metric_catalog.enforce_tenant_scope,
         },
         &runner,
         PreviewSink::default(),
@@ -81,8 +80,6 @@ async fn build_preview(
     .await
     .map_err(report_internal)?;
 
-    // A not-ready read answers the columns it would have filled and no rows;
-    // the planned total describes a table nothing has built, so it reads 0.
     let total_rows = if execution.not_ready.is_some() {
         0
     } else {

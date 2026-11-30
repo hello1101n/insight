@@ -427,8 +427,6 @@ fn a_json_clock_reads_a_missing_key_as_no_clock_rather_than_a_failure() {
     );
 }
 
-/// Whether a run has a date to bucket by is the caller's to say: a metric
-/// over a dataset may inherit one the body never names.
 #[test]
 fn only_a_clocked_run_exposes_the_injected_bucket_column() {
     let metric = timed_metric(&json!({ "column": "occurred_at" }));
@@ -452,8 +450,6 @@ fn merged_by_author(person: &str) -> MetricQuery {
 
 #[test]
 fn a_field_aggregates_only_what_its_own_condition_matches() {
-    // A rate's two halves live in one column, told apart by another: the
-    // numerator and the denominator cannot each have their own query.
     let metric = query(json!({
         "database": "insight",
         "table": "ci_metric_observations",
@@ -530,7 +526,6 @@ fn a_ratio_divides_two_of_the_querys_own_fields() {
         .compile(&people())
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
-    // nullIf, so a denominator of zero is no rate rather than an error.
     assert!(
         compiled
             .sql
@@ -565,7 +560,6 @@ fn a_ratio_can_read_as_a_percentage() {
         "{}",
         compiled.sql
     );
-    // Named, so whoever draws 83.9 can draw 83.9% instead.
     assert_eq!(compiled.percents, ["share"]);
 }
 
@@ -611,8 +605,6 @@ fn a_ratio_naming_a_field_that_is_not_there_is_refused() {
 
 #[test]
 fn a_ratio_reading_a_field_declared_after_it_is_refused() {
-    // The alias only exists once it has been selected, so the order in the
-    // field list is the order the SQL can resolve.
     let metric = query(json!({
         "table": "events",
         "fields": [
@@ -650,8 +642,6 @@ fn a_ratio_needs_exactly_two_fields_to_divide() {
 
 #[test]
 fn a_field_condition_binds_before_the_query_wide_filters() {
-    // The select list comes before the WHERE clause, so its values bind
-    // first or every placeholder after it takes the wrong one.
     let metric = query(json!({
         "database": "insight",
         "table": "ci_metric_observations",
@@ -708,8 +698,6 @@ fn a_person_column_selects_the_name_identity_knows() {
 
 #[test]
 fn the_latest_name_wins_before_anything_joins_to_it() {
-    // A person carries a row per name they have ever had. Joining those
-    // rows directly multiplies every fact by that history.
     let compiled = merged_by_author("email")
         .compile(&people())
         .unwrap_or_else(|error| panic!("compiles: {error}"));
@@ -760,7 +748,6 @@ fn a_query_that_names_no_person_joins_nothing() {
 
 #[test]
 fn a_person_id_is_compared_as_text() {
-    // The same column is a UUID in one table and a String in the next.
     let compiled = query(json!({
         "table": "silver.class_git_pull_requests",
         "fields": [
@@ -783,7 +770,7 @@ fn a_person_id_is_compared_as_text() {
     assert!(
         compiled
             .sql
-            .contains("__people_by_id AS (SELECT toString(`person_id`) AS `handle`"),
+            .contains("__people_by_id AS (SELECT toString(`i`.`person_id`) AS `handle`"),
         "{}",
         compiled.sql
     );
@@ -807,7 +794,7 @@ fn two_person_columns_resolve_one_each() {
     assert!(compiled.sql.contains("AS `__p0`"), "{}", compiled.sql);
     assert!(compiled.sql.contains("AS `__p1`"), "{}", compiled.sql);
     assert_eq!(
-        compiled.sql.matches("LEFT JOIN").count(),
+        after_the_people(&compiled.sql).matches("LEFT JOIN").count(),
         2,
         "{}",
         compiled.sql
@@ -924,9 +911,6 @@ fn an_identifier_outside_the_charset_is_refused() {
 
 #[test]
 fn ordering_by_a_selected_value_beats_the_grouping_order() {
-    // "Which author changed the most lines" is unanswerable without
-    // this: ordering by the grouped column returns whoever sorts first
-    // alphabetically, and the reply presents it as the largest.
     let metric = query(json!({
         "table": "events",
         "fields": [
@@ -948,7 +932,6 @@ fn ordering_by_a_selected_value_beats_the_grouping_order() {
         "{}",
         compiled.sql
     );
-    // One ORDER BY, not the grouping's as well.
     assert_eq!(
         compiled.sql.matches("ORDER BY").count(),
         1,
@@ -997,8 +980,6 @@ fn ordering_by_a_column_the_query_does_not_select_is_refused() {
 
 #[test]
 fn counting_rows_needs_no_column() {
-    // "How many rows are in this table" is the first thing anyone asks,
-    // and it reads no value.
     let metric = query(json!({
         "table": "bronze_github.commits",
         "fields": [{ "agg": "count", "type": "int", "as_name": "rows" }],
@@ -1039,7 +1020,6 @@ fn counting_one_column_still_names_it() {
 
 #[test]
 fn an_aggregate_that_is_not_count_still_needs_a_source() {
-    // sum() of nothing is not a question.
     let metric = query(json!({
         "table": "events",
         "fields": [{ "agg": "sum", "type": "int", "as_name": "total" }],
@@ -1055,8 +1035,6 @@ fn an_aggregate_that_is_not_count_still_needs_a_source() {
 
 #[test]
 fn a_table_written_with_its_database_is_read_as_both() {
-    // The map and the lookup tool both address a table as
-    // `database.table`, so the model writes it that way.
     let metric = query(json!({
         "table": "bronze_github.commits",
         "fields": [{ "column": "sha", "type": "string", "as_name": "sha" }],
@@ -1098,8 +1076,6 @@ fn a_database_field_wins_over_a_qualified_table() {
 
 #[test]
 fn a_table_with_two_dots_is_still_refused() {
-    // Splitting only rescues the one shape the model writes; anything
-    // else stays whole and fails the identifier check.
     let metric = query(json!({
         "table": "a.b.c",
         "fields": [{ "column": "x", "type": "string", "as_name": "x" }],
@@ -1229,9 +1205,6 @@ fn a_count_is_typed_as_a_whole_number_whatever_its_field_declares() {
     }
 }
 
-/// A reader is told which columns hold numbers by `column_kinds`; the runner
-/// decides which quoted cells to parse by `column_types`. The two must say the
-/// same thing, or a column advertised as a number arrives as text.
 #[test]
 fn column_types_number_exactly_the_columns_column_kinds_calls_numbers() {
     let metric = query(json!({
@@ -1638,12 +1611,11 @@ fn paged(value: serde_json::Value) -> CompiledQuery {
             &crate::domain::query::time_window::Window::legacy(),
             TableEngine::Other,
             None,
+            &[],
         )
         .unwrap_or_else(|error| panic!("compiles paged: {error}"))
 }
 
-/// The reader paging the result cuts it; a cut inside would hide rows from
-/// every page after the first.
 #[test]
 fn a_paged_read_of_a_metric_with_no_limit_of_its_own_is_neither_ordered_nor_cut() {
     let compiled = paged(json!({
@@ -1659,10 +1631,6 @@ fn a_paged_read_of_a_metric_with_no_limit_of_its_own_is_neither_ordered_nor_cut(
     assert!(!compiled.sql.contains(" LIMIT "), "{}", compiled.sql);
 }
 
-/// A limit the author wrote is part of what the metric means - the top
-/// fifty, not the first fifty of whatever order the page asked for - so it
-/// stays, and the order behind it is made total so every page cuts the same
-/// fifty.
 #[test]
 fn a_paged_read_keeps_an_authored_limit_behind_a_total_order() {
     let compiled = paged(json!({
@@ -1783,8 +1751,6 @@ fn column_kinds_follow_what_each_column_holds() {
     );
 }
 
-/// Two records that agree in every selected column are still two records,
-/// and a reader paging by position has to be able to tell them apart.
 #[test]
 fn a_paged_plain_read_over_a_dataset_carries_the_records_id_beside_the_columns() {
     let declaration: crate::domain::kinds::dataset::declaration::Declaration =
@@ -1812,7 +1778,13 @@ fn a_paged_plain_read_over_a_dataset_carries_the_records_id_beside_the_columns()
     }));
 
     let paged = plain
-        .compile_paged(&people(), &Window::legacy(), TableEngine::Other, Some(over))
+        .compile_paged(
+            &people(),
+            &Window::legacy(),
+            TableEngine::Other,
+            Some(over),
+            &[],
+        )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
     assert!(
         paged.sql.contains(", `id` AS `__drilldown_record` FROM"),
@@ -1827,13 +1799,17 @@ fn a_paged_plain_read_over_a_dataset_carries_the_records_id_beside_the_columns()
     assert!(!whole.sql.contains("__drilldown_record"), "{}", whole.sql);
 
     let paged_grouped = grouped
-        .compile_paged(&people(), &Window::legacy(), TableEngine::Other, Some(over))
+        .compile_paged(
+            &people(),
+            &Window::legacy(),
+            TableEngine::Other,
+            Some(over),
+            &[],
+        )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
     assert!(paged_grouped.hidden().is_empty());
 }
 
-/// The cut inside the metric has to fall between the same two records every
-/// time, or a walk of it would see a different fifty on every page.
 #[test]
 fn an_authored_limit_over_a_dataset_cuts_behind_the_records_id() {
     let declaration: crate::domain::kinds::dataset::declaration::Declaration =
@@ -1854,7 +1830,13 @@ fn an_authored_limit_over_a_dataset_cuts_behind_the_records_id() {
     }));
 
     let paged = top
-        .compile_paged(&people(), &Window::legacy(), TableEngine::Other, Some(over))
+        .compile_paged(
+            &people(),
+            &Window::legacy(),
+            TableEngine::Other,
+            Some(over),
+            &[],
+        )
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
     assert!(
@@ -1866,8 +1848,6 @@ fn an_authored_limit_over_a_dataset_cuts_behind_the_records_id() {
     );
 }
 
-/// The twin number is written by whoever pages the result, outside this
-/// query; an inner order naming it would name a column that is not there.
 #[test]
 fn an_authored_limit_over_a_table_orders_by_its_columns_and_never_by_the_twin_number() {
     let compiled = paged(json!({
@@ -1892,9 +1872,6 @@ fn an_authored_limit_over_a_table_orders_by_its_columns_and_never_by_the_twin_nu
     );
 }
 
-/// Over a dataset a plain read's kind follows the declaration, so the runner
-/// must parse its quoted cells by the declaration too, whatever `type` the
-/// metric wrote beside the field.
 #[test]
 fn over_a_dataset_column_types_follow_the_declaration_as_column_kinds_do() {
     let declaration: crate::domain::kinds::dataset::declaration::Declaration =
@@ -1945,4 +1922,465 @@ fn over_a_dataset_column_types_follow_the_declaration_as_column_kinds_do() {
         json!(5),
         "a quoted Int64 from a declared int arrives as a number"
     );
+}
+
+fn person(seed: u128) -> crate::domain::access::PersonId {
+    crate::domain::access::PersonId::new(uuid::Uuid::from_u128(seed))
+}
+
+fn personal_metric(
+    person_field: &str,
+    value_field: &str,
+) -> crate::domain::personal::PersonalSettings {
+    serde_json::from_value(json!({
+        "person_field": person_field,
+        "value_field": value_field,
+        "unit": null,
+        "format": "number",
+        "direction": "higher_is_better",
+        "description": "Lines merged in the period"
+    }))
+    .unwrap_or_else(|error| panic!("the settings parse: {error}"))
+}
+
+fn merged_lines() -> MetricQuery {
+    query(json!({
+        "table": "silver.class_git_pull_requests",
+        "time": { "column": "merged_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines",
+              "when": [{ "column": "kind", "type": "string", "op": "eq", "value": "code" }] },
+            { "agg": "count", "type": "int", "as_name": "merged" }
+        ],
+        "group_by": ["author"],
+        "filters": [{ "column": "state", "type": "string", "op": "eq", "value": "MERGED" }]
+    }))
+}
+
+fn september_week() -> Window {
+    window("2026-09-01/2026-09-08", false)
+}
+
+fn after_the_people(sql: &str) -> &str {
+    sql.rsplit_once(") SELECT ")
+        .map_or(sql, |(_, selected)| selected)
+}
+
+#[test]
+fn personal_values_read_only_the_fields_the_value_needs_and_no_limit() {
+    let compiled = merged_lines()
+        .personal_values(
+            &personal_metric("author", "lines"),
+            &[person(1), person(2)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(!compiled.sql.contains("AS `author`"), "{}", compiled.sql);
+    assert!(!compiled.sql.contains("AS `merged`"), "{}", compiled.sql);
+    assert!(!compiled.sql.contains(" LIMIT "), "{}", compiled.sql);
+}
+
+#[test]
+fn personal_values_bind_the_person_ids() {
+    let compiled = merged_lines()
+        .personal_values(
+            &personal_metric("author", "lines"),
+            &[person(1), person(2)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for asked in [person(1), person(2)] {
+        let id = asked.to_string();
+
+        assert!(!compiled.sql.contains(&id), "{}", compiled.sql);
+        assert!(
+            compiled.binds.iter().any(|bind| *bind == id),
+            "{:?}",
+            compiled.binds
+        );
+    }
+}
+
+#[test]
+fn personal_values_need_a_person() {
+    let refusal = merged_lines().personal_values(
+        &personal_metric("author", "lines"),
+        &[],
+        &september_week(),
+        &people(),
+        TableEngine::Other,
+        None,
+    );
+
+    assert!(
+        matches!(refusal, Err(MetricQueryError::NoPersons)),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn personal_values_refuse_settings_the_metric_does_not_carry() {
+    let refusal = merged_lines().team_value(
+        &personal_metric("lines", "merged"),
+        &[person(1)],
+        &september_week(),
+        &people(),
+        TableEngine::Other,
+        None,
+    );
+
+    assert!(
+        matches!(refusal, Err(MetricQueryError::Personal(_))),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn personal_values_keep_the_maximum_range() {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "max_range": "P30D",
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "total" }
+        ],
+        "group_by": ["author"]
+    }));
+
+    let refusal = metric.personal_values(
+        &personal_metric("author", "total"),
+        &[person(1)],
+        &window("P1Y", false),
+        &people(),
+        TableEngine::Other,
+        None,
+    );
+
+    assert!(
+        matches!(refusal, Err(MetricQueryError::RangeExceedsMaximum(_))),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn personal_values_read_the_final_rows_of_a_replacing_table() {
+    let compiled = merged_lines()
+        .personal_values(
+            &personal_metric("author", "lines"),
+            &[person(1)],
+            &september_week(),
+            &people(),
+            TableEngine::ReplacingMergeTree,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled
+            .sql
+            .contains("FROM `silver`.`class_git_pull_requests` AS `__f` FINAL LEFT JOIN"),
+        "{}",
+        compiled.sql
+    );
+}
+
+fn reviews_declaration() -> crate::domain::kinds::dataset::declaration::Declaration {
+    serde_json::from_value(json!({
+        "title": "Reviews",
+        "fields": [
+            { "name": "reviewer", "path": "reviewer", "type": "string", "person": "email" },
+            { "name": "comments", "path": "comments", "type": "int" },
+            { "name": "reviewed_at", "path": "reviewed_at", "type": "datetime",
+              "default_clock": true }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the declaration parses: {error}"))
+}
+
+fn comments_by_reviewer() -> MetricQuery {
+    query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "string", "as_name": "reviewer" },
+            { "field": "comments", "type": "int", "agg": "sum", "as_name": "comments" }
+        ],
+        "group_by": ["reviewer"]
+    }))
+}
+
+#[test]
+fn personal_records_of_a_ratio_with_a_side_that_reads_every_row_keep_every_row() {
+    let metric = query(json!({
+        "database": "insight",
+        "table": "ci_metric_observations",
+        "time": { "column": "observed_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "value", "type": "int", "agg": "sum", "as_name": "passed",
+              "when": [{ "column": "measure_key", "type": "string", "op": "eq",
+                         "value": "gate_passed" }] },
+            { "agg": "count", "type": "int", "as_name": "observations" },
+            { "divide": ["passed", "observations"], "type": "float", "as_name": "per_observation" }
+        ],
+        "group_by": ["author"],
+        "filters": [{ "column": "branch", "type": "string", "op": "eq", "value": "main" }]
+    }));
+
+    let compiled = metric
+        .personal_records(
+            &personal_metric("author", "per_observation"),
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled
+            .sql
+            .ends_with(" AND `__f`.`branch` = ? AND `__p0`.`person_id` = ?"),
+        "{}",
+        compiled.sql
+    );
+    assert!(!compiled.sql.contains("measure_key"), "{}", compiled.sql);
+}
+
+#[test]
+fn personal_records_carry_the_identity_drilldown_pages_by() {
+    let over_a_table = merged_lines()
+        .personal_records(
+            &personal_metric("author", "lines"),
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(over_a_table.numbered());
+    assert_eq!(over_a_table.hidden(), [TWIN_COLUMN]);
+
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let over_a_dataset = comments_by_reviewer()
+        .personal_records(
+            &personal_metric("reviewer", "comments"),
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            Some(over),
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(!over_a_dataset.numbered());
+    assert_eq!(over_a_dataset.hidden(), [RECORD_COLUMN]);
+    assert!(
+        over_a_dataset
+            .sql
+            .contains("`__f`.`id` AS `__drilldown_record` FROM"),
+        "{}",
+        over_a_dataset.sql
+    );
+}
+
+#[test]
+fn personal_record_kinds_name_the_columns_the_records_select() {
+    let declaration = reviews_declaration();
+
+    assert_eq!(
+        merged_lines().personal_record_kinds(None),
+        vec![
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+            ("author".to_owned(), ColumnKind::Text),
+            ("lines".to_owned(), ColumnKind::Number),
+        ]
+    );
+    assert_eq!(
+        comments_by_reviewer().personal_record_kinds(Some(&declaration)),
+        vec![
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+            ("reviewer".to_owned(), ColumnKind::Text),
+            ("comments".to_owned(), ColumnKind::Number),
+        ]
+    );
+}
+
+#[test]
+fn personal_values_keep_nested_ratios_linear_in_size() {
+    let mut fields = vec![
+        json!({ "column": "author_email", "type": "string", "as_name": "author", "person": "email" }),
+        json!({ "agg": "count", "type": "int", "as_name": "total" }),
+    ];
+    let mut previous = "total".to_owned();
+    for index in 0..16 {
+        let name = format!("rate_{index}");
+        fields.push(json!({ "divide": [&previous, &previous], "type": "float", "as_name": name }));
+        previous = name;
+    }
+    let metric = query(json!({ "table": "events", "fields": fields, "group_by": ["author"] }));
+
+    let ordinary = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let result = metric
+        .personal_values(
+            &personal_metric("author", &previous),
+            &[person(1)],
+            &Window::legacy(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    assert!(
+        result.sql.len() < 100_000,
+        "ordinary SQL: {} bytes; personal SQL: {} bytes",
+        ordinary.sql.len(),
+        result.sql.len()
+    );
+}
+
+#[test]
+fn personal_records_refuse_a_person_field_that_reads_no_column() {
+    let metric = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "type": "string", "as_name": "author", "person": "email" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+        ],
+        "group_by": ["author"]
+    }));
+
+    let refusal = metric.personal_records(
+        &personal_metric("author", "lines"),
+        person(1),
+        &september_week(),
+        &people(),
+        TableEngine::Other,
+        None,
+    );
+
+    assert!(
+        matches!(refusal, Err(MetricQueryError::FieldSource(_))),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_duration_field_carries_its_unit_into_the_compiled_query() {
+    let metric = query(json!({
+        "table": "silver.runs",
+        "fields": [
+            { "column": "pipeline", "type": "string", "as_name": "pipeline" },
+            { "column": "duration_s", "type": "int", "agg": "avg", "as_name": "average", "unit": "s" },
+            { "column": "duration_s", "type": "int", "agg": "max", "as_name": "longest", "unit": "h" },
+            { "agg": "count", "type": "int", "as_name": "runs" }
+        ],
+        "group_by": ["pipeline"]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert_eq!(compiled.unit_of("average"), Some(Unit::Seconds));
+    assert_eq!(compiled.unit_of("longest"), Some(Unit::Hours));
+    assert_eq!(compiled.unit_of("runs"), None);
+    assert_eq!(compiled.unit_of("pipeline"), None);
+}
+
+#[test]
+fn every_unit_a_duration_is_read_in_parses_and_no_other() {
+    for (said, unit) in [
+        ("ms", Unit::Milliseconds),
+        ("s", Unit::Seconds),
+        ("min", Unit::Minutes),
+        ("h", Unit::Hours),
+        ("d", Unit::Days),
+    ] {
+        let parsed: Unit = serde_json::from_value(json!(said))
+            .unwrap_or_else(|error| panic!("`{said}` parses: {error}"));
+        assert_eq!(parsed, unit, "{said}");
+        assert_eq!(unit.as_str(), said, "{said}");
+    }
+
+    for refused in ["sec", "week", "H", ""] {
+        let parsed: Result<Unit, _> = serde_json::from_value(json!(refused));
+        assert!(parsed.is_err(), "should refuse: {refused:?}");
+    }
+}
+
+#[test]
+fn a_field_that_is_not_a_number_cannot_carry_a_unit() {
+    let refused = [
+        json!({ "column": "pipeline", "type": "string", "as_name": "pipeline", "unit": "s" }),
+        json!({ "column": "started", "type": "string", "agg": "max", "as_name": "latest", "unit": "d" }),
+    ];
+
+    for field in refused {
+        let metric = query(json!({ "table": "silver.runs", "fields": [field.clone()] }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::UnitOnText(_))
+            ),
+            "should refuse: {field}"
+        );
+    }
+}
+
+#[test]
+fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
+    let declaration: crate::domain::kinds::dataset::declaration::Declaration =
+        serde_json::from_value(json!({
+            "title": "Runs",
+            "fields": [
+                { "name": "seconds", "path": "seconds", "type": "int" },
+                { "name": "started", "path": "started", "type": "datetime" }
+            ]
+        }))
+        .unwrap_or_else(|error| panic!("the declaration parses: {error}"));
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_runs_1",
+    };
+    let numeric = query(json!({
+        "dataset": "runs",
+        "fields": [{ "field": "seconds", "type": "string", "as_name": "seconds", "unit": "s" }]
+    }));
+    let dated = query(json!({
+        "dataset": "runs",
+        "fields": [{ "field": "started", "type": "int", "as_name": "started", "unit": "s" }]
+    }));
+
+    let compiled = numeric
+        .compile_over(&people(), &Window::legacy(), over)
+        .unwrap_or_else(|error| panic!("a declared int takes a unit: {error}"));
+    assert_eq!(compiled.unit_of("seconds"), Some(Unit::Seconds));
+    assert!(matches!(
+        dated.compile_over(&people(), &Window::legacy(), over),
+        Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
+    ));
 }

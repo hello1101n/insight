@@ -87,10 +87,10 @@ team; CEO sees the whole org tree. To use CEO more set email to `email_ceo@compa
 No Rust / Node / pnpm on the host — every build runs in a
 builder container.
 
-**K8s path** — also `kubectl`, `helm`, `kubeseal`, `yq`, `jq`, plus a
+**K8s path** — also `kubectl`, Helm 4, `kubeseal`, `yq`, `jq`, plus a
 local cluster (OrbStack with Kubernetes / k3d / kind / minikube). No
 frontend checkout needed — the umbrella chart pulls
-`ghcr.io/constructorfabric/insight-frontend:<tag>` from GHCR.
+`ghcr.io/hello1101n/insight-frontend:<tag>` from GHCR.
 
 **Frontend checkout** — only needed for compose with
 `FRONTEND_MODE=dev` (Vite HMR) or `built` (host-built dist). The
@@ -181,7 +181,7 @@ cp environments/local/inventory.yaml.template environments/local/inventory.yaml
 # 2. Umbrella overlay: image tags / OIDC / tenant id / L2 hosts.
 cp environments/local/values.yaml.template environments/local/values.yaml
 # Edit:
-#   global.tenantDefaultId: <UUID>           # required for external DBs with seeded persons
+#   authenticator.oidc.defaultTenantId: <UUID>  # the install's tenant; external DBs: the seeded one
 #   keycloak.deploy: true                    # in-stack local IdP; set false + point
 #   authenticator.oidc.issuerUrl: <idp>      #   authenticator.oidc.* at a real IdP
 #   <l2>.host / <l2>.port                    # only when <l2>.deploy=false
@@ -314,7 +314,7 @@ Skip the local Rust build for one or more services:
 ./dev-compose.sh up --build-only=analytics     # invert: build only this
 
 # Or pin in .env.compose
-ANALYTICS_IMAGE=ghcr.io/constructorfabric/insight-analytics:latest
+ANALYTICS_IMAGE=ghcr.io/hello1101n/insight-analytics:latest
 ```
 
 The script writes `deploy/compose/override.generated.yml` (gitignored) that
@@ -422,7 +422,7 @@ docker compose --profile build run --rm build-rust cargo test -p analytics
 
 `prune` is the only command that removes `.env.compose`. Always
 interactive — no `--yes` switch. Asks separately whether to also remove
-pulled `ghcr.io/constructorfabric/insight-*` images (defaults to no —
+pulled `ghcr.io/hello1101n/insight-*` images (defaults to no —
 they're slow to re-pull). After prune, next `up` re-runs the wizard.
 
 ### Live ClickHouse tests
@@ -444,10 +444,10 @@ docker run -d --rm --name ch-live -p 18123:8123 \
   echo "CREATE DATABASE IF NOT EXISTS ingestion_history" | run_ch
   for f in src/ingestion/scripts/migrations/*connector-sync-history*.sql; do run_ch < "$f"; done )
 
-# Analytics (Rust): the live tests are #[ignore]d and apply their own migrations
+# Connectors (Rust): the live tests are #[ignore]d and apply their own migrations
 INTEGRATION_TESTS_CLICKHOUSE_URL=http://localhost:18123 \
 INTEGRATION_TESTS_CLICKHOUSE_USER=insight INTEGRATION_TESTS_CLICKHOUSE_PASSWORD=insight \
-  cargo test --manifest-path src/backend/Cargo.toml -p analytics -- --ignored
+  cargo test --manifest-path src/backend/Cargo.toml -p connectors -- --ignored
 
 # Reconcile sweep (Python)
 SWEEP_TEST_CH_URL=http://localhost:18123 SWEEP_TEST_CH_USER=insight SWEEP_TEST_CH_PASSWORD=insight \

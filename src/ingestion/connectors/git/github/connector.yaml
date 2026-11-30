@@ -241,6 +241,14 @@ definitions:
         error_message: >-
           Skipping this repository: gone or refused at origin (404), or
           larger than cache.maxRepoBytes (413). Other repositories continue.
+      # The proxy failed to refresh this repository several times in a row;
+      # retrying would fail the whole stream once the retries run out.
+      - type: HttpResponseFilter
+        http_codes: [422]
+        action: IGNORE
+        error_message: >-
+          Skipping this repository: the git proxy has failed to refresh it
+          several times in a row; see the proxy log. Other repositories continue.
       # The pinned snapshot was superseded mid-walk: a refresh or an eviction
       # bumped the generation, so the page token is dead. RETRY would replay
       # it and 409 again; RESET_PAGINATION restarts the partition's walk from
@@ -274,11 +282,11 @@ definitions:
 
   standard_fields: &standard_fields
     - type: AddedFieldDefinition
-      path: [tenant_id]
+      path: [insight_tenant_id]
       value: "{{ config['insight_tenant_id'] }}"
       value_type: string
     - type: AddedFieldDefinition
-      path: [source_id]
+      path: [insight_source_id]
       value: "{{ config['insight_source_id'] }}"
       value_type: string
     - type: AddedFieldDefinition
@@ -603,8 +611,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -723,8 +731,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           repository: {type: [string, "null"]}
@@ -840,8 +848,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           repository: {type: [string, "null"]}
@@ -957,8 +965,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           repository: {type: [string, "null"]}
@@ -1044,8 +1052,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           repo_full_name: {type: [string, "null"]}
@@ -1266,8 +1274,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -1472,8 +1480,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -1670,8 +1678,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           sha: {type: [string, "null"]}
@@ -1868,8 +1876,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           pull_number: {type: [integer, "null"]}
@@ -2037,8 +2045,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -2168,8 +2176,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -2334,8 +2342,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -2530,8 +2538,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           project_id: {type: [string, "null"]}
@@ -2676,8 +2684,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           repo_full_name: {type: [string, "null"]}
@@ -2872,8 +2880,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           project_id: {type: [string, "null"]}
@@ -3063,8 +3071,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           project_id: {type: [string, "null"]}
@@ -3259,8 +3267,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           org: {type: [string, "null"]}
@@ -3385,8 +3393,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           org: {type: [string, "null"]}
@@ -3489,8 +3497,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -3657,8 +3665,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -3789,8 +3797,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           id: {type: [integer, "null"]}
@@ -3990,8 +3998,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           event_id: {type: [string, "null"]}
@@ -4208,8 +4216,8 @@ streams:
         $schema: http://json-schema.org/schema#
         properties:
           unique_key: {type: string}
-          tenant_id: {type: [string, "null"]}
-          source_id: {type: [string, "null"]}
+          insight_tenant_id: {type: [string, "null"]}
+          insight_source_id: {type: [string, "null"]}
           data_source: {type: [string, "null"]}
           collected_at: {type: [string, "null"]}
           event_id: {type: [string, "null"]}
