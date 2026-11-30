@@ -499,7 +499,10 @@ jobs:
           kubectl apply --server-side -f "$fixture/argo-workflows/files/crds/minimal/argoproj.io_cronworkflows.yaml"
           kubectl wait crd/cronworkflows.argoproj.io --for=condition=Established --timeout=60s
           kubectl create namespace "$SCHEDULE_TEST_KUBE_NAMESPACE"
-          cargo test -p connectors --bin connectors manual_pause_api_changes_a_real_cronworkflow -- --ignored
+          : "${INTEGRATION_TESTS_MARIADB_URL:?expected a disposable MariaDB}"
+          test_name=api::connector_schedules::live_tests::suspension::manual_pause_api_changes_a_real_cronworkflow
+          cargo test -p connectors --bin connectors "$test_name" -- --ignored --exact | tee "$fixture/test.log"
+          grep -Fx "test $test_name ... ok" "$fixture/test.log"
 
       - name: Live integration test (${{ matrix.entry.name }})
         if: ${{ matrix.entry.test && matrix.entry.live_test != '' }}
