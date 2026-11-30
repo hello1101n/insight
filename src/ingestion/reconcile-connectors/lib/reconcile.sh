@@ -306,7 +306,7 @@ reconcile_cascade_delete() {
 reconcile_classify_change() {
   local current_json="$1" target_json="$2"
   python3 "${_RECONCILE_PY_DIR}/classify_change.py" \
-    "${current_json}" "${target_json}"
+    <(printf '%s' "${current_json}") <(printf '%s' "${target_json}")
 }
 
 # ---------------------------------------------------------------------------
@@ -1620,11 +1620,17 @@ _reconcile_one_connector() {
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     return 1
   fi
-  injected_json="$(python3 -c 'import json, sys; print(json.dumps({**json.loads(sys.argv[1]), **json.loads(sys.argv[2])}, sort_keys=True))' \
-    "${injected_json}" "${settings_json}")"
+  # INVARIANT: a settings value can exceed the size of one exec argument, so
+  # config JSON reaches a helper through stdin or a file, never through argv.
+  if ! injected_json="$(python3 -c 'import json, sys; print(json.dumps({**json.load(open(sys.argv[1])), **json.load(open(sys.argv[2]))}, sort_keys=True))' \
+      <(printf '%s' "${injected_json}") <(printf '%s' "${settings_json}"))" || [[ -z "${injected_json}" ]]; then
+    reconcile__log ERROR "${name}" "cannot merge the settings into the injected platform fields — the source stays as it is"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
 
   if [[ "${injected_json}" != "{}" ]]; then
-    if ! cfg_hash="$(python3 "${_RECONCILE_PY_DIR}/platform_cfg_hash.py" "${cfg_hash}" "${injected_json}")" \
+    if ! cfg_hash="$(printf '%s' "${injected_json}" | python3 "${_RECONCILE_PY_DIR}/platform_cfg_hash.py" "${cfg_hash}")" \
         || [[ -z "${cfg_hash}" ]]; then
       reconcile__log ERROR "${name}" "cannot fold the injected platform fields into the cfg-hash"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
@@ -1633,9 +1639,14 @@ _reconcile_one_connector() {
   fi
 
   local source_cfg_json
-  source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
-    --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
-    --injected "${injected_json}" <<<"${secret_data_json}")"
+  if ! source_cfg_json="$(python3 "${_RECONCILE_PY_DIR}/compose_source_config.py" \
+      --tenant-id "${tenant_id}" --source-id "${source_id_label}" \
+      --injected-file <(printf '%s' "${injected_json}") <<<"${secret_data_json}")" \
+      || [[ -z "${source_cfg_json}" ]]; then
+    reconcile__log ERROR "${name}" "cannot compose the source config — the source stays as it is"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
 
   # Destination ClickHouse schema (bronze namespace) comes ONLY from
   # descriptor.connection.namespace — no bronze_<slug> fallback. Missing/empty

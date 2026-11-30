@@ -176,3 +176,19 @@ def test_an_unusable_configmap_leaves_the_source_alone(tmp_path: Path) -> None:
 
     assert returncode != 0, "an unusable ConfigMap is a failed instance"
     assert calls == [], f"nothing reaches Airbyte: {calls}"
+
+
+ARGUMENT_LIMIT_BYTES = 2 * 1024 * 1024
+
+
+def test_a_selection_larger_than_an_argument_reaches_the_source(tmp_path: Path) -> None:
+    seed(tmp_path)
+    ignored = [f"custom_property_{index:06d}" for index in range(ARGUMENT_LIMIT_BYTES // 20)]
+    large_selection = json.dumps({"contacts": {"ignore": ignored}})
+    items = [configmap("insight-hubspot-main-settings", {"hubspot_property_selection": large_selection})]
+
+    returncode, calls = tick(tmp_path, items)
+
+    assert len(large_selection) > ARGUMENT_LIMIT_BYTES
+    assert returncode == 0, calls
+    assert pushed_config(calls)["hubspot_property_selection"] == large_selection
