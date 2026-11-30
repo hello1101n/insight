@@ -892,6 +892,44 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("writes a true or false value as its text, as the current chart and table do, since FrontX takes text and numbers only", () => {
+    const answer = {
+      columns: ["automated", "n"],
+      rows: [
+        [true, 3],
+        [false, 2],
+      ],
+    };
+    const pie: Widget = {
+      type: "pie",
+      metric: "m",
+      label: "automated",
+      value: "n",
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "automated", y: "n" };
+    const table: Widget = {
+      type: "table",
+      metric: "m",
+      columns: ["automated", "n"],
+    };
+
+    expect(drawnData(pie, [], answer).data).toEqual({
+      slices: [
+        { label: "true", value: 3 },
+        { label: "false", value: 2 },
+      ],
+    });
+    expect(drawnData(bar, [], answer).data).toMatchObject({
+      series: [{ points: [{ x: "true" }, { x: "false" }] }],
+    });
+    expect(drawnData(table, [], answer).data).toMatchObject({
+      rows: [
+        ["true", 3],
+        ["false", 2],
+      ],
+    });
+  });
+
   it("fails the transform when the answer lacks a column the widget names", () => {
     const line: Widget = { type: "line", metric: "m", x: "bucket", y: "runs" };
 

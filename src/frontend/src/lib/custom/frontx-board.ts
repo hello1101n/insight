@@ -739,10 +739,20 @@ function largestRows(result: MetricResult, value: string): unknown[][] {
 // WORKAROUND: CEL has no list indexOf, no group function, no sort and no slice, so the answer carries
 // each column's position, its distinct values in the order the current stacked chart uses, and the rows a cell shows:
 // the first rows of a table, or the largest tiles of a treemap.
+// INVARIANT: FrontX data holds text, numbers and null only, so any other value goes as its text, as the current chart and table write it.
+const scalar = (value: unknown) =>
+  value === null || typeof value === "string" || typeof value === "number"
+    ? value
+    : String(value);
+
 export function frontxAnswer(
-  result: MetricResult,
+  answer: MetricResult,
   widget: Widget
 ): FrontxAnswer {
+  const result = {
+    ...answer,
+    rows: answer.rows.map((row) => row.map(scalar)),
+  };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])
   );
