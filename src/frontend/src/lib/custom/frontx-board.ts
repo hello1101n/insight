@@ -123,6 +123,12 @@ const MONTHS = cel(
   "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
 );
 
+// INVARIANT: the current table links a cell whose whole text is an http or https address.
+const LINK = cel(String.raw`^https?://\S+$`);
+
+const linked = (value: string) =>
+  `(type(${value}) == string && ${value}.matches(${LINK}) ? dyn({'text': ${value}, 'href': ${value}}) : dyn(${value}))`;
+
 const isDate = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${DATE}))`;
 
@@ -418,7 +424,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true) : `r[${column(name)}]`)).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":

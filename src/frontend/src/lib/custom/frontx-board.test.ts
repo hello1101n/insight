@@ -705,6 +705,43 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("links a table cell whose whole text is a web address, as the current table does", () => {
+    const table: Widget = { type: "table", metric: "m", columns: ["repo"] };
+    const answer = {
+      columns: ["repo"],
+      rows: [
+        ["https://git.example.com/team/app"],
+        ["http://git.example.com/team/app"],
+        ["see https://git.example.com/team/app"],
+        ["javascript:alert(1)"],
+        [7],
+        [null],
+      ],
+    };
+
+    expect(drawnData(table, [], answer).data).toEqual({
+      rows: [
+        [
+          {
+            text: "https://git.example.com/team/app",
+            href: "https://git.example.com/team/app",
+          },
+        ],
+        [
+          {
+            text: "http://git.example.com/team/app",
+            href: "http://git.example.com/team/app",
+          },
+        ],
+        ["see https://git.example.com/team/app"],
+        ["javascript:alert(1)"],
+        [7],
+        [null],
+      ],
+      total_rows: 6,
+    });
+  });
+
   it("gives every series each x in row order, so the dates of a series that starts later stay in place", () => {
     const stacked: Widget = {
       type: "bar",
