@@ -177,9 +177,17 @@ describe("ScoringScreen", () => {
     expect(screen.getAllByText("Developing").length).toBeGreaterThan(0);
     expect(screen.getByText("-6")).toBeInTheDocument();
     expect(screen.getByText("+4")).toBeInTheDocument();
-    expect(screen.getByText(/40 = 40/)).toBeInTheDocument();
     expect(screen.getByText(/AI leverage/)).toBeInTheDocument();
     expect(screen.getByText(/context, not scored/)).toBeInTheDocument();
+  });
+
+  it("closes the pillar list with a total row instead of an equation", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByTestId("scoring-total")).toHaveTextContent(/^Total40 pts$/);
+    expect(screen.queryByText(/40 = 40/)).not.toBeInTheDocument();
   });
 
   it("does not reveal a hidden neighbor's score or rank", () => {

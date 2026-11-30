@@ -171,8 +171,6 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
-  const points = subject.pillars.map((pillar) => pillar.points);
-  const sum = points.join(" + ");
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -255,9 +253,11 @@ export function ScoreDetailView({
               </li>
             ))}
           </ul>
-          <p className="text-sm tabular-nums">
-            {sum} = {subject.score}
-          </p>
+          <div data-testid="scoring-total" className="flex items-center gap-3 border-t pt-3 font-medium">
+            <span className="h-2.5 w-2.5" />
+            <span className="flex-1">{t("scoring.total")}</span>
+            <span className="w-16 text-right tabular-nums">{subject.score} pts</span>
+          </div>
         </section>
       ) : null}
 
