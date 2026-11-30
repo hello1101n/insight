@@ -217,27 +217,20 @@ describe("MetricEvidenceTable", () => {
   describe("a value with a badge", () => {
     const badge = { row: 0, column: "value", label: "Median" };
 
-    it("shows the badged value in bold with its badge beside it", () => {
+    it("puts the badge beside the value of its own cell only", () => {
       renderTable({ badge });
       const first = screen.getAllByRole("row")[1]!;
       const cell = within(first).getAllByRole("cell")[2]!;
 
       expect(within(cell).getByText("Median")).toBeInTheDocument();
-      expect(cell.querySelector("strong")).toHaveTextContent("1.234");
-    });
-
-    it("puts a badge on no other cell", () => {
-      renderTable({ badge });
-
+      expect(cell).toHaveTextContent("1.234");
       expect(screen.getAllByText("Median")).toHaveLength(1);
-      expect(screen.getByRole("table").querySelectorAll("strong")).toHaveLength(1);
     });
 
     it("puts no badge when none is asked for", () => {
       renderTable();
 
       expect(screen.queryByText("Median")).toBeNull();
-      expect(screen.getByRole("table").querySelector("strong")).toBeNull();
     });
   });
 

@@ -10,6 +10,7 @@ import {
   PersonalRecordsDialog,
   type PersonalRecordsTarget,
 } from "@/components/portal/personal-records-dialog";
+import { useOpenRecords } from "@/components/portal/use-open-records";
 import {
   Popover,
   PopoverContent,
@@ -26,7 +27,8 @@ import {
   type CombinedColumn,
 } from "@/lib/portal/metrics-view-combined";
 import {
-  headerUnit,
+  columnFormula,
+  formulaUnit,
   type MetricGroup,
   type MetricsRow,
   type SortDirection,
@@ -143,11 +145,13 @@ export function MetricsTable({
                         {label}
                         {definition ? (
                           <span className="block font-normal text-muted-foreground">
-                            {personalNote(definition)}
+                            {personalFormula(definition)}
                           </span>
-                        ) : (
-                          <UnitNote result={result} className="block" />
-                        )}
+                        ) : result ? (
+                          <span className="block font-normal text-muted-foreground">
+                            {columnFormula(result)}
+                          </span>
+                        ) : null}
                         {failed.has(key) ? (
                           <span className="block font-normal text-destructive">
                             {t("metrics_view.not_loaded")}
@@ -277,53 +281,31 @@ export function MetricValue({
   result,
   entityId,
   personName,
+  withUnit = false,
   onOpen,
 }: {
   result: NormalizedMetricResult | undefined;
   entityId: string;
   personName: string;
+  withUnit?: boolean;
   onOpen?: (shown: string) => void;
 }) {
-  const evidence = useMetricEvidenceOptional();
+  const evidenceRecords = useOpenRecords(result, entityId, personName);
   const value = result ? finiteValue(result, entityId) : null;
   if (!result || value == null) {
     return <span className="text-muted-foreground">—</span>;
   }
 
-  const text = formatMetricFigure(value, result.format, result.unit);
   const fullText = formatMetricValue(value, result.format, result.unit);
-  if (onOpen) {
-    return (
-      <button
-        type="button"
-        aria-label={`${personName} — ${result.label}: ${fullText}`}
-        onClick={() => onOpen(text)}
-        className="cursor-pointer hover:text-primary hover:underline"
-      >
-        {text}
-      </button>
-    );
-  }
-  const selection = result.drilldown
-    ? evidenceSelection(result.selection, entityId)
-    : null;
-  if (!selection || !evidence) return <span>{text}</span>;
+  const text = withUnit ? fullText : formatMetricFigure(value, result.format, result.unit);
+  const openRecords = onOpen ? () => onOpen(text) : evidenceRecords;
+  if (!openRecords) return <span>{text}</span>;
 
   return (
     <button
       type="button"
       aria-label={`${personName} — ${result.label}: ${fullText}`}
-      onClick={() =>
-        evidence.openEvidenceTargets([{ selection, label: result.label }], {
-          activeMetricKey: selection.metric_key,
-          title: [
-            result.label,
-            personName,
-            fullText,
-            formatRange(selection.period.from, selection.period.to),
-          ].join(" · "),
-        })
-      }
+      onClick={openRecords}
       className="cursor-pointer hover:text-primary hover:underline"
     >
       {text}
@@ -331,13 +313,10 @@ export function MetricValue({
   );
 }
 
-function personalNote(definition: PersonalMetricDefinition): string {
-  return [
-    CALCULATION_LABEL[definition.calculation],
-    headerUnit(definition.label, definition.format, definition.unit),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function personalFormula(definition: PersonalMetricDefinition): string {
+  const word = CALCULATION_LABEL[definition.calculation];
+  const unit = formulaUnit(definition);
+  return unit == null ? word : `${word} · ${unit}`;
 }
 
 function PersonalInfo({ definition }: { definition: PersonalMetricDefinition }) {
@@ -384,12 +363,14 @@ export function MetricCell({
   byKey,
   entityId,
   personName,
+  withUnit = false,
   onOpen,
 }: {
   metricKey: string;
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
   entityId: string;
   personName: string;
+  withUnit?: boolean;
   onOpen?: (shown: string) => void;
 }) {
   const column = combinedColumn(metricKey);
@@ -400,6 +381,7 @@ export function MetricCell({
         byKey={byKey}
         entityId={entityId}
         personName={personName}
+        withUnit={withUnit}
       />
     );
   }
@@ -408,6 +390,7 @@ export function MetricCell({
       result={byKey.get(metricKey)}
       entityId={entityId}
       personName={personName}
+      withUnit={withUnit}
       onOpen={onOpen}
     />
   );
@@ -418,17 +401,21 @@ function CombinedValue({
   byKey,
   entityId,
   personName,
+  withUnit,
 }: {
   column: CombinedColumn;
   byKey: ReadonlyMap<string, NormalizedMetricResult>;
   entityId: string;
   personName: string;
+  withUnit: boolean;
 }) {
   const evidence = useMetricEvidenceOptional();
   const parts = combinedParts(column, byKey, entityId);
   if (!parts) return <span className="text-muted-foreground">—</span>;
 
   const text = parts.map((part) => part.text).join(" / ");
+  const figure = `${text} ${column.unit}`;
+  const shown = withUnit ? figure : text;
   const targets = parts.flatMap(({ result }) => {
     const selection = result?.drilldown
       ? evidenceSelection(result.selection, entityId)
@@ -436,9 +423,8 @@ function CombinedValue({
     return result && selection ? [{ selection, label: result.label }] : [];
   });
   const [first] = targets;
-  if (!evidence || !first) return <span>{text}</span>;
+  if (!evidence || !first) return <span>{shown}</span>;
 
-  const figure = `${text} ${column.unit}`;
   return (
     <button
       type="button"
@@ -455,19 +441,7 @@ function CombinedValue({
       }
       className="-mx-1 cursor-pointer rounded-sm px-1 hover:bg-primary/10 hover:text-primary"
     >
-      {text}
+      {shown}
     </button>
   );
-}
-
-export function UnitNote({
-  result,
-  className,
-}: {
-  result: NormalizedMetricResult | undefined;
-  className: string;
-}) {
-  const unit = result ? headerUnit(result.label, result.format, result.unit) : null;
-  if (!unit) return null;
-  return <span className={cn("font-normal text-muted-foreground", className)}>{unit}</span>;
 }

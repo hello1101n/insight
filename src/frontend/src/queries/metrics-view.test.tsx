@@ -125,6 +125,7 @@ describe("useMetricsViewData", () => {
       { entity_id: "b@x.com", value: 7 },
     ]);
     expect(result.current.byKey.get("git.commits")?.period?.values).toHaveLength(2);
+    expect(result.current.teamValues.size).toBe(0);
   });
 
   it("takes a personal column's label, unit, format, direction and description from its definition", async () => {
@@ -152,6 +153,50 @@ describe("useMetricsViewData", () => {
       direction: "lower_is_better",
       description: "Hours without meetings",
     });
+  });
+
+  it("asks insight-v3 for a team's personal value in a request of its own", async () => {
+    personalMock.mockImplementation(async (req) => ({
+      ...respondPersonal(req),
+      teams: (req.teams ?? []).flatMap((team) =>
+        req.metrics.map((metric) => ({ metric, team: team.id, value: 0.2 })),
+      ),
+    }));
+    const pass = personalDefinition(personalMetric("pass", { calculation: "percent" }));
+    const team = { id: "boss@x.com", name: "Boss", memberIds: ["b@x.com", "a@x.com"] };
+    const { result } = renderHook(
+      () => useMetricsViewData([pass.metric_key], team.memberIds, RANGE, [pass], team),
+      { wrapper: wrapper() },
+    );
+
+    await waitFor(() => expect(result.current.personalPending.size).toBe(0));
+
+    expect(personalMock).toHaveBeenCalledWith({
+      metrics: ["pass"],
+      person_ids: [],
+      teams: [{ id: "boss@x.com", person_ids: ["a@x.com", "b@x.com"] }],
+      from: "2026-04-01",
+      to: "2026-05-01",
+    });
+    expect(result.current.teamValues).toEqual(new Map([["personal.pass", 0.2]]));
+  });
+
+  it("counts a personal key as failed when its team request fails", async () => {
+    personalMock.mockImplementation(async (req) => {
+      if (req.teams?.length) throw new Error("too many persons");
+      return respondPersonal(req);
+    });
+    const focus = personalDefinition(personalMetric("focus"));
+    const team = { id: "boss@x.com", name: "Boss", memberIds: ["a@x.com"] };
+    const { result } = renderHook(
+      () => useMetricsViewData([focus.metric_key], team.memberIds, RANGE, [focus], team),
+      { wrapper: wrapper() },
+    );
+
+    await waitFor(() => expect(result.current.personalPending.size).toBe(0));
+
+    expect(result.current.personalFailed).toEqual(new Set(["personal.focus"]));
+    expect(result.current.teamValues).toEqual(new Map([["personal.focus", null]]));
   });
 
   it("asks insight-v3 for at most 1,000 people and 50 metrics a request", async () => {

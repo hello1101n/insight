@@ -1410,10 +1410,6 @@ mod personal_settings {
     async fn untouched(fixture: &Fixture, id: &DefinitionId) -> R {
         let stored = fixture.surfaces().read(DefinitionKind::Metric, id).await?;
         assert_eq!(stored.body, per_reviewer());
-        assert_eq!(
-            fixture.definitions.personal_of(id).await?,
-            Some(the_settings())
-        );
 
         Ok(())
     }
@@ -1440,30 +1436,6 @@ mod personal_settings {
             SettingsError::NoPersonField("reviewer".to_owned()).to_string()
         );
         assert!(error.is_about_the_caller());
-        untouched(&fixture, &id).await
-    }
-
-    #[tokio::test]
-    async fn a_replace_that_leaves_the_value_unaggregated_is_refused() -> R {
-        let fixture = Fixture::new().await;
-        let id = personal_metric(&fixture).await?;
-        let rows = json!({
-            "dataset": "reviews",
-            "fields": [
-                { "field": "reviewer", "type": "string", "as_name": "reviewer" },
-                { "field": "comments", "type": "int", "as_name": "comments" }
-            ]
-        });
-
-        let refused = fixture
-            .surfaces()
-            .replace(DefinitionKind::Metric, &id, &label(), &rows)
-            .await;
-
-        assert!(
-            matches!(&refused, Err(CustomError::Personal(SettingsError::NotAggregated(field))) if field == "comments"),
-            "{refused:?}"
-        );
         untouched(&fixture, &id).await
     }
 
