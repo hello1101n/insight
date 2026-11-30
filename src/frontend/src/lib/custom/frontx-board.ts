@@ -61,7 +61,7 @@ const cel = JSON.stringify;
 
 const column = (name: string) => `int(response.at[${cel(name)}])`;
 
-// WORKAROUND: a value_format fixes its decimals, and the current stat shows at most one decimal
+// WORKAROUND: a value_format fixes its decimals, and the current stat and table show at most one decimal
 // from 10 up and two below. CEL has no round.
 const rounded = (value: string) =>
   `cel.bind(n, ${value}, cel.bind(k, n >= 10.0 || n <= -10.0 ? 10.0 : 100.0, double(int(n * k + (n < 0.0 ? -0.5 : 0.5))) / k))`;
@@ -86,8 +86,6 @@ type FormatOf = (...columns: string[]) => ValueFormat | undefined;
 const PERCENT = { value_type: "percent" } as const;
 
 const SINCE_PREVIOUS = "since the previous period";
-
-const PERCENT_COLUMN = { value_type: "percent", decimals: 1 } as const;
 
 const isPercent = (format: ValueFormat | undefined) =>
   format?.value_type === "percent";
@@ -409,10 +407,7 @@ function scatter(
 function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
   switch (widget.type) {
     case "table": {
-      const formats = widget.columns.map((name) => {
-        const shown = format(name);
-        return isPercent(shown) ? PERCENT_COLUMN : shown;
-      });
+      const formats = widget.columns.map((name) => format(name));
       return {
         type: "grid",
         render: {
@@ -424,7 +419,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true, rounded) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":

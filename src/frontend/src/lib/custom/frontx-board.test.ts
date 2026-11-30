@@ -20,6 +20,8 @@ import {
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 // WORKAROUND: the FrontX widgets write a number with this module, and the package does not export it.
 import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
+// WORKAROUND: the FrontX grid writes a cell with this module, and the package does not export it.
+import { shownTextOf } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
@@ -1077,7 +1079,7 @@ describe("frontxBoard percent columns", () => {
     }
   );
 
-  it("gives a percent table column a percent format with one decimal and its fraction, and leaves the others", () => {
+  it("gives a percent table column a percent format and its rounded fraction, and leaves the others", () => {
     const table: Widget = {
       type: "table",
       metric: "m",
@@ -1102,7 +1104,7 @@ describe("frontxBoard percent columns", () => {
         {
           key: "c1",
           title: "rate",
-          value_format: { value_type: "percent", decimals: 1 },
+          value_format: { value_type: "percent" },
         },
         { key: "c2", title: "runs" },
       ],
@@ -1118,6 +1120,32 @@ describe("frontxBoard percent columns", () => {
         total_rows: 3,
       },
     });
+  });
+});
+
+describe("frontxBoard percent table cells", () => {
+  type GridColumn = Parameters<typeof shownTextOf>[1];
+  type GridValue = Parameters<typeof shownTextOf>[0];
+  const TABLE: Widget = { type: "table", metric: "m", columns: ["rate"] };
+
+  it.each([
+    97.5, 87.04, 87, 12.345, 10, 9.876, 1.2249, 1.2, 0.5, 0, -2.25, -0.001,
+    1234.56,
+  ])("writes the percent table cell %d as the current table does", (value) => {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", TABLE), percents: ["rate"] },
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+    const [column] = (cell.widget.render as { columns: GridColumn[] }).columns;
+    const { data } = drawnData(TABLE, ["rate"], {
+      columns: ["rate"],
+      rows: [[value]],
+    });
+    const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+    expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+      groupedNumber(value, "%")
+    );
   });
 });
 
@@ -1254,7 +1282,7 @@ describe("frontxBoard duration columns", () => {
         {
           key: "c2",
           title: "rate",
-          value_format: { value_type: "percent", decimals: 1 },
+          value_format: { value_type: "percent" },
         },
       ],
     });
