@@ -395,8 +395,8 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("puts framed cells two in a row, and raises a low cell beside a high one to the high one's height", () => {
-    const drawn = cells([
+  it("sizes each cell by its own widget alone, whatever stands beside it", () => {
+    const items: DashboardItem[] = [
       { widget: "stat" },
       { widget: "line" },
       { widget: "stat" },
@@ -406,29 +406,33 @@ describe("frontxBoard", () => {
       { widget: "gone" },
       { widget: "pie" },
       { widget: "stat" },
-    ]);
-
-    expect(drawn.map((cell) => cell.height ?? "frameless")).toEqual([
-      "high",
-      "high",
-      "low",
-      "low",
-      "frameless",
-      "low",
-      "low",
-      "high",
-      "high",
-    ]);
-  });
-
-  it("leaves a lone low cell at the end of a run low", () => {
-    const drawn = cells([
       { widget: "line" },
       { widget: "pie" },
       { widget: "stat" },
-    ]);
+    ];
+    const sizeOf = ({ size, height }: { size: string; height?: string }) => ({
+      size,
+      height,
+    });
+    const alone = (item: DashboardItem) => sizeOf(cells([item])[0]);
 
-    expect(drawn.map((cell) => cell.height)).toEqual(["high", "high", "low"]);
+    expect(cells(items).map(sizeOf)).toEqual(items.map(alone));
+    expect(alone({ widget: "stat" })).toEqual({
+      size: "medium",
+      height: "low",
+    });
+    expect(alone({ widget: "gone" })).toEqual({
+      size: "medium",
+      height: "low",
+    });
+    expect(alone({ widget: "line" })).toEqual({
+      size: "medium",
+      height: "high",
+    });
+    expect(alone({ widget: "pie" })).toEqual({
+      size: "medium",
+      height: "high",
+    });
   });
 
   it("writes value labels only on a bar that asks for them, and a legend and a stack only on a bar with a series column", () => {
