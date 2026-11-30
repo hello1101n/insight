@@ -138,15 +138,7 @@ const DETAIL: ScoreDetail = {
       you: 0.43,
       them: 0.17,
     },
-    context: [
-      {
-        id: "ai_leverage",
-        label: "AI leverage",
-        description: "Share of pull requests the coding assistant touched.",
-        format: "percent",
-        value: 0,
-      },
-    ],
+    context: [],
   },
 };
 
