@@ -791,8 +791,9 @@ export function CartesianChart({
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
   // A category label longer than its room is cut with an ellipsis: a horizontal chart's room is its category column, a
   // level label's its band less the gap between labels, a turned label's a third of the chart's height.
+  // The column and the third of the height are bounds, so a cut never grows past them to tell two names apart.
   const tickRoom = horizontal ? categoryColumn - 12 : angle !== 0 ? turnedChars * TICK_CHAR_WIDTH : slot > 0 ? slot - TICK_GAP[every ? 'every' : 'auto'] : Infinity;
-  const categoryTick = cutTicks(axis === 'category' ? rows.map((row) => tickText(row.x ?? null)) : [], tickRoom / TICK_CHAR_WIDTH);
+  const categoryTick = cutTicks(axis === 'category' ? rows.map((row) => tickText(row.x ?? null)) : [], tickRoom / TICK_CHAR_WIDTH, horizontal || angle !== 0);
   const axisTick = (value: string | number | null) => categoryTick(tickText(value));
   const longestTick = rows.reduce((max, row) => Math.max(max, axisTick(row.x ?? null).length), 0);
   const needed = horizontal ? TICK_TEXT_HEIGHT : angle === 0 ? longestTick * TICK_CHAR_WIDTH + TICK_GAP.every : TICK_TEXT_HEIGHT / sine;
