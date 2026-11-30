@@ -860,10 +860,13 @@ for s in json.load(sys.stdin):
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-none
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-stale-def
-  current_cfg_json="$(printf '%s' "${sources_json}" \
-    | python3 "${_RECONCILE_PY_DIR}/select_source_config_by_name.py" \
-        "${expected_source_name}")"
-  change_class="$(reconcile_classify_change "${current_cfg_json}" "${target_cfg_json}")"
+  if ! current_cfg_json="$(printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/select_source_config_by_name.py" \
+            "${expected_source_name}")" \
+      || ! change_class="$(reconcile_classify_change "${current_cfg_json}" "${target_cfg_json}")"; then
+    reconcile__log ERROR "${connector_name}" "source ${source_id} config diff failed — the source stays as it is"
+    return 1
+  fi
   case "${change_class}" in
     breaking)
       action="recreate"
@@ -907,9 +910,13 @@ for s in json.load(sys.stdin):
       fi
       # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-return-update
       ;;
-    noop|*)
+    noop)
       action="noop"
       _RECONCILE_NOOP=$((_RECONCILE_NOOP + 1))
+      ;;
+    *)
+      reconcile__log ERROR "${connector_name}" "source ${source_id} config diff gave '${change_class}' — the source stays as it is"
+      return 1
       ;;
   esac
   printf '%s\t%s\n' "${action}" "${source_id}"

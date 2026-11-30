@@ -12,12 +12,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ARGUMENT_LIMIT_BYTES = 2 * 1024 * 1024
-LARGE_CONFIG = {"hubspot_property_selection": "x" * ARGUMENT_LIMIT_BYTES}
-LARGE_CATALOG = {
-    "streams": [{"stream": {"name": "contacts", "jsonSchema": {"description": "x" * ARGUMENT_LIMIT_BYTES}}}]
-}
-LARGE_STATE = {"stateType": "stream", "streamState": [{"cursor": "x" * ARGUMENT_LIMIT_BYTES}]}
+MAX_ARG_STRLEN_BYTES = 128 * 1024
+PAYLOAD_BYTES = 4 * MAX_ARG_STRLEN_BYTES
+LARGE_CONFIG = {"hubspot_property_selection": "x" * PAYLOAD_BYTES}
+LARGE_CATALOG = {"streams": [{"stream": {"name": "contacts", "jsonSchema": {"description": "x" * PAYLOAD_BYTES}}}]}
+LARGE_STATE = {"stateType": "stream", "streamState": [{"cursor": "x" * PAYLOAD_BYTES}]}
 CONNECTION = {"connectionId": "conn-1", "name": "example-conn", "syncCatalog": {"streams": []}}
 
 
@@ -104,6 +103,12 @@ ab_create_source() { return 1; }
 ab_update_source() { return 1; }
 """
 
+CLASSIFY_FAILURES = {
+    "failed": "reconcile_classify_change() { return 1; }",
+    "empty": "reconcile_classify_change() { return 0; }",
+    "garbage": "reconcile_classify_change() { printf 'Traceback'; }",
+}
+
 
 @pytest.mark.parametrize(
     ("stored", "target"),
@@ -134,3 +139,21 @@ def test_a_failed_source_write_fails_the_instance(tmp_path: Path, stored: list, 
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
 
     assert result.returncode != 0, f"a failed write must not pass as a change: {result.stdout}"
+
+
+@pytest.mark.parametrize("stub", CLASSIFY_FAILURES.values(), ids=CLASSIFY_FAILURES.keys())
+def test_a_failed_config_diff_fails_the_instance(tmp_path: Path, stub: str) -> None:
+    stored = [{"name": "example", "sourceId": "src-1", "connectionConfiguration": {"token": "a"}}]
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=example-namespace
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}" SOURCES='{json.dumps(stored)}'
+    source "{ROOT}/lib/reconcile.sh"
+    {FAILED_WRITE_STUBS}
+    {stub}
+    reconcile_sources example '{{"token": "b"}}' {"a" * 64} def-1 example bronze_example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0, f"a failed diff must not pass as noop: {result.stdout}"

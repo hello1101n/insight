@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ARGUMENT_LIMIT_BYTES = 2 * 1024 * 1024
-LARGE_VALUE = "x" * ARGUMENT_LIMIT_BYTES
+MAX_ARG_STRLEN_BYTES = 128 * 1024
+PAYLOAD_BYTES = 4 * MAX_ARG_STRLEN_BYTES
+LARGE_VALUE = "x" * PAYLOAD_BYTES
 
 
 def classify(current: dict, target: dict, tmp_path: Path) -> subprocess.CompletedProcess[str]:
