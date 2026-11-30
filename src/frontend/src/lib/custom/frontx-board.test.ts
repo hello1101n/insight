@@ -288,7 +288,7 @@ describe("frontxBoard", () => {
     expect(board.widgets.size).toBe(3);
   });
 
-  it("sends the range only for a widget with a clock on a board with time ranges", () => {
+  it("sends the chosen range only for a widget with a clock on a board with time ranges", () => {
     const [line, pie] = cells(
       [{ widget: "line" }, { widget: "pie" }],
       ["P7D", "P30D"]
@@ -310,6 +310,7 @@ describe("frontxBoard", () => {
     expect(bound(plain).data.request).toEqual({
       method: "POST",
       path: "/api/v3/v1/dashboards/board/widgets/line/run",
+      body: { range: "inf", bucket: true },
     });
     expect(plain.widget).not.toHaveProperty("description");
   });
@@ -329,6 +330,51 @@ describe("frontxBoard", () => {
     expect(timeless.larger_view?.empty_text).toBe("No data.");
     expect(cells([{ widget: "line" }])[0].widget.empty_text).toBe("No data.");
   });
+
+  it.each<[string, DashboardWidget, string[] | undefined, object]>([
+    [
+      "a line over buckets with a clock on a board with no window over all time",
+      WIDGETS.line,
+      undefined,
+      { body: { range: "inf", bucket: true } },
+    ],
+    [
+      "a bar over teams on a board with no window with no range",
+      WIDGETS.bar,
+      undefined,
+      {},
+    ],
+    [
+      "a line over buckets with no clock on a board with no window with no range",
+      widget("line", WIDGETS.line.body, null),
+      undefined,
+      {},
+    ],
+    [
+      "a line over buckets on a board with a window over that window",
+      WIDGETS.line,
+      ["P30D"],
+      { body: { bucket: true }, variables: { range: "range" } },
+    ],
+  ])(
+    "runs %s, in the cell and its larger view",
+    (_, drawn, timeRanges, sent) => {
+      const board = frontxBoard(
+        "board",
+        read([{ widget: drawn.id }], timeRanges),
+        [drawn]
+      );
+      const [cell] = dashboardOf(board).layout.cells;
+
+      for (const instance of [cell.widget, cell.larger_view]) {
+        expect((instance as unknown as Bound).data.request).toEqual({
+          method: "POST",
+          path: `/api/v3/v1/dashboards/board/widgets/${drawn.id}/run`,
+          ...sent,
+        });
+      }
+    }
+  );
 
   it("asks for buckets only when the widget draws the bucket column", () => {
     const [bar] = cells([{ widget: "bar" }], ["P7D"]);

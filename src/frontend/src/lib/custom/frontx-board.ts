@@ -23,6 +23,7 @@ import {
   type Widget,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
+import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
@@ -154,14 +155,19 @@ function runRequest(
   windowed: boolean
 ): DashboardRequest {
   const path = runPath(dashboard, widget.id);
-  if (!windowed || !widget.clock) return { method: "POST", path };
+  if (windowed && widget.clock) {
+    return {
+      method: "POST",
+      path,
+      body: { bucket: drawsBucket(widget.body) },
+      variables: { range: "range" },
+    };
+  }
 
-  return {
-    method: "POST",
-    path,
-    body: { bucket: drawsBucket(widget.body) },
-    variables: { range: "range" },
-  };
+  const unwindowed = runOptions(widget, undefined);
+  return unwindowed
+    ? { method: "POST", path, body: unwindowed }
+    : { method: "POST", path };
 }
 
 interface Drawn {
