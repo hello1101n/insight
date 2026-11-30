@@ -33,12 +33,12 @@ fn assertion(private_pem: &str) -> Result<String, Box<dyn Error>> {
     Ok(encode(&Header::new(Algorithm::ES256), &claims, &key)?)
 }
 
-fn request(private_pem: &str, tenant_id: Uuid) -> Result<TokenRequest, Box<dyn Error>> {
+fn request(private_pem: &str, tenant_id: &str) -> Result<TokenRequest, Box<dyn Error>> {
     Ok(TokenRequest {
         grant_type: Some("client_credentials".to_owned()),
         client_assertion_type: Some(super::ASSERTION_TYPE.to_owned()),
         client_assertion: Some(assertion(private_pem)?),
-        tenant_id: Some(tenant_id.to_string()),
+        tenant_id: Some(tenant_id.to_owned()),
     })
 }
 
@@ -63,10 +63,15 @@ async fn service_cannot_mint_a_token_for_a_tenant_outside_its_allowlist() -> R {
     )]);
     let state = state(cfg).await?;
 
-    let refused = token_handler(State(state.clone()), Form(request(&private_pem, other)?)).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-
-    let issued = token_handler(State(state), Form(request(&private_pem, allowed)?)).await;
-    assert_eq!(issued.status(), StatusCode::OK);
+    for (tenant, expected) in [
+        (other.to_string(), StatusCode::FORBIDDEN),
+        (String::new(), StatusCode::BAD_REQUEST),
+        ("tenant-a".to_owned(), StatusCode::BAD_REQUEST),
+        (allowed.to_string(), StatusCode::OK),
+    ] {
+        let response =
+            token_handler(State(state.clone()), Form(request(&private_pem, &tenant)?)).await;
+        assert_eq!(response.status(), expected, "tenant {tenant:?}");
+    }
     Ok(())
 }

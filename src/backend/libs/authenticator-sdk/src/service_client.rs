@@ -5,6 +5,7 @@ use jsonwebtoken::{Algorithm, Header};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::signature::EcdsaP256KeyPair;
 use uuid::Uuid;
 
@@ -52,7 +53,7 @@ pub struct ServiceTokenClient {
     signing: EcdsaP256KeyPair,
     assertion_ttl_seconds: u64,
     http: reqwest::Client,
-    cache: RwLock<HashMap<String, Cached>>,
+    cache: RwLock<HashMap<Uuid, Cached>>,
 }
 
 impl ServiceTokenClient {
@@ -137,17 +138,14 @@ impl ServiceTokenClient {
             .map_err(|e| CanonicalError::internal(format!("sign client assertion: {e}")).create())
     }
 
-    /// Fetch a fresh token (uncached). `tenant_id` names the single tenant the
-    /// token is scoped to (one and only one; the endpoint rejects an empty or
-    /// multi-tenant scope).
+    /// Fetch a fresh token (uncached), scoped to the tenant of `ctx`.
     ///
     /// # Errors
     /// Returns `ServiceUnavailable` on a transport failure and `Internal` when
-    /// `tenant_id` is empty or the endpoint answers non-2xx or an undecodable
-    /// body.
-    pub async fn fetch(&self, tenant_id: &str) -> Result<FetchedToken, CanonicalError> {
+    /// the endpoint answers non-2xx or an undecodable body.
+    pub async fn fetch(&self, ctx: &SecurityContext) -> Result<FetchedToken, CanonicalError> {
         let assertion = self.make_assertion()?;
-        self.post(&assertion, tenant_id).await
+        self.post(&assertion, ctx).await
     }
 
     /// POST a (possibly externally-minted) assertion to the token endpoint.
@@ -157,14 +155,9 @@ impl ServiceTokenClient {
     pub async fn post(
         &self,
         assertion: &str,
-        tenant_id: &str,
+        ctx: &SecurityContext,
     ) -> Result<FetchedToken, CanonicalError> {
-        if tenant_id.trim().is_empty() {
-            return Err(CanonicalError::internal(
-                "service-token request names no tenant (exactly one is required)",
-            )
-            .create());
-        }
+        let tenant_id = ctx.subject_tenant_id().to_string();
         let form = [
             ("grant_type", "client_credentials"),
             (
@@ -172,7 +165,7 @@ impl ServiceTokenClient {
                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             ),
             ("client_assertion", assertion),
-            ("tenant_id", tenant_id),
+            ("tenant_id", tenant_id.as_str()),
         ];
 
         let resp = self
@@ -204,10 +197,8 @@ impl ServiceTokenClient {
         })
     }
 
-    /// A service bearer for `tenant_id`, ready for an `Authorization` header
-    /// (`"Bearer <jwt>"`). Service tokens are always tenant-scoped, so the one
-    /// tenant must be named (the endpoint rejects an empty scope). Served from a
-    /// per-scope cache until 4/5 of the TTL has elapsed, then re-fetched ahead
+    /// A service bearer for the tenant of `ctx`, ready for an `Authorization`
+    /// header (`"Bearer <jwt>"`). Served from a per-tenant cache until 4/5 of the TTL has elapsed, then re-fetched ahead
     /// of expiry; if the refresh fails but the cached token has not truly
     /// expired, the stale-but-valid token is served (resilience across a short
     /// authenticator outage).
@@ -215,8 +206,8 @@ impl ServiceTokenClient {
     /// # Errors
     /// As [`fetch`](Self::fetch), when a refresh is needed and both the fetch
     /// and the stale fallback are unavailable.
-    pub async fn bearer(&self, tenant_id: &str) -> Result<String, CanonicalError> {
-        let key = tenant_id.to_owned();
+    pub async fn bearer(&self, ctx: &SecurityContext) -> Result<String, CanonicalError> {
+        let key = ctx.subject_tenant_id();
 
         {
             let cache = self.cache.read().await;
@@ -227,7 +218,7 @@ impl ServiceTokenClient {
             }
         }
 
-        match self.fetch(tenant_id).await {
+        match self.fetch(ctx).await {
             Ok(token) => {
                 let bearer = format!("Bearer {}", token.access_token);
                 let received_at = now_secs();
@@ -256,30 +247,4 @@ fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use p256::elliptic_curve::Generate as _;
-    use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
-
-    #[tokio::test]
-    async fn an_empty_tenant_is_refused_before_any_request() {
-        let pem = p256::SecretKey::generate()
-            .to_pkcs8_pem(LineEnding::LF)
-            .unwrap();
-        let client =
-            ServiceTokenClient::from_key_pem("svc", &pem, "http://127.0.0.1:9/internal/token")
-                .unwrap();
-        for tenant in ["", "  "] {
-            let err = client.fetch(tenant).await.unwrap_err();
-            assert!(
-                matches!(err, CanonicalError::Internal { .. }),
-                "{tenant:?} must be refused client-side, got {err:?}"
-            );
-            assert!(format!("{err:?}").contains("no tenant"), "{err:?}");
-        }
-    }
 }
