@@ -88,10 +88,10 @@ def run(args: argparse.Namespace, ch: ClickHouse) -> int:
     tenant = parse_tenant(os.environ.get(TENANT_ENV), TENANT_ENV)
     if args.command == "mark-done":
         ch.execute(
-            f"CREATE TABLE IF NOT EXISTS {DONE_TABLE} (tenant String, done_at DateTime DEFAULT now())"
+            "CREATE TABLE IF NOT EXISTS config.tenant_cutover_done (tenant String, done_at DateTime DEFAULT now())"
             " ENGINE = MergeTree ORDER BY tuple()"
         )
-        ch.execute(f"INSERT INTO {DONE_TABLE} (tenant) SELECT {{tenant:String}}", params={"tenant": tenant})
+        ch.execute("INSERT INTO config.tenant_cutover_done (tenant) SELECT {tenant:String}", params={"tenant": tenant})
         print(f"recorded the cutover as done in {DONE_TABLE}")
         return 0
     print(f"tenant: {tenant} (from {TENANT_ENV})")
