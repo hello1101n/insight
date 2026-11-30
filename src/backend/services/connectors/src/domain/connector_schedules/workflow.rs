@@ -165,12 +165,12 @@ pub(super) fn suspension_choice(object: &DynamicObject) -> Option<&str> {
 
 pub(super) fn unmanaged_pause(object: &DynamicObject) -> bool {
     object.data["spec"]["suspend"].as_bool() == Some(true)
-        && !object
+        && object
             .metadata
             .annotations
             .as_ref()
             .and_then(|annotations| annotations.get(SUSPENSION_MANAGED))
-            .is_some_and(|value| value == "true")
+            .is_none_or(|value| value != "true")
 }
 
 pub(super) fn patch_suspension(

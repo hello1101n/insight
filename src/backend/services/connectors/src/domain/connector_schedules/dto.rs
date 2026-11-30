@@ -77,6 +77,10 @@ pub(crate) struct ScheduleResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The API exposes independent suspension flags."
+)]
 pub(crate) struct SuspensionState {
     pub manual: bool,
     pub technical: bool,
