@@ -29,6 +29,9 @@ ROOT = Path(__file__).parent.parent.parent.absolute()
 # Base branch for the diff-cover patch gate and the changed-component matrix.
 COMPARE_BRANCH = "origin/main"
 
+CONNECTOR_RESOURCE_FIXTURE = "tests/fixtures/connector-resource-parameters.json"
+RECONCILE_GUARD_PATHS = ("src/ingestion/reconcile-connectors", CONNECTOR_RESOURCE_FIXTURE)
+
 COMPONENTS = [
     # Rust: `cargo llvm-cov --package <package>` run in <root>. Each --package
     # report includes cross-crate files and the gate merges all reports (max
@@ -55,6 +58,13 @@ COMPONENTS = [
         "package": "insight-migration",
         "cover": False,
         "paths": ["src/backend/libs/insight-migration"],
+    },
+    {
+        "name": "insight-external-sources",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-external-sources",
+        "paths": ["src/backend/libs/insight-external-sources"],
     },
     {
         "name": "insight-openapi",
@@ -126,6 +136,7 @@ COMPONENTS = [
         # migrator to prove idempotency and skip cleanly when unset).
         "live_db": True,
         "live_db_name": "identity",
+        "live_ch": True,
         "cover_ignore_regex": "src/backend/libs/",
         "paths": [
             "src/backend/services/identity-resolution",
@@ -153,6 +164,7 @@ COMPONENTS = [
             "src/backend/services/connectors",
             "docs/components/backend/connectors/openapi.json",
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
+            CONNECTOR_RESOURCE_FIXTURE,
         ],
         "triggered_by": ["insight-clickhouse", "insight-migration"],
     },
@@ -254,6 +266,11 @@ COMPONENTS = [
         "lang": "python",
         "root": "src/ingestion/scripts",
         "cov_package": "load_field_value_map",
+        # The tenant migration's integration suite runs against a real
+        # ClickHouse (TENANT_MIGRATION_TEST_CH_URL) and skips without one.
+        "live_ch": True,
+        # The ClickHouse is a container, and the small runner has no Docker.
+        "runner": "large",
         "paths": ["src/ingestion/scripts"],
     },
     # Mock-server test rig for NOCODE connectors (feature-connector-mock-tests),

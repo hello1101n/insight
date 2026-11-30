@@ -6,6 +6,7 @@ use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
     ColumnKind, FilterBind, MetricQuery, People, RECORD_COLUMN, TWIN_COLUMN, TableEngine,
+    carried_column,
 };
 use crate::domain::query::time_window::Window;
 
@@ -15,6 +16,7 @@ fn column(key: &str, kind: ColumnKind) -> Column {
         kind,
         percent: false,
         exact: false,
+        unit: None,
     }
 }
 
@@ -258,6 +260,19 @@ fn a_row_is_presented_without_the_working_cells_and_with_its_numbers_as_numbers(
 }
 
 #[test]
+fn a_whole_number_above_i64_keeps_every_digit_when_presented() {
+    let row = json!({ "day": "2026-09-01", "total": "18446744073709551615" });
+    let row = row.as_object().cloned().unwrap_or_default();
+
+    let shown = presented(row, &columns(), &[]);
+
+    assert_eq!(
+        shown.get("total"),
+        Some(&serde_json::Value::Number(u64::MAX.into()))
+    );
+}
+
+#[test]
 fn the_names_the_wrapper_writes_are_kept_from_a_metrics_columns() {
     for (name, reserved) in [
         ("__drilldown_flag", true),
@@ -303,7 +318,7 @@ struct Bound {
 
 impl Bound {
     fn digest(&self) -> String {
-        fingerprint(
+        fingerprint(&(
             self.name,
             &self.body,
             Some(self.range),
@@ -311,7 +326,7 @@ impl Bound {
             &self.window,
             &self.sort,
             &self.columns,
-        )
+        ))
     }
 }
 
@@ -403,7 +418,25 @@ fn a_page_asked_for_in_no_order_takes_the_metrics_own_or_the_first_column() {
     assert_eq!(default_sort(Some(&gone), &columns()), sort("day", false));
 }
 
+#[test]
+fn a_record_page_runs_newest_first_else_in_the_drilldown_order() {
+    let mut clocked = columns();
+    clocked.insert(0, column("time", ColumnKind::Date));
+    let own = Some(("total", false));
+
+    assert_eq!(records::newest_first(own, &clocked), sort("time", true));
+    assert_eq!(records::newest_first(own, &columns()), sort("total", false));
+    assert_eq!(records::newest_first(None, &columns()), sort("day", false));
+}
+
 fn compiled(value: serde_json::Value) -> crate::domain::query::metric_query::CompiledQuery {
+    carrying(value, &[])
+}
+
+fn carrying(
+    value: serde_json::Value,
+    carried: &[&str],
+) -> crate::domain::query::metric_query::CompiledQuery {
     let metric: MetricQuery =
         serde_json::from_value(value).unwrap_or_else(|error| panic!("valid metric: {error}"));
 
@@ -413,6 +446,7 @@ fn compiled(value: serde_json::Value) -> crate::domain::query::metric_query::Com
             &Window::legacy(),
             TableEngine::Other,
             None,
+            carried,
         )
         .unwrap_or_else(|error| panic!("compiles: {error}"))
 }
@@ -500,4 +534,93 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     let grouped = grouped_over_a_table();
     assert!(!grouped.numbered());
     assert!(grouped.hidden().is_empty());
+}
+
+#[test]
+fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidden() {
+    let inner = carrying(
+        json!({
+            "table": "events",
+            "fields": [
+                { "column": "day", "type": "string", "as_name": "day" },
+                { "column": "lines", "type": "int", "as_name": "total" }
+            ]
+        }),
+        &["insight_source_id", "commit_hash"],
+    );
+    let source = carried_column("insight_source_id");
+    let hash = carried_column("commit_hash");
+    assert_eq!(
+        inner.hidden(),
+        [source.as_str(), hash.as_str(), TWIN_COLUMN]
+    );
+    assert!(
+        inner
+            .sql()
+            .contains(&format!("toString(`commit_hash`) AS `{hash}`")),
+        "{}",
+        inner.sql()
+    );
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+
+    let (sql, _) = wrap(&inner, &order, None, 100, &columns()[..2]);
+
+    assert!(
+        sql.contains(&format!(
+            "PARTITION BY __i.`day`, __i.`total`, __i.`{source}`, __i.`{hash}`)"
+        )),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(&format!(
+            "ifNull(toString(__m.`{hash}`), '') AS `__drilldown_tie3`"
+        )),
+        "{sql}"
+    );
+    assert!(is_reserved(&hash));
+}
+
+#[test]
+fn a_read_that_joins_a_person_carries_the_keys_of_its_own_table() {
+    let inner = carrying(
+        json!({
+            "table": "silver.class_git_commits",
+            "fields": [
+                { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+                { "column": "message", "type": "string", "as_name": "title" }
+            ]
+        }),
+        &["commit_hash"],
+    );
+
+    assert!(
+        inner.sql().contains(&format!(
+            "toString(`__f`.`commit_hash`) AS `{}`",
+            carried_column("commit_hash")
+        )),
+        "{}",
+        inner.sql()
+    );
+}
+
+#[test]
+fn a_grouped_read_carries_no_record_keys() {
+    let grouped = carrying(
+        json!({
+            "table": "events",
+            "fields": [
+                { "column": "day", "type": "string", "as_name": "day" },
+                { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }
+            ],
+            "group_by": ["day"]
+        }),
+        &["insight_source_id"],
+    );
+
+    assert!(grouped.hidden().is_empty());
+    assert!(
+        !grouped.sql().contains(&carried_column("insight_source_id")),
+        "{}",
+        grouped.sql()
+    );
 }

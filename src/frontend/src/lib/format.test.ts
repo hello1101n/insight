@@ -10,6 +10,7 @@ import {
   formatUtcAge,
   formatUtcClock,
   formatUtcInstant,
+  isClockDuration,
   metricDisplayUnit,
   roundMetricValue,
   splitMetricValue,
@@ -55,7 +56,7 @@ describe("formatMetricNumber / formatMetricValue / metricDisplayUnit", () => {
     expect(formatHoursDuration(0)).toBe("0 min");
     expect(formatHoursDuration(-1.5)).toBe("-1 h 30 min");
     expect(formatHoursDuration(1.9999)).toBe("2 h");
-    expect(formatHoursDuration(1234.6)).toBe("1,235 h");
+    expect(formatHoursDuration(1234.6)).toBe("1,234 h 36 min");
     expect(formatMetricValue(1.25, "decimal", "h")).toBe("1 h 15 min");
     expect(formatMetricFigure(1.25, "decimal", "h")).toBe("1 h 15 min");
     expect(metricDisplayUnit("decimal", "h")).toBeUndefined();
@@ -106,5 +107,18 @@ describe("small formatters", () => {
 
     expect(formatUtcAge("2026-08-01T10:15:00.000000", now)).toBe("7 days ago");
     expect(formatUtcAge("2026-08-01T10:15:00Z", now)).toBe("7 days ago");
+  });
+});
+
+describe("isClockDuration", () => {
+  it.each([
+    ["decimal", "h", true],
+    ["integer", "h", true],
+    ["percent", "h", false],
+    ["currency", "h", false],
+    ["decimal", "d", false],
+    ["decimal", null, false],
+  ] as const)("is %s with unit %s: %s", (format, unit, expected) => {
+    expect(isClockDuration(format, unit)).toBe(expected);
   });
 });

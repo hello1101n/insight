@@ -70,6 +70,18 @@ reconcile__log() {
   log_line "${level}" "${connector}: ${message}"
 }
 
+reconcile_converge_destination_credentials() {
+  local connector="$1" destination_id="$2" refusal
+  refusal="$(ab_converge_destination_credentials "${destination_id}")" || {
+    if [[ "$?" -eq 3 ]]; then
+      reconcile__log ERROR "${connector}" "${refusal}"
+    else
+      reconcile__log ERROR "${connector}" "Airbyte destination credential update failed. destination=${destination_id}"
+    fi
+    return 1
+  }
+}
+
 # reconcile_compute_{connection_name,schedule,tenant} have moved to
 # lib/connector-naming.sh so adopt.sh can call them without depending on
 # the order in which reconcile.sh and adopt.sh source each other.
@@ -79,8 +91,7 @@ reconcile__log() {
 # Resolves (or creates) the Airbyte destination Bronze sink owned by
 # reconcile. Strategy:
 #   1. If RECONCILE_DESTINATION_ID env is set (legacy / explicit override),
-#      use it verbatim: that destination's configuration belongs to whoever
-#      set the id, not to reconcile.
+#      use that destination ID. An enabled sync user supplies its credentials.
 #   2. Otherwise, converge the destination named RECONCILE_DESTINATION_NAME
 #      (default `clickhouse-bronze`) on the configuration composed from
 #      RECONCILE_DEST_CLICKHOUSE_* env — created when absent, updated when
@@ -140,14 +151,16 @@ reconcile_resolve_destination_id() {
       return 1
     fi
 
-    if ! dest_id="$(ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")"; then
+    dest_id="$(ab_ensure_destination "${dest_name}" "${def_id}" "${config_json}")" || {
       reconcile__log ERROR "${subject}" "ab_ensure_destination failed for ${dest_name}"
       return 1
-    fi
+    }
     if [[ -z "${dest_id}" ]]; then
       reconcile__log ERROR "${subject}" "ab_ensure_destination returned empty id for ${dest_name}"
       return 1
     fi
+  else
+    reconcile_converge_destination_credentials "${subject}" "${dest_id}" || return 1
   fi
   _RECONCILE_DESTINATION_ID="${dest_id}"
   printf '%s' "${dest_id}"
@@ -1092,6 +1105,15 @@ print("\n".join(sorted(i for i in ids if i)))')"
     local connection_id existing_tags_json desired_action
     connection_id="$(printf '%s' "${conn_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["connectionId"])')"
     existing_tags_json="$(printf '%s' "${conn_line}" | python3 -c 'import sys,json;print(json.dumps(json.load(sys.stdin).get("tags",[])))')"
+    if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then
+      local destination_id
+      destination_id="$(printf '%s' "${conn_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["destinationId"] or "")')"
+      if [[ -z "${destination_id}" ]]; then
+        reconcile__log ERROR "${connector_name}" "Airbyte connection has no destination ID."
+        return 1
+      fi
+      reconcile_converge_destination_credentials "${connector_name}" "${destination_id}" || return 1
+    fi
     if [[ -n "${source_name}" ]]; then
       reconcile_converge_connection_name "${connector_name}" "${connection_id}" \
         "$(printf '%s' "${conn_line}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("name") or "")')" \
@@ -1117,10 +1139,12 @@ print("\n".join(sorted(i for i in ids if i)))')"
       fi
       # Caller's `tail -1 | cut -f1` reads this to decide whether to fire
       # a sync trigger. Emit the action so cfg-hash rotations are seen.
-      printf 'patch_tags\t%s\n' "${connection_id}"
+      # The third field is the catalog tag (see reconcile_catalog_tag);
+      # adopt_tag_connection keeps it.
+      printf 'patch_tags\t%s\t%s\n' "${connection_id}" "$(reconcile__catalog_tag_of "${existing_tags_json}")"
     else
       _RECONCILE_NOOP=$((_RECONCILE_NOOP + 1))
-      printf 'noop\t%s\n' "${connection_id}"
+      printf 'noop\t%s\t%s\n' "${connection_id}" "$(reconcile__catalog_tag_of "${existing_tags_json}")"
     fi
     # @cpt-end:cpt-insightspec-algo-reconcile-diff-connection-tags:p2:inst-dct-if-drift
   done <<<"${filtered}"
@@ -1148,9 +1172,59 @@ reconcile_converge_connection_name() {
 }
 
 # ---------------------------------------------------------------------------
+# reconcile_catalog_tag <type> <version> <cdk_image>
+# The connection tag that says its sync_catalog was discovered from this
+# definition: `catalog:` + 12 hex of what reconcile_definitions compares
+# (the version for nocode, the image for cdk). Airbyte caps a tag at 30
+# characters. A connection without it has a catalog of unknown age.
+# ---------------------------------------------------------------------------
+reconcile_catalog_tag() {
+  local key="$1|$2"
+  [[ "$1" == "cdk" ]] && key="$1|$3"
+  python3 -c 'import hashlib, sys
+print("catalog:" + hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "${key}"
+}
+
+# reconcile__catalog_tag_of <tags_json> — the `catalog:` tag among them, or "".
+reconcile__catalog_tag_of() {
+  python3 -c 'import json, sys
+for t in json.loads(sys.argv[1] or "[]"):
+    n = t.get("name") if isinstance(t, dict) else t
+    if isinstance(n, str) and n.startswith("catalog:"):
+        print(n)
+        break' "$1"
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_record_catalog <connector_name> <connection_id> <catalog_tag>
+# Replaces the connection's `catalog:` tag with <catalog_tag>, keeping every
+# other tag. Written last, once the catalog is refreshed and the schedule
+# released, so a pass cut off before then is redone by the next one.
+# ---------------------------------------------------------------------------
+reconcile_record_catalog() {
+  local connector_name="$1" connection_id="$2" catalog_tag="$3"
+  local conn_json names_json tags_json
+  if ! conn_json="$(ab_get_connection "${connection_id}")" \
+      || ! names_json="$(python3 -c 'import json, sys
+names = []
+for t in json.load(sys.stdin).get("tags") or []:
+    n = t.get("name") if isinstance(t, dict) else t
+    if isinstance(n, str) and not n.startswith("catalog:") and n not in names:
+        names.append(n)
+print(json.dumps(names + [sys.argv[1]]))' "${catalog_tag}" <<<"${conn_json}")" \
+      || ! tags_json="$(ab_resolve_tags "$(ab_workspace_id)" "${names_json}")" \
+      || ! ab_patch_connection_tags "${connection_id}" "${tags_json}" >/dev/null; then
+    reconcile__log ERROR "${connector_name}" \
+      "failed to tag connection ${connection_id} with ${catalog_tag}; the next pass refreshes its catalog again"
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # reconcile_refresh_catalog <connector_name> <source_id> <connection_id>
 # Per ADR-0015 / cpt-insightspec-algo-reconcile-refresh-catalog-on-republish:
-# called whenever the definition was republished and a connection already
+# called whenever the definition was republished, or the connection's
+# catalog tag does not name the current definition, and a connection already
 # exists. Re-discovers the source schema, normalizes to append_dedup with
 # every stream and field selected, then POSTs /connections/update to PATCH
 # the sync_catalog in place. State (per-stream cursors) survives the
@@ -1263,6 +1337,11 @@ reconcile_recreate_with_state() {
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
 
+  local destination_id
+  if ! destination_id="$(reconcile_resolve_destination_id "${connector_name}")"; then
+    return 1
+  fi
+
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
   ab_delete_source "${source_id}" >/dev/null
@@ -1275,10 +1354,6 @@ reconcile_recreate_with_state() {
                       "${source_name}" "${target_cfg_json}")"
   new_source_id="$(printf '%s' "${new_source_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceId",""))')"
 
-  local destination_id
-  if ! destination_id="$(reconcile_resolve_destination_id "${source_name}")"; then
-    return 1
-  fi
   # Airbyte connection re-created with scheduleType=manual; Argo
   # CronWorkflow is the sole scheduler (see bootstrap branch of
   # reconcile_connections for rationale).
@@ -1381,6 +1456,37 @@ reconcile_gc_orphans() {
     fi
   done < <(printf '%s\n' "${orphan_lines}" | tr '\t' '\037')
   # @cpt-end:cpt-insightspec-algo-reconcile-gc-orphans:p2:inst-gc-src-loop
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_instance_settings <name> <connector_dir> <source_id> <secret_data_json>
+# Prints the fields of the instance's settings ConfigMap as a JSON object, or
+# `{}` when the descriptor declares no settings.fields or no ConfigMap names
+# the instance. Returns 1 when the ConfigMap is unreadable or unusable.
+# ---------------------------------------------------------------------------
+reconcile_instance_settings() {
+  local name="$1" connector_dir="$2" source_id="$3" secret_data_json="$4"
+  local fields listing secret_keys
+  fields="$(python3 "${_RECONCILE_PY_DIR}/parse_descriptor.py" \
+    --descriptor "${connector_dir}/descriptor.yaml" --field settings.fields 2>/dev/null)"
+  if [[ -z "${fields}" ]]; then
+    printf '{}'
+    return 0
+  fi
+
+  if ! listing="$(kubectl -n "${INSIGHT_NAMESPACE}" get configmap \
+      -l "${SECRET_LABEL_SELECTOR:-app.kubernetes.io/part-of=insight}" -o json)"; then
+    reconcile__log ERROR "${name}" "settings ConfigMap read failed — the source stays as it is"
+    return 1
+  fi
+  fields="$(printf '%s\n' "${fields}" | python3 -c 'import json, re, sys; print(json.dumps([f for f in sys.stdin.read().split() if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", f)]))')"
+  secret_keys="$(printf '%s' "${secret_data_json}" | python3 -c 'import json, sys; print(json.dumps(sorted(json.load(sys.stdin))))')"
+
+  if ! printf '%s' "${listing}" | python3 "${_RECONCILE_PY_DIR}/connector_settings.py" \
+      --connector "${name}" --source-id "${source_id}" --fields "${fields}" --secret-keys "${secret_keys}"; then
+    reconcile__log ERROR "${name}" "settings ConfigMap of source ${source_id} is unusable — the source stays as it is"
+    return 1
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1507,6 +1613,17 @@ _reconcile_one_connector() {
     fi
     injected_json="$(GIT_PROXY_URL_VAL="${GIT_PROXY_URL}" GIT_PROXY_TOKEN_VAL="${GIT_PROXY_TOKEN}" \
       python3 -c 'import os, json; print(json.dumps({"git_proxy_url": os.environ["GIT_PROXY_URL_VAL"], "git_proxy_token": os.environ["GIT_PROXY_TOKEN_VAL"]}))')"
+  fi
+
+  local settings_json
+  if ! settings_json="$(reconcile_instance_settings "${name}" "${connector_dir}" "${source_id_label}" "${secret_data_json}")"; then
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 1
+  fi
+  injected_json="$(python3 -c 'import json, sys; print(json.dumps({**json.loads(sys.argv[1]), **json.loads(sys.argv[2])}, sort_keys=True))' \
+    "${injected_json}" "${settings_json}")"
+
+  if [[ "${injected_json}" != "{}" ]]; then
     if ! cfg_hash="$(python3 "${_RECONCILE_PY_DIR}/platform_cfg_hash.py" "${cfg_hash}" "${injected_json}")" \
         || [[ -z "${cfg_hash}" ]]; then
       reconcile__log ERROR "${name}" "cannot fold the injected platform fields into the cfg-hash"
@@ -1597,13 +1714,27 @@ _reconcile_one_connector() {
       ;;
   esac
 
-  # Per ADR-0015: every version bump that resulted in a republish (any
-  # bump_kind != none) refreshes the connection's sync_catalog so new
-  # streams and fields advertised by the connector land in bronze on the
-  # next sync. Bootstrap path (conn_action == created) already discovered
-  # the catalog as part of ab_create_connection, so skip there.
-  if [[ "${def_action}" == "republish" && "${conn_action}" != "created" ]]; then
-    if ! reconcile_refresh_catalog "${name}" "${src_id}" "${conn_id}"; then
+  # Per ADR-0015 the sync_catalog is refreshed whenever the definition
+  # changed: the ClickHouse destination drops every column a sync's catalog
+  # does not list, so a sync on a catalog older than the definition can wipe
+  # columns the new definition renamed. "Changed" is read from the
+  # connection's catalog tag, not from this pass's republish alone, so a
+  # refresh that fails is retried every pass until it succeeds. Until then
+  # the schedule is left as it is (a schedule the cutover suspended stays
+  # suspended, one not yet created is not created) and no sync is triggered.
+  # A connection created this pass was created from a fresh discover.
+  local catalog_tag catalog_have catalog="current"
+  catalog_tag="$(reconcile_catalog_tag "${type}" "${version}" "${cdk_image}")"
+  catalog_have="$(printf '%s' "${conn_result}" | tail -1 | awk -F'\t' '{print $3}')"
+  if [[ "${conn_action}" == "created" ]]; then
+    catalog="refreshed"
+  elif [[ -n "${conn_id}" && ( "${def_action}" == "republish" || "${catalog_have}" != "${catalog_tag}" ) ]]; then
+    if reconcile_refresh_catalog "${name}" "${src_id}" "${conn_id}"; then
+      catalog="refreshed"
+      data_changed=1
+    else
+      catalog="stale"
+      log_line ERROR "${name}: catalog refresh failed; schedule left as it is and no sync triggered until a later pass refreshes it"
       rc=1
     fi
   fi
@@ -1612,7 +1743,7 @@ _reconcile_one_connector() {
   local conn_name schedule tenant schedule_details schedule_origin
   conn_name="$(reconcile_compute_connection_name "${name}" "${source_id_label}")"
   tenant="$(reconcile_compute_tenant "${name}")"
-  if connector_schedules_writable; then
+  if [[ "${catalog}" != "stale" ]] && connector_schedules_writable; then
     local deployment
     if ! deployment="$(reconcile_resolve_deployment_schedule "${name}" "${secret_name}")" \
         || ! schedule_details="$(reconcile_resolve_schedule "${name}" "${secret_name}" "${source_id_label}" "${deployment}")"; then
@@ -1626,7 +1757,7 @@ _reconcile_one_connector() {
       else
         local apply_rc=0 apply_error
         apply_error="$(argo_apply_cronworkflow "${name}" "${conn_name}" "${schedule}" "${tenant}" \
-                                "${source_id_label}" "${dbt_select}" "${schedule_origin}" "${deployment}" 2>&1 >/dev/null)" \
+                                "${source_id_label}" "${dbt_select}" "${schedule_origin}" "${deployment}" "${conn_id}" 2>&1 >/dev/null)" \
           || apply_rc=$?
         apply_error="$(argo_error_reason "${apply_error}")"
         argo_log_schedule_release_failure "${name}" "${apply_rc}" "${apply_error}"
@@ -1639,6 +1770,16 @@ _reconcile_one_connector() {
         elif ! argo_delete_former_tenant_cronworkflows "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
           log_line ERROR "${name}: applied Argo CronWorkflow but failed to remove the ones named for a former tenant"
           rc=1
+        elif [[ "${catalog}" == "refreshed" ]]; then
+          # The catalog now matches the definition, so the schedule may run:
+          # this releases one the tenant cutover left suspended. Any other
+          # pass leaves `suspend` to whoever set it.
+          if ! argo_resume_cronworkflow "${name}" "${tenant}" "${source_id_label}" >/dev/null; then
+            log_line ERROR "${name}: refreshed the catalog but failed to unsuspend its CronWorkflow"
+            rc=1
+          elif [[ -n "${conn_id}" ]] && ! reconcile_record_catalog "${name}" "${conn_id}" "${catalog_tag}"; then
+            rc=1
+          fi
         fi
       fi
     fi
@@ -1648,7 +1789,7 @@ _reconcile_one_connector() {
   # Per ADR-0015: bump_kind=major dispatches a one-shot dbt --full-refresh
   # on the auto-triggered sync only. Scoped to this connector's
   # descriptor.dbt_select — no cross-connector cascade.
-  if [[ "${data_changed}" -eq 1 && "${opt_no_sync_trigger}" -ne 1 ]]; then
+  if [[ "${data_changed}" -eq 1 && "${catalog}" != "stale" && "${opt_no_sync_trigger}" -ne 1 ]]; then
     if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
       if [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: would trigger a one-shot sync with dbt --full-refresh (bump_kind=major)"
@@ -1656,7 +1797,7 @@ _reconcile_one_connector() {
         log_line INFO "${name}: would trigger a one-shot sync (bump_kind=${def_bump_kind})"
       fi
     elif argo_submit_sync_trigger "${name}" "${conn_name}" "${tenant}" \
-                                   "${source_id_label}" "${dbt_select}" \
+                                  "${source_id_label}" "${dbt_select}" \
                                    "${def_bump_kind}" >/dev/null 2>&1; then
       if [[ "${def_bump_kind}" == "major" ]]; then
         log_line INFO "${name}: triggered a one-shot sync with dbt --full-refresh (bump_kind=major)"
@@ -1822,6 +1963,14 @@ reconcile_run() {
   _RECONCILE_SKIPPED=0
 
   log_init
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 0 ]]; then
+    if ! ab_destination_credentials_init; then
+      log_line ERROR "The ClickHouse sync credentials or destination state read failed."
+      log_run_summary "${_RECONCILE_CHANGED}" 1
+      log_close
+      return 2
+    fi
+  fi
   connector_schedules_read
   connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
 
@@ -1835,6 +1984,7 @@ reconcile_run() {
     log_line ERROR "cannot read the connector Secrets; reconciling nothing this tick"
     log_run_summary "${_RECONCILE_CHANGED}" 1
     log_close
+    ab_destination_credentials_close
     return 2
   fi
 
@@ -1883,5 +2033,6 @@ reconcile_run() {
 
   log_run_summary "${_RECONCILE_CHANGED}" "${_RECONCILE_FAILED}"
   log_close
+  ab_destination_credentials_close
   return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
 }

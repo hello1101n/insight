@@ -55,7 +55,7 @@ You supply one values file, secret files, and optionally one Secret per connecto
 ### Cluster and CLI tools
 
 - A Kubernetes cluster you can already reach with `kubectl`, with permission to create namespaces, Secrets, workloads, and Roles/RoleBindings — including in Airbyte's namespace when it differs from the app's, where the chart installs a Role letting its jobs read Airbyte's auth Secret. That namespace must exist before you install.
-- `helm` ≥ 3.8 — the chart is pulled as an OCI artifact, and OCI support is stable from 3.8 onward.
+- Helm 4 to pull and install the OCI chart.
 - `kubectl`, plus `openssl`, `uuidgen` (or `python3`) and `base64` for the commands in Steps 0–3.
 
 ### Cluster-level dependencies
@@ -114,7 +114,9 @@ Generate the tenant ID, then read the rest off the cluster. Each dependency may 
 
 ### Generate the tenant ID
 
-A lowercase UUID, used verbatim for both `global.tenantDefaultId` and `ingestion.reconcile.tenantId`, and never changed after the first sync. (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) `global.tenantDefaultId` is only a fallback — the request tenant comes from the id_token claim named by `authenticator.oidc.tenantClaim`, default `tenant_id` — so if your IdP asserts that claim, give it this same UUID.
+A lowercase UUID, set once in `authenticator.oidc.defaultTenantId` and never changed after the first sync — it is the only place the chart reads the tenant from, and it refuses to render with any of the keys that used to copy it (`global.tenantDefaultId`, `ingestion.reconcile.tenantId`, `identityResolution.seed.tenantDefaultId`). (Local/dev against the compose wizard or the seed generators reuses their fixed `00000000-df51-5b42-9538-d2b56b7ee953`.) Sign-in reads the tenant from the id_token claim named by `authenticator.oidc.tenantClaim`, default `tenant_id`, and falls back to this value only when the claim is absent — so if your IdP asserts that claim, give it this same UUID.
+
+An install that already holds data from a release that read the tenant from those keys moves to this value on its next deploy, by the chart's cutover hooks: see [TENANT_IDENTITY_UPGRADE.md](TENANT_IDENTITY_UPGRADE.md).
 
 ```sh
 uuidgen | tr '[:upper:]' '[:lower:]'    # no uuidgen? python3 -c 'import uuid; print(uuid.uuid4())'
@@ -180,7 +182,6 @@ credentials:
   autoGenerate: true                 # BYO compose; won't overwrite a labelless insight-db-creds
 
 global:
-  tenantDefaultId: "<TENANT_ID>"     # the UUID from Step 0; must equal ingestion.reconcile.tenantId
   # imagePullSecrets: []             # [{name: my-regcred}] for a private registry
 
 # Datastore wiring — every dep is external; the chart only dials it.
@@ -205,7 +206,6 @@ ingestion:
   templates:
     enabled: true
   reconcile:
-    tenantId: "<TENANT_ID>"
     destinationName: clickhouse-bronze
     argoInstanceId: "<ARGO_INSTANCE_ID>"     # match the controller's instanceID (Step 0); leave "" if unpinned
 airbyte:
@@ -246,6 +246,7 @@ authenticator:
     clientId: "<OIDC_CLIENT_ID>"
     clientSecret: "<OIDC_CLIENT_SECRET>"
     redirectUri: "https://<HOST>/auth/callback"   # MUST be set — browser-facing callback through the gateway
+    defaultTenantId: "<TENANT_ID>"    # MUST be set — the UUID from Step 0; the install's one tenant
     scopes: ["openid", "profile", "email", "offline_access"]
     sourceType: "<IDP_SOURCE_TYPE>"   # MUST be set — the identity-resolution source_type
                                       # your IdP's connector seeds `persons` under (e.g. "ms-entra").
@@ -287,7 +288,7 @@ Fill each placeholder:
 
 | Placeholder | What it should be |
 |-------------|--------------------|
-| `<TENANT_ID>` | The tenant UUID you generated in Step 0. Must be the same value in `global.tenantDefaultId` and `ingestion.reconcile.tenantId` |
+| `<TENANT_ID>` | The tenant UUID you generated in Step 0, in `authenticator.oidc.defaultTenantId` |
 | `<CLICKHOUSE_HOST>` | ClickHouse host only — no port, no scheme; the skeleton's `port: 8123` supplies the port |
 | `<MARIADB_HOST>` | MariaDB host only — no port; the skeleton's `port: 3306` supplies it |
 | `<REDIS_HOST>` | Redis host only — no port; the skeleton's `port: 6379` supplies it |
@@ -314,7 +315,10 @@ Check these before installing:
 
 ### secrets/insight-db-creds.yaml
 
-Create this Secret with all four datastore passwords — the chart fails fast if any key is missing. Use the passwords your datastores already run with, but check them first: the chart composes DSNs by string interpolation and rejects any password containing `@ : / ? # %`, so those must be rotated to `[A-Za-z0-9._~-]` before you install.
+Create this Secret with the four datastore passwords and the ClickHouse sync user's password.
+Use the current passwords for the datastores. Use only `[A-Za-z0-9._~-]` characters in the datastore passwords.
+Generate the sync user's password once with `openssl rand -hex 16`.
+If ClickHouse runs without a container memory limit, for example on its own VM, set `clickhouse.syncUser.totalMemoryBytes` before the upgrade. Otherwise the `clickhouse-databases` hook stops the upgrade.
 
 ```yaml
 apiVersion: v1
@@ -323,6 +327,7 @@ metadata: { name: insight-db-creds, namespace: insight }
 type: Opaque
 stringData:
   clickhouse-password:   "CHANGE_ME"   # password of clickhouse.username -> Analytics + hooks
+  clickhouse-sync-password: "CHANGE_ME"
   mariadb-password:      "CHANGE_ME"   # MariaDB app-user password    -> Analytics + Identity
   mariadb-root-password: "CHANGE_ME"   # password of the account literally named `root` -> identity-DB init hook
   redis-password:        "CHANGE_ME"   # Redis password               -> Analytics + Authenticator
@@ -360,8 +365,10 @@ kubectl create namespace insight
 kubectl -n insight apply -f secrets/
 
 # verify
-kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys   # expect 4 keys / 1 key (current.pem)
+kubectl -n insight get secret insight-db-creds insight-authenticator-signing-keys
 ```
+
+Check for five keys in `insight-db-creds` and one key (`current.pem`) in `insight-authenticator-signing-keys`.
 
 Do **not** copy Airbyte's own `airbyte-auth-secrets` into `insight`. The reconcile loop and the airbyte-sync workflows read it from Airbyte's namespace at run time — that is what `airbyte.namespace` in Step 1 is for, and the chart renders a Role/RoleBinding there granting `get` on that one Secret. A copy would freeze credentials Airbyte regenerates on reinstall.
 
@@ -371,13 +378,13 @@ Install the umbrella chart against your values file:
 
 ```sh
 helm upgrade --install insight oci://ghcr.io/hello1101n/charts/insight \
-  -n insight -f values/umbrella.yaml --wait --timeout 15m
+  -n insight -f values/umbrella.yaml --wait=legacy --timeout 15m
 ```
 
 - Add `--version <x.y.z>` to pin a chart release; omit it for the latest published one.
-- `--wait --timeout 15m` blocks until every resource is ready, giving a pass/fail signal instead of a detached rollout.
+- `--wait=legacy --timeout 15m` waits for Kubernetes resources that the legacy readiness checks cover.
 - The install also runs the `insight-clickhouse-migrate` hook Job. It applies `src/ingestion/scripts/migrations/*.sql` and the guarded heals that ALTER an already-created bronze, staging or silver table; the `insight-clickhouse-databases` hook creates the databases themselves. It pre-creates nothing and builds no dbt models — a connector sync does that, gold included — so it stays short on a cluster with real data. It fires on **every** upgrade (gated by `clickhouse.runMigrations`, default `true`) and a failure fails the upgrade; a failure points at Bronze/Silver schema or data. It refuses, before changing anything, a warehouse still holding relation shapes older than every release it upgrades from, and names them: deploy umbrella 0.7.66 (or 0.6.126 on release-2026.09) first, then this release.
-- If `--wait` stalls with the authenticator and analytics in `ContainerCreating`, the cert-manager Certificate `insight-authenticator-authn-tls` has not issued — `--wait` does not wait on Certificates. Check `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
+- `--wait=legacy` does not wait on Certificates. If the authenticator and analytics stay in `ContainerCreating`, check the Certificate with `kubectl -n insight describe certificate insight-authenticator-authn-tls`.
 
 ## Step 5 — Verify the install
 
@@ -444,7 +451,7 @@ This is demo data. The seeder refuses a tenant that already holds `persons` rows
 
 | Placeholder | Field(s) | Notes |
 |-------------|----------|-------|
-| `<TENANT_ID>` | `global.tenantDefaultId`, `ingestion.reconcile.tenantId` | Generated in Step 0; a lowercase UUID, identical across both |
+| `<TENANT_ID>` | `authenticator.oidc.defaultTenantId` | Generated in Step 0; a lowercase UUID, the only tenant setting |
 | `<CLICKHOUSE_HOST>` | `clickhouse.host` | Always external; port fixed at `8123` in the file |
 | `<MARIADB_HOST>` | `mariadb.host` | Always external; port fixed at `3306` |
 | `<REDIS_HOST>` | `redis.host` | Always external; port fixed at `6379` |
@@ -474,8 +481,8 @@ Other notable (non-placeholder) settings in this file:
   identity mints only for an account a connector has already observed, refuses
   one the source has closed, refuses one an operator excluded as not-a-person,
   and writes only under the tenant its own journal is keyed by — so
-  `global.tenantDefaultId` is required, and the chart refuses to render without
-  it rather than leaving the switch on and inert. The minted person carries
+  `authenticator.oidc.defaultTenantId` is required, and the chart refuses to
+  render without it. The minted person carries
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
@@ -486,6 +493,7 @@ Other notable (non-placeholder) settings in this file:
 | Key | Meaning | Consumed by |
 |-----|---------|--------------|
 | `clickhouse-password` | Password of the `clickhouse.username` account | Analytics, Identity, and the init/migrate hooks |
+| `clickhouse-sync-password` | Hex password of `clickhouse.syncUser.username`. Generate it once. | Bronze, dbt, identity seed, and connector checks |
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
 | `redis-password` | Redis password | Analytics + Authenticator |

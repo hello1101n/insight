@@ -8,9 +8,12 @@ use super::kinds::metric::composite::{self, Children};
 use super::query::composite::{Composite, CompositeError};
 use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
-use super::query::metric_query::{ColumnKind, CompiledQuery, MetricQuery, MetricRunner, RunResult};
+use super::query::metric_query::{
+    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
+};
 use super::query::time_window::{Window, WindowRequest};
 use super::query::undated::UndatedCount;
+use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 use crate::domain::query::metric_query::TableEngine;
 
@@ -21,6 +24,7 @@ pub(crate) struct Prepared {
     pub(crate) own_order: Option<(String, bool)>,
     pub(crate) source: Source,
     pub(crate) body: serde_json::Value,
+    pub(crate) relation: Option<RecordRelation>,
 }
 
 #[derive(Debug)]
@@ -46,6 +50,30 @@ pub(crate) enum Source {
     Dataset {
         table: String,
     },
+}
+
+#[derive(Debug)]
+pub(crate) struct Reading {
+    engine: TableEngine,
+    dataset: Option<(Declaration, String)>,
+}
+
+impl Reading {
+    pub(crate) fn declaration(&self) -> Option<&Declaration> {
+        self.dataset.as_ref().map(|(declaration, _)| declaration)
+    }
+
+    pub(crate) fn source(&self, metric: &MetricQuery) -> Source {
+        match &self.dataset {
+            Some((_, table)) => Source::Dataset {
+                table: table.clone(),
+            },
+            None => Source::Table {
+                database: metric.database().map(str::to_owned),
+                table: metric.table_name().to_owned(),
+            },
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -203,6 +231,7 @@ impl<'a> MetricRuns<'a> {
         &self,
         name: &DefinitionId,
         window: &Window,
+        links: &RecordLinks,
     ) -> Result<Prepared, CustomError> {
         let body = self.body_of(name).await?;
         let metric = match Metric::parse(body.clone()).map_err(CustomError::Body)? {
@@ -220,8 +249,12 @@ impl<'a> MetricRuns<'a> {
                 .engine_of(metric.database(), metric.table_name())
                 .await
                 .map_err(CustomError::Run)?;
+            let relation = links
+                .relation_of(metric.database(), metric.table_name())
+                .filter(|_| !metric.groups_its_rows());
+            let carried = relation.map(RecordRelation::keys).unwrap_or_default();
             let compiled = metric
-                .compile_paged(self.metrics.people(), window, engine, None)
+                .compile_paged(self.metrics.people(), window, engine, None, &carried)
                 .map_err(CustomError::Compile)?;
             let bucketed = window.grain().is_some() && metric.has_clock().unwrap_or(false);
 
@@ -234,6 +267,7 @@ impl<'a> MetricRuns<'a> {
                     table: metric.table_name().to_owned(),
                 },
                 body,
+                relation,
             });
         };
 
@@ -245,6 +279,7 @@ impl<'a> MetricRuns<'a> {
                 window,
                 TableEngine::Other,
                 Some(over),
+                &[],
             )
             .map_err(CustomError::Compile)?;
         let bucketed = window.grain().is_some()
@@ -256,6 +291,7 @@ impl<'a> MetricRuns<'a> {
             own_order,
             source: Source::Dataset { table },
             body,
+            relation: None,
         })
     }
 
@@ -401,6 +437,71 @@ impl<'a> MetricRuns<'a> {
         result.clock = EffectiveClock::of(metric, &declaration);
 
         Ok(result)
+    }
+
+    pub(crate) async fn declaration_of(
+        &self,
+        metric: &MetricQuery,
+    ) -> Result<Option<Declaration>, CustomError> {
+        let Some(named) = metric.dataset() else {
+            return Ok(None);
+        };
+        let (declaration, _) = self.ready_dataset(named).await?;
+
+        Ok(Some(declaration))
+    }
+
+    pub(crate) async fn reading(&self, metric: &MetricQuery) -> Result<Reading, CustomError> {
+        let Some(named) = metric.dataset() else {
+            metric.check_table().map_err(CustomError::Compile)?;
+            let engine = self
+                .metrics
+                .engine_of(metric.database(), metric.table_name())
+                .await
+                .map_err(CustomError::Run)?;
+
+            return Ok(Reading {
+                engine,
+                dataset: None,
+            });
+        };
+        let dataset = self.ready_dataset(named).await?;
+
+        Ok(Reading {
+            engine: TableEngine::Other,
+            dataset: Some(dataset),
+        })
+    }
+
+    pub(crate) async fn run_read(
+        &self,
+        reading: &Reading,
+        compile: impl FnOnce(
+            &People,
+            TableEngine,
+            Option<Over<'_>>,
+        ) -> Result<CompiledQuery, MetricQueryError>,
+    ) -> Result<RunResult, CustomError> {
+        let compiled = self.compile_read(reading, compile)?;
+
+        self.metrics.run(&compiled).await.map_err(CustomError::Run)
+    }
+
+    pub(crate) fn compile_read(
+        &self,
+        reading: &Reading,
+        compile: impl FnOnce(
+            &People,
+            TableEngine,
+            Option<Over<'_>>,
+        ) -> Result<CompiledQuery, MetricQueryError>,
+    ) -> Result<CompiledQuery, CustomError> {
+        let over = reading
+            .dataset
+            .as_ref()
+            .map(|(declaration, table)| self.over_of(declaration, table));
+
+        compile(self.metrics.people(), reading.engine, over).map_err(CustomError::Compile)
     }
 
     async fn ready_dataset(&self, named: &str) -> Result<(Declaration, String), CustomError> {

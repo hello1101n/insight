@@ -97,7 +97,7 @@ deploy/gitops/
     ├── secret-fetch.sh          # password-manager stub for `make seal-secret`
     ├── compose-app-secrets.sh   # derives the app *-config Secrets from insight-db-creds
     ├── airbyte-setup.sh         # post-install Airbyte setup-wizard automation
-    ├── provision-ci-deployer.sh # namespace-scoped ServiceAccount for the test-stand CI deploy
+    ├── provision-ci-deployer.sh # ServiceAccount and RBAC for the test-stand CI deploy
     ├── recreate-test-stand.sh   # tear down + rebuild the test stand
     └── push-deploy-log.sh       # ships the deploy log into in-cluster Loki
 ```
@@ -130,7 +130,7 @@ Gateway creates per Gateway in `envoy-gateway-system`, labeled
 Before running any `make` target against a cluster:
 
 1. **Tooling** — `brew bundle install` then `make doctor`. Required:
-   `kubectl`, `helm`, `yq`, `jq`, `kubeseal`, plus whatever your
+   `kubectl`, Helm 4, `yq`, `jq`, `kubeseal`, plus whatever your
    password-manager backend needs. The default sample stub only needs
    `yq`.
 
@@ -229,7 +229,7 @@ AIRBYTE_SETUP_EMAIL=admin@example.com AIRBYTE_SETUP_ORG=Sandbox \
   make system            ENV=local
 make system-status       ENV=local   # what's installed in insight-infra
 
-# L3 — the umbrella app. Only touches the `insight` namespace. Applies
+# L3 — the umbrella app. Applies
 # every L3 sealed manifest, waits for `insight-db-creds` to materialise,
 # composes the derived `insight-analytics-config`,
 # `insight-identity-resolution-config`, and `insight-v3-core-config` Secrets,
@@ -239,6 +239,9 @@ make system-status       ENV=local   # what's installed in insight-infra
 make diff   ENV=local                # inspect what would change
 make deploy ENV=local
 ```
+
+`make diff`, `make validate-insight`, and the deploy preview render on the client.
+Those renders write local manifests without reading Secrets from the cluster.
 
 ## Adding a new environment
 
@@ -295,11 +298,15 @@ or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
 placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
-The tenant is pinned per environment: `global.tenantDefaultId` reaches
-the import as `INSIGHT_TENANT_ID` (e.g.
-`033dcbad-2374-4548-a9fa-04e2d5e0889a`), stamped by each IdP's
-`hardcoded-attribute-idp-mapper` — never derived from upstream claims,
-so an IdP swap or upstream drift cannot change the tenant. Canonical
+The tenant is pinned per environment, and the realm never holds its
+value. The chart sets the keycloak-config Job's `INSIGHT_TENANT_ID` from
+`authenticator.oidc.defaultTenantId` (e.g.
+`0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f`); config-cli substitutes it into
+each IdP's `hardcoded-attribute-idp-mapper`, written literally as
+`$(env:INSIGHT_TENANT_ID)`. A UUID typed into the mapper instead stops
+following the chart value, and the token tenant drifts from the one
+identity and analytics check. The tenant is never derived from upstream
+claims, so an IdP swap or upstream drift cannot change it. Canonical
 realm shape to copy:
 [`environments/local/keycloak/realms/insight-broker.yaml`](environments/local/keycloak/realms/insight-broker.yaml).
 
@@ -315,7 +322,7 @@ identityProviderMappers:
     config:
       syncMode: FORCE
       attribute: tenant_id
-      attribute.value: <env placeholder INSIGHT_TENANT_ID>
+      attribute.value: $(env:INSIGHT_TENANT_ID)
   - name: idp-sub
     identityProviderAlias: <alias>
     identityProviderMapper: oidc-user-attribute-idp-mapper
@@ -380,8 +387,12 @@ real `*.yaml` siblings beside them, safe to commit.
    to promote a new chart version. The Makefile reads it as
    `INSIGHT_VERSION` and passes `--version $INSIGHT_VERSION` to every
    `helm` invocation.
-3. `make deploy` pulls the chart at the pinned semver and runs
-   `helm upgrade --install --atomic`.
+3. `make deploy` pulls the chart at the pinned version and runs `helm upgrade --install`.
+   Helm uses `--rollback-on-failure` only when `deploy.atomic` is `true`: a rollback
+   during or after the tenant cutover leaves the previous release on migrated
+   tables (see [TENANT_IDENTITY_UPGRADE.md](../TENANT_IDENTITY_UPGRADE.md)).
+   `TIMEOUT` defaults to `3h`, which an upgrade that may cut over needs.
+   Set `deploy.wait` to select a Helm wait strategy. The default is `watcher`.
 
 ### Automating the `.insight-version` bump
 

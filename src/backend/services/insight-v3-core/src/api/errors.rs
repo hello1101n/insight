@@ -22,6 +22,7 @@ pub(crate) trait ApiErrors {
     fn window_error(error: &WindowError) -> CanonicalError {
         let field = match error {
             WindowError::Range(_) | WindowError::Maximum(_) | WindowError::Overflow => "range",
+            WindowError::NoPreviousPeriod => "previous",
         };
 
         Self::invalid_field(field, error.to_string())
@@ -64,7 +65,8 @@ pub(crate) trait ApiErrors {
             | CustomError::NotOwner
             | CustomError::Widget(_)
             | CustomError::Range(_)
-            | CustomError::Unanswerable(_) => {
+            | CustomError::Unanswerable(_)
+            | CustomError::Personal(_) => {
                 tracing::error!(%error, "reading a metric produced an unrelated failure");
                 CanonicalError::internal("metric query execution failed").create()
             }

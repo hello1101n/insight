@@ -87,7 +87,7 @@ team; CEO sees the whole org tree. To use CEO more set email to `email_ceo@compa
 No Rust / Node / pnpm on the host — every build runs in a
 builder container.
 
-**K8s path** — also `kubectl`, `helm`, `kubeseal`, `yq`, `jq`, plus a
+**K8s path** — also `kubectl`, Helm 4, `kubeseal`, `yq`, `jq`, plus a
 local cluster (OrbStack with Kubernetes / k3d / kind / minikube). No
 frontend checkout needed — the umbrella chart pulls
 `ghcr.io/hello1101n/insight-frontend:<tag>` from GHCR.
@@ -181,7 +181,7 @@ cp environments/local/inventory.yaml.template environments/local/inventory.yaml
 # 2. Umbrella overlay: image tags / OIDC / tenant id / L2 hosts.
 cp environments/local/values.yaml.template environments/local/values.yaml
 # Edit:
-#   global.tenantDefaultId: <UUID>           # required for external DBs with seeded persons
+#   authenticator.oidc.defaultTenantId: <UUID>  # the install's tenant; external DBs: the seeded one
 #   keycloak.deploy: true                    # in-stack local IdP; set false + point
 #   authenticator.oidc.issuerUrl: <idp>      #   authenticator.oidc.* at a real IdP
 #   <l2>.host / <l2>.port                    # only when <l2>.deploy=false

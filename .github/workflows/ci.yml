@@ -36,6 +36,7 @@ on:
       - "src/ingestion/tools/mock-airbyte-api/**"
       # The guards job runs the reconcile renderer's contract tests.
       - "src/ingestion/reconcile-connectors/**"
+      - "tests/fixtures/connector-resource-parameters.json"
   push:
     branches: [main]
     paths:
@@ -54,6 +55,7 @@ on:
       - "src/ingestion/tools/mock-source/**"
       - "src/ingestion/tools/mock-airbyte-api/**"
       - "src/ingestion/reconcile-connectors/**"
+      - "tests/fixtures/connector-resource-parameters.json"
   workflow_dispatch:
     inputs:
       full:
@@ -149,11 +151,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: "1.98.1"
+          components: rustfmt, clippy
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install PyYAML and pytest
-        run: python3 -m pip install --quiet pyyaml pytest
+      - name: Install Python test dependencies
+        run: python3 -m pip install --quiet pyyaml pytest "pydantic>=2,<3"
 
       # The jsonwebtoken crypto-provider invariant: >1 backend active makes
       # verify() panic on every call (#1725, #1727). cargo tree only reads the
@@ -484,7 +487,8 @@ jobs:
     name: Python coverage — ${{ matrix.entry.name }}
     needs: changes
     if: ${{ needs.changes.outputs.python != '[]' }}
-    # Each entry names its runner size (scripts/ci/changed.py, `runner`).
+    # Each entry names its runner size (scripts/ci/changed.py, `runner`); a
+    # live_ch entry starts a ClickHouse container, so it names a Docker one.
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || format('insight-{0}', matrix.entry.runner) }}
     strategy:
       fail-fast: false
@@ -507,8 +511,24 @@ jobs:
           cache-suffix: ${{ matrix.entry.name }}
           save-cache: ${{ github.event_name == 'push' }}
 
+      - name: Start ClickHouse (${{ matrix.entry.name }})
+        if: ${{ matrix.entry.live_ch }}
+        env:
+          CLICKHOUSE_USER: insight
+          CLICKHOUSE_PASSWORD: insight
+          CLICKHOUSE_DATABASE: insight
+        run: |
+          set -euo pipefail
+          . src/ingestion/scripts/bootstrap-db/pins.env
+          export CLICKHOUSE_SERVER_IMAGE
+          .github/workflows/scripts/start-clickhouse.sh insight-clickhouse
+
       - name: Coverage (${{ matrix.entry.name }} -> Cobertura)
         working-directory: ${{ matrix.entry.root }}
+        env:
+          TENANT_MIGRATION_TEST_CH_URL: ${{ matrix.entry.live_ch && 'http://127.0.0.1:8123' || '' }}
+          TENANT_MIGRATION_TEST_CH_USER: ${{ matrix.entry.live_ch && 'insight' || '' }}
+          TENANT_MIGRATION_TEST_CH_PASSWORD: ${{ matrix.entry.live_ch && 'insight' || '' }}
         run: |
           set -uo pipefail
           mkdir -p "$GITHUB_WORKSPACE/coverage"
@@ -549,6 +569,10 @@ jobs:
           path: coverage/*.xml
           # A connector with no tests legitimately produces no report (exit 5).
           if-no-files-found: ignore
+
+      - name: Remove the ClickHouse container
+        if: ${{ always() && matrix.entry.live_ch }}
+        run: docker rm -f insight-clickhouse >/dev/null 2>&1 || true
 
   # One producer job per changed JS/TS component. Lint, typecheck and the two
   # vitest projects run as steps of a single job rather than as siblings (as the

@@ -14,6 +14,7 @@ mod errors;
 pub(crate) mod folders;
 pub(crate) mod metric_drilldown;
 pub(crate) mod metric_run;
+pub(crate) mod personal_metrics;
 pub(crate) mod pins;
 pub(crate) mod raw_data;
 pub(crate) mod sharing;
@@ -31,6 +32,7 @@ use crate::domain::alerts::{Destinations, Limits};
 use crate::domain::folders::{DefinitionStore, Folders};
 use crate::domain::pins::Pins;
 use crate::domain::query::metric_query::MetricRunner;
+use crate::domain::record_link::RecordLinks;
 use crate::domain::tags::Tags;
 use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
@@ -103,6 +105,7 @@ pub(crate) struct AppState {
     preview_slots: Arc<tokio::sync::Semaphore>,
     widget_run_slots: Arc<tokio::sync::Semaphore>,
     alerts: Option<Alerts>,
+    record_links: RecordLinks,
 }
 
 #[derive(Debug)]
@@ -212,11 +215,17 @@ impl AppState {
                 dashboard_widgets::MAX_CONCURRENT_WIDGET_RUNS,
             )),
             alerts: None,
+            record_links: RecordLinks::default(),
         }
     }
 
     pub(crate) fn with_alerts(mut self, alerts: Alerts) -> Self {
         self.alerts = Some(alerts);
+        self
+    }
+
+    pub(crate) fn with_record_links(mut self, links: RecordLinks) -> Self {
+        self.record_links = links;
         self
     }
 
@@ -367,8 +376,23 @@ impl AppState {
         )
     }
 
+    pub(crate) fn personal_metrics(
+        &self,
+        caller: Caller,
+    ) -> crate::domain::personal::values::PersonalMetrics<'_> {
+        crate::domain::personal::values::PersonalMetrics::new(
+            self.definitions.as_ref(),
+            self.metric_runs(),
+            caller,
+        )
+    }
+
     pub(crate) fn drilldowns(&self) -> crate::domain::drilldown::Drilldowns<'_> {
-        crate::domain::drilldown::Drilldowns::new(self.metric_runs(), &self.metrics)
+        crate::domain::drilldown::Drilldowns::new(
+            self.metric_runs(),
+            &self.metrics,
+            &self.record_links,
+        )
     }
 }
 
@@ -443,6 +467,7 @@ pub(crate) fn register_routes(
     let api = pins::register_routes(api, openapi, &state);
     let api = datasets::register_routes(api, openapi, &state);
     let api = tables::register_routes(api, openapi, &state);
+    let api = personal_metrics::register_routes(api, openapi, &state);
     let api = metric_run::register_routes(api, openapi, state.clone());
     let api = metric_drilldown::register_routes(api, openapi, state.clone());
     let api = alerts::register_routes(api, openapi, &state);

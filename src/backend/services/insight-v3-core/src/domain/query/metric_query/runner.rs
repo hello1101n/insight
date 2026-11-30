@@ -1,20 +1,25 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use clickhouse::sql::Identifier;
+
 use super::engine::TableEngine;
-use super::field::coerce_value;
+use super::field::{Unit, coerce_value};
 use super::filter::FilterBind;
 use super::people::People;
 use super::{CompiledQuery, UndatedQuery};
+use crate::domain::access::PersonId;
 use crate::domain::query::undated::UndatedCount;
 
 const READ_ENGINE: &str = "SELECT engine FROM system.tables
 WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
 const READ_UUID: &str = "SELECT toString(uuid) AS uuid FROM system.tables
 WHERE database = if(empty(?), currentDatabase(), ?) AND name = ?";
+const COUNT_PERSON: &str = "SELECT count() FROM ?.? WHERE person_id = toUUID(?)";
 const FETCH_TIMEOUT_SECS: u64 = 30;
 const MAX_RESULT_BYTES: usize = 5 * 1024 * 1024;
 
@@ -23,6 +28,8 @@ pub(crate) struct RunResult {
     pub(crate) columns: Vec<String>,
     pub(crate) rows: Vec<Vec<serde_json::Value>>,
     pub(crate) percents: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) units: BTreeMap<String, Unit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) undated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,6 +74,22 @@ impl MetricRunner {
 
     pub(crate) fn people(&self) -> &People {
         &self.people
+    }
+
+    pub(crate) async fn holds_person(&self, person: PersonId) -> Result<bool, MetricRunError> {
+        let (database, table) = self.people.persons();
+        let counted = self
+            .client
+            .query(COUNT_PERSON)
+            .bind(Identifier(database))
+            .bind(Identifier(table))
+            .bind(person.to_string())
+            .fetch_all::<u64>();
+        let found = tokio::time::timeout(self.fetch_timeout, counted)
+            .await
+            .map_err(|_| MetricRunError::Timeout)??;
+
+        Ok(found.first().is_some_and(|count| *count > 0))
     }
 
     pub(crate) async fn engine_of(
@@ -158,6 +181,7 @@ impl MetricRunner {
             columns,
             rows,
             percents: compiled.percents.clone(),
+            units: compiled.units.clone(),
             undated: None,
             clock: None,
         })

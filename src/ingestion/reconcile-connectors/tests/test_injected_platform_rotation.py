@@ -15,12 +15,14 @@ import subprocess
 from pathlib import Path
 
 import yaml
+from reconcile_inputs import sync_user
 
 ROOT = Path(__file__).resolve().parents[1]
 CONNECTOR_DIR = ROOT.parent / "connectors" / "git" / "bitbucket-cloud"
 TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 SOURCE_NAME = f"bitbucket-cloud-main-{TENANT}"
 SECRET_HASH = "c" * 64
+DESTINATION = "dest-1"
 
 #: Airbyte answered from files the test writes; every write is recorded, and
 #: the tag write lands in the listing so the next tick reads it back.
@@ -34,6 +36,7 @@ kubectl() {
 }
 valsec_check_secret()    { return 0; }
 reconcile_definitions()  { printf 'noop\\tnone\\tdef-1\\n'; }
+reconcile_catalog_tag()  { printf 'catalog:current'; }
 reconcile_rename_former_tenant() { return 0; }
 reconcile_classify_change() { printf 'noop'; }
 reconcile_resolve_schedule() { printf 'annotation\\n0 5 * * *\\n0 17 * * *'; }
@@ -49,7 +52,7 @@ adopt_tag_connection() {
 import json, sys
 path, cfg_hash = sys.argv[1], sys.argv[2][:12]
 connections = json.load(open(path))
-connections[0]["tags"] = [{"name": "insight"}, {"name": f"cfg-hash:{cfg_hash}"}]
+connections[0]["tags"] = [{"name": "insight"}, {"name": f"cfg-hash:{cfg_hash}"}, {"name": "catalog:current"}]
 json.dump(connections, open(path, "w"))
 PY
 }
@@ -67,6 +70,8 @@ def tick(tmp_path: Path, proxy_token: str) -> list[str]:
     export APPLIED_YAML="{tmp_path / "applied.yaml"}" ARGO_SERVICE_ACCOUNT=example-account
     source "{ROOT}/lib/reconcile.sh"
     {STUBS}
+    {sync_user(tmp_path / "sync-user", DESTINATION)}
+    ab_destination_credentials_init || exit 1
     _reconcile_one_connector bitbucket-cloud "{CONNECTOR_DIR}" 1.0.0 nocode "" "" \\
       bronze_bitbucket_cloud main insight-bitbucket-cloud-main {SECRET_HASH} 0 0 "" ""
     """
@@ -86,8 +91,9 @@ def seed(tmp_path: Path) -> None:
     connection = {
         "connectionId": "conn-1",
         "sourceId": "src-1",
+        "destinationId": DESTINATION,
         "name": f"{SOURCE_NAME}-conn",
-        "tags": [{"name": "insight"}],
+        "tags": [{"name": "insight"}, {"name": "catalog:current"}],
     }
     (tmp_path / "sources.json").write_text(json.dumps([source]), encoding="utf-8")
     (tmp_path / "connections.json").write_text(json.dumps([connection]), encoding="utf-8")
