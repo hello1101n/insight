@@ -297,6 +297,20 @@ reconcile_cascade_delete() {
 # @cpt-end:cpt-insightspec-algo-reconcile-cascade-delete-cronworkflow:p1
 
 # ---------------------------------------------------------------------------
+# reconcile__json_field <field>
+# Prints a non-empty top-level field of the JSON object on stdin. Fails when
+# the input is not JSON or the field is empty, so a failed create is an error.
+# ---------------------------------------------------------------------------
+reconcile__json_field() {
+  python3 -c '
+import json, sys
+value = json.load(sys.stdin).get(sys.argv[1]) or ""
+print(value)
+sys.exit(0 if value else 1)
+' "$1"
+}
+
+# ---------------------------------------------------------------------------
 # reconcile_classify_change <current_cfg_json> <target_cfg_json>
 # Heuristic: any change in fields that re-tenant the source (host, db,
 # schema, account, workspace, organization, repository, stream slice) is
@@ -831,9 +845,12 @@ for s in json.load(sys.stdin):
         "would create source ${expected_source_name}"
     else
       local created
-      created="$(ab_create_source "${workspace_id}" "${definition_id}" \
-                  "${expected_source_name}" "${target_cfg_json}")"
-      source_id="$(printf '%s' "${created}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceId",""))')"
+      if ! created="$(ab_create_source "${workspace_id}" "${definition_id}" \
+                  "${expected_source_name}" "${target_cfg_json}")" \
+          || ! source_id="$(reconcile__json_field sourceId <<<"${created}")"; then
+        reconcile__log ERROR "${connector_name}" "source ${expected_source_name} create failed"
+        return 1
+      fi
       reconcile__log CHANGE "${connector_name}" "source ${source_id} created"
       _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
     fi
@@ -880,8 +897,11 @@ for s in json.load(sys.stdin):
         reconcile__log CHANGE "${connector_name}" \
           "would update source ${source_id} with new credentials"
       else
-        ab_update_source "${source_id}" "${target_cfg_json}" \
-          "${expected_source_name}" >/dev/null
+        if ! ab_update_source "${source_id}" "${target_cfg_json}" \
+            "${expected_source_name}" >/dev/null; then
+          reconcile__log ERROR "${connector_name}" "source ${source_id} update failed — the source keeps its old config"
+          return 1
+        fi
         reconcile__log INFO "${connector_name}" "source ${source_id} updated"
         _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
       fi
@@ -1350,9 +1370,13 @@ reconcile_recreate_with_state() {
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
   local new_source_json new_source_id
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  new_source_json="$(ab_create_source "${workspace_id}" "${definition_id}" \
-                      "${source_name}" "${target_cfg_json}")"
-  new_source_id="$(printf '%s' "${new_source_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("sourceId",""))')"
+  if ! new_source_json="$(ab_create_source "${workspace_id}" "${definition_id}" \
+                      "${source_name}" "${target_cfg_json}")" \
+      || ! new_source_id="$(reconcile__json_field sourceId <<<"${new_source_json}")"; then
+    reconcile__log ERROR "${source_name}" \
+      "source create failed after the old source was deleted — recover the state from ${state_backup:-<none>}"
+    return 1
+  fi
 
   # Airbyte connection re-created with scheduleType=manual; Argo
   # CronWorkflow is the sole scheduler (see bootstrap branch of
@@ -1365,10 +1389,14 @@ reconcile_recreate_with_state() {
   tags_json="$(ab_resolve_tags "${workspace_id}" "${tag_names_json}")"
   local new_conn_json new_connection_id
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  new_conn_json="$(ab_create_connection "${workspace_id}" "${new_source_id}" \
+  if ! new_conn_json="$(ab_create_connection "${workspace_id}" "${new_source_id}" \
                     "${destination_id}" "${source_name}-conn" "${schedule_json}" \
-                    "${tags_json}" "" "${namespace_format}")"
-  new_connection_id="$(printf '%s' "${new_conn_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("connectionId",""))')"
+                    "${tags_json}" "" "${namespace_format}")" \
+      || ! new_connection_id="$(reconcile__json_field connectionId <<<"${new_conn_json}")"; then
+    reconcile__log ERROR "${source_name}" \
+      "connection create failed for new source ${new_source_id} — recover the state from ${state_backup:-<none>}"
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-import

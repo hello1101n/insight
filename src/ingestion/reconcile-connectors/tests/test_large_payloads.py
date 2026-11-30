@@ -1,0 +1,136 @@
+"""Config, catalog and state JSON larger than one exec argument reach Airbyte intact.
+
+Run: pytest src/ingestion/reconcile-connectors/tests
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+ARGUMENT_LIMIT_BYTES = 2 * 1024 * 1024
+LARGE_CONFIG = {"hubspot_property_selection": "x" * ARGUMENT_LIMIT_BYTES}
+LARGE_CATALOG = {
+    "streams": [{"stream": {"name": "contacts", "jsonSchema": {"description": "x" * ARGUMENT_LIMIT_BYTES}}}]
+}
+LARGE_STATE = {"stateType": "stream", "streamState": [{"cursor": "x" * ARGUMENT_LIMIT_BYTES}]}
+CONNECTION = {"connectionId": "conn-1", "name": "example-conn", "syncCatalog": {"streams": []}}
+
+
+def run(tmp_path: Path, body: str, payload: dict) -> subprocess.CompletedProcess[str]:
+    (tmp_path / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 AIRBYTE_TOKEN=example-token INSIGHT_NAMESPACE=example-namespace
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}"
+    source "{ROOT}/lib/reconcile.sh"
+    ab__curl() {{
+      case "$2" in
+        /api/v1/connections/get) printf '%s' '{json.dumps(CONNECTION)}' ;;
+        *) printf '%s' "$3" > "{tmp_path / "sent.json"}"; printf '{{}}' ;;
+      esac
+    }}
+    payload="$(cat "{tmp_path / "payload.json"}")"
+    {body}
+    """
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize(
+    ("call", "payload", "field"),
+    [
+        pytest.param(
+            'ab_create_source ws-1 def-1 example "$payload"',
+            LARGE_CONFIG,
+            "connectionConfiguration",
+            id="source-create",
+        ),
+        pytest.param(
+            'ab_update_source src-1 "$payload" example', LARGE_CONFIG, "connectionConfiguration", id="source-update"
+        ),
+        pytest.param(
+            'ab_create_connection ws-1 src-1 dest-1 example \'{"scheduleType":"manual"}\' \'[]\' "$payload" bronze_example',
+            LARGE_CATALOG,
+            "syncCatalog",
+            id="connection-create",
+        ),
+        pytest.param(
+            'ab_update_connection_sync_catalog conn-1 "$payload" catalog-1',
+            LARGE_CATALOG,
+            "syncCatalog",
+            id="catalog-refresh",
+        ),
+        pytest.param('ab_create_or_update_state conn-1 "$payload"', LARGE_STATE, "connectionState", id="state-restore"),
+    ],
+)
+def test_a_payload_larger_than_an_argument_reaches_airbyte(
+    tmp_path: Path, call: str, payload: dict, field: str
+) -> None:
+    result = run(tmp_path, call, payload)
+
+    assert result.returncode == 0, f"{call}: {result.stderr[-500:]}"
+    sent = json.loads((tmp_path / "sent.json").read_text(encoding="utf-8"))
+    assert sent[field] == payload, f"{call} should send the payload whole"
+
+
+def test_connections_of_a_large_source_listing_are_matched(tmp_path: Path) -> None:
+    sources = [{"sourceId": "src-1", "sourceDefinitionId": "def-1", "connectionConfiguration": LARGE_CONFIG}]
+    connections = [{"connectionId": "conn-1", "sourceId": "src-1", "tags": []}]
+    script = f"""
+    python3 "{ROOT / "python" / "match_connections_to_definitions.py"}" \\
+      <(cat "{tmp_path / "sources.json"}") <(printf '%s' '{json.dumps(connections)}') <(printf '%s' '["def-1"]')
+    """
+    (tmp_path / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr[-500:]
+    assert json.loads(result.stdout) == {"connectionId": "conn-1", "tags": []}
+
+
+FAILED_WRITE_STUBS = """
+ab_workspace_id() { printf 'ws-1'; }
+ab_list_sources() { printf '%s' "$SOURCES"; }
+ab_list_connections() { printf '[{"connectionId": "conn-1", "sourceId": "src-1"}]'; }
+ab_get_state() { printf '{"stateType": "not_set"}'; }
+ab_delete_source() { printf '{}'; }
+reconcile_resolve_destination_id() { printf 'dest-1'; }
+ab_resolve_tags() { printf '[]'; }
+ab_create_source() { return 1; }
+ab_update_source() { return 1; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("stored", "target"),
+    [
+        pytest.param([], {"token": "a"}, id="create"),
+        pytest.param(
+            [{"name": "example", "sourceId": "src-1", "connectionConfiguration": {"token": "a"}}],
+            {"token": "b"},
+            id="update",
+        ),
+        pytest.param(
+            [{"name": "example", "sourceId": "src-1", "connectionConfiguration": {"workspace": "a"}}],
+            {"workspace": "b"},
+            id="recreate",
+        ),
+    ],
+)
+def test_a_failed_source_write_fails_the_instance(tmp_path: Path, stored: list, target: dict) -> None:
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=example-namespace TMPDIR="{tmp_path}"
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}" SOURCES='{json.dumps(stored)}'
+    source "{ROOT}/lib/reconcile.sh"
+    {FAILED_WRITE_STUBS}
+    reconcile_sources example '{json.dumps(target)}' {"a" * 64} def-1 example bronze_example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0, f"a failed write must not pass as a change: {result.stdout}"
