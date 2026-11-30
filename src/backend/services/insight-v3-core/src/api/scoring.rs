@@ -386,7 +386,7 @@ pub(crate) async fn run_calculation(
         return Ok(dry_summary(&report, version, roster_size));
     }
     let version = if relabelled {
-        Some(store_config(state, &caller, config, None).await?)
+        Some(store_config(state, &caller, config, Some(version.unwrap_or(0))).await?)
     } else {
         version
     };
@@ -1589,6 +1589,48 @@ mod tests {
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
         assert_eq!(read["config"]["scoring_version"], "1.0", "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_new_scoring_version_does_not_bury_a_newer_config() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("1.5")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(
+                serde_json::json!({"config_version": 1, "scoring_version": "2.0"}),
+            )),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::CONFLICT, "{run}");
+        let read = current_config(app.clone()).await;
+        assert_eq!(read["version"], 2, "{read}");
+        assert_eq!(read["config"]["scoring_version"], "1.5", "{read}");
+        let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
     }
 
     #[tokio::test]
