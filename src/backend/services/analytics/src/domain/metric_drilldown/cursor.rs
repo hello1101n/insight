@@ -83,12 +83,12 @@ fn snapshot_expired() -> CanonicalError {
 }
 
 #[derive(Debug)]
-pub(super) enum EvidenceSnapshot {
+pub(crate) enum EvidenceSnapshot {
     Pinned(String),
     NotReady(NotReadyReason),
 }
 
-pub(super) async fn evidence_snapshot_id(
+pub(crate) async fn evidence_snapshot_id(
     ch: &insight_clickhouse::Client,
     ctx: &SecurityContext,
     relation: &EvidenceRelation,
