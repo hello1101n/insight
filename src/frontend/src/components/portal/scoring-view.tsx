@@ -193,7 +193,9 @@ export function ScoreDetailView({
             <p className="text-muted-foreground">
               {t("scoring.formula.version", { version: detail.scoring_version })}
             </p>
-            <p className="text-muted-foreground">{t("scoring.org_relative")}</p>
+            <p className="text-muted-foreground">
+              {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
+            </p>
             {subject.band_label ? (
               <p className="mt-2 font-medium">{subject.band_label}</p>
             ) : (

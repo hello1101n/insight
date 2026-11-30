@@ -1258,7 +1258,7 @@
   },
   "scoring": {
     "coaching": "Coaching context. Not a performance rating.",
-    "org_relative": "org-relative · this window",
+    "org_relative": "org-relative · {{period}}",
     "of_100": "of 100",
     "rank": "Rank {{rank}} of {{scored}} scored",
     "rank_column": "Rank",

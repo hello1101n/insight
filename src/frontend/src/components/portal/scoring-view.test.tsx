@@ -225,6 +225,18 @@ describe("ScoringScreen", () => {
     vi.useRealTimers();
   });
 
+  it("names the exact scored window on a person's score", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 6, 10));
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("org-relative · 6 Jun – 6 Jul")).toBeInTheDocument();
+    expect(screen.queryByText(/this window/)).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
   it("labels the comparison window like the period bar", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 6, 10));
