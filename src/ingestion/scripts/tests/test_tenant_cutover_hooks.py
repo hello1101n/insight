@@ -17,6 +17,8 @@ TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
 CM = "insight-tenant-cutover"
 
 # A kubectl that keeps the cluster in a JSON file: just the verbs the script uses.
+# `managers` stands for managedFields: a patch of `.spec` adds kubectl-patch, as
+# the API server does for a CronWorkflow's schemaless `.spec`.
 FAKE_KUBECTL = r"""
 import json, os, sys
 path = os.environ["FAKE_CLUSTER"]
@@ -30,8 +32,11 @@ def save():
     json.dump(state, open(path, "w"))
 
 def items(kind):
-    return [{"metadata": {"name": n, "labels": o.get("labels", {})}, "spec": {"suspend": o["suspend"]},
-             "status": {"phase": o.get("phase", "")}} for n, o in state[kind].items()]
+    return [{"metadata": {"name": n, "labels": o.get("labels", {}), "resourceVersion": "7",
+                          **({"managedFields": [{"manager": m.split(":")[0], "operation": m.split(":")[1]}
+                                                for m in o.get("managers", [])]}
+                             if "--show-managed-fields" in rest else {})},
+             "spec": {"suspend": o["suspend"]}, "status": {"phase": o.get("phase", "")}} for n, o in state[kind].items()]
 
 verb, rest = args[0], args[1:]
 if verb == "get":
@@ -61,7 +66,14 @@ elif verb == "create" and rest[0] == "-o":
 elif verb == "delete":
     state["configmaps"].pop(rest[1])
 elif verb == "patch":
-    state[rest[0] + "s"][rest[1]]["suspend"] = json.loads(rest[5])["spec"]["suspend"]
+    obj, patch = state[rest[0] + "s"][rest[1]], json.loads(rest[5])
+    if "spec" in patch:
+        obj["suspend"] = patch["spec"]["suspend"]
+        if rest[0] == "cronworkflow" and "kubectl-patch:Update" not in obj.setdefault("managers", []):
+            obj["managers"].append("kubectl-patch:Update")
+    if "managedFields" in patch.get("metadata", {}):
+        assert patch["metadata"]["resourceVersion"] == "7"
+        obj["managers"] = [f"{m['manager']}:{m['operation']}" for m in patch["metadata"]["managedFields"]]
 elif verb == "label":
     pass
 else:
@@ -81,8 +93,12 @@ def _cluster(**overrides: object) -> dict[str, object]:
         "workflows": {},
         "cronjobs": {"insight-identity-resolution-seed": {"suspend": False}},
         "cronworkflows": {
-            "insight-reconcile-loop": {"suspend": False, "labels": {"app.kubernetes.io/component": "reconcile-loop"}},
-            "insight-data-quality": {"suspend": True},
+            "insight-reconcile-loop": {
+                "suspend": False,
+                "labels": {"app.kubernetes.io/component": "reconcile-loop"},
+                "managers": ["helm:Apply"],
+            },
+            "insight-data-quality": {"suspend": True, "managers": ["helm:Apply"]},
             "jira-main-examplel-sync": {
                 "suspend": False,
                 "labels": {
@@ -110,7 +126,9 @@ def _run(
     (bin_dir / "kubectl").chmod(0o755)
     (lib / "airbyte.sh").write_text(FAKE_AIRBYTE)
     (bin_dir / "fake-migration").write_text(
-        f'#!/bin/sh\necho "$@" >> {tmp_path}/migration.log\n[ "$1" = plan ] && exit {plan}\nexit {apply}\n'
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/migration.log\n[ "$1" = plan ] && exit {plan}\n'
+        f'[ "$1" = is-done ] && {{ [ -e {tmp_path}/done ] && exit 0; exit 1; }}\n'
+        f'[ "$1" = mark-done ] && {{ touch {tmp_path}/done; exit 0; }}\nexit {apply}\n'
     )
     (bin_dir / "fake-migration").chmod(0o755)
     state = tmp_path / "cluster.json"
@@ -149,6 +167,20 @@ def test_with_nothing_to_migrate_pre_suspends_nothing_and_post_submits_nothing(t
     assert _suspended(after_post) == _suspended(before)
     assert not any(c.startswith(("patch", "create")) for c in after_post["calls"])
     assert after_post["workflows"] == {}
+    assert (tmp_path / "done").exists(), "nothing to migrate is done too"
+
+
+def test_once_done_pre_neither_plans_nor_suspends(tmp_path: Path) -> None:
+    (tmp_path / "done").touch()
+    before = _cluster()
+
+    result, cluster = _run(tmp_path, "pre", before, plan=1)
+
+    assert result.returncode == 0, result.stderr
+    assert "cutover is done" in result.stdout
+    assert (tmp_path / "migration.log").read_text().splitlines() == ["is-done"]
+    assert _suspended(cluster) == _suspended(before)
+    assert not any(c.startswith(("patch", "create")) for c in cluster["calls"])
 
 
 def test_pre_suspends_every_writer_migrates_and_keeps_them_suspended(tmp_path: Path) -> None:
@@ -156,8 +188,14 @@ def test_pre_suspends_every_writer_migrates_and_keeps_them_suspended(tmp_path: P
 
     assert result.returncode == 0, result.stderr
     assert set(_suspended(cluster).values()) == {True}
-    assert (tmp_path / "migration.log").read_text().splitlines() == ["plan --exit-code", "apply"]
+    assert (tmp_path / "migration.log").read_text().splitlines() == [
+        "is-done",
+        "plan --exit-code",
+        "apply",
+        "mark-done",
+    ]
     assert CM in cluster["configmaps"]
+    assert (tmp_path / "done").exists()
 
 
 @pytest.mark.parametrize("apply", [2, 143])
@@ -169,6 +207,7 @@ def test_a_failed_migration_puts_the_writers_back_and_forgets_the_state(tmp_path
     assert result.returncode != 0
     assert _suspended(cluster) == _suspended(before), "the previous release keeps running: its syncs too"
     assert cluster["configmaps"] == {}
+    assert not (tmp_path / "done").exists(), "a failed migration is not done: the next deploy runs it again"
 
 
 def test_a_failed_undo_keeps_the_writers_stopped_for_the_next_deploy(tmp_path: Path) -> None:
@@ -238,3 +277,30 @@ def test_a_failed_rebuild_reports_loudly_resumes_the_writers_and_is_not_submitte
     assert _suspended(resumed)["zoom-main-0f6b3c2e-sync"] is True
     assert post.returncode == 0 and "no rebuild" in post.stdout
     assert list(after["workflows"]) == ["tenant-cutover-rebuild-x"]
+
+
+def _spec_owners(cluster: dict) -> dict[str, list[str]]:
+    return {n: o.get("managers", []) for n, o in cluster["cronworkflows"].items()}
+
+
+def test_every_deploy_gives_helm_back_the_spec_an_earlier_suspend_patch_took(tmp_path: Path) -> None:
+    stale = _cluster()
+    stale["cronworkflows"]["insight-reconcile-loop"]["managers"].append("kubectl-patch:Update")
+    stale["cronworkflows"]["zoom-main-0f6b3c2e-sync"]["managers"] = ["kubectl-patch:Update"]
+
+    result, cluster = _run(tmp_path, "pre", stale, plan=0)
+
+    assert result.returncode == 0, result.stderr
+    assert _spec_owners(cluster)["insight-reconcile-loop"] == ["helm:Apply"], "else helm's apply conflicts on .spec"
+    assert _spec_owners(cluster)["zoom-main-0f6b3c2e-sync"] == ["kubectl-patch:Update"], "helm does not apply syncs"
+    assert _suspended(cluster) == _suspended(stale)
+
+
+def test_the_suspend_and_resume_patches_leave_helm_owning_its_cronworkflows(tmp_path: Path) -> None:
+    _, migrated = _run(tmp_path, "pre", _cluster())
+    _, resumed = _run(tmp_path, "resume", migrated)
+
+    for cluster in (migrated, resumed):
+        owners = _spec_owners(cluster)
+        assert owners["insight-reconcile-loop"] == owners["insight-data-quality"] == ["helm:Apply"]
+    assert set(_suspended(migrated).values()) == {True}
