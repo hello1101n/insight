@@ -221,7 +221,7 @@ async fn run_case(
         &plan,
         &profiles,
         ReportExecutionContext {
-            tenant_id: TENANT_ID,
+            ctx: crate::domain::metric_results::test_ctx(TENANT_ID),
         },
         &runner,
         sink,

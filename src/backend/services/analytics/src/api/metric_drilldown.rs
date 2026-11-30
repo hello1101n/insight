@@ -51,8 +51,7 @@ pub async fn query_metric_drilldown(
     let started = Instant::now();
     authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
 
-    let mut req = match validate_request(&state.db, &state.ch, ctx.subject_tenant_id(), req).await?
-    {
+    let mut req = match validate_request(&state.db, &state.ch, &ctx, req).await? {
         ValidatedDrilldown::Ready(req) => *req,
         ValidatedDrilldown::NotReady(page) => {
             return Ok(Json(MetricDrilldownResponse::not_ready(
@@ -73,13 +72,7 @@ pub async fn query_metric_drilldown(
             return Ok(Json(not_ready_page(&req, &names, reason)?));
         }
     };
-    verify_evidence_snapshot(
-        &state.ch,
-        req.tenant_id,
-        &req.plan.relation,
-        &req.snapshot_id,
-    )
-    .await?;
+    verify_evidence_snapshot(&state.ch, &ctx, &req.plan.relation, &req.snapshot_id).await?;
     let fetched_rows = rows.len();
     let response = build_response(&req, rows, &names, &state.external_links)?;
     tracing::info!(
@@ -105,14 +98,8 @@ pub async fn export_metric_drilldown(
     let permit = acquire_export_permit().await?;
     let deadline = tokio::time::Instant::now() + EXPORT_TIMEOUT;
 
-    let validated = validate_export_request(
-        &state.db,
-        &state.ch,
-        ctx.subject_tenant_id(),
-        &req,
-        MAX_EXPORT_ROWS + 1,
-    )
-    .await?;
+    let validated =
+        validate_export_request(&state.db, &state.ch, &ctx, &req, MAX_EXPORT_ROWS + 1).await?;
     let mut validated = match validated {
         ValidatedDrilldown::Ready(validated) => *validated,
         ValidatedDrilldown::NotReady(page) => {
@@ -130,7 +117,7 @@ pub async fn export_metric_drilldown(
     let names = roster_names(&state, &validated).await?;
     validated.search_person_ids = people_named_like(&names, validated.selection.search.as_deref());
 
-    let evidence = match collect_export_rows(&state, &validated, deadline).await? {
+    let evidence = match collect_export_rows(&state, &ctx, &validated, deadline).await? {
         EvidenceRead::Rows(evidence) => evidence,
         EvidenceRead::NotReady(_) => {
             return empty_export(
@@ -305,6 +292,7 @@ async fn acquire_query_permit() -> Result<tokio::sync::SemaphorePermit<'static>,
 
 async fn collect_export_rows(
     state: &Arc<AppState>,
+    ctx: &SecurityContext,
     validated: &ValidatedMetricDrilldown,
     deadline: tokio::time::Instant,
 ) -> Result<EvidenceRead, CanonicalError> {
@@ -332,7 +320,7 @@ async fn collect_export_rows(
     };
     verify_evidence_snapshot(
         &state.ch,
-        validated.tenant_id,
+        ctx,
         &validated.plan.relation,
         &validated.snapshot_id,
     )

@@ -113,7 +113,7 @@ fn nullable_date_metric() -> MetricDefinition {
 
 fn request() -> ValidatedMetricResultsRequest {
     ValidatedMetricResultsRequest {
-        tenant_id: TENANT,
+        ctx: crate::domain::metric_results::test_ctx(TENANT),
         entity: ValidatedEntitySelection::Person { ids: vec![PERSON] },
         from: NaiveDate::from_ymd_opt(2026, 8, 13).unwrap_or_default(),
         to: NaiveDate::from_ymd_opt(2026, 8, 16).unwrap_or_default(),

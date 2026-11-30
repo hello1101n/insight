@@ -59,7 +59,7 @@ pub async fn create_custom_metric_handler(
     graph.origin = None;
     graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
-    probe_observation_sql(&state.ch, tenant_id, &graph.observation_sql).await?;
+    probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
     match create_custom_metric(&state.db, tenant_id, &graph)
         .await
@@ -86,7 +86,7 @@ pub async fn update_custom_metric_handler(
     graph.origin = None;
     graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
-    probe_observation_sql(&state.ch, tenant_id, &graph.observation_sql).await?;
+    probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
     match replace_custom_metric(&state.db, tenant_id, &metric_key, &graph)
         .await
@@ -145,7 +145,7 @@ pub async fn import_custom_metrics_handler(
         graph.origin = None;
         graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
         validate_graph(graph).map_err(invalid_graph)?;
-        probe_observation_sql(&state.ch, tenant_id, &graph.observation_sql).await?;
+        probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
     }
 
     let skipped = import_custom_metrics(&state.db, tenant_id, &graphs)
@@ -158,7 +158,7 @@ pub async fn import_custom_metrics_handler(
 
 async fn probe_observation_sql(
     ch: &insight_clickhouse::Client,
-    tenant_id: uuid::Uuid,
+    ctx: &SecurityContext,
     sql: &str,
 ) -> Result<(), CanonicalError> {
     let source = CustomObservationSql::new(sql.to_owned()).map_err(|reason| {
@@ -171,7 +171,7 @@ async fn probe_observation_sql(
     // the planner's storage-scan estimate before `LIMIT 0` applies, so any cap
     // rejects every real (multi-row) source while `LIMIT 0` already keeps the
     // read at zero rows.
-    let from = source.render_for_tenant(tenant_id);
+    let from = source.render_for(ctx);
     let probe = format!(
         "SELECT {OBSERVATION_CONTRACT_COLUMNS} FROM {from} LIMIT 0 \
          SETTINGS max_execution_time = {PROBE_MAX_EXECUTION_SECS}, max_result_rows = 0, \
@@ -321,8 +321,12 @@ mod probe_live_tests {
         };
         let table = create_contract_table(&ch, 1000).await?;
 
-        let result =
-            probe_observation_sql(&ch, Uuid::nil(), &format!("SELECT * FROM {table}")).await;
+        let result = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &format!("SELECT * FROM {table}"),
+        )
+        .await;
 
         drop_table(&ch, &table).await;
         anyhow::ensure!(
@@ -347,7 +351,7 @@ mod probe_live_tests {
 
         let result = probe_observation_sql(
             &ch,
-            Uuid::nil(),
+            &crate::domain::metric_results::test_ctx(Uuid::nil()),
             &format!(
                 "SELECT toUUID('{}') AS insight_tenant_id, * FROM {table}",
                 Uuid::nil()
@@ -370,7 +374,12 @@ mod probe_live_tests {
             return Ok(());
         };
 
-        let result = probe_observation_sql(&ch, Uuid::nil(), "SELECT 1 AS insight_tenant_id").await;
+        let result = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            "SELECT 1 AS insight_tenant_id",
+        )
+        .await;
 
         anyhow::ensure!(
             result.is_err(),

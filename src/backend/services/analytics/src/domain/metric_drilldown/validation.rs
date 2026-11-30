@@ -1,5 +1,6 @@
 use sea_orm::{DatabaseConnection, FromQueryResult, Statement, Value};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::api::error::MetricError;
@@ -47,13 +48,13 @@ use super::error::{
 pub async fn validate_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: MetricDrilldownRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key,
             entity: req.entity,
@@ -73,14 +74,14 @@ pub async fn validate_request(
 pub async fn validate_export_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     req: &MetricDrilldownExportRequest,
     limit: usize,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
         db,
         ch,
-        tenant_id,
+        ctx,
         CommonRequest {
             metric_key: req.metric_key.clone(),
             entity: req.entity.clone(),
@@ -163,9 +164,10 @@ fn normalize_entity(
 async fn validate_common(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     request: CommonRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
+    let tenant_id = ctx.subject_tenant_id();
     let CommonRequest {
         metric_key,
         entity,
@@ -224,7 +226,7 @@ async fn validate_common(
         sort,
         search,
     };
-    let snapshot_id = match evidence_snapshot_id(ch, tenant_id, &plan.relation).await? {
+    let snapshot_id = match evidence_snapshot_id(ch, ctx, &plan.relation).await? {
         EvidenceSnapshot::Pinned(snapshot_id) => snapshot_id,
         EvidenceSnapshot::NotReady(reason) => {
             return Ok(ValidatedDrilldown::NotReady(Box::new(NotReadyDrilldown {

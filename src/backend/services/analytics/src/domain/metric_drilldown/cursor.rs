@@ -2,6 +2,7 @@ use base64::Engine;
 use insight_clickhouse::MissingRelation;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 use uuid::Uuid;
 
@@ -54,12 +55,11 @@ pub(super) fn selection_fingerprint(
 
 pub async fn verify_evidence_snapshot(
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     relation: &EvidenceRelation,
     expected: &str,
 ) -> Result<(), CanonicalError> {
-    let EvidenceSnapshot::Pinned(current) = evidence_snapshot_id(ch, tenant_id, relation).await?
-    else {
+    let EvidenceSnapshot::Pinned(current) = evidence_snapshot_id(ch, ctx, relation).await? else {
         return Err(snapshot_expired());
     };
     ensure_same_snapshot(&current, expected)
@@ -90,7 +90,7 @@ pub(super) enum EvidenceSnapshot {
 
 pub(super) async fn evidence_snapshot_id(
     ch: &insight_clickhouse::Client,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     relation: &EvidenceRelation,
 ) -> Result<EvidenceSnapshot, CanonicalError> {
     let (database, table) = relation.table_ref();
@@ -120,7 +120,7 @@ pub(super) async fn evidence_snapshot_id(
         ));
     };
 
-    let tenant = tenant_id.to_string();
+    let tenant = ctx.subject_tenant_id().to_string();
     let identity = ch
         .query(
             // SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
@@ -214,7 +214,12 @@ mod tests {
         let relation = EvidenceRelation::parse("git_metric_evidence")
             .unwrap_or_else(|| panic!("evidence relation must parse"));
 
-        let pinned = evidence_snapshot_id(&ch, Uuid::nil(), &relation).await;
+        let pinned = evidence_snapshot_id(
+            &ch,
+            &crate::domain::metric_results::test_ctx(Uuid::nil()),
+            &relation,
+        )
+        .await;
 
         assert!(
             pinned.is_err(),

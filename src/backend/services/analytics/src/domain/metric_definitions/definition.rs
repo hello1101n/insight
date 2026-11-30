@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use toolkit_security::SecurityContext;
 
 use crate::domain::query_gate::custom_observation_tables;
 
@@ -388,14 +388,15 @@ impl CustomObservationSql {
         &self.sql
     }
 
-    /// The source as a subquery whose every table read is filtered to one
-    /// tenant. The tenant predicate outside it only sees what the SQL emits,
-    /// and the SQL can relabel any row it reads.
+    /// The source as a subquery whose every table read is filtered to the
+    /// caller's tenant. The tenant predicate outside it only sees what the SQL
+    /// emits, and the SQL can relabel any row it reads.
     ///
     /// SAFETY: subquery-level SETTINGS reach every read nested under them, and
     /// the gate refuses SETTINGS inside the source, so nothing below can lift
     /// the filter. A table without `insight_tenant_id` fails the query.
-    pub fn render_for_tenant(&self, tenant_id: Uuid) -> String {
+    pub fn render_for(&self, ctx: &SecurityContext) -> String {
+        let tenant_id = ctx.subject_tenant_id();
         let filters = self
             .tables
             .iter()
@@ -410,13 +411,13 @@ impl CustomObservationSql {
 }
 
 impl ObservationSource {
-    pub fn render_from_clause(&self, tenant_id: Uuid) -> String {
+    pub fn render_from_clause(&self, ctx: &SecurityContext) -> String {
         match self {
             Self::Managed(relation) => {
                 let (database, table) = relation.table_ref();
                 format!("{database}.{table}")
             }
-            Self::Custom(sql) => sql.render_for_tenant(tenant_id),
+            Self::Custom(sql) => sql.render_for(ctx),
         }
     }
 
