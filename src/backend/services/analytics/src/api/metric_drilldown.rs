@@ -73,7 +73,13 @@ pub async fn query_metric_drilldown(
             return Ok(Json(not_ready_page(&req, &names, reason)?));
         }
     };
-    verify_evidence_snapshot(&state.ch, &req.plan.relation, &req.snapshot_id).await?;
+    verify_evidence_snapshot(
+        &state.ch,
+        req.tenant_id,
+        &req.plan.relation,
+        &req.snapshot_id,
+    )
+    .await?;
     let fetched_rows = rows.len();
     let response = build_response(&req, rows, &names, &state.external_links)?;
     tracing::info!(
@@ -324,7 +330,13 @@ async fn collect_export_rows(
         EvidenceRead::Rows(rows) => rows,
         not_ready @ EvidenceRead::NotReady(_) => return Ok(not_ready),
     };
-    verify_evidence_snapshot(&state.ch, &validated.plan.relation, &validated.snapshot_id).await?;
+    verify_evidence_snapshot(
+        &state.ch,
+        validated.tenant_id,
+        &validated.plan.relation,
+        &validated.snapshot_id,
+    )
+    .await?;
 
     enforce_export_row_limit(rows.len())?;
     Ok(EvidenceRead::Rows(rows))

@@ -27,6 +27,7 @@ use crate::domain::not_ready::NotReadyReason;
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
 
 const TENANT: Uuid = Uuid::from_u128(0x2581);
+const OTHER_TENANT: Uuid = Uuid::from_u128(0x2582);
 const PERSON: Uuid = Uuid::from_u128(0xfeed);
 
 fn client_or_skip() -> Option<insight_clickhouse::Client> {
@@ -97,9 +98,11 @@ fn nullable_date_metric() -> MetricDefinition {
         spec: ComputationSpec::Sum {
             value: MetricInput {
                 role: MetricInputRole::Value,
-                observation: ObservationSource::Custom(CustomObservationSql::new(
-                    nullable_date_sql(),
-                )),
+                observation: ObservationSource::Custom(
+                    CustomObservationSql::new(nullable_date_sql()).unwrap_or_else(|reason| {
+                        panic!("fixture SQL must pass the gate: {reason}")
+                    }),
+                ),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -216,14 +219,22 @@ fn disjoint_ratio_metric() -> MetricDefinition {
         spec: ComputationSpec::Ratio {
             numerator: MetricInput {
                 role: MetricInputRole::Numerator,
-                observation: ObservationSource::Custom(CustomObservationSql::new(sql.clone())),
+                observation: ObservationSource::Custom(
+                    CustomObservationSql::new(sql.clone()).unwrap_or_else(|reason| {
+                        panic!("fixture SQL must pass the gate: {reason}")
+                    }),
+                ),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_value".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
             },
             denominator: MetricInput {
                 role: MetricInputRole::Denominator,
-                observation: ObservationSource::Custom(CustomObservationSql::new(sql)),
+                observation: ObservationSource::Custom(
+                    CustomObservationSql::new(sql).unwrap_or_else(|reason| {
+                        panic!("fixture SQL must pass the gate: {reason}")
+                    }),
+                ),
                 source_key: "custom_repro".to_owned(),
                 measure_key: "repro_denominator".to_owned(),
                 alias_collapse: AliasCollapse::Sum,
@@ -463,6 +474,69 @@ async fn a_real_missing_relation_error_reads_as_not_ready() -> anyhow::Result<()
             ViewAbsence::NotReady(NotReadyReason::SourceRelationMissing)
         ),
         "the live UNKNOWN_TABLE wording must read as not-ready, got {absence:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires live ClickHouse; set INTEGRATION_TESTS_CLICKHOUSE_URL to enable"]
+async fn a_custom_source_cannot_read_another_tenants_rows() -> anyhow::Result<()> {
+    let Some(ch) = client_or_skip() else {
+        return Ok(());
+    };
+    let table = format!("tenant_bound_{}", Uuid::now_v7().simple());
+    ch.query(&format!(
+        "CREATE TABLE {table} (insight_tenant_id UUID, entity_id String, metric_date Date, \
+         value Float64) ENGINE = MergeTree ORDER BY insight_tenant_id"
+    ))
+    .execute()
+    .await?;
+    ch.query(&format!(
+        "INSERT INTO {table} VALUES \
+         ('{TENANT}', '{PERSON}', '2026-08-14', 1), ('{OTHER_TENANT}', '{PERSON}', '2026-08-14', 100)"
+    ))
+    .execute()
+    .await?;
+
+    // Relabels every row it reads as the caller's tenant, so the tenant
+    // predicate outside the source cannot tell the other tenant's row apart.
+    let mut def = nullable_date_metric();
+    let ComputationSpec::Sum { value } = &mut def.spec else {
+        anyhow::bail!("fixture must be a sum");
+    };
+    value.observation = ObservationSource::Custom(
+        CustomObservationSql::new(format!(
+            "SELECT toUUID('{TENANT}') AS insight_tenant_id, 'custom_repro' AS source_key, \
+             'person' AS entity_type, entity_id, metric_date, 'repro_value' AS measure_key, \
+             now() AS observed_at, value, CAST(NULL AS Nullable(String)) AS subject_key, \
+             CAST([] AS Array(Tuple(key String, value String, label Nullable(String)))) AS dimensions \
+             FROM {table}"
+        ))
+        .map_err(|reason| anyhow::anyhow!("fixture SQL must pass the gate: {reason}"))?,
+    );
+    let req = request();
+    let query = compile_period_batch_query(&[&def], &req, &[]);
+    let rows = fetch_rows::<PeriodWideRow>(&ch, &query).await;
+    let _ = ch
+        .query(&format!("DROP TABLE IF EXISTS {table}"))
+        .execute()
+        .await;
+
+    let items = vec![BatchItem {
+        metric_index: 0,
+        view_index: 0,
+        def: def.clone(),
+    }];
+    let per_item = demux_period_rows(&items, rows?, false)?;
+    let MetricResultViewDto::Period { values } =
+        build_period_view(&def, &req, per_item.into_iter().next().unwrap_or_default())
+    else {
+        anyhow::bail!("expected a period view");
+    };
+    let total = values.iter().filter_map(|one| one.value).sum::<f64>();
+    anyhow::ensure!(
+        (total - 1.0).abs() < f64::EPSILON,
+        "a custom source must read only the caller's tenant rows, got {total}"
     );
     Ok(())
 }

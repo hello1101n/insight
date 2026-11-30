@@ -1515,3 +1515,41 @@ async fn an_order_a_list_cannot_take_is_refused_before_the_store_is_asked() -> T
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires live MariaDB (INTEGRATION_TESTS_MARIADB_URL)"]
+async fn every_custom_metric_write_is_refused_without_the_admin_role() -> TestResult {
+    let Some(db) = connect_or_skip().await else {
+        return Ok(());
+    };
+    let identity = spawn_identity_me(&[SOME_OTHER_ROLE]).await?;
+    let metric = json!({
+        "metric_key": "custom.admin_only",
+        "label": "Admin only",
+        "entity_type": "person",
+        "format": "integer",
+        "direction": "higher_is_better",
+        "computation": "sum",
+        "source_key": "custom_admin_only",
+        "observation_sql": "SELECT 1",
+        "measures": ["events"],
+        "dimensions": [],
+        "inputs": [{"role": "value", "measure_key": "events"}],
+    });
+
+    for (method, uri, body) in [
+        ("POST", "/v1/metrics", metric.clone()),
+        ("PUT", "/v1/metrics/custom.admin_only", metric.clone()),
+        (
+            "POST",
+            "/v1/metrics/import",
+            json!({"metrics": [metric.clone()]}),
+        ),
+    ] {
+        let app = app_with_identity(db.clone(), Uuid::now_v7(), identity.clone());
+
+        let resp = app.oneshot(json_req(method, uri, &body)?).await?;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+    Ok(())
+}

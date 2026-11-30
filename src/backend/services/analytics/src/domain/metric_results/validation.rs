@@ -1456,7 +1456,8 @@ mod tests {
         value.observation = ObservationSource::Custom(
             crate::domain::metric_definitions::definition::CustomObservationSql::new(
                 "SELECT 1".to_owned(),
-            ),
+            )
+            .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
         );
         let refused = [
             ("ratio", ratio_definition()),

@@ -261,7 +261,10 @@ fn apply_synthetic_observations(
         metric.base.format = MetricFormat::Decimal;
         let value = MetricInput {
             role: MetricInputRole::Value,
-            observation: ObservationSource::Custom(CustomObservationSql::new(sql.clone())),
+            observation: ObservationSource::Custom(
+                CustomObservationSql::new(sql.clone())
+                    .unwrap_or_else(|reason| panic!("fixture SQL must pass the gate: {reason}")),
+            ),
             source_key: "benchmark".to_owned(),
             measure_key: "value".to_owned(),
             alias_collapse: AliasCollapse::Sum,

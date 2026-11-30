@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use serde::Deserialize;
+use uuid::Uuid;
 
 use super::batch::{
     PeerPopulation, ResolvedGroupLimit, peer_aliases, period_alias, period_compare_alias,
@@ -1757,8 +1758,8 @@ fn bucket_expr(bucket: QueryBucket) -> &'static str {
     }
 }
 
-fn observation_table(source: &ObservationSource) -> String {
-    source.render_from_clause()
+fn observation_table(source: &ObservationSource, tenant_id: Uuid) -> String {
+    source.render_from_clause(tenant_id)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1843,7 +1844,7 @@ fn resolved_observation_from(
     scan: ScanScope,
     params: &mut Vec<String>,
 ) -> ObservationRead {
-    let table = observation_table(source);
+    let table = observation_table(source, person_scope.request().tenant_id);
     let resolution = EntityResolution::of(source, &person_scope.request().entity);
     if resolution == EntityResolution::Canonical {
         return ObservationRead {
@@ -2142,7 +2143,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
 
     use crate::domain::metric_definitions::definition::ValueTransform;
     use crate::domain::metric_results::batch::{RankedDimension, RankedGroup};
@@ -2621,9 +2621,11 @@ mod tests {
             spec: ComputationSpec::Sum {
                 value: MetricInput {
                     role: MetricInputRole::Value,
-                    observation: ObservationSource::Custom(CustomObservationSql::new(
-                        CUSTOM_SQL.to_owned(),
-                    )),
+                    observation: ObservationSource::Custom(
+                        CustomObservationSql::new(CUSTOM_SQL.to_owned()).unwrap_or_else(|reason| {
+                            panic!("fixture SQL must pass the gate: {reason}")
+                        }),
+                    ),
                     source_key: "custom_ai_usage".to_owned(),
                     measure_key: "accepted_lines".to_owned(),
                     alias_collapse: AliasCollapse::Sum,
@@ -2635,15 +2637,19 @@ mod tests {
     #[test]
     fn custom_source_reads_from_the_inline_sql_with_the_tenant_filter_outside() {
         let def = custom_sum_metric();
+        let bound = format!(
+            "FROM (SELECT * FROM (\n{CUSTOM_SQL}\n) SETTINGS additional_table_filters = \
+             {{'joined': 'insight_tenant_id = \\'{TEST_TENANT_STR}\\''}})"
+        );
         let ts = compile_timeseries_query(&def, &request(), QueryBucket::Day, &[], &[], None);
-        assert!(ts.sql.contains(&format!("FROM ({CUSTOM_SQL})")));
+        assert!(ts.sql.contains(&bound), "{}", ts.sql);
         assert!(!ts.sql.contains("insight.ai_metric_observations"));
         assert!(ts.sql.contains("WHERE insight_tenant_id = ?"));
         assert_eq!(ts.params.first().map(String::as_str), Some(TEST_TENANT_STR));
         assert_eq!(ts.sql.matches('?').count(), ts.params.len());
 
         let batch = compile_period_batch_query(&[&def], &request(), &[]);
-        assert!(batch.sql.contains(&format!("FROM ({CUSTOM_SQL})")));
+        assert!(batch.sql.contains(&bound));
     }
 
     #[test]
