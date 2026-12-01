@@ -153,6 +153,27 @@ pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> St
     "nobody has enough factors to score".to_owned()
 }
 
+pub(crate) fn fill_sources(report: &mut Report, config: &ScoringConfig) {
+    let sources: HashMap<&str, &FactorSource> = config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .map(|factor| (factor.id.as_str(), &factor.source))
+        .collect();
+
+    for person in &mut report.people {
+        for pillar in &mut person.pillars {
+            for factor in &mut pillar.factors {
+                if factor.source.is_none() {
+                    factor.source = sources
+                        .get(factor.id.as_str())
+                        .map(|source| (*source).clone());
+                }
+            }
+        }
+    }
+}
+
 /// Rank, median, and the person ahead are recomputed over the people this caller can see.
 /// The stored score stays the org-relative number. The change split uses the people scored in
 /// either window, so it stays when all of them are visible. One hidden unscored row does not clear it.

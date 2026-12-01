@@ -23,7 +23,7 @@ use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble};
 use crate::domain::scoring::calculate::{
-    Ahead, PersonReport, Report, empty_reason, score, view_for,
+    Ahead, PersonReport, Report, empty_reason, fill_sources, score, view_for,
 };
 use crate::domain::scoring::{
     ConfigError, DEFAULT_SCORING_VERSION, FactorSource, PresetReadings, ScoringConfig,
@@ -479,10 +479,14 @@ async fn read_scores(
             ScoringApiError::missing("scoring", "no scoring run is published".to_owned())
         })?;
     let document: Value = stored.document;
-    let report: Report = serde_json::from_value(document["report"].clone()).map_err(|error| {
-        tracing::error!(%error, "a stored scoring run could not be read");
-        ScoringApiError::internal()
-    })?;
+    let mut report: Report =
+        serde_json::from_value(document["report"].clone()).map_err(|error| {
+            tracing::error!(%error, "a stored scoring run could not be read");
+            ScoringApiError::internal()
+        })?;
+    if let Some(config) = run_config(&state, &document).await {
+        fill_sources(&mut report, &config);
+    }
     let visible = visible_ids(&state, &headers, &report).await?;
     let shown: HashSet<String> = report
         .people
@@ -532,6 +536,20 @@ async fn read_scores(
         return Ok(Json(detail_json(&document, &report, found, &visible)).into_response());
     }
     Ok(Json(list_json(&document, &report, &visible)).into_response())
+}
+
+async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
+    let Some(version) = document["config_version"].as_u64() else {
+        return Some(default_config());
+    };
+    match state.scoring().config(version).await {
+        Ok(Some(stored)) => ScoringConfig::parse(stored.document).ok(),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(%error, version, "the config of a scoring run could not be read");
+            None
+        }
+    }
 }
 
 async fn load_config(
@@ -1535,6 +1553,55 @@ mod tests {
         assert_eq!(factor["direction"], "higher_is_better", "{detail}");
         assert_eq!(
             factor["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            "{detail}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_saved_without_metric_sources_takes_them_from_its_config() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        let Ok(Some(stored)) = state.scoring().latest_run().await else {
+            panic!("the run should be stored");
+        };
+        let mut old = stored.document.clone();
+        if let Some(people) = old["report"]["people"].as_array_mut() {
+            for person in people {
+                for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
+                    for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
+                        if let Some(factor) = factor.as_object_mut() {
+                            factor.remove("source");
+                        }
+                    }
+                }
+            }
+        }
+        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(
+            detail["person"]["pillars"][0]["factors"][0]["source"],
             serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
             "{detail}"
         );
