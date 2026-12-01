@@ -566,10 +566,10 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait: 25% · median 20%$/);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait 25% median 20%$/);
   });
 
-  it("opens a pillar's metrics as a bullet list under a chevron", async () => {
+  it("opens a pillar's metrics as rows in one box", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -581,7 +581,8 @@ describe("ScoringScreen", () => {
 
     expect(flow).toHaveAttribute("aria-expanded", "true");
     const metrics = screen.getByRole("list", { name: "Flow metrics" });
-    expect(metrics).toHaveClass("list-disc");
+    expect(metrics).toHaveClass("divide-y");
+    expect(metrics).not.toHaveClass("list-disc");
     expect(within(metrics).getAllByRole("listitem")).toHaveLength(1);
   });
 
@@ -593,7 +594,7 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait: 0.43 share · median 0.20 share$/);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait 0.43 share median 0.20 share$/);
     expect(
       screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
     ).toBeInTheDocument();

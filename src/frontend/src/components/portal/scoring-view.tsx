@@ -234,13 +234,6 @@ export function ScoreDetailView({
                   className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
                   onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
                 >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      "size-4 shrink-0 text-muted-foreground transition-transform",
-                      open === pillar.id && "rotate-90",
-                    )}
-                  />
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
@@ -254,20 +247,19 @@ export function ScoreDetailView({
                 {open === pillar.id ? (
                   <ul
                     aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
-                    className="mb-3 ml-12 flex list-disc flex-col gap-1 pl-4 text-sm text-muted-foreground"
+                    className="mb-3 ml-5 divide-y rounded-md border bg-muted/40 text-sm"
                   >
                     {pillar.factors.map((factor) => (
-                      <li key={factor.id} data-testid="scoring-metric-row">
-                        <span className="inline-flex flex-wrap items-center gap-1">
-                          <span className="text-foreground">{factor.label}:</span>{" "}
-                          <span className="tabular-nums text-foreground">{formatValue(factor.raw, factor.unit)}</span>{" "}
-                          <span>·</span>{" "}
-                          <span className="tabular-nums">
-                            {t("scoring.median_value", {
-                              value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
-                            })}
-                          </span>
+                      <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-3 px-3 py-2">
+                        <span className="flex flex-1 items-center gap-1">
+                          {factor.label}
                           <MetricInfo factor={factor} />
+                        </span>{" "}
+                        <span className="tabular-nums">{formatValue(factor.raw, factor.unit)}</span>{" "}
+                        <span className="w-40 text-right tabular-nums text-muted-foreground">
+                          {t("scoring.median_value", {
+                            value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                          })}
                         </span>
                       </li>
                     ))}
@@ -604,7 +596,7 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
       <p className="font-medium">
         {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2 lg:flex-nowrap">
         <div className="flex min-w-0 flex-col gap-1.5">
           {pillar.factors.map((factor, index) => (
             <div key={factor.id} className={SCHEME_BOX}>
@@ -627,7 +619,7 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
             </div>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
           <SchemeArrow />
           <span className={SCHEME_BOX}>
             <span className="block whitespace-nowrap font-medium">
