@@ -322,7 +322,7 @@ describe("ScoringScreen", () => {
     expect(screen.queryByRole("heading", { name: "How it works" })).not.toBeInTheDocument();
   });
 
-  it("explains a factor, a pillar and the points in three short steps", async () => {
+  it("explains a metric, a pillar and the points in three short steps", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -335,18 +335,52 @@ describe("ScoringScreen", () => {
     const steps = within(screen.getByTestId("scoring-steps")).getAllByRole("listitem");
     expect(steps).toHaveLength(3);
     expect(steps[0]).toHaveTextContent(
-      "A factor is one number from the work, for example PRs merged. It becomes a percentile: 92 = ahead of 92% of the people.",
+      "Each metric, for example PRs merged, becomes a percentile: 92 = ahead of 92% of the people.",
     );
     expect(steps[1]).toHaveTextContent(
-      "A pillar is a group of factors about one part of the work, for example Delivery. Its level is the mix of its factor percentiles.",
+      "A pillar groups the metrics about one part of the work, for example Delivery. It gets a value from 0 to 100: the weighted average of its metric percentiles.",
     );
-    expect(steps[2]).toHaveTextContent("Pillar points = level × pillar weight. The score is the sum of the points.");
+    expect(steps[2]).toHaveTextContent("Pillar points = pillar value × pillar weight. The score is the sum of the points.");
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
-    expect(screen.getByText("A factor with no value drops out, and the other factors share its weight.")).toBeInTheDocument();
+    expect(screen.getByText("A metric with no value drops out, and the other metrics share its weight.")).toBeInTheDocument();
     expect(screen.queryByText(/Score: 40 = 40/)).not.toBeInTheDocument();
   });
 
-  it("draws each pillar as factor boxes, a level, and its points", async () => {
+  it("shows no 'factor' or 'level' anywhere on a person's score", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+
+    expect(document.body.textContent).not.toMatch(/factor|level/i);
+  });
+
+  it("counts the metrics of each pillar in the score ingredients", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("100% · 1 metric");
+    expect(screen.getByText("What the score is made of. Open a pillar to see its metrics against the team.")).toBeInTheDocument();
+  });
+
+  it("centres each band name under its range on the bar", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    const bands = within(screen.getByTestId("scoring-bands"));
+    expect(bands.getByText("Building")).toHaveStyle({ width: "30%" });
+    expect(bands.getByText("Strong")).toHaveStyle({ width: "30%" });
+    for (const label of ["Building", "Developing", "Solid", "Strong"]) {
+      expect(bands.getByText(label)).toHaveClass("text-center");
+    }
+  });
+
+  it("draws each pillar as metric boxes, its value of 100, and its points", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const percent = detail();
@@ -360,7 +394,7 @@ describe("ScoringScreen", () => {
     expect(pillar.getByText("Flow · 100% of the score")).toBeInTheDocument();
     expect(pillar.getByText("Review wait: 25%")).toBeInTheDocument();
     expect(pillar.getByText("Less is better · ahead of 40%")).toBeInTheDocument();
-    expect(pillar.getByText("Level 40")).toBeInTheDocument();
+    expect(pillar.getByText("Flow: 40 of 100")).toBeInTheDocument();
     expect(pillar.getByText("40 × 100% ≈ 40 pts")).toBeInTheDocument();
     expect(pillar.queryByText(/has one factor/)).not.toBeInTheDocument();
   });
@@ -386,12 +420,12 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
-    expect(screen.getByText("Level 40")).toBeInTheDocument();
+    expect(screen.getByText("Flow: 40 of 100")).toBeInTheDocument();
     expect(screen.queryByText(/config v/)).not.toBeInTheDocument();
     expect(screen.queryByText(/built-in default/)).not.toBeInTheDocument();
   });
 
-  it("shows each factor's share of the level when a pillar has several factors", async () => {
+  it("shows each metric's share of its pillar when a pillar has several metrics", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const partial = detail();
@@ -414,8 +448,8 @@ describe("ScoringScreen", () => {
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
     const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
-    expect(pillar.getByText("Less is better · ahead of 40% · 60% of the level")).toBeInTheDocument();
-    expect(pillar.getByText("Less is better · ahead of 60% · 40% of the level")).toBeInTheDocument();
+    expect(pillar.getByText("Less is better · ahead of 40% · 60% of Flow")).toBeInTheDocument();
+    expect(pillar.getByText("Less is better · ahead of 60% · 40% of Flow")).toBeInTheDocument();
     expect(pillar.queryByText(/mixes the factor percentiles/)).not.toBeInTheDocument();
   });
 

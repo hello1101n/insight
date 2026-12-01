@@ -233,7 +233,7 @@ export function ScoreDetailView({
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
-                      {pillar.weight}% · {t("scoring.factor_count", { count: pillar.factors.length })}
+                      {pillar.weight}% · {t("scoring.metric_count", { count: pillar.factors.length })}
                     </span>
                     <span className="font-medium">{pillar.label}</span>
                   </span>
@@ -405,11 +405,16 @@ function BandBar({
           />
         ) : null}
       </div>
-      <div className={cn("mt-1 flex", TEXT_EYEBROW)}>
+      <div data-testid="scoring-bands" className={cn("mt-1 flex", TEXT_EYEBROW)}>
         {bands.map((band, index) => {
           const next = bands[index + 1]?.min ?? 100;
           return (
-            <span key={band.id} className="truncate" title={band.label} style={{ width: `${next - band.min}%` }}>
+            <span
+              key={band.id}
+              className="truncate text-center"
+              title={band.label}
+              style={{ width: `${next - band.min}%` }}
+            >
               {band.label}
             </span>
           );
@@ -488,7 +493,7 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
           <div>
             <h3 className="font-medium">{t("scoring.formula.how_title")}</h3>
             <ol data-testid="scoring-steps" className="mt-2 flex list-decimal flex-col gap-1 pl-5">
-              <li>{t("scoring.formula.step_factor")}</li>
+              <li>{t("scoring.formula.step_metric")}</li>
               <li>{t("scoring.formula.step_pillar")}</li>
               <li>{t("scoring.formula.step_points")}</li>
             </ol>
@@ -536,12 +541,12 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
       <p className="font-medium">
         {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="flex flex-col gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-2 md:flex-nowrap">
+        <div className="flex min-w-0 flex-col gap-1.5">
           {pillar.factors.map((factor, index) => (
             <div key={factor.id} className={SCHEME_BOX}>
               <p>
-                {t("scoring.formula.factor_value", {
+                {t("scoring.formula.metric_value", {
                   label: factor.label,
                   value: formatValue(factor.raw, factor.unit),
                 })}
@@ -550,7 +555,7 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
                 {[
                   factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
                   t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
-                  several ? t("scoring.formula.share", { share: shares[index] }) : null,
+                  several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -559,12 +564,12 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
           ))}
         </div>
         <SchemeArrow />
-        <span className={cn(SCHEME_BOX, "font-medium")}>
-          {t("scoring.formula.level_box", { level: pillar.level })}
+        <span className={cn(SCHEME_BOX, "shrink-0 whitespace-nowrap font-medium")}>
+          {t("scoring.formula.pillar_value_box", { label: pillar.label, value: pillar.level })}
         </span>
         <SchemeArrow />
-        <span className={SCHEME_BOX}>
-          {t("scoring.formula.points_box", { level: pillar.level, weight: pillar.weight, points: pillar.points })}
+        <span className={cn(SCHEME_BOX, "shrink-0 whitespace-nowrap")}>
+          {t("scoring.formula.points_box", { value: pillar.level, weight: pillar.weight, points: pillar.points })}
         </span>
       </div>
     </div>
