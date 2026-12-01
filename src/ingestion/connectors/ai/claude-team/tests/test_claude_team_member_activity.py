@@ -225,7 +225,7 @@ def test_a_member_repeated_across_pages_shows_against_the_page_counts(http_mocke
 
 
 def test_a_403_leaves_both_streams_empty_and_the_sync_green(http_mocker: HttpMocker) -> None:
-    """A session that is not an organisation Owner or Admin gets 403; the streams
+    """A session that is not an organisation Owner or Primary Owner gets 403; the streams
     yield nothing instead of failing the sync."""
     http_mocker.get(
         HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),

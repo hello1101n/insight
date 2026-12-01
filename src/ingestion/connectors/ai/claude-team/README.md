@@ -21,7 +21,7 @@ Proxy source code, Dockerfile, and deployment docs:
 4. Insight and the customer have exchanged the bearer token (`proxy_auth_token`) out-of-band.
 5. To collect `claude_team_code_metrics`, the account associated with the sessionKey must have access to Claude Code usage metrics within the org.
 6. To collect `claude_team_overage_spend`, the sessionKey must have `billing:view` permission. If absent, the stream is silently skipped (sync stays GREEN, zero records).
-7. To collect `claude_team_member_activity`, the sessionKey must belong to an organisation Owner or Admin. Otherwise the endpoint returns 403, both member activity streams are skipped (sync stays GREEN, zero records), and the `assert_ai_assistant_usage_stream_not_silent` check reports the instance.
+7. To collect `claude_team_member_activity`, the sessionKey must belong to an organisation Owner or Primary Owner, who alone see Team plan usage analytics. Otherwise the endpoint returns 403, both member activity streams are skipped (sync stays GREEN, zero records), and the `assert_ai_assistant_usage_stream_not_silent` check reports the instance.
 
 ## K8s Secret
 

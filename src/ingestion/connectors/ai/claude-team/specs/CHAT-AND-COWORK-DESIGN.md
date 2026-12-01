@@ -14,18 +14,35 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 | `sort`, `order` | `days_active`, `desc` | Every other accepted sort drops members whose sorted field is zero. |
 | `page`, `page_size` | from 1, 100 | 100 is the maximum. |
 
-`members[]` holds one row per member active that day: `account_uuid`, `email`, `name`, `role`, `seat_tier`, and counters for chat, Cowork, Claude Code, projects, artifacts and spend. The envelope carries `total`, the members active that day, plus `total_basis`, `has_more`, `truncated` and `data_as_of`.
+`members[]` holds one row per member active that day: `account_uuid`, `email`, `name`, `role`, `seat_tier`, and counters for chat, Cowork, Claude Code, projects, artifacts and spend. The envelope carries `total`, the members the vendor counts as active that day, plus `total_basis`, `page`, `has_more`, `truncated` and `data_as_of`.
+
+`total` can exceed the members the pages return, because the vendor counts accounts it does not return, such as members who have left. `artifacts_created_count` totals chat, Claude Code and Cowork.
+
+The endpoint holds no data before 2026-01-01 and answers an earlier day with HTTP 400 `Data is only available from <date> onwards.` It answers 403 unless the session belongs to an organisation Owner or Primary Owner.
 
 ## Bronze
 
-- `claude_team_member_activity`: one row per member per day with every field the row carries. Primary key `metric_date`, `account_uuid`. `unique_key` `{tenant}-{source}-{metric_date}-{account_uuid}`.
-- `claude_team_member_activity_org`: the envelope per read, shaped like `claude_team_code_metrics_org`. It sends the member stream's first-page request and stores every envelope field, so `page`, `page_size` and `has_more` describe that first page.
-- Both streams use `DatetimeBasedCursor` on `metric_date` with `step: P1D` and `lookback_window: P2D`.
+- `claude_team_member_activity`: one row per member per read with every field the row carries. Primary key `metric_date`, `account_uuid`, `collected_at`. `unique_key` `{tenant}-{source}-{metric_date}-{account_uuid}-{read time}`, so a later read of a day never replaces an earlier read's rows.
+- `claude_team_member_activity_org`: one envelope per page per read. It walks the same pages with the same paginator, stores every envelope field and `members_returned`, the members that page returned. Primary key `metric_date`, `page`, `collected_at`. `unique_key` `{tenant}-{source}-{metric_date}-{page}-{read time}`. It stores a page that returned members or whose `total` is above zero, so a day the vendor counts and does not serve is visible. An empty day stores nothing.
+- Both streams use `DatetimeBasedCursor` on `metric_date` with `step: P1D`, `lookback_window: P2D` and `min_datetime` 2026-01-01. The Claude Code streams keep their own floor.
 - The member stream sends `page=1` on its first request and stops when `has_more` is false, not on a short page.
+- A 400 whose message names the data floor reads as an empty day, so a floor the vendor moves later cannot fail a sync. Any other 400 fails the read.
+- A 200 without a `members` list fails the read. Throttling and server errors are retried before that check.
 
 ## Staging
 
-- Admit a read only when its distinct members equal the same read's `total` and `truncated` is false, as `claude_team__ai_dev_usage` gates on `total_users`. The per-surface DAU series counts by its own definition, so the gate does not use it.
+A read is one sync, `_airbyte_meta.sync_id`, of one day on one instance. The macro `claude_team_member_activity_reads` judges each read, and `staging.claude_team__ai_assistant_usage` emits the rows of admitted reads only. A read is admitted when all of these hold:
+
+1. Its envelope pages run from 1 with no gap, and the last one has `has_more` false. A page stored twice by a retried attempt of the same sync must agree with itself.
+2. Every page reports the same `total`, which shows the list did not change during the walk.
+3. No page reports `truncated`.
+4. Every member row has an `account_uuid`. Without one, a repeated member cannot be told apart.
+5. The distinct `account_uuid`s stored for the read equal the sum of `members_returned` over its pages. For a fixed list, a member an unstable sort skips comes with one it repeats, so this catches a skip without trusting `total`.
+
+`total` minus the members served is a vendor shortfall. It no longer withholds the day.
+
+Bronze keeps every read, so a day's served state comes from its newest admitted read. A newer read that is rejected, or that has no envelope, leaves the older admitted read standing, in an incremental run and in a full rebuild. The model stays in `REBUILDABLE_APPEND_MODELS`.
+
 - `staging.claude_team__ai_assistant_usage` emits `claude_enterprise__ai_assistant_usage`'s columns in the same order, one CTE per surface.
 - `tool` `claude`, `source` `claude_team`, `surface` `chat` or `cowork`.
 - Chat: `chat_count` to `conversation_count`, `message_count` to `message_count`.
@@ -38,19 +55,24 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 
 ## Rules
 
-1. No accepted sort is a total order, since every member ties on a one-day read. Page by 100 and let the gate reject a read that skipped or repeated a member (#3172).
-2. Reject a short read whole, per `_airbyte_meta.sync_id`, against the same read's `total` (#3172).
-3. The member and `_org` streams keep identical cursors. Store the envelope only on days with member rows (#4296).
+1. No accepted sort is a total order, since every member ties on a one-day read. Page by 100 and let the gate reject a read whose walk is not proven whole (#3172).
+2. Judge each read, per `_airbyte_meta.sync_id`, on its own pages and rows. Never on another read's, and never on `total` alone (#3172).
+3. The member and `_org` streams share one cursor definition and walk the same pages, so their cursors agree on an empty day and when a page keeps failing. They part on a day whose envelope counts members the vendor does not return. A one-sided re-read is never admitted, so parting costs a re-read, not a day (#4296).
 4. Read up to today and re-read the revision tail through `lookback_window`. The `ai_usage` source's `revision` in the metric registry stays at least `lookback_window` (#2682).
 5. Gate emission on activity, never on seat state.
 6. Bound staging increments by extraction time per instance, never by business date (#752, #4297).
-7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the gate never sees it. A check like `assert_ai_overage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` read in the seven days up to its newest `claude_team_code_metrics_org` read.
+7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the completeness check never sees it. `assert_ai_assistant_usage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` envelope in the seven days up to its newest `claude_team_members` read, which every sync fills.
+
+## Known residual
+
+The page counts come from the envelope stream's walk and the rows from the member stream's walk. They are separate requests, and the gate compares the two. A list that changes between them usually makes the counts disagree, so the read is rejected and the next sync re-reads the day. A change that exactly offsets a skip would pass: a member who becomes active between the two walks while the member walk skips another.
 
 ## Tests
 
-- Data-path specs: each counter lands on its surface, and a short read never becomes the day's state on either surface.
-- `connector_quality` check: reports days the gate held back.
-- `connector_quality` check: flags a silent source, as in rule 7.
+- Connector: the date floor, a refused day before it, a 400 for anything else, a 200 without a member list, a transient error retried, every page stored by the envelope stream, a page that counts members it does not return, a repeated member, each read keeping its own rows, and a failure on a later page stopping both streams.
+- Data-path specs: each counter lands on its surface; a read that is incomplete, truncated, moving, mismatched, unidentified or unreferenced never becomes the day's state; a vendor shortfall is admitted and reported; a rejected re-read of the same members keeps the day through a bronze merge and a full rebuild; a one-sided re-read changes nothing.
+- `connector_quality` check `assert_ai_assistant_usage_read_was_complete`: reports a day with no admitted read under its newest read's verdict, and a served day whose newest admitted read serves fewer members than `total` as `shortfall`.
+- `connector_quality` check `assert_ai_assistant_usage_stream_not_silent`: flags a silent source, as in rule 7.
 - Both checks read bronze, so they carry `connector_quality` and `claude-team` and run after each claude-team sync. The install-wide `data_quality` catalog may read only silver and gold.
 - `test_claude_team_stream_cursors_agree.py` covers the new pair.
 

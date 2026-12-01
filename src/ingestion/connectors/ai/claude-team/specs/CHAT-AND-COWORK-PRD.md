@@ -18,11 +18,11 @@ Team tenants get chat and Cowork usage per person per day.
 
 ## Requirements
 
-1. Every active member appears. A day missing members is not shown.
+1. Every member the vendor returns for a day appears. A day whose page walk is not proven whole is not shown.
 2. Counts mean the same as on Enterprise.
 3. Data refreshes daily and picks up late vendor revisions.
 4. The tenant's proxy install does not change.
-5. Days held back for missing members are reported.
+5. Days held back are reported, and so are days where the vendor counts members it does not return.
 6. Bronze keeps every field the source returns, mapped or not.
 
 ## Out of scope
@@ -39,7 +39,8 @@ The dashboard API is undocumented and can change without notice.
 
 - A Team tenant sees all three metrics per person.
 - A day's summed member chats and messages match the dashboard's top-members ranking for that day.
-- A day's summed member messages match the dashboard's organisation message series for chat and for Cowork.
+- A day's summed member Cowork messages and pull requests match the dashboard's organisation series for that day.
+- A day's summed member chat messages match the organisation chat message series, or fall below it when the vendor counts activity from an account it returns no member row for.
 
 ## Open question
 

@@ -636,7 +636,7 @@ streams:
             - type: HttpResponseFilter
               http_codes: [403]
               action: IGNORE
-              error_message: "claude.ai returned 403 — the session is not an organisation Owner or Admin. Stream skipped, sync continues."
+              error_message: "claude.ai returned 403 — the session is not an organisation Owner or Primary Owner. Stream skipped, sync continues."
             # WORKAROUND: a day before the vendor's data floor is a 400 naming the
             # floor. Matching the message, not the status, keeps a floor the vendor
             # moves later from failing every sync at the stuck cursor.
