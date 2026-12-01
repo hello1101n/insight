@@ -27,7 +27,7 @@ The endpoint holds no data before 2026-01-01 and answers an earlier day with HTT
 - Both streams use `DatetimeBasedCursor` on `metric_date` with `step: P1D`, `lookback_window: P2D` and `min_datetime` 2026-01-01. The Claude Code streams keep their own floor.
 - The member stream sends `page=1` on its first request and stops when `has_more` is false, not on a short page.
 - A 400 whose message names the data floor reads as an empty day, so a floor the vendor moves later cannot fail a sync. Any other 400 fails the read.
-- A 200 without a `members` list fails the read. Throttling and server errors are retried before that check.
+- A 429 is rate-limited, and 408, 409, 425, 499 and every 5xx are retried. A 401 or 404 fails with the setting to check, and any other 400 with the vendor's reason. Every other answer without a `members` list fails the read rather than reading as an empty day. A response filter cannot see the status, so every status with its own handling must be matched before that last check.
 
 ## Staging
 

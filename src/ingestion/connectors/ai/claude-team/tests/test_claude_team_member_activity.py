@@ -291,8 +291,9 @@ def test_any_other_400_still_fails_the_read(http_mocker: HttpMocker) -> None:
     with freeze_time(_NOW):
         output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config(), expecting_exception=True)
 
-    assert output.errors, "a 400 that names no data floor must fail the read"
     assert output.records == []
+    reason = output.errors[0].trace.error.message
+    assert "page_size: Input should be less than or equal to 100" in reason, reason
 
 
 @pytest.fixture
@@ -320,14 +321,19 @@ def test_a_200_without_a_member_list_fails_the_read(http_mocker: HttpMocker, no_
     assert output.records == []
 
 
-@pytest.mark.parametrize("status", [429, 500])
+@pytest.mark.parametrize("status", [408, 409, 425, 429, 499, 500, 503, 520, 522, 524, 529, 599])
 def test_a_transient_error_is_retried_before_the_member_list_check(
     http_mocker: HttpMocker, no_backoff: None, status: int
 ) -> None:
-    """A throttled or failed request carries no member list either; it is retried, not failed."""
+    """A throttled, overloaded or failed request carries no member list either, and the
+    member-list check cannot see its status; it is retried, not failed."""
+    overloaded = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
     http_mocker.get(
         HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
-        [HttpResponse(body="{}", status_code=status), _page([_member(1)], page=1, total=1, has_more=False)],
+        [
+            HttpResponse(body=json.dumps(overloaded), status_code=status),
+            _page([_member(1)], page=1, total=1, has_more=False),
+        ],
     )
 
     with freeze_time(_NOW):
@@ -335,3 +341,24 @@ def test_a_transient_error_is_retried_before_the_member_list_check(
 
     assert not output.errors, f"the retry must succeed: {output.errors}"
     assert _uuids(output) == [_member(1)["account_uuid"]]
+
+
+@pytest.mark.parametrize(
+    ("status", "names"), [pytest.param(401, "session key", id="401"), pytest.param(404, "claude_org_id", id="404")]
+)
+def test_a_refused_credential_or_route_fails_with_what_to_check(
+    http_mocker: HttpMocker, status: int, names: str
+) -> None:
+    """A 401 or 404 is a configuration fault, and its message names the setting to check
+    rather than claiming the answer was not the activity JSON."""
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
+        HttpResponse(body=json.dumps({"detail": "Not allowed"}), status_code=status),
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config(), expecting_exception=True)
+
+    first = output.errors[0].trace.error
+    assert (first.failure_type.value, names in first.message) == ("config_error", True), first.message
+    assert output.records == []
