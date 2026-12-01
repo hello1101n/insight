@@ -322,7 +322,7 @@ describe("ScoringScreen", () => {
     expect(screen.queryByRole("heading", { name: "How it works" })).not.toBeInTheDocument();
   });
 
-  it("explains how the score works in plain steps with the person's numbers", async () => {
+  it("explains a factor, a pillar and the points in three short steps", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -333,13 +333,16 @@ describe("ScoringScreen", () => {
     expect(screen.getByRole("button", { name: "How it was calculated" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("heading", { name: "How it works" })).toBeInTheDocument();
     const steps = within(screen.getByTestId("scoring-steps")).getAllByRole("listitem");
-    expect(steps).toHaveLength(6);
-    expect(steps[0]).toHaveTextContent(/Percentile 70 means that the person is ahead of 70% of them/);
-    expect(steps[1]).toHaveTextContent(/a lower number gives a higher percentile/);
-    expect(steps[3]).toHaveTextContent("Flow: 40 × 100% ≈ 40 pts");
-    expect(steps[4]).toHaveTextContent(/The score is the sum of the pillar points/);
-    expect(steps[5]).toHaveTextContent(/when the numbers of other people change/);
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent(
+      "A factor is one number from the work, for example PRs merged. It becomes a percentile: 92 = ahead of 92% of the people.",
+    );
+    expect(steps[1]).toHaveTextContent(
+      "A pillar is a group of factors about one part of the work, for example Delivery. Its level is the mix of its factor percentiles.",
+    );
+    expect(steps[2]).toHaveTextContent("Pillar points = level × pillar weight. The score is the sum of the points.");
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
+    expect(screen.getByText("A factor with no value drops out, and the other factors share its weight.")).toBeInTheDocument();
     expect(screen.queryByText(/Score: 40 = 40/)).not.toBeInTheDocument();
   });
 
@@ -359,7 +362,7 @@ describe("ScoringScreen", () => {
     expect(pillar.getByText("Less is better · ahead of 40%")).toBeInTheDocument();
     expect(pillar.getByText("Level 40")).toBeInTheDocument();
     expect(pillar.getByText("40 × 100% ≈ 40 pts")).toBeInTheDocument();
-    expect(pillar.getByText("Flow has one factor, so its level is that factor's percentile.")).toBeInTheDocument();
+    expect(pillar.queryByText(/has one factor/)).not.toBeInTheDocument();
   });
 
   it("ends the scheme with the score and its band range", async () => {
@@ -413,7 +416,7 @@ describe("ScoringScreen", () => {
     const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
     expect(pillar.getByText("Less is better · ahead of 40% · 60% of the level")).toBeInTheDocument();
     expect(pillar.getByText("Less is better · ahead of 60% · 40% of the level")).toBeInTheDocument();
-    expect(pillar.getByText("The level mixes the factor percentiles by their shares.")).toBeInTheDocument();
+    expect(pillar.queryByText(/mixes the factor percentiles/)).not.toBeInTheDocument();
   });
 
   it("shows the steps and no scheme for a person who is not scored", async () => {

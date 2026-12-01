@@ -467,7 +467,6 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
   const [expanded, setExpanded] = useState(false);
   const subject = detail.person;
   const scored = subject.scored && subject.score != null;
-  const example = scored ? subject.pillars[0] : undefined;
   const band = bandRange(detail.bands, subject.band_id);
 
   return (
@@ -490,20 +489,8 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
             <h3 className="font-medium">{t("scoring.formula.how_title")}</h3>
             <ol data-testid="scoring-steps" className="mt-2 flex list-decimal flex-col gap-1 pl-5">
               <li>{t("scoring.formula.step_factor")}</li>
-              <li>{t("scoring.formula.step_direction")}</li>
               <li>{t("scoring.formula.step_pillar")}</li>
-              <li>
-                {example
-                  ? t("scoring.formula.step_points_example", {
-                      label: example.label,
-                      level: example.level,
-                      weight: example.weight,
-                      points: example.points,
-                    })
-                  : t("scoring.formula.step_points")}
-              </li>
-              <li>{t("scoring.formula.step_score")}</li>
-              <li>{t("scoring.formula.step_relative")}</li>
+              <li>{t("scoring.formula.step_points")}</li>
             </ol>
           </div>
           {scored ? (
@@ -530,6 +517,7 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
                 {t("scoring.formula.clip_rule", { low: detail.winsor_low, high: detail.winsor_high })}
               </li>
             ) : null}
+            <li>{t("scoring.formula.missing_rule")}</li>
             <li>{t("scoring.formula.rounding_rule")}</li>
           </ul>
         </div>
@@ -579,13 +567,6 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
           {t("scoring.formula.points_box", { level: pillar.level, weight: pillar.weight, points: pillar.points })}
         </span>
       </div>
-      {pillar.factors.length > 0 ? (
-        <p className="mt-2 text-muted-foreground">
-          {several
-            ? t("scoring.formula.many_factors")
-            : t("scoring.formula.one_factor", { label: pillar.label })}
-        </p>
-      ) : null}
     </div>
   );
 }
