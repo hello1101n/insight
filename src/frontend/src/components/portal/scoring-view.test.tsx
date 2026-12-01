@@ -6,7 +6,7 @@ vi.mock("@tanstack/react-router", async () => {
 
 import { portalRouter } from "@/test/portal-router";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -319,10 +319,10 @@ describe("ScoringScreen", () => {
 
     const toggle = screen.getByRole("button", { name: "How it was calculated" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Score: 40 = 40")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "How it works" })).not.toBeInTheDocument();
   });
 
-  it("opens the formula with the person's numbers", async () => {
+  it("explains how the score works in plain steps with the person's numbers", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -331,11 +331,48 @@ describe("ScoringScreen", () => {
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
     expect(screen.getByRole("button", { name: "How it was calculated" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Score: 40 = 40")).toBeInTheDocument();
-    expect(screen.getByText("Flow: 100% × level 40 ≈ 40 pts")).toBeInTheDocument();
-    expect(screen.getByText("Level 40 = 100% × Review wait 40")).toBeInTheDocument();
-    expect(screen.getByText("Review wait: 0.43 share, lower is better → percentile 40")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How it works" })).toBeInTheDocument();
+    const steps = within(screen.getByTestId("scoring-steps")).getAllByRole("listitem");
+    expect(steps).toHaveLength(6);
+    expect(steps[0]).toHaveTextContent(/Percentile 70 means that the person is ahead of 70% of them/);
+    expect(steps[1]).toHaveTextContent(/a lower number gives a higher percentile/);
+    expect(steps[3]).toHaveTextContent("Flow: 40 × 100% ≈ 40 pts");
+    expect(steps[4]).toHaveTextContent(/The score is the sum of the pillar points/);
+    expect(steps[5]).toHaveTextContent(/when the numbers of other people change/);
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
+    expect(screen.queryByText(/Score: 40 = 40/)).not.toBeInTheDocument();
+  });
+
+  it("draws each pillar as factor boxes, a level, and its points", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const percent = detail();
+    percent.person.pillars[0].factors[0] = { ...percent.person.pillars[0].factors[0], unit: "%", raw: 25.08 };
+    mocks.detail = { data: percent, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+
+    const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
+    expect(pillar.getByText("Flow · 100% of the score")).toBeInTheDocument();
+    expect(pillar.getByText("Review wait: 25%")).toBeInTheDocument();
+    expect(pillar.getByText("Less is better · ahead of 40%")).toBeInTheDocument();
+    expect(pillar.getByText("Level 40")).toBeInTheDocument();
+    expect(pillar.getByText("40 × 100% ≈ 40 pts")).toBeInTheDocument();
+    expect(pillar.getByText("Flow has one factor, so its level is that factor's percentile.")).toBeInTheDocument();
+  });
+
+  it("ends the scheme with the score and its band range", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+
+    const result = within(screen.getByTestId("scoring-scheme-result"));
+    expect(result.getByText("Score 40 of 100")).toBeInTheDocument();
+    expect(result.getByText("Band: Developing, 30–49")).toBeInTheDocument();
   });
 
   it("shows no config version in the calculation", async () => {
@@ -346,12 +383,12 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
-    expect(screen.getByText("Score: 40 = 40")).toBeInTheDocument();
+    expect(screen.getByText("Level 40")).toBeInTheDocument();
     expect(screen.queryByText(/config v/)).not.toBeInTheDocument();
     expect(screen.queryByText(/built-in default/)).not.toBeInTheDocument();
   });
 
-  it("shares a pillar's weight among the factors that have a value", async () => {
+  it("shows each factor's share of the level when a pillar has several factors", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const partial = detail();
@@ -373,10 +410,13 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
-    expect(await screen.findByText("Level 40 = 60% × Review wait 40 + 40% × Pickup time 60")).toBeInTheDocument();
+    const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
+    expect(pillar.getByText("Less is better · ahead of 40% · 60% of the level")).toBeInTheDocument();
+    expect(pillar.getByText("Less is better · ahead of 60% · 40% of the level")).toBeInTheDocument();
+    expect(pillar.getByText("The level mixes the factor percentiles by their shares.")).toBeInTheDocument();
   });
 
-  it("shows the version and no person lines for a person who is not scored", async () => {
+  it("shows the steps and no scheme for a person who is not scored", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const unscored = detail();
@@ -390,8 +430,27 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Scoring 1.2")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
-    expect(screen.queryByText(/^Score:/)).not.toBeInTheDocument();
-    expect(screen.getByText(/A percentile is the share/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How it works" })).toBeInTheDocument();
+    expect(screen.queryByTestId("scoring-scheme-pillar")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("scoring-scheme-result")).not.toBeInTheDocument();
+  });
+
+  it("shows a percent factor as a whole percent in the score ingredients", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const percent = detail();
+    percent.person.pillars[0].factors[0] = {
+      ...percent.person.pillars[0].factors[0],
+      unit: "%",
+      raw: 25.08,
+      median: 19.6,
+    };
+    mocks.detail = { data: percent, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+
+    expect(screen.getByText("Review wait: 25% · team median 20%")).toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {

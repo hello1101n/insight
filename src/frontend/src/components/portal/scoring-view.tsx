@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Info } from "lucide-react";
+import { ArrowRight, ChevronRight, Info } from "lucide-react";
 import {
   Popover,
   PopoverContent,
@@ -11,7 +11,7 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
-import type { ScoreDetail, ScoreFactor, ScoreList, ScoreRow } from "@/api/scoring-client";
+import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { formatRange } from "@/lib/date-range-label";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
@@ -244,8 +244,8 @@ export function ScoreDetailView({
                   <ul className="mb-3 ml-6 text-sm text-muted-foreground">
                     {pillar.factors.map((factor) => (
                       <li key={factor.id} className="py-1">
-                        {factor.label}: {formatRaw(factor.raw)} {factor.unit ?? ""} · {t("scoring.team_median")}{" "}
-                        {factor.median == null ? "—" : formatRaw(factor.median)}
+                        {factor.label}: {formatValue(factor.raw, factor.unit)} · {t("scoring.team_median")}{" "}
+                        {factor.median == null ? "—" : formatValue(factor.median, factor.unit)}
                       </li>
                     ))}
                   </ul>
@@ -276,9 +276,8 @@ export function ScoreDetailView({
               })}
           {subject.ahead.you != null && subject.ahead.them != null
             ? ` — ${t("scoring.versus", {
-                you: formatRaw(subject.ahead.you),
-                them: formatRaw(subject.ahead.them),
-                unit: subject.ahead.unit ?? subject.ahead.factor_label ?? "",
+                you: formatValue(subject.ahead.you, subject.ahead.unit ?? subject.ahead.factor_label),
+                them: formatValue(subject.ahead.them, subject.ahead.unit ?? subject.ahead.factor_label),
               })}`
             : null}
         </p>
@@ -461,39 +460,15 @@ function InfoTip({ title, body }: { title: string; body: string }) {
   );
 }
 
+const SCHEME_BOX = "rounded-md border bg-muted/40 px-3 py-1.5";
+
 function Calculation({ detail }: { detail: ScoreDetail }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const subject = detail.person;
-
-  function parts(factors: ScoreFactor[]): string {
-    const weighted = factors.every((factor) => factor.weight != null);
-    const total = factors.reduce((sum, factor) => sum + (factor.weight ?? 0), 0);
-    return factors
-      .map((factor) => {
-        const percentile = Math.round(factor.percentile);
-        if (!weighted || total === 0) {
-          return t("scoring.formula.part_unweighted", { label: factor.label, percentile });
-        }
-        const share = Math.round(((factor.weight ?? 0) / total) * 100);
-        return t("scoring.formula.part", { share, label: factor.label, percentile });
-      })
-      .join(" + ");
-  }
-
-  function factorLine(factor: ScoreFactor): string {
-    const value = `${formatRaw(factor.raw)} ${factor.unit ?? ""}`.trim();
-    const percentile = Math.round(factor.percentile);
-    if (factor.direction == null) {
-      return t("scoring.formula.factor_plain", { label: factor.label, value, percentile });
-    }
-    return t("scoring.formula.factor", {
-      label: factor.label,
-      value,
-      direction: t(`scoring.formula.${factor.direction}`),
-      percentile,
-    });
-  }
+  const scored = subject.scored && subject.score != null;
+  const example = scored ? subject.pillars[0] : undefined;
+  const band = bandRange(detail.bands, subject.band_id);
 
   return (
     <section className="rounded-xl border p-5">
@@ -510,51 +485,132 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
         {t("scoring.formula.toggle")}
       </button>
       {expanded ? (
-        <div className="mt-3 flex flex-col gap-3">
-          {subject.scored && subject.score != null ? (
-            <div className={cn(TEXT_BODY, "flex flex-col gap-2 tabular-nums")}>
-              <p className="font-medium">
-                {t("scoring.formula.score", {
-                  sum: subject.pillars.map((pillar) => pillar.points).join(" + "),
-                  score: subject.score,
-                })}
-              </p>
+        <div className={cn(TEXT_BODY, "mt-3 flex flex-col gap-4")}>
+          <div>
+            <h3 className="font-medium">{t("scoring.formula.how_title")}</h3>
+            <ol data-testid="scoring-steps" className="mt-2 flex list-decimal flex-col gap-1 pl-5">
+              <li>{t("scoring.formula.step_factor")}</li>
+              <li>{t("scoring.formula.step_direction")}</li>
+              <li>{t("scoring.formula.step_pillar")}</li>
+              <li>
+                {example
+                  ? t("scoring.formula.step_points_example", {
+                      label: example.label,
+                      level: example.level,
+                      weight: example.weight,
+                      points: example.points,
+                    })
+                  : t("scoring.formula.step_points")}
+              </li>
+              <li>{t("scoring.formula.step_score")}</li>
+              <li>{t("scoring.formula.step_relative")}</li>
+            </ol>
+          </div>
+          {scored ? (
+            <div className="flex flex-col gap-3 tabular-nums">
               {subject.pillars.map((pillar) => (
-                <div key={pillar.id}>
-                  <p>
-                    {t("scoring.formula.pillar", {
-                      label: pillar.label,
-                      weight: pillar.weight,
-                      level: pillar.level,
-                      points: pillar.points,
-                    })}
-                  </p>
-                  <p className="pl-3 text-muted-foreground">
-                    {t("scoring.formula.level", { level: pillar.level, parts: parts(pillar.factors) })}
-                  </p>
-                  {pillar.factors.map((factor) => (
-                    <p key={factor.id} className="pl-3 text-muted-foreground">
-                      {factorLine(factor)}
-                    </p>
-                  ))}
-                </div>
+                <PillarScheme key={pillar.id} pillar={pillar} />
               ))}
+              <div data-testid="scoring-scheme-result" className="flex flex-wrap items-center gap-2">
+                <span className={cn(SCHEME_BOX, "font-medium")}>
+                  {t("scoring.formula.score_box", { score: subject.score })}
+                </span>
+                {band ? (
+                  <>
+                    <SchemeArrow />
+                    <span className={SCHEME_BOX}>{t("scoring.formula.band_box", band)}</span>
+                  </>
+                ) : null}
+              </div>
             </div>
           ) : null}
-          <ul className={cn(TEXT_BODY, "list-disc pl-4 text-muted-foreground")}>
-            <li>{t("scoring.formula.percentile_rule")}</li>
+          <ul className="list-disc pl-4 text-muted-foreground">
             {detail.winsor_low != null && detail.winsor_high != null ? (
               <li>
                 {t("scoring.formula.clip_rule", { low: detail.winsor_low, high: detail.winsor_high })}
               </li>
             ) : null}
-            <li>{t("scoring.formula.level_rule")}</li>
             <li>{t("scoring.formula.rounding_rule")}</li>
           </ul>
         </div>
       ) : null}
     </section>
   );
+}
+
+function PillarScheme({ pillar }: { pillar: ScorePillar }) {
+  const { t } = useTranslation();
+  const shares = factorShares(pillar.factors);
+  const several = pillar.factors.length > 1;
+
+  return (
+    <div data-testid="scoring-scheme-pillar" className="rounded-lg border p-3">
+      <p className="font-medium">
+        {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-1.5">
+          {pillar.factors.map((factor, index) => (
+            <div key={factor.id} className={SCHEME_BOX}>
+              <p>
+                {t("scoring.formula.factor_value", {
+                  label: factor.label,
+                  value: formatValue(factor.raw, factor.unit),
+                })}
+              </p>
+              <p className="text-muted-foreground">
+                {[
+                  factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
+                  t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
+                  several ? t("scoring.formula.share", { share: shares[index] }) : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+          ))}
+        </div>
+        <SchemeArrow />
+        <span className={cn(SCHEME_BOX, "font-medium")}>
+          {t("scoring.formula.level_box", { level: pillar.level })}
+        </span>
+        <SchemeArrow />
+        <span className={SCHEME_BOX}>
+          {t("scoring.formula.points_box", { level: pillar.level, weight: pillar.weight, points: pillar.points })}
+        </span>
+      </div>
+      {pillar.factors.length > 0 ? (
+        <p className="mt-2 text-muted-foreground">
+          {several
+            ? t("scoring.formula.many_factors")
+            : t("scoring.formula.one_factor", { label: pillar.label })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function SchemeArrow() {
+  return <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+function factorShares(factors: ScoreFactor[]): number[] {
+  const total = factors.reduce((sum, factor) => sum + (factor.weight ?? 0), 0);
+  const weighted = total > 0 && factors.every((factor) => factor.weight != null);
+  return factors.map((factor) =>
+    Math.round(weighted ? ((factor.weight ?? 0) / total) * 100 : 100 / factors.length),
+  );
+}
+
+function bandRange(
+  bands: ScoreDetail["bands"],
+  id: string | null,
+): { label: string; min: number; max: number } | null {
+  const index = bands.findIndex((band) => band.id === id);
+  const band = bands[index];
+  if (!band) return null;
+  const next = bands[index + 1];
+  return { label: band.label, min: band.min, max: next ? next.min - 1 : 100 };
 }
 
 function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
@@ -603,6 +659,11 @@ function tone(value: number | null | undefined): string {
 function formatRaw(value: number): string {
   if (Number.isInteger(value)) return String(value);
   return value.toFixed(2);
+}
+
+function formatValue(value: number, unit: string | null): string {
+  if (unit === "%") return `${Math.round(value)}%`;
+  return `${formatRaw(value)} ${unit ?? ""}`.trim();
 }
 
 function periodLabel(from: string, to: string): string {

@@ -94,19 +94,19 @@ const DETAIL: ScoreDetail = {
     rank: 2,
     pillars: [
       pillar("flow", "Flow", 33, 11, 33, "developing", "Developing", [
-        ["friction", "Review wait", "share", 0.43, 0.2],
+        ["friction", "Review wait", "%", 43, 20],
       ]),
       pillar("delivery", "Delivery", 24, 16, 67, "solid", "Solid", [
         ["merged", "PRs merged", "PRs", 6, 4],
         ["closed", "Tasks closed", "tasks", 9, 7],
       ]),
       pillar("craft", "Craft & rework", 24, 16, 67, "solid", "Solid", [
-        ["abandonment", "PR abandonment", "rate", 0.08, 0.12],
-        ["unreviewed", "Merges without approval", "rate", 0.05, 0.09],
+        ["abandonment", "PR abandonment", "%", 8, 12],
+        ["unreviewed", "Merges without approval", "%", 5, 9],
       ]),
       pillar("engagement", "Engagement", 19, 15, 79, "strong", "Strong", [
         ["reviews", "Reviews performed", "reviews", 12, 8],
-        ["coverage", "Review coverage", "rate", 0.91, 0.8],
+        ["coverage", "Review coverage", "%", 91, 80],
         ["comments", "Comments on others", "comments", 18, 11],
         ["commits", "Commits", "commits", 24, 16],
         ["opened", "PRs opened", "PRs", 5, 4],
@@ -134,9 +134,9 @@ const DETAIL: ScoreDetail = {
       pillar_label: "Flow",
       factor_id: "friction",
       factor_label: "Review wait",
-      unit: "share",
-      you: 0.43,
-      them: 0.17,
+      unit: "%",
+      you: 43,
+      them: 17,
     },
     context: [],
   },
