@@ -133,14 +133,8 @@ fn the_default_config_scores_the_engineer_metrics() {
                 50
             ),
             ("delivery", "tasks.closed", Direction::HigherIsBetter, 50),
-            (
-                "quality",
-                "git.merges_without_approval_rate",
-                Direction::LowerIsBetter,
-                34
-            ),
-            ("quality", "git.pr_size", Direction::LowerIsBetter, 33),
-            ("quality", "tasks.reopen_rate", Direction::LowerIsBetter, 33),
+            ("quality", "git.pr_size", Direction::LowerIsBetter, 50),
+            ("quality", "tasks.reopen_rate", Direction::LowerIsBetter, 50),
             (
                 "code_review",
                 "git.reviews_performed",
@@ -238,7 +232,7 @@ fn the_default_config_labels_percent_factors_with_a_percent_sign() {
         .map(|factor| (factor.id.as_str(), factor.unit.as_deref()))
         .collect();
 
-    for id in ["unreviewed", "reopened"] {
+    for id in ["reopened"] {
         assert_eq!(units.get(id), Some(&Some("%")), "{id}");
     }
 }

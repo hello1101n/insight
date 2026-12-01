@@ -470,19 +470,11 @@ fn default_document() -> ScoringConfig {
                 33,
                 vec![
                     factor(
-                        "unreviewed",
-                        "Merges without approval",
-                        builtin("git.merges_without_approval_rate"),
-                        Direction::LowerIsBetter,
-                        34,
-                        Some("%"),
-                    ),
-                    factor(
                         "pr_size",
                         "PR size",
                         builtin("git.pr_size"),
                         Direction::LowerIsBetter,
-                        33,
+                        50,
                         Some("lines"),
                     ),
                     factor(
@@ -490,7 +482,7 @@ fn default_document() -> ScoringConfig {
                         "Tasks reopened",
                         builtin("tasks.reopen_rate"),
                         Direction::LowerIsBetter,
-                        33,
+                        50,
                         Some("%"),
                     ),
                 ],
