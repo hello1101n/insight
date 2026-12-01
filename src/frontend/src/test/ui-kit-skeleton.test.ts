@@ -10,12 +10,12 @@ const KIT = path.resolve(
 // INVARIANT: below this contrast ratio a loading placeholder does not read against the surface under it.
 const VISIBLE_CONTRAST = 1.1;
 
+const HEX_DECLARATION = /(?<![\w-])(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g;
+
 const valuesOf = (theme: string, token: string) =>
-  [
-    ...theme.matchAll(
-      new RegExp(String.raw`(?<![\w-])${token}:\s*(#[0-9a-fA-F]{6})\s*;`, "g")
-    ),
-  ].map((match) => match[1].toLowerCase());
+  [...theme.matchAll(HEX_DECLARATION)]
+    .filter((match) => match[1] === token)
+    .map((match) => match[2].toLowerCase());
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((at) => {
