@@ -11,6 +11,7 @@ Proxy source code, Dockerfile, and deployment docs:
 
 - [Chat and Cowork PRD](specs/CHAT-AND-COWORK-PRD.md) sets what Team tenants get from chat and Cowork usage.
 - [Chat and Cowork design](specs/CHAT-AND-COWORK-DESIGN.md) sets how the streams read, gate and map that data.
+- [Paged read completeness](specs/PAGED-READ-COMPLETENESS.md) records the open paging problem both daily per-member reads share.
 
 
 ## Prerequisites

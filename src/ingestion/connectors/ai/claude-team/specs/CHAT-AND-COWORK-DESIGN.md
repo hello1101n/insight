@@ -65,7 +65,7 @@ Bronze keeps every read, so a day's served state comes from its newest admitted 
 
 ## Known residual
 
-The page counts come from the envelope stream's walk and the rows from the member stream's walk. They are separate requests, and the gate compares the two. A list that changes between them usually makes the counts disagree, so the read is rejected and the next sync re-reads the day. A change that exactly offsets a skip would pass: a member who becomes active between the two walks while the member walk skips another.
+The page counts come from the envelope stream's walk and the rows from the member stream's walk. They are separate requests, and the gate compares the two. A list that changes between them usually makes the counts disagree, so the read is rejected and the next sync re-reads the day. A change that exactly offsets a skip would pass: a member who becomes active between the two walks while the member walk skips another. [PAGED-READ-COMPLETENESS.md](PAGED-READ-COMPLETENESS.md) records this and the paging problem it comes from, for every stream that has it.
 
 ## Tests
 
