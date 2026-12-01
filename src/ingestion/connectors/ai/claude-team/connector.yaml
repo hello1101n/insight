@@ -636,6 +636,13 @@ streams:
               http_codes: [403]
               action: IGNORE
               error_message: "claude.ai returned 403 — the session is not an organisation Owner or Admin. Stream skipped, sync continues."
+            # WORKAROUND: a day before the vendor's data floor is a 400 naming the
+            # floor. Matching the message, not the status, keeps a floor the vendor
+            # moves later from failing every sync at the stuck cursor.
+            - type: HttpResponseFilter
+              error_message_contains: "is only available from"
+              action: IGNORE
+              error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
       record_selector:
         type: RecordSelector
         extractor:
@@ -659,7 +666,7 @@ streams:
         type: MinMaxDatetime
         datetime: "{{ config.get('start_date') or day_delta(-7, format='%Y-%m-%d') }}"
         datetime_format: "%Y-%m-%d"
-        min_datetime: "2025-11-24"
+        min_datetime: "2026-01-01"
       lookback_window: P2D
       step: P1D
       cursor_granularity: P1D
@@ -822,8 +829,10 @@ spec:
           Earliest date to backfill the daily streams
           (`claude_team_code_metrics`, `claude_team_member_activity` and
           their `_org` envelopes) from (YYYY-MM-DD). Default: 7 days ago.
-          Earliest accepted: "2025-11-24". Has no effect on the three
-          full-snapshot streams.
+          Each stream starts no earlier than its own floor: "2025-11-24"
+          for the Claude Code streams, "2026-01-01" for the member
+          activity streams. Has no effect on the three full-snapshot
+          streams.
         default: ""
         order: 5
     additionalProperties: true

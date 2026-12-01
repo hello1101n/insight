@@ -51,7 +51,7 @@ stringData:
 | `claude_org_id` | Yes | UUID of the claude.ai organisation. Find via DevTools console: `fetch('/api/organizations').then(r=>r.json()).then(console.table)` |
 | `proxy_url` | Yes | Base URL of the customer-deployed claude-team-proxy. No default — must be set per installation. |
 | `proxy_auth_token` | Yes | Bearer token sent as `Authorization: Bearer <token>` on every request to the proxy. Must match the proxy's `PROXY_AUTH_TOKEN` env var. |
-| `start_date` | No | Earliest date for the daily streams' backfill (YYYY-MM-DD): `claude_team_code_metrics`, `claude_team_member_activity` and their `_org` envelopes. Default: 7 days ago. Absolute earliest: `2025-11-24`. Has no effect on the three snapshot streams. |
+| `start_date` | No | Earliest date for the daily streams' backfill (YYYY-MM-DD): `claude_team_code_metrics`, `claude_team_member_activity` and their `_org` envelopes. Default: 7 days ago. Each stream starts no earlier than its floor: `2025-11-24` for the Claude Code streams, `2026-01-01` for the member activity streams. Has no effect on the three snapshot streams. |
 
 > **The claude.ai sessionKey is NOT in this Secret.** It lives only on the customer's proxy container. Cookie rotation is the customer's responsibility — Insight never sees it.
 
@@ -87,7 +87,8 @@ These fields are added to every record by the connector — do **not** put them 
 - **`claude_team_code_metrics_org`**: the same request as `claude_team_code_metrics`, but the record is the response envelope rather than its `users` array, so it captures the org-level `pr_attribution` and top-user rankings. One request and one row per day; the per-user array and the paging flag are stripped so the roster is not stored twice. No Silver target — the AI class contracts are per-person, and the vendor keeps no history of these values, so Bronze is where they are retained.
 - **`claude_team_member_activity`**: one request per page per day, sorted by `days_active`, the one accepted sort that keeps members whose other counters are zero. Every field of the member row is kept; `claude_team__ai_assistant_usage` maps its chat and Cowork counters into `class_ai_assistant_usage`. Every member ties on the sort, so a page walk can skip or repeat a member; staging admits a read only when its distinct members equal its own envelope's `total` and that envelope is not `truncated`.
 - **`claude_team_member_activity_org`**: the envelope of the same request's first page, one row per read, carrying `total` (members active that day), `truncated` and the paging fields. Stored only for days with member rows, so its cursor never passes the member cursor.
-- **Hard floor `2025-11-24`**: the earliest date for which data exists in the reference org. Going earlier returns empty pages. Operators with older data can override via `start_date`.
+- **Hard floor `2025-11-24`** for the Claude Code streams: the earliest date for which data exists in the reference org. Going earlier returns empty pages. Operators with older data can override via `start_date`.
+- **Hard floor `2026-01-01`** for the member activity streams: the vendor answers an earlier day with HTTP 400 `Data is only available from <date> onwards.` The connector reads that 400 as an empty day, matched on the message, so a floor the vendor moves later skips the days before it instead of failing the sync. Any other 400 still fails it.
 
 ## Silver Targets
 

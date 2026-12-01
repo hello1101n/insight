@@ -12,7 +12,15 @@ from __future__ import annotations
 import json
 
 from config import MEMBER_ACTIVITY_URL, ClaudeTeamConfigBuilder
-from connector_tests import HttpMocker, HttpRequest, HttpResponse, assert_records_conform, load_fixture, read_stream
+from connector_tests import (
+    HttpMocker,
+    HttpRequest,
+    HttpResponse,
+    assert_records_conform,
+    load_fixture,
+    read_stream,
+    read_streams,
+)
 from freezegun import freeze_time
 
 _CONNECTOR = "ai/claude-team"
@@ -46,15 +54,20 @@ def _page(members: list[dict], *, page: int, total: int, has_more: bool, truncat
     return HttpResponse(body=json.dumps(body), status_code=200)
 
 
-def _params(page: int) -> dict[str, str]:
+def _params(page: int, day: str = _DAY) -> dict[str, str]:
     return {
         "sort": "days_active",
         "order": "desc",
         "page": str(page),
         "page_size": str(_PAGE_SIZE),
-        "start_date": _DAY,
-        "end_date": _DAY,
+        "start_date": day,
+        "end_date": day,
     }
+
+
+def _refused(message: str) -> HttpResponse:
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    return HttpResponse(body=json.dumps(body), status_code=400)
 
 
 def _config() -> dict:
@@ -149,3 +162,58 @@ def test_a_403_leaves_both_streams_empty_and_the_sync_green(http_mocker: HttpMoc
 
     assert not members.errors and not envelopes.errors
     assert members.records == [] and envelopes.records == []
+
+
+def test_a_start_date_before_the_vendor_floor_asks_for_no_earlier_day(http_mocker: HttpMocker) -> None:
+    """The endpoint holds nothing before 2026-01-01, so a start_date set for the Claude
+    Code streams' older floor begins the member activity walk at 2026-01-01."""
+    day = "2026-01-01"
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1, day)),
+        _page([_member(1)], page=1, total=1, has_more=False),
+    )
+    config = ClaudeTeamConfigBuilder().with_start_date("2025-12-30").build()
+
+    with freeze_time(f"{day}T23:50:00Z"):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], config)
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    assert {r.record.data["metric_date"] for r in output.records} == {day}
+
+
+def test_a_day_the_vendor_refuses_as_before_its_floor_reads_as_empty(http_mocker: HttpMocker) -> None:
+    """A floor the vendor moves later answers the days before it with a 400 naming the
+    floor. Those days hold nothing, and the walk goes on to the days after them."""
+    refused, served = "2026-03-01", "2026-03-02"
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1, refused)),
+        _refused(f"Data is only available from {served} onwards."),
+    )
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1, served)),
+        _page([_member(1)], page=1, total=1, has_more=False),
+    )
+    config = ClaudeTeamConfigBuilder().with_start_date(refused).build()
+
+    with freeze_time(f"{served}T23:50:00Z"):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], config)
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    assert {(r.record.stream, r.record.data["metric_date"]) for r in output.records} == {
+        (_MEMBER_STREAM, served),
+        (_ORG_STREAM, served),
+    }
+
+
+def test_any_other_400_still_fails_the_read(http_mocker: HttpMocker) -> None:
+    """Only the floor refusal is an empty day; a 400 for anything else is a broken request."""
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
+        _refused("page_size: Input should be less than or equal to 100"),
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config(), expecting_exception=True)
+
+    assert output.errors, "a 400 that names no data floor must fail the read"
+    assert output.records == []
