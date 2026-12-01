@@ -16,11 +16,21 @@ import i18n from "@/i18n";
 const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false },
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
+  definitions: {} as Record<string, { description: string | null; explanation: string | null }>,
+  personal: [] as Array<{ metric_key: string; description: string | null; explanation: string | null }>,
 }));
 
 vi.mock("@/queries/scoring", () => ({
   useScoreList: () => mocks.list,
   useScoreDetail: () => mocks.detail,
+}));
+
+vi.mock("@/queries/metric-definitions", () => ({
+  useMetricDefinition: (key: string | null) => (key ? (mocks.definitions[key] ?? null) : null),
+}));
+
+vi.mock("@/queries/metrics-view", () => ({
+  usePersonalMetricDefinitions: () => ({ data: mocks.personal }),
 }));
 
 import { ScoringScreen } from "./scoring-view";
@@ -110,6 +120,7 @@ function detail(): ScoreDetail {
               median: 0.2,
               weight: 100,
               direction: "lower_is_better",
+              source: { kind: "builtin", metric_key: "git.review_wait_share" },
             },
           ],
         },
@@ -153,7 +164,73 @@ describe("ScoringScreen", () => {
     portalRouter.reset("/people/manager/team/score");
     mocks.list = { data: list(), isPending: false, isError: false };
     mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
+    mocks.definitions = {
+      "git.review_wait_share": {
+        description: "Typical share of pull request cycle time spent waiting for first review",
+        explanation: "Median percentage of open-to-merge time elapsed before the first submitted review.",
+      },
+    };
+    mocks.personal = [];
     await i18n.changeLanguage("en");
+  });
+
+  it("explains what a metric is and how it is calculated in the ingredients and the calculation", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+
+    const about = screen.getAllByRole("button", { name: "About Review wait" });
+    expect(about).toHaveLength(2);
+    await user.click(about[1]);
+    expect(
+      await screen.findByText("Typical share of pull request cycle time spent waiting for first review"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("How it is calculated")).toBeInTheDocument();
+    expect(
+      screen.getByText("Median percentage of open-to-merge time elapsed before the first submitted review."),
+    ).toBeInTheDocument();
+  });
+
+  it("explains a personal metric with its own description", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const personal = detail();
+    personal.person.pillars[0].factors[0] = {
+      ...personal.person.pillars[0].factors[0],
+      source: { kind: "personal", metric_id: "7b0c3d1e-0000-4000-8000-000000000009" },
+    };
+    mocks.personal = [
+      {
+        metric_key: "personal.7b0c3d1e-0000-4000-8000-000000000009",
+        description: "Reviews the person left on other people's pull requests.",
+        explanation: null,
+      },
+    ];
+    mocks.detail = { data: personal, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "About Review wait" }));
+
+    expect(await screen.findByText("Reviews the person left on other people's pull requests.")).toBeInTheDocument();
+    expect(screen.queryByText("How it is calculated")).not.toBeInTheDocument();
+  });
+
+  it("shows no metric info for a run saved without metric sources", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const old = detail();
+    old.person.pillars[0].factors[0] = { ...old.person.pillars[0].factors[0], source: null };
+    mocks.detail = { data: old, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+
+    expect(screen.queryByRole("button", { name: "About Review wait" })).not.toBeInTheDocument();
   });
 
   it("lists the people identity returned and opens one score", async () => {
@@ -364,7 +441,6 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("button", { name: /Flow/ })).toHaveTextContent("100% · 1 metric");
-    expect(screen.getByText("What the score is made of. Open a pillar to see its metrics against the team.")).toBeInTheDocument();
   });
 
   it("centres each band name under its range on the bar", () => {
@@ -475,7 +551,7 @@ describe("ScoringScreen", () => {
     expect(screen.queryByTestId("scoring-scheme-result")).not.toBeInTheDocument();
   });
 
-  it("shows a percent factor as a whole percent in the score ingredients", async () => {
+  it("shows a percent metric as a whole percent in the score ingredients", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const percent = detail();
@@ -490,7 +566,38 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(screen.getByText("Review wait: 25% · team median 20%")).toBeInTheDocument();
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait: 25% · median 20%$/);
+  });
+
+  it("opens a pillar's metrics as a bullet list under a chevron", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    const flow = screen.getByRole("button", { name: /Flow/ });
+    expect(flow).toHaveAttribute("aria-expanded", "false");
+    await user.click(flow);
+
+    expect(flow).toHaveAttribute("aria-expanded", "true");
+    const metrics = screen.getByRole("list", { name: "Flow metrics" });
+    expect(metrics).toHaveClass("list-disc");
+    expect(within(metrics).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("compares each metric with the median of the people the viewer can see", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait: 0.43 share · median 0.20 share$/);
+    expect(
+      screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/team median/)).not.toBeInTheDocument();
   });
 
   it("says when a score has not been published", () => {

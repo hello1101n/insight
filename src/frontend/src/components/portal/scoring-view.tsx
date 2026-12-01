@@ -13,7 +13,10 @@ import {
 import { CustomApiError, isDenied } from "@/api/custom-client";
 import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
+import { useMetricDefinition } from "@/queries/metric-definitions";
+import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
+import { personalKey } from "@/lib/portal/personal-metrics";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -221,15 +224,23 @@ export function ScoreDetailView({
       {subject.scored ? (
         <section className="rounded-xl border p-5">
           <h2 className="font-medium">{t("scoring.ingredients")}</h2>
-          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help")}</p>
+          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help", { scored: detail.scored })}</p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-3 py-3 text-left"
+                  aria-expanded={open === pillar.id}
+                  className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
                   onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
                 >
+                  <ChevronRight
+                    aria-hidden
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground transition-transform",
+                      open === pillar.id && "rotate-90",
+                    )}
+                  />
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
@@ -241,11 +252,23 @@ export function ScoreDetailView({
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
                 {open === pillar.id ? (
-                  <ul className="mb-3 ml-6 text-sm text-muted-foreground">
+                  <ul
+                    aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
+                    className="mb-3 ml-12 flex list-disc flex-col gap-1 pl-4 text-sm text-muted-foreground"
+                  >
                     {pillar.factors.map((factor) => (
-                      <li key={factor.id} className="py-1">
-                        {factor.label}: {formatValue(factor.raw, factor.unit)} · {t("scoring.team_median")}{" "}
-                        {factor.median == null ? "—" : formatValue(factor.median, factor.unit)}
+                      <li key={factor.id} data-testid="scoring-metric-row">
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <span className="text-foreground">{factor.label}:</span>{" "}
+                          <span className="tabular-nums text-foreground">{formatValue(factor.raw, factor.unit)}</span>{" "}
+                          <span>·</span>{" "}
+                          <span className="tabular-nums">
+                            {t("scoring.median_value", {
+                              value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                            })}
+                          </span>
+                          <MetricInfo factor={factor} />
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -465,6 +488,46 @@ function InfoTip({ title, body }: { title: string; body: string }) {
   );
 }
 
+function MetricInfo({ factor }: { factor: ScoreFactor }) {
+  const { t } = useTranslation();
+  const source = factor.source ?? null;
+  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
+  const personal = usePersonalMetricDefinitions();
+  const definition =
+    source?.kind === "personal"
+      ? (personal.data?.find((item) => item.metric_key === personalKey(source.metric_id)) ?? null)
+      : builtin;
+  const description = definition?.description?.trim();
+  const explanation = definition?.explanation?.trim();
+  if (!description && !explanation) return null;
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("metrics_view.about_metric", { label: factor.label })}
+            className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 gap-2 p-3">
+        <PopoverTitle className={TEXT_NAME}>{factor.label}</PopoverTitle>
+        {description ? <PopoverDescription className={TEXT_BODY}>{description}</PopoverDescription> : null}
+        {explanation ? (
+          <div className={TEXT_BODY}>
+            <p className="font-medium">{t("scoring.metric_how")}</p>
+            <p className="text-muted-foreground">{explanation}</p>
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 const SCHEME_BOX = "rounded-md border bg-muted/40 px-3 py-1.5";
 
 function Calculation({ detail }: { detail: ScoreDetail }) {
@@ -545,11 +608,12 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
         <div className="flex min-w-0 flex-col gap-1.5">
           {pillar.factors.map((factor, index) => (
             <div key={factor.id} className={SCHEME_BOX}>
-              <p>
+              <p className="flex items-center gap-1">
                 {t("scoring.formula.metric_value", {
                   label: factor.label,
                   value: formatValue(factor.raw, factor.unit),
                 })}
+                <MetricInfo factor={factor} />
               </p>
               <p className="text-muted-foreground">
                 {[
@@ -670,7 +734,6 @@ function formatValue(value: number, unit: string | null): string {
   if (unit === "%") return `${Math.round(value)}%`;
   return `${formatRaw(value)} ${unit ?? ""}`.trim();
 }
-
 function periodLabel(from: string, to: string): string {
   return formatRange(from, dayBefore(to));
 }

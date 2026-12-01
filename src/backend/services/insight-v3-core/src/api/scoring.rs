@@ -1063,6 +1063,7 @@ fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -
                 "median": show_ranks.then_some(factor.median),
                 "weight": factor.weight,
                 "direction": factor.direction,
+                "source": factor.source,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "change": person.change,
@@ -1532,6 +1533,11 @@ mod tests {
         let factor = &detail["person"]["pillars"][0]["factors"][0];
         assert_eq!(factor["weight"], 100, "{detail}");
         assert_eq!(factor["direction"], "higher_is_better", "{detail}");
+        assert_eq!(
+            factor["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            "{detail}"
+        );
     }
 
     #[tokio::test]

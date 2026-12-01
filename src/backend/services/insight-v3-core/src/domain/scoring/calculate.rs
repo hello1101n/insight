@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Direction, InputPerson, ScoringConfig};
+use super::{Direction, FactorSource, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Report {
@@ -69,6 +69,8 @@ pub(crate) struct FactorScore {
     pub(crate) weight: Option<u16>,
     #[serde(default)]
     pub(crate) direction: Option<Direction>,
+    #[serde(default)]
+    pub(crate) source: Option<FactorSource>,
 }
 
 fn default_scoring_version() -> String {
@@ -466,6 +468,7 @@ fn score_person(
                 median: scale.median,
                 weight: Some(factor.weight),
                 direction: Some(factor.direction),
+                source: Some(factor.source.clone()),
             });
         }
         if weight == 0.0 {
