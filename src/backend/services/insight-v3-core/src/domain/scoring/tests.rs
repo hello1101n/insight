@@ -89,9 +89,72 @@ fn the_default_config_is_saved_as_written() {
             .iter()
             .map(|pillar| pillar.id.as_str())
             .collect::<Vec<_>>(),
-        ["flow", "delivery", "craft", "engagement"]
+        ["delivery", "quality", "code_review"]
     );
     assert!(super::ScoringConfig::parse(serde_json::to_value(&config).unwrap_or_default()).is_ok());
+}
+
+#[test]
+fn the_default_config_weighs_its_pillars_equally() {
+    let config = super::default_config();
+    let weights: Vec<u16> = config.pillars.iter().map(|pillar| pillar.weight).collect();
+
+    assert_eq!(weights, [34, 33, 33]);
+}
+
+#[test]
+fn the_default_config_scores_the_engineer_metrics() {
+    let config = super::default_config();
+    let factors: Vec<(&str, &str, Direction, u16)> = config
+        .pillars
+        .iter()
+        .flat_map(|pillar| {
+            pillar.factors.iter().map(move |factor| {
+                let FactorSource::Builtin { metric_key } = &factor.source else {
+                    panic!("{} is a built-in metric", factor.id);
+                };
+                (
+                    pillar.id.as_str(),
+                    metric_key.as_str(),
+                    factor.direction,
+                    factor.weight,
+                )
+            })
+        })
+        .collect();
+
+    assert_eq!(
+        factors,
+        [
+            (
+                "delivery",
+                "git.default_branch_prs_merged",
+                Direction::HigherIsBetter,
+                50
+            ),
+            ("delivery", "tasks.closed", Direction::HigherIsBetter, 50),
+            (
+                "quality",
+                "git.merges_without_approval_rate",
+                Direction::LowerIsBetter,
+                34
+            ),
+            ("quality", "git.pr_size", Direction::LowerIsBetter, 33),
+            ("quality", "tasks.reopen_rate", Direction::LowerIsBetter, 33),
+            (
+                "code_review",
+                "git.reviews_performed",
+                Direction::HigherIsBetter,
+                50
+            ),
+            (
+                "code_review",
+                "git.pr_comments_on_others",
+                Direction::HigherIsBetter,
+                50
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -175,7 +238,7 @@ fn the_default_config_labels_percent_factors_with_a_percent_sign() {
         .map(|factor| (factor.id.as_str(), factor.unit.as_deref()))
         .collect();
 
-    for id in ["friction", "abandonment", "unreviewed", "coverage"] {
+    for id in ["unreviewed", "reopened"] {
         assert_eq!(units.get(id), Some(&Some("%")), "{id}");
     }
 }
