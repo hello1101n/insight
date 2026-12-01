@@ -1,0 +1,105 @@
+spec_version: 1
+description: >
+  Regression for #3172 on Claude Team chat and Cowork: a read that did not bring
+  every member active that day never becomes that day's state.
+
+  claude_team_member_activity pages one day sorted by days_active, and on a
+  one-day read every member ties on that sort, so a member can fall between two
+  pages while every request succeeds. claude_team_member_activity_org stores the
+  envelope of each read, keyed by the read, carrying `total` (the members the
+  vendor counts as active that day) and `truncated`. Staging admits a read's
+  member rows only when its distinct members equal its own envelope's total and
+  that envelope is not truncated.
+
+  alice's rows carry chat messages and bob's carry Cowork messages, so both
+  surfaces pass through the gate:
+
+    Nov 15  complete      envelope of read 15 counts 2; alice and bob arrived.
+                          Admitted.                            alice 1 · bob 1
+    Nov 16  short         envelope of read 16 counts 2; only alice arrived.
+                          Rejected whole, alice's own row too.         alice 2
+    Nov 17  unreferenced  read 17 stored no envelope. Rejected.        alice 4
+    Nov 18  truncated     envelope of read 18 counts 1, alice arrived, but
+                          the envelope says truncated. Rejected.       alice 8
+    Nov 19  two reads     read 19 counts 1 and returned bob: admitted. Read 20
+                          counts 2 and returned alice only: rejected. Each read
+                          is judged against its own envelope.  bob 16 · alice 32
+    Nov 21  empty         envelope of read 22 counts 2 and no member row was
+                          stored. Nothing is served; the check reports it.
+
+  alice's window is therefore 1; with the gate removed it would be 47. bob's is
+  1 + 16 = 17.
+
+  A second instance, claude-team-silent, lands a Claude Code envelope and no
+  member activity envelope, as a 403 on the activity endpoint leaves it; the
+  silence check reports it and leaves claude-team-test, whose member activity
+  reads keep pace with its Claude Code reads, alone.
+
+bronze:
+  bronze_bamboohr.employees:
+    - $ref: ../templates/people.yaml#/templates/alice
+    - $ref: ../templates/people.yaml#/templates/bob
+
+  bronze_claude_team.claude_team_member_activity_org:
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-15", unique_key: ma-org-20261115-r15, total: 2,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-16", unique_key: ma-org-20261116-r16, total: 2,
+        _airbyte_extracted_at: "2026-11-16T23:50:00Z", _airbyte_meta: '{"sync_id":16,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-18", unique_key: ma-org-20261118-r18, total: 1, truncated: true,
+        _airbyte_extracted_at: "2026-11-18T23:50:00Z", _airbyte_meta: '{"sync_id":18,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-19", unique_key: ma-org-20261119-r19, total: 1,
+        _airbyte_extracted_at: "2026-11-19T20:00:00Z", _airbyte_meta: '{"sync_id":19,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-19", unique_key: ma-org-20261119-r20, total: 2,
+        _airbyte_extracted_at: "2026-11-19T23:50:00Z", _airbyte_meta: '{"sync_id":20,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-21", unique_key: ma-org-20261121-r22, total: 2,
+        _airbyte_extracted_at: "2026-11-21T23:50:00Z", _airbyte_meta: '{"sync_id":22,"changes":[]}' }
+
+  bronze_claude_team.claude_team_member_activity:
+    # ── Nov 15 · complete ─────────────────────────────────────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-15",
+        unique_key: ma-alice-20261115, chat_count: 1, message_count: 1,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-15",
+        unique_key: ma-bob-20261115, cowork_session_count: 1, cowork_message_count: 1,
+        _airbyte_extracted_at: "2026-11-15T23:50:00Z", _airbyte_meta: '{"sync_id":15,"changes":[]}' }
+
+    # ── Nov 16 · short: the envelope counts 2, bob never arrived ──────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-16",
+        unique_key: ma-alice-20261116, chat_count: 1, message_count: 2,
+        _airbyte_extracted_at: "2026-11-16T23:50:00Z", _airbyte_meta: '{"sync_id":16,"changes":[]}' }
+
+    # ── Nov 17 · unreferenced: no envelope for read 17 ────────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-17",
+        unique_key: ma-alice-20261117, chat_count: 1, message_count: 4,
+        _airbyte_extracted_at: "2026-11-17T23:50:00Z", _airbyte_meta: '{"sync_id":17,"changes":[]}' }
+
+    # ── Nov 18 · truncated: the count matches, the envelope says truncated ────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-18",
+        unique_key: ma-alice-20261118, chat_count: 1, message_count: 8,
+        _airbyte_extracted_at: "2026-11-18T23:50:00Z", _airbyte_meta: '{"sync_id":18,"changes":[]}' }
+
+    # ── Nov 19 · two reads, each judged against its own envelope ──────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-19",
+        unique_key: ma-bob-20261119, cowork_session_count: 1, cowork_message_count: 16,
+        _airbyte_extracted_at: "2026-11-19T20:00:00Z", _airbyte_meta: '{"sync_id":19,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-19",
+        unique_key: ma-alice-20261119, chat_count: 1, message_count: 32,
+        _airbyte_extracted_at: "2026-11-19T23:50:00Z", _airbyte_meta: '{"sync_id":20,"changes":[]}' }
+
+  bronze_claude_team.claude_team_code_metrics_org:
+    # claude-team-test: its newest Claude Code read is two days after its newest
+    # member activity read, inside the seven-day window.
+    - { $ref: ../templates/claude_team_metrics_org.yaml#/templates/claude_team_metrics_org,
+        metric_date: "2026-11-23", unique_key: cm-org-20261123, total_users: 1,
+        _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":24,"changes":[]}' }
+    # claude-team-silent: Claude Code reads land, member activity never does.
+    - { $ref: ../templates/claude_team_metrics_org.yaml#/templates/claude_team_metrics_org,
+        insight_source_id: claude-team-silent,
+        metric_date: "2026-11-23", unique_key: cm-org-silent-20261123, total_users: 1,
+        _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":25,"changes":[]}' }
