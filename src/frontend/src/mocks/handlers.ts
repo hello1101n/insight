@@ -141,6 +141,9 @@ export const handlers = [
   ),
   http.post("/auth/refresh", () => HttpResponse.json(mockSessionTiming())),
   http.post("/auth/logout", () => HttpResponse.json({ rp_logout_url: null })),
+  http.get("/release/release.json", () =>
+    HttpResponse.json({ version: "0.0.0-dev", build: "mock" })
+  ),
   http.post("/api/analytics/v1/metric-results", async ({ request }) => {
     const body = (await request
       .json()
