@@ -45,10 +45,10 @@ description: >
 
   alice's window is therefore 1 + 4 + 32 + 256 = 293, and bob's 1 + 4 + 16 = 21.
 
-  A second instance, claude-team-silent, lands a Claude Code envelope and no
-  member activity envelope, as a 403 on the activity endpoint leaves it; the
-  silence check reports it and leaves claude-team-test, whose member activity
-  reads keep pace with its Claude Code reads, alone.
+  claude_team_members holds a roster read for two instances. claude-team-test
+  stored member activity envelopes up to two days before its roster read;
+  claude-team-silent stored none, as a 403 on the activity endpoint leaves it.
+  The silence check reports only claude-team-silent.
 
 bronze:
   bronze_bamboohr.employees:
@@ -177,14 +177,13 @@ bronze:
         unique_key: ma-alice-20261125-r27, chat_count: 1, message_count: 2048,
         _airbyte_extracted_at: "2026-11-25T23:50:00Z", _airbyte_meta: '{"sync_id":27,"changes":[]}' }
 
-  bronze_claude_team.claude_team_code_metrics_org:
-    # claude-team-test: its newest Claude Code read is two days after its newest
-    # member activity envelope, inside the seven-day window.
-    - { $ref: ../templates/claude_team_metrics_org.yaml#/templates/claude_team_metrics_org,
-        metric_date: "2026-11-26", unique_key: cm-org-20261126, total_users: 1,
-        _airbyte_extracted_at: "2026-11-26T23:50:00Z", _airbyte_meta: '{"sync_id":28,"changes":[]}' }
-    # claude-team-silent: Claude Code reads land, member activity never does.
-    - { $ref: ../templates/claude_team_metrics_org.yaml#/templates/claude_team_metrics_org,
+  bronze_claude_team.claude_team_members:
+    # claude-team-test: its newest envelope landed two days before this roster read.
+    - { $ref: ../templates/claude_team_member.yaml#/templates/claude_team_member,
+        unique_key: roster-test-alice, account: '{"uuid": "00000000-0000-4000-8000-000000000001", "email_address": "alice@example.com", "full_name": "Alice Example"}',
+        _airbyte_extracted_at: "2026-11-26T23:50:00Z" }
+    # claude-team-silent: a roster every sync fills, and no member activity at all.
+    - { $ref: ../templates/claude_team_member.yaml#/templates/claude_team_member,
         insight_source_id: claude-team-silent,
-        metric_date: "2026-11-26", unique_key: cm-org-silent-20261126, total_users: 1,
-        _airbyte_extracted_at: "2026-11-26T23:50:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+        unique_key: roster-silent-alice, account: '{"uuid": "00000000-0000-4000-8000-000000000001", "email_address": "alice@example.com", "full_name": "Alice Example"}',
+        _airbyte_extracted_at: "2026-11-26T23:50:00Z" }

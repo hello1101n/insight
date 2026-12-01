@@ -135,11 +135,11 @@ def test_the_read_check_reports_withheld_days_and_vendor_shortfalls(
     ]
 
 
-def test_the_silence_check_reports_only_the_instance_without_member_activity(
+def test_the_silence_check_reports_an_instance_with_a_roster_and_no_member_activity(
     spec: SpecRun, dbt_runner: DbtRunner, instance_cfg: InstanceConfig
 ) -> None:
-    """claude-team-silent lands Claude Code reads and no member activity read; claude-team-test
-    stored an envelope two days before its newest Claude Code read."""
+    """claude-team-silent reads its roster and no member activity; claude-team-test stored
+    an envelope two days before its roster read."""
     dbt_runner.build(SILENCE_CHECK)
 
     rows = clickhouse.query(
