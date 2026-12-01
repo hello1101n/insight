@@ -643,6 +643,22 @@ streams:
               error_message_contains: "is only available from"
               action: IGNORE
               error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
+            # INVARIANT: the retryable statuses stay ahead of the member-list check,
+            # or a transient error body without `members` fails the read at once.
+            - type: HttpResponseFilter
+              http_codes: [429]
+              action: RATE_LIMITED
+            - type: HttpResponseFilter
+              http_codes: [408, 500, 502, 503, 504]
+              action: RETRY
+            # WORKAROUND: a 200 that is not the member list (an HTML page from the
+            # proxy's browser, a body without `members`) decodes to no records; fail
+            # instead of reading it as an empty day the cursor then moves past.
+            - type: HttpResponseFilter
+              predicate: "{{ response.get('members') is none }}"
+              action: FAIL
+              failure_type: system_error
+              error_message: "claude.ai answered the member activity request without a member list; the body was not the activity JSON."
       record_selector:
         type: RecordSelector
         extractor:

@@ -10,7 +10,9 @@ compares the two.
 from __future__ import annotations
 
 import json
+import time
 
+import pytest
 from config import MEMBER_ACTIVITY_URL, ClaudeTeamConfigBuilder
 from connector_tests import (
     HttpMocker,
@@ -217,3 +219,45 @@ def test_any_other_400_still_fails_the_read(http_mocker: HttpMocker) -> None:
 
     assert output.errors, "a 400 that names no data floor must fail the read"
     assert output.records == []
+
+
+@pytest.fixture
+def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("<html><body>Just a moment...</body></html>", id="an HTML page"),
+        pytest.param(json.dumps({"total": 3, "page": 1, "has_more": False}), id="JSON without members"),
+    ],
+)
+def test_a_200_without_a_member_list_fails_the_read(http_mocker: HttpMocker, no_backoff: None, body: str) -> None:
+    """A 200 that is not the member list holds no records, and read as an empty day it
+    would move the cursor past a day the vendor never served."""
+    http_mocker.get(HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), HttpResponse(body=body, status_code=200))
+
+    with freeze_time(_NOW):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], _config(), expecting_exception=True)
+
+    failed = {e.trace.error.stream_descriptor.name for e in output.errors if e.trace.error.stream_descriptor}
+    assert failed == {_MEMBER_STREAM, _ORG_STREAM}, f"both streams must fail: {output.errors}"
+    assert output.records == []
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_a_transient_error_is_retried_before_the_member_list_check(
+    http_mocker: HttpMocker, no_backoff: None, status: int
+) -> None:
+    """A throttled or failed request carries no member list either; it is retried, not failed."""
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
+        [HttpResponse(body="{}", status_code=status), _page([_member(1)], page=1, total=1, has_more=False)],
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config())
+
+    assert not output.errors, f"the retry must succeed: {output.errors}"
+    assert _uuids(output) == [_member(1)["account_uuid"]]
