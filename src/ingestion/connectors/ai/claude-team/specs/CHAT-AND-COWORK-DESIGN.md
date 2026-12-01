@@ -44,13 +44,14 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 4. Read up to today and re-read the revision tail. Registry `revision` is at least `lookback_window` (#2682).
 5. Gate emission on activity, never on seat state.
 6. Bound staging increments by extraction time per instance, never by business date (#752, #4297).
-7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the gate never sees it. A `data_quality` test like `assert_ai_overage_stream_not_silent` flags a source whose `claude_team_code_metrics_org` reads land while `claude_team_member_activity_org` stays empty for seven days.
+7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the gate never sees it. A check like `assert_ai_overage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` read in the seven days up to its newest `claude_team_code_metrics_org` read.
 
 ## Tests
 
-- Data-path spec per surface: a short read never becomes the day's state, and each counter lands on its surface.
-- `data_quality` test: reports days the gate held back.
-- `data_quality` test: flags a silent source, as in rule 7.
+- Data-path specs: each counter lands on its surface, and a short read never becomes the day's state on either surface.
+- `connector_quality` check: reports days the gate held back.
+- `connector_quality` check: flags a silent source, as in rule 7.
+- Both checks read bronze, so they carry `connector_quality` and `claude-team` and run after each claude-team sync. The install-wide `data_quality` catalog may read only silver and gold.
 - `test_claude_team_stream_cursors_agree.py` covers the new pair.
 
 ## Open question
