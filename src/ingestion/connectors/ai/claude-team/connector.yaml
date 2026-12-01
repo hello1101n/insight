@@ -637,13 +637,6 @@ streams:
               http_codes: [403]
               action: IGNORE
               error_message: "claude.ai returned 403 — the session is not an organisation Owner or Primary Owner. Stream skipped, sync continues."
-            # WORKAROUND: a day before the vendor's data floor is a 400 naming the
-            # floor. Matching the message, not the status, keeps a floor the vendor
-            # moves later from failing every sync at the stuck cursor.
-            - type: HttpResponseFilter
-              error_message_contains: "is only available from"
-              action: IGNORE
-              error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
             # INVARIANT: every status that names its own handling is matched before
             # the member-list check below. That check's predicate cannot see the
             # status, so an error body reaching it fails the read at once: a
@@ -663,6 +656,14 @@ streams:
                            584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595,
                            596, 597, 598, 599]
               action: RETRY
+            # WORKAROUND: a day before the vendor's data floor is a 400 whose JSON
+            # error names the floor. Matching that parsed message, not the status,
+            # keeps a floor the vendor moves later from failing every sync at the
+            # stuck cursor; text in an HTML page or a retried status never matches.
+            - type: HttpResponseFilter
+              predicate: "{{ 'is only available from' in ((response.get('error') or {}).get('message') or '') }}"
+              action: IGNORE
+              error_message: "claude.ai holds no member activity for this day (before its data floor). Day skipped, sync continues."
             - type: HttpResponseFilter
               http_codes: [401]
               action: FAIL

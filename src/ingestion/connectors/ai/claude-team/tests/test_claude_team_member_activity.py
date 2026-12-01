@@ -362,3 +362,33 @@ def test_a_refused_credential_or_route_fails_with_what_to_check(
     first = output.errors[0].trace.error
     assert (first.failure_type.value, names in first.message) == ("config_error", True), first.message
     assert output.records == []
+
+
+def test_floor_text_in_an_html_page_never_reads_as_an_empty_day(http_mocker: HttpMocker, no_backoff: None) -> None:
+    """Only the vendor's JSON error names its data floor; the same words in a page from
+    the proxy's browser are no reason to skip the day."""
+    html = "<html><body>This page is only available from a supported browser.</body></html>"
+    http_mocker.get(HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), HttpResponse(body=html, status_code=200))
+
+    with freeze_time(_NOW):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], _config(), expecting_exception=True)
+
+    failed = {e.trace.error.stream_descriptor.name for e in output.errors if e.trace.error.stream_descriptor}
+    assert failed == {_MEMBER_STREAM, _ORG_STREAM}, f"both streams must fail: {output.errors}"
+    assert output.records == []
+
+
+def test_a_transient_status_naming_the_floor_is_retried(http_mocker: HttpMocker, no_backoff: None) -> None:
+    """The retry filters run before the floor match, so a server error whose message
+    happens to use the floor's words is retried rather than read as an empty day."""
+    body = json.dumps({"error": {"message": "Analytics is only available from the primary region."}})
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
+        [HttpResponse(body=body, status_code=503), _page([_member(1)], page=1, total=1, has_more=False)],
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config())
+
+    assert not output.errors, f"the retry must succeed: {output.errors}"
+    assert _uuids(output) == [_member(1)["account_uuid"]]
