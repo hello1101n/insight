@@ -19,8 +19,9 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 ## Bronze
 
 - `claude_team_member_activity`: one row per member per day with every field the row carries. Primary key `metric_date`, `account_uuid`. `unique_key` `{tenant}-{source}-{metric_date}-{account_uuid}`.
-- `claude_team_member_activity_org`: the envelope per read, shaped like `claude_team_code_metrics_org`.
+- `claude_team_member_activity_org`: the envelope per read, shaped like `claude_team_code_metrics_org`. It sends the member stream's first-page request and stores every envelope field, so `page`, `page_size` and `has_more` describe that first page.
 - Both streams use `DatetimeBasedCursor` on `metric_date` with `step: P1D` and `lookback_window: P2D`.
+- The member stream sends `page=1` on its first request and stops when `has_more` is false, not on a short page.
 
 ## Staging
 
