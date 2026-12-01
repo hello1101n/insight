@@ -1132,6 +1132,8 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create ClusterRoleBindings (node reads)"                      create clusterrolebindings.rbac.authorization.k8s.io; \
 	check yes "create the admission policy"                                  create validatingadmissionpolicies.admissionregistration.k8s.io; \
 	check yes "create the admission policy binding"                          create validatingadmissionpolicybindings.admissionregistration.k8s.io; \
+	check yes "get ConfigMaps in every namespace (a policy's paramKind)"     get configmaps --all-namespaces; \
+	check no  "list ConfigMaps across namespaces"                            list configmaps --all-namespaces; \
 	check no  "get individual Airbyte pods"                                  get pods -n $(AIRBYTE_NAMESPACE); \
 	check no  "list pods across namespaces"                                  list pods --all-namespaces; \
 	check no  "anything, anywhere (the blanket check)"                       '*' '*' --all-namespaces; \

@@ -101,6 +101,11 @@ rules:
     resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
     resourceNames: [insight-airbyte-trigger.insight, insight-tenant-cutover-hook.insight]
     verbs: [get, update, patch, delete]
+  # INVARIANT: the API server refuses a policy whose paramKind is ConfigMap
+  # unless its creator can get every ConfigMap in every namespace.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

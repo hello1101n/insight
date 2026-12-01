@@ -635,6 +635,22 @@ def test_connectors_platform_access_renders_without_api_discovery() -> None:
     assert resources["RoleBinding", observer_name]["metadata"]["namespace"] == "example-airbyte"
 
 
+PARAM_KIND_RESOURCES = {"ConfigMap": "configmaps"}
+
+
+def param_kind_reads(docs: list[dict]) -> list[dict]:
+    reads: list[dict] = []
+    for doc in docs:
+        if doc["kind"] != "ValidatingAdmissionPolicy" or "paramKind" not in doc["spec"]:
+            continue
+        param_kind = doc["spec"]["paramKind"]
+        group = param_kind["apiVersion"].rpartition("/")[0]
+        read = {"apiGroups": [group], "resources": [PARAM_KIND_RESOURCES[param_kind["kind"]]], "verbs": ["get"]}
+        if read not in reads:
+            reads.append(read)
+    return reads
+
+
 @pytest.mark.parametrize(
     ("role_kind", "role_name", "namespace", "managed_kinds", "delegated"),
     [
@@ -695,6 +711,9 @@ def test_ci_deployer_can_manage_only_named_platform_resources_after_create(
                 "verbs": ["get", "update", "patch", "delete"],
             }
         )
+
+    if namespace is None:
+        expected += param_kind_reads(docs)
 
     actual = [{**rule, "resources": [resource]} for rule in role["rules"] for resource in rule["resources"]]
     assert len(actual) == len(expected)

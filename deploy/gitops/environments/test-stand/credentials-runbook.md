@@ -146,6 +146,7 @@ The cluster and Airbyte RBAC grants restrict `get`, `update`, `patch`, and `dele
 | `get` the Airbyte auth Secret by name | The Airbyte auth and observer roles grant this read. |
 | Manage ClusterRoles and ClusterRoleBindings | Helm deploys the node-read grants for the trigger and connectors service. |
 | Manage admission policies and bindings | Helm deploys the policy that restricts Workflow updates by the trigger account. |
+| `get` ConfigMaps in all namespaces | The tenant cutover policy reads its parameter from a ConfigMap. Kubernetes lets only an account that can get every ConfigMap create that policy. |
 | Manage Roles and RoleBindings in Airbyte | Helm deploys the capacity, observer, and auth grants in Airbyte. |
 | Manage Leases in the release namespace | Helm deploys the Lease that serializes Airbyte submissions. |
 
@@ -154,6 +155,7 @@ If you change the capacity namespace list, update the CI deployer RBAC for those
 The CI deployer can create cluster-wide ClusterRoles and ClusterRoleBindings for permissions it already holds.
 It can also create cluster-wide admission policies and bindings.
 A leaked CI token could block writes across the test cluster through an admission policy.
+A leaked CI token could also read any ConfigMap by name in any namespace.
 This risk is accepted for the test cluster.
 
 **Must be `yes`** — the deploy and seed stages genuinely need these:
@@ -174,6 +176,7 @@ This risk is accepted for the test cluster.
 | `list nodes` | The trigger and connectors roles delegate this read. |
 | `create clusterroles` and `create clusterrolebindings` | Helm creates the node-read grants. |
 | `create validatingadmissionpolicies` and `create validatingadmissionpolicybindings` | Helm creates the Workflow policy and binding. |
+| `get configmaps --all-namespaces` | Kubernetes refuses the tenant cutover policy without it, because the policy's `paramKind` is ConfigMap. |
 
 **Must be `no`** — this is the containment claim:
 
@@ -185,6 +188,7 @@ This risk is accepted for the test cluster.
 | `list namespaces --all-namespaces` | cannot enumerate the cluster |
 | `create namespaces --all-namespaces` | see §7 |
 | `get secrets --all-namespaces` | the datastore namespaces' credentials stay out of reach |
+| `list configmaps --all-namespaces` | The ConfigMap grant permits `get` only, so the account cannot enumerate ConfigMaps. |
 | `escalate clusterroles` and `bind clusterroles` | Kubernetes enforces the permission checks on role and binding writes. |
 | `get pods -n kube-system` | no unrelated namespace, control plane included |
 | `delete persistentvolumeclaims -n insight` | the clone cache is annotated `helm.sh/resource-policy: keep` and outlives the release; a credential that could delete it could discard every synced repository |

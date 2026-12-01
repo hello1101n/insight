@@ -134,6 +134,7 @@ The policy permits a pod to change only the launch annotations on its own Workfl
 Use Argo v2 pod names for these steps.
 Give the deploy account permission to manage the chart's cluster RBAC, admission objects, and Roles and RoleBindings in the configured namespaces.
 Give it the permissions in the roles that the chart creates so Kubernetes permits the deploy account to grant them.
+Give it `get` on ConfigMaps in all namespaces. The tenant cutover policy uses a ConfigMap parameter, and Kubernetes refuses that policy from an account without this read.
 The step releases the Lease when it sees the replication pod or when Airbyte settles the launch without a job.
 The step holds the Lease for at most 120 seconds.
 Set `ingestion.airbyteSync.capacityCheck.enabled` to `false` to disable this check and its RBAC.
