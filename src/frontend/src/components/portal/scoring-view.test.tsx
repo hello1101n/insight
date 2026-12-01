@@ -435,6 +435,19 @@ describe("ScoringScreen", () => {
     expect(document.body.textContent).not.toMatch(/factor|level/i);
   });
 
+  it("names the change column in words in the list and on a person's score", () => {
+    const { unmount } = render(<ScoringScreen person={MANAGER} />);
+    expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
+    expect(screen.queryByText("Δ")).not.toBeInTheDocument();
+    unmount();
+
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+    expect(screen.getByRole("columnheader", { name: "Change" })).toBeInTheDocument();
+    expect(screen.queryByText("Δ")).not.toBeInTheDocument();
+  });
+
   it("counts the metrics of each pillar in the score ingredients", () => {
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
