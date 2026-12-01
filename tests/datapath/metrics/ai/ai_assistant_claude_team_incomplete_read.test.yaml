@@ -43,12 +43,18 @@ description: >
                           nor email.                              alice 1024
     Nov 25  unreferenced  read 27 stored member rows and no envelope.
                                                                    alice 2048
+    Nov 26  two admitted  read 28 counts and returns alice alone; read 29
+                          counts and returns both, later and with other
+                          values; read 30 stopped after page 1. Each
+                          member is served from the newest admitted read
+                          that holds them, after a full rebuild too.
+                                  alice (4096) 8192 · bob 128 · (16384, 256)
     Nov 28  by email      read 34: neither row carries an account_uuid, so
                           each member is identified by its email. Admitted.
                                                        alice 32768 · bob 1024
 
-  alice's window is therefore 1 + 4 + 32 + 256 + 32768 = 33061, and bob's
-  1 + 4 + 16 + 1024 = 1045.
+  alice's window is therefore 1 + 4 + 32 + 256 + 8192 + 32768 = 41253, and bob's
+  1 + 4 + 16 + 128 + 1024 = 1173.
 
   claude_team_members holds a roster read for two instances. claude-team-test
   stored member activity envelopes up to two days before its roster read;
@@ -100,6 +106,15 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
         metric_date: "2026-11-24", unique_key: ma-org-20261124-p1-r26, total: 2, members_returned: 2,
         _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r28, total: 1, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-26T12:00:00Z", _airbyte_meta: '{"sync_id":28,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r29, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r30, total: 3, members_returned: 2, has_more: true,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
         metric_date: "2026-11-28", unique_key: ma-org-20261128-p1-r34, total: 2, members_returned: 2,
         _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
@@ -184,6 +199,23 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-25",
         unique_key: ma-alice-20261125-r27, chat_count: 1, message_count: 2048,
         _airbyte_extracted_at: "2026-11-25T23:50:00Z", _airbyte_meta: '{"sync_id":27,"changes":[]}' }
+
+    # ── Nov 26 · two admitted reads, then a rejected one ──────────────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r28, chat_count: 1, message_count: 4096,
+        _airbyte_extracted_at: "2026-11-26T12:00:00Z", _airbyte_meta: '{"sync_id":28,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r29, chat_count: 1, message_count: 8192,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-26",
+        unique_key: ma-bob-20261126-r29, cowork_session_count: 1, cowork_message_count: 128,
+        _airbyte_extracted_at: "2026-11-26T18:00:00Z", _airbyte_meta: '{"sync_id":29,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-26",
+        unique_key: ma-alice-20261126-r30, chat_count: 1, message_count: 16384,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-26",
+        unique_key: ma-bob-20261126-r30, cowork_session_count: 1, cowork_message_count: 256,
+        _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
 
     # ── Nov 28 · members without account_uuid, identified by email ────────────
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-28",

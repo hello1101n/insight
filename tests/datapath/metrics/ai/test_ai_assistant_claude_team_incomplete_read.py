@@ -48,6 +48,11 @@ ALICE_DAYS = [
         "a read with a member row that has neither account_uuid nor email is rejected",
     ),
     ("2026-11-25", 0.0, "member rows with no envelope are rejected"),
+    (
+        "2026-11-26",
+        8192.0,
+        "the newer of two admitted reads is served, not the rejected one after it",
+    ),
     ("2026-11-28", 32768.0, "members without an account_uuid are identified by email"),
 ]
 
@@ -56,6 +61,7 @@ BOB_DAYS = [
     ("2026-11-19", 4.0, "a vendor shortfall is not the walk's and is admitted"),
     ("2026-11-20", 0.0, "a read whose total changed between pages is rejected"),
     ("2026-11-23", 16.0, "a rejected re-read of the same members leaves the sound read standing"),
+    ("2026-11-26", 128.0, "a member only the newer admitted read holds is served from it"),
     ("2026-11-28", 1024.0, "members without an account_uuid are identified by email"),
 ]
 
@@ -101,17 +107,18 @@ def _silver_rows(instance_cfg: InstanceConfig) -> list[tuple[Any, ...]]:
 
 
 def test_only_admitted_reads_reach_the_window(spec: SpecRun) -> None:
-    """alice's chat window is 1 + 4 + 32 + 256 + 32768: every other day's read was rejected."""
+    """alice's chat window is 1 + 4 + 32 + 256 + 8192 + 32768: every other day's read was
+    rejected, and Nov 26 serves the newer of its two admitted reads."""
     r = _messages_by_day(spec, ALICE)
-    r.row("ai.assistant_messages", "period", entity_id=ALICE).equals(value=33061)
+    r.row("ai.assistant_messages", "period", entity_id=ALICE).equals(value=41253)
     _assert_days(r, ALICE, ALICE_DAYS)
 
 
 def test_each_read_of_a_day_is_judged_on_its_own_pages(spec: SpecRun) -> None:
-    """bob's Cowork window is 1 + 4 + 16 + 1024: the rejected re-read of Nov 23 does not
-    replace the whole read before it."""
+    """bob's Cowork window is 1 + 4 + 16 + 128 + 1024: the rejected re-read of Nov 23 does
+    not replace the whole read before it."""
     r = _messages_by_day(spec, BOB)
-    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=1045)
+    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=1173)
     _assert_days(r, BOB, BOB_DAYS)
 
 
@@ -159,10 +166,13 @@ def test_a_full_rebuild_after_a_bronze_merge_serves_the_same_days(
     spec: SpecRun, ch_seeder: CHSeeder, dbt_runner: DbtRunner, instance_cfg: InstanceConfig
 ) -> None:
     """Every read keeps its own bronze rows, so a merge leaves the sound read of Nov 23
-    beside the rejected one, and rebuilding staging and silver from bronze serves what
-    the incremental runs served."""
+    beside the rejected one and both admitted reads of Nov 26 beside each other, and
+    rebuilding staging and silver from bronze serves what the incremental runs served:
+    the newer admitted value, never the older one or the rejected one."""
     served = _silver_rows(instance_cfg)
-    assert (ALICE, "2026-11-23", "chat", 256) in served, served
+    assert {(ALICE, "2026-11-23", "chat", 256), (ALICE, "2026-11-26", "chat", 8192)} <= set(
+        served
+    ), served
 
     clickhouse.execute(
         instance_cfg, "OPTIMIZE TABLE bronze_claude_team.claude_team_member_activity FINAL"
