@@ -63,7 +63,7 @@ Residual: a member that a later sound read drops keeps the row of the earlier re
 4. Read up to today and re-read the revision tail through `lookback_window`. The `ai_usage` source's `revision` in the metric registry stays at least `lookback_window` (#2682).
 5. Gate emission on activity, never on seat state.
 6. Bound staging increments by extraction time per instance, never by business date (#752, #4297).
-7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the completeness check never sees it. `assert_ai_assistant_usage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` envelope in the seven days up to its newest `claude_team_members` read, which every sync fills.
+7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the completeness check never sees it. `assert_ai_assistant_usage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` envelope in the seven days up to its newest `claude_team_members` read, which every sync fills. An organisation where nobody was active over that window looks the same, so the check is at the warning tier and its remediation names both causes. Storing envelopes for empty days would tell them apart, but it would move the envelope cursor past days whose data has not landed yet, and a day that lands late would never get an envelope.
 
 ## Known residual
 
@@ -75,7 +75,7 @@ The page counts come from the envelope stream's walk and the rows from the membe
 - Data-path specs: each counter lands on its surface; a read that is incomplete, truncated, moving, mismatched, unidentified or unreferenced never becomes the day's state; a vendor shortfall is admitted and recorded; a rejected re-read of the same members keeps the day through a bronze merge and a full rebuild; the newer of two admitted reads is served; a later admitted read that returns no one leaves its members served; members without a uuid are identified by email; a one-sided re-read changes nothing.
 - `connector_quality` check `assert_ai_assistant_usage_read_was_complete`, tier error: reports a day with no admitted read under its newest read's verdict.
 - `connector_quality` check `assert_ai_assistant_usage_vendor_counts_are_served`, tier info: records a served day whose members, across its admitted reads, fall short of the `total` in its newest admitted read. A later admitted read that returns no one is no shortfall while an earlier one still serves those members.
-- `connector_quality` check `assert_ai_assistant_usage_stream_not_silent`: flags a silent source, as in rule 7.
+- `connector_quality` check `assert_ai_assistant_usage_stream_not_silent`, tier warn: flags a silent source, as in rule 7.
 - All three checks read bronze, so they carry `connector_quality` and `claude-team` and run after each claude-team sync. The install-wide `data_quality` catalog may read only silver and gold.
 - `test_claude_team_stream_cursors_agree.py` covers the new pair.
 

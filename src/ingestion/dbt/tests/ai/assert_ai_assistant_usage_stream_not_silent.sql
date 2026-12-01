@@ -6,7 +6,7 @@
         'title': 'A Claude Team instance that reads its roster also lands member activity reads',
         'domain': 'ai',
         'category': 'coverage',
-        'tier': 'error',
+        'tier': 'warn',
         'remediation': 'A row here is a connector instance that stored no claude_team_member_activity_org envelope in the seven days up to its newest claude_team_members read. Every sync reads the roster, so the instance is syncing. The known cause is authorisation: /api/organizations/{org}/analytics/activity/users answers 403 when the session the proxy holds is not an organisation Owner or Primary Owner, and the connector maps 403 to action: IGNORE, so the sync stays green while the stream yields nothing and chat and Cowork usage stops reaching the dashboards. Install a session key of an Owner or Primary Owner on the proxy, then re-sync. An organisation where nobody was active for seven days lands here too, since a day with no active member stores no envelope.'
     }
 ) }}
