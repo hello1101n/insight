@@ -11,8 +11,9 @@ description: >
   envelope per page of each read, carrying the page, `has_more`, `total`,
   `truncated` and the members the page returned. Staging admits a read only when
   its pages run 1..n ending on has_more false, every page reports one total,
-  none is truncated, every member row carries an account_uuid, and the distinct
-  members stored equal the members the pages returned. `total` decides nothing:
+  none is truncated, every member row has an identity (its account_uuid, else
+  its email), and the distinct members stored equal the members the pages
+  returned. `total` decides nothing:
   the vendor can count accounts it does not return.
 
   alice's rows carry chat messages and bob's carry Cowork messages, so both
@@ -38,12 +39,16 @@ description: >
                           members and stopped after page 1. Read 24 stands,
                           after a bronze merge and a full rebuild too.
                                                alice 256 · bob 16 · (512, 32)
-    Nov 24  unidentified  read 26: one member row has no account_uuid.
-                                                                   alice 1024
+    Nov 24  unidentified  read 26: one member row has neither account_uuid
+                          nor email.                              alice 1024
     Nov 25  unreferenced  read 27 stored member rows and no envelope.
                                                                    alice 2048
+    Nov 28  by email      read 34: neither row carries an account_uuid, so
+                          each member is identified by its email. Admitted.
+                                                       alice 32768 · bob 1024
 
-  alice's window is therefore 1 + 4 + 32 + 256 = 293, and bob's 1 + 4 + 16 = 21.
+  alice's window is therefore 1 + 4 + 32 + 256 + 32768 = 33061, and bob's
+  1 + 4 + 16 + 1024 = 1045.
 
   claude_team_members holds a roster read for two instances. claude-team-test
   stored member activity envelopes up to two days before its roster read;
@@ -95,6 +100,9 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
         metric_date: "2026-11-24", unique_key: ma-org-20261124-p1-r26, total: 2, members_returned: 2,
         _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-28", unique_key: ma-org-20261128-p1-r34, total: 2, members_returned: 2,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
 
   bronze_claude_team.claude_team_member_activity:
     # ── Nov 15 · complete ─────────────────────────────────────────────────────
@@ -164,7 +172,7 @@ bronze:
         unique_key: ma-bob-20261123-r25, cowork_session_count: 1, cowork_message_count: 32,
         _airbyte_extracted_at: "2026-11-23T23:50:00Z", _airbyte_meta: '{"sync_id":25,"changes":[]}' }
 
-    # ── Nov 24 · unidentified: a member row without account_uuid ──────────────
+    # ── Nov 24 · unidentified: a member row with neither uuid nor email ───────
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-24",
         unique_key: ma-alice-20261124-r26, chat_count: 1, message_count: 1024,
         _airbyte_extracted_at: "2026-11-24T23:50:00Z", _airbyte_meta: '{"sync_id":26,"changes":[]}' }
@@ -176,6 +184,14 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-25",
         unique_key: ma-alice-20261125-r27, chat_count: 1, message_count: 2048,
         _airbyte_extracted_at: "2026-11-25T23:50:00Z", _airbyte_meta: '{"sync_id":27,"changes":[]}' }
+
+    # ── Nov 28 · members without account_uuid, identified by email ────────────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-28",
+        unique_key: ma-alice-20261128-r34, account_uuid: null, chat_count: 1, message_count: 32768,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-28",
+        unique_key: ma-bob-20261128-r34, account_uuid: null, cowork_session_count: 1, cowork_message_count: 1024,
+        _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
 
   bronze_claude_team.claude_team_members:
     # claude-team-test: its newest envelope landed two days before this roster read.

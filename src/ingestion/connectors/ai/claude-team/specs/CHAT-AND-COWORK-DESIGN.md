@@ -22,7 +22,7 @@ The endpoint holds no data before 2026-01-01 and answers an earlier day with HTT
 
 ## Bronze
 
-- `claude_team_member_activity`: one row per member per read with every field the row carries. Primary key `metric_date`, `account_uuid`, `collected_at`. `unique_key` `{tenant}-{source}-{metric_date}-{account_uuid}-{read time}`, so a later read of a day never replaces an earlier read's rows.
+- `claude_team_member_activity`: one row per member per read with every field the row carries. Primary key `metric_date`, `account_uuid`, `email`, `collected_at`. `unique_key` `{tenant}-{source}-{metric_date}-{member}-{read time}`, so a later read of a day never replaces an earlier read's rows. The member is the gate's identity: `account_uuid`, else the lowercased trimmed email, so two members without a uuid keep a row each.
 - `claude_team_member_activity_org`: one envelope per page per read. It walks the same pages with the same paginator, stores every envelope field and `members_returned`, the members that page returned. Primary key `metric_date`, `page`, `collected_at`. `unique_key` `{tenant}-{source}-{metric_date}-{page}-{read time}`. It stores a page that returned members or whose `total` is above zero, so a day the vendor counts and does not serve is visible. An empty day stores nothing.
 - Both streams use `DatetimeBasedCursor` on `metric_date` with `step: P1D`, `lookback_window: P2D` and `min_datetime` 2026-01-01. The Claude Code streams keep their own floor.
 - The member stream sends `page=1` on its first request and stops when `has_more` is false, not on a short page.
@@ -36,8 +36,8 @@ A read is one sync, `_airbyte_meta.sync_id`, of one day on one instance. The mac
 1. Its envelope pages run from 1 with no gap, and the last one has `has_more` false. A page stored twice by a retried attempt of the same sync must agree with itself.
 2. Every page reports the same `total`, which shows the list did not change during the walk.
 3. No page reports `truncated`.
-4. Every member row has an `account_uuid`. Without one, a repeated member cannot be told apart.
-5. The distinct `account_uuid`s stored for the read equal the sum of `members_returned` over its pages. For a fixed list, a member an unstable sort skips comes with one it repeats, so this catches a skip without trusting `total`.
+4. Every member row has an identity: its `account_uuid`, else its lowercased trimmed email. A row with neither cannot be told apart from a repeat, so it rejects the read.
+5. The distinct members stored for the read equal the sum of `members_returned` over its pages. For a fixed list, a member an unstable sort skips comes with one it repeats, so this catches a skip without trusting `total`.
 
 `total` minus the members served is a vendor shortfall. It no longer withholds the day.
 

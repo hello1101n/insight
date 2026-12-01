@@ -5,7 +5,7 @@ the connector checks report what was held back or served short.
 Bronze: per-member daily rows, plus one envelope per page of each read carrying the page,
 `has_more`, `total`, `truncated` and the members that page returned. Silver admits a read's
 rows only when its pages run 1..n ending on has_more false, report one total, none is
-truncated, every row has an account_uuid, and its distinct members equal the members its
+truncated, every row has an identity (account_uuid, else email), and its distinct members equal the members its
 pages returned. Gold sums what silver admitted, so a day with no admitted read serves
 nothing.
 """
@@ -42,8 +42,13 @@ ALICE_DAYS = [
     ("2026-11-20", 0.0, "a read whose total changed between pages is rejected"),
     ("2026-11-21", 0.0, "a read that repeated a member across pages is rejected"),
     ("2026-11-23", 256.0, "a rejected re-read of the same members leaves the sound read standing"),
-    ("2026-11-24", 0.0, "a read with a member row lacking account_uuid is rejected"),
+    (
+        "2026-11-24",
+        0.0,
+        "a read with a member row that has neither account_uuid nor email is rejected",
+    ),
     ("2026-11-25", 0.0, "member rows with no envelope are rejected"),
+    ("2026-11-28", 32768.0, "members without an account_uuid are identified by email"),
 ]
 
 BOB_DAYS = [
@@ -51,6 +56,7 @@ BOB_DAYS = [
     ("2026-11-19", 4.0, "a vendor shortfall is not the walk's and is admitted"),
     ("2026-11-20", 0.0, "a read whose total changed between pages is rejected"),
     ("2026-11-23", 16.0, "a rejected re-read of the same members leaves the sound read standing"),
+    ("2026-11-28", 1024.0, "members without an account_uuid are identified by email"),
 ]
 
 
@@ -95,17 +101,17 @@ def _silver_rows(instance_cfg: InstanceConfig) -> list[tuple[Any, ...]]:
 
 
 def test_only_admitted_reads_reach_the_window(spec: SpecRun) -> None:
-    """alice's chat window is 1 + 4 + 32 + 256: every other day's read was rejected."""
+    """alice's chat window is 1 + 4 + 32 + 256 + 32768: every other day's read was rejected."""
     r = _messages_by_day(spec, ALICE)
-    r.row("ai.assistant_messages", "period", entity_id=ALICE).equals(value=293)
+    r.row("ai.assistant_messages", "period", entity_id=ALICE).equals(value=33061)
     _assert_days(r, ALICE, ALICE_DAYS)
 
 
 def test_each_read_of_a_day_is_judged_on_its_own_pages(spec: SpecRun) -> None:
-    """bob's Cowork window is 1 + 4 + 16: the rejected re-read of Nov 23 does not replace
-    the whole read before it."""
+    """bob's Cowork window is 1 + 4 + 16 + 1024: the rejected re-read of Nov 23 does not
+    replace the whole read before it."""
     r = _messages_by_day(spec, BOB)
-    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=21)
+    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=1045)
     _assert_days(r, BOB, BOB_DAYS)
 
 

@@ -580,6 +580,7 @@ streams:
     primary_key:
       - metric_date
       - account_uuid
+      - email
       - collected_at
     schema_loader:
       type: InlineSchemaLoader
@@ -736,12 +737,14 @@ streams:
           - type: AddedFieldDefinition
             path: [collected_at]
             value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
-          # INVARIANT: the read is in the key. Keyed on day and account alone, a
+          # INVARIANT: the read is in the key. Keyed on day and member alone, a
           # later read of the day replaces this read's rows, and the gate can then
           # neither judge this read nor fall back to it when the later one fails.
+          # The member is the gate's identity, account_uuid else the lowercased
+          # email, so two members without a uuid never collapse into one row.
           - type: AddedFieldDefinition
             path: [unique_key]
-            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['account_uuid'] }}-{{ record['collected_at'] }}"
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record.get('account_uuid') or ((record.get('email') or '') | trim | lower) }}-{{ record['collected_at'] }}"
           - type: AddedFieldDefinition
             path: [data_source]
             value: insight_claude_team

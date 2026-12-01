@@ -166,8 +166,8 @@ models:
       from claude_team_member_activity. A read reaches staging only when its
       envelope pages in claude_team_member_activity_org run 1..n ending on
       has_more false, report one `total`, none is `truncated`, every member row
-      has an account_uuid, and its distinct members equal the members its pages
-      returned (macro claude_team_member_activity_reads). A rejected read leaves
+      has an identity (account_uuid, else the lowercased email), and its
+      distinct members equal the members its pages returned (macro claude_team_member_activity_reads). A rejected read leaves
       the day to the newest admitted read.
       chat: conversation_count ← chat_count, message_count ← message_count.
       cowork: session_count ← cowork_session_count, message_count ←

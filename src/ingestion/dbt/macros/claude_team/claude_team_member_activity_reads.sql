@@ -8,14 +8,17 @@
                     across retried attempts, or a last page with `has_more`
       moving        more than one `total` across the pages
       truncated     a page says `truncated`
-      unidentified  a member row without account_uuid
+      unidentified  a member row with neither account_uuid nor email
       mismatched    distinct members stored differ from the members the pages
                     returned
 
-    `total` decides nothing: it can count accounts the vendor does not return.
-    An unstable sort that repeats one member skips another, so for a fixed list
-    the distinct members falling short of the pages' count is what shows it. -#}
+    A member is its account_uuid, else its lowercased trimmed email, the same
+    identity the connector keys its bronze row on. `total` decides nothing: it
+    can count accounts the vendor does not return. An unstable sort that repeats
+    one member skips another, so for a fixed list the distinct members falling
+    short of the pages' count is what shows it. -#}
 {% macro claude_team_member_activity_reads() %}
+{%- set member = "coalesce(nullIf(trim(ifNull(account_uuid, '')), ''), nullIf(lower(trim(ifNull(email, ''))), ''))" %}
 WITH envelope_pages AS (
 
     SELECT
@@ -69,10 +72,9 @@ member_reads AS (
         coalesce(insight_source_id, '')                             AS insight_source_id,
         toDate(metric_date)                                         AS day,
         JSONExtractInt(_airbyte_meta, 'sync_id')                    AS read_id,
-        uniqExactIf(account_uuid, ifNull(account_uuid, '') != '')   AS stored,
-        uniqExactIf(account_uuid, ifNull(account_uuid, '') != ''
-                                  AND trim(ifNull(email, '')) != '') AS served,
-        countIf(ifNull(account_uuid, '') = '')                      AS unidentified_rows,
+        uniqExact({{ member }})                                     AS stored,
+        uniqExactIf({{ member }}, trim(ifNull(email, '')) != '')    AS served,
+        countIf({{ member }} IS NULL)                               AS unidentified_rows,
         toUInt8(1)                                                  AS has_rows
     FROM {{ source('bronze_claude_team', 'claude_team_member_activity') }}
     WHERE metric_date IS NOT NULL

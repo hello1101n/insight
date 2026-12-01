@@ -392,3 +392,23 @@ def test_a_transient_status_naming_the_floor_is_retried(http_mocker: HttpMocker,
 
     assert not output.errors, f"the retry must succeed: {output.errors}"
     assert _uuids(output) == [_member(1)["account_uuid"]]
+
+
+def test_members_without_an_account_uuid_keep_a_row_each(http_mocker: HttpMocker) -> None:
+    """A member is its account_uuid, else its email. Two members without a uuid on one
+    page, read in the same second, keep a bronze row each instead of collapsing."""
+    first = {**_member(1), "account_uuid": None, "email": " User1@Example.com"}
+    second = {**_member(2), "account_uuid": None}
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
+        _page([first, second], page=1, total=2, has_more=False),
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config())
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    assert sorted(r.record.data["unique_key"] for r in output.records) == [
+        f"test-tenant-test-source-{_DAY}-user1@example.com-{_NOW}",
+        f"test-tenant-test-source-{_DAY}-user2@example.com-{_NOW}",
+    ]
