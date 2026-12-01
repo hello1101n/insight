@@ -39,9 +39,11 @@ A read is one sync, `_airbyte_meta.sync_id`, of one day on one instance. The mac
 4. Every member row has an identity: its `account_uuid`, else its lowercased trimmed email. A row with neither cannot be told apart from a repeat, so it rejects the read.
 5. The distinct members stored for the read equal the sum of `members_returned` over its pages. For a fixed list, a member an unstable sort skips comes with one it repeats, so this catches a skip without trusting `total`.
 
-`total` minus the members served is a vendor shortfall. It no longer withholds the day.
+`total` minus the members a served day serves is a vendor shortfall. It no longer withholds the day; `assert_ai_assistant_usage_vendor_counts_are_served` records it.
 
-Bronze keeps every read, so a day's served state comes from its newest admitted read. A newer read that is rejected, or that has no envelope, leaves the older admitted read standing, in an incremental run and in a full rebuild. The model stays in `REBUILDABLE_APPEND_MODELS`.
+Bronze keeps every read, and staging emits the rows of every admitted read, each versioned by its extraction time and keyed by member, day and surface. Each member is therefore served from the newest admitted read that holds that member, in an incremental run and in a full rebuild alike. A newer read that is rejected, or that has no envelope, changes nothing. The model stays in `REBUILDABLE_APPEND_MODELS`.
+
+Residual: a member that a later sound read drops keeps the row of the earlier read, and a later admitted read that returns no one leaves the earlier rows served. Downward revisions are out of scope, as in the Enterprise model.
 
 - `staging.claude_team__ai_assistant_usage` emits `claude_enterprise__ai_assistant_usage`'s columns in the same order, one CTE per surface.
 - `tool` `claude`, `source` `claude_team`, `surface` `chat` or `cowork`.
@@ -70,10 +72,11 @@ The page counts come from the envelope stream's walk and the rows from the membe
 ## Tests
 
 - Connector: the date floor, a refused day before it, a 400 for anything else, a 200 without a member list, a transient error retried, every page stored by the envelope stream, a page that counts members it does not return, a repeated member, each read keeping its own rows, and a failure on a later page stopping both streams.
-- Data-path specs: each counter lands on its surface; a read that is incomplete, truncated, moving, mismatched, unidentified or unreferenced never becomes the day's state; a vendor shortfall is admitted and reported; a rejected re-read of the same members keeps the day through a bronze merge and a full rebuild; a one-sided re-read changes nothing.
-- `connector_quality` check `assert_ai_assistant_usage_read_was_complete`: reports a day with no admitted read under its newest read's verdict, and a served day whose newest admitted read serves fewer members than `total` as `shortfall`.
+- Data-path specs: each counter lands on its surface; a read that is incomplete, truncated, moving, mismatched, unidentified or unreferenced never becomes the day's state; a vendor shortfall is admitted and recorded; a rejected re-read of the same members keeps the day through a bronze merge and a full rebuild; the newer of two admitted reads is served; a later admitted read that returns no one leaves its members served; members without a uuid are identified by email; a one-sided re-read changes nothing.
+- `connector_quality` check `assert_ai_assistant_usage_read_was_complete`, tier error: reports a day with no admitted read under its newest read's verdict.
+- `connector_quality` check `assert_ai_assistant_usage_vendor_counts_are_served`, tier info: records a served day whose members, across its admitted reads, fall short of the `total` in its newest admitted read. A later admitted read that returns no one is no shortfall while an earlier one still serves those members.
 - `connector_quality` check `assert_ai_assistant_usage_stream_not_silent`: flags a silent source, as in rule 7.
-- Both checks read bronze, so they carry `connector_quality` and `claude-team` and run after each claude-team sync. The install-wide `data_quality` catalog may read only silver and gold.
+- All three checks read bronze, so they carry `connector_quality` and `claude-team` and run after each claude-team sync. The install-wide `data_quality` catalog may read only silver and gold.
 - `test_claude_team_stream_cursors_agree.py` covers the new pair.
 
 ## Open question

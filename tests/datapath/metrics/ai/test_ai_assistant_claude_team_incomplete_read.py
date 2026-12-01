@@ -31,6 +31,7 @@ ALICE = "alice@example.com"
 BOB = "bob@example.com"
 
 READ_CHECK = "assert_ai_assistant_usage_read_was_complete"
+SHORTFALL_CHECK = "assert_ai_assistant_usage_vendor_counts_are_served"
 SILENCE_CHECK = "assert_ai_assistant_usage_stream_not_silent"
 
 ALICE_DAYS = [
@@ -62,6 +63,7 @@ BOB_DAYS = [
     ("2026-11-20", 0.0, "a read whose total changed between pages is rejected"),
     ("2026-11-23", 16.0, "a rejected re-read of the same members leaves the sound read standing"),
     ("2026-11-26", 128.0, "a member only the newer admitted read holds is served from it"),
+    ("2026-11-27", 512.0, "a newer admitted read that returns no one leaves the member served"),
     ("2026-11-28", 1024.0, "members without an account_uuid are identified by email"),
 ]
 
@@ -115,37 +117,51 @@ def test_only_admitted_reads_reach_the_window(spec: SpecRun) -> None:
 
 
 def test_each_read_of_a_day_is_judged_on_its_own_pages(spec: SpecRun) -> None:
-    """bob's Cowork window is 1 + 4 + 16 + 128 + 1024: the rejected re-read of Nov 23 does
-    not replace the whole read before it."""
+    """bob's Cowork window is 1 + 4 + 16 + 128 + 512 + 1024: the rejected re-read of Nov 23
+    does not replace the whole read before it."""
     r = _messages_by_day(spec, BOB)
-    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=1173)
+    r.row("ai.assistant_messages", "period", entity_id=BOB).equals(value=1685)
     _assert_days(r, BOB, BOB_DAYS)
 
 
-def test_the_read_check_reports_withheld_days_and_vendor_shortfalls(
+def test_the_read_check_reports_only_days_no_read_of_which_was_admitted(
     spec: SpecRun, dbt_runner: DbtRunner, instance_cfg: InstanceConfig
 ) -> None:
-    """A withheld day names its newest read's verdict; a served day whose admitted read
-    serves fewer members than the vendor counted is a shortfall. Nov 15, 17 and 23 are
-    served whole and go unreported."""
+    """A withheld day names its newest read's verdict. Every day with an admitted read goes
+    unreported here, a vendor shortfall included."""
     dbt_runner.build(READ_CHECK)
 
     rows = clickhouse.query(
         instance_cfg,
-        "SELECT toString(day), read_id, members_the_pages_returned, members_the_read_stored, members_served,"
+        "SELECT toString(day), read_id, members_the_pages_returned, members_the_read_stored,"
         f" members_the_vendor_counted, verdict FROM dbt_test__audit.{READ_CHECK} ORDER BY day",
     )
 
     assert [tuple(row) for row in rows] == [
-        ("2026-11-16", 16, 2, 2, 2, 3, "incomplete"),
-        ("2026-11-18", 19, 1, 1, 1, 1, "truncated"),
-        ("2026-11-19", 20, 2, 2, 2, 3, "shortfall"),
-        ("2026-11-20", 21, 2, 2, 2, 3, "moving"),
-        ("2026-11-21", 22, 2, 1, 1, 2, "mismatched"),
-        ("2026-11-22", 23, 0, 0, 0, 2, "shortfall"),
-        ("2026-11-24", 26, 2, 1, 1, 2, "unidentified"),
-        ("2026-11-25", 27, None, 1, 1, None, "unreferenced"),
+        ("2026-11-16", 16, 2, 2, 3, "incomplete"),
+        ("2026-11-18", 19, 1, 1, 1, "truncated"),
+        ("2026-11-20", 21, 2, 2, 3, "moving"),
+        ("2026-11-21", 22, 2, 1, 2, "mismatched"),
+        ("2026-11-24", 26, 2, 1, 2, "unidentified"),
+        ("2026-11-25", 27, None, 1, None, "unreferenced"),
     ]
+
+
+def test_the_shortfall_check_reports_served_days_short_of_the_vendor_count(
+    spec: SpecRun, dbt_runner: DbtRunner, instance_cfg: InstanceConfig
+) -> None:
+    """Judged against what the day serves. Nov 19 serves two of the three counted and Nov 22
+    none of two. Nov 27's newer admitted read returns no one, but bob stays served from
+    the older one, so the day is no shortfall."""
+    dbt_runner.build(SHORTFALL_CHECK)
+
+    rows = clickhouse.query(
+        instance_cfg,
+        "SELECT toString(day), newest_admitted_read, members_served, members_the_vendor_counted"
+        f" FROM dbt_test__audit.{SHORTFALL_CHECK} ORDER BY day",
+    )
+
+    assert [tuple(row) for row in rows] == [("2026-11-19", 20, 2, 3), ("2026-11-22", 23, 0, 2)]
 
 
 def test_the_silence_check_reports_an_instance_with_a_roster_and_no_member_activity(

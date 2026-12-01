@@ -19,8 +19,9 @@
     'days_active', 'estimated_spend_us_dollars', 'last_active', 'marble_heron_message_count'
 ] %}
 
--- INVARIANT: bronze keeps every read, so a read the gate rejects leaves the day
--- to the newest admitted read, in an incremental run and in a full rebuild.
+-- INVARIANT: bronze keeps every read and staging keeps the newest version per
+-- member, day and surface, so each member is served from the newest admitted read
+-- that holds them and a rejected read changes nothing, in a full rebuild too.
 WITH admitted_reads AS (
 
     SELECT

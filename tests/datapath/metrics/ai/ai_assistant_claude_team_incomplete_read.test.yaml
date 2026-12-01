@@ -2,8 +2,8 @@ spec_version: 1
 description: >
   Regression for #3172 on Claude Team chat and Cowork: a read whose page walk is
   not proven whole never becomes that day's state, a rejected read never costs a
-  day an earlier read already served, and what was held back or served short is
-  reported.
+  day an earlier read already served, a day no read of which was admitted is
+  reported, and so is a served day short of the vendor's count.
 
   claude_team_member_activity pages one day sorted by days_active, and on a
   one-day read every member ties on that sort, so a member can fall between two
@@ -28,13 +28,13 @@ description: >
                           part. Read 17 stands.             alice 4 · (8)
     Nov 18  truncated     read 19: the page says truncated.        alice 16
     Nov 19  shortfall     read 20: total 3, the page returned two and both
-                          arrived. Admitted and reported. alice 32 · bob 4
+                          arrived. Admitted; a shortfall. alice 32 · bob 4
     Nov 20  moving        read 21: page 1 counts 2, page 2 counts 3.
                                                              alice 64 · bob 8
     Nov 21  repeated      read 22: alice on both pages, bob on neither, so
                           two returned and one stored.            alice 128
     Nov 22  empty         read 23: total 2 and the page returned no one.
-                          Admitted with nothing to serve, and reported.
+                          Admitted with nothing to serve; a shortfall.
     Nov 23  re-read       read 24 is whole. Read 25 re-read the same two
                           members and stopped after page 1. Read 24 stands,
                           after a bronze merge and a full rebuild too.
@@ -49,12 +49,16 @@ description: >
                           member is served from the newest admitted read
                           that holds them, after a full rebuild too.
                                   alice (4096) 8192 · bob 128 · (16384, 256)
+    Nov 27  emptied       read 31 counts and returns bob; read 32, later,
+                          counts one and returns no one. Both are admitted,
+                          bob stays served from read 31, and the day is no
+                          shortfall.                                bob 512
     Nov 28  by email      read 34: neither row carries an account_uuid, so
                           each member is identified by its email. Admitted.
                                                        alice 32768 · bob 1024
 
   alice's window is therefore 1 + 4 + 32 + 256 + 8192 + 32768 = 41253, and bob's
-  1 + 4 + 16 + 128 + 1024 = 1173.
+  1 + 4 + 16 + 128 + 512 + 1024 = 1685.
 
   claude_team_members holds a roster read for two instances. claude-team-test
   stored member activity envelopes up to two days before its roster read;
@@ -115,6 +119,12 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
         metric_date: "2026-11-26", unique_key: ma-org-20261126-p1-r30, total: 3, members_returned: 2, has_more: true,
         _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-27", unique_key: ma-org-20261127-p1-r31, total: 1, members_returned: 1,
+        _airbyte_extracted_at: "2026-11-27T12:00:00Z", _airbyte_meta: '{"sync_id":31,"changes":[]}' }
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
+        metric_date: "2026-11-27", unique_key: ma-org-20261127-p1-r32, total: 1, members_returned: 0,
+        _airbyte_extracted_at: "2026-11-27T23:50:00Z", _airbyte_meta: '{"sync_id":32,"changes":[]}' }
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
         metric_date: "2026-11-28", unique_key: ma-org-20261128-p1-r34, total: 2, members_returned: 2,
         _airbyte_extracted_at: "2026-11-28T23:50:00Z", _airbyte_meta: '{"sync_id":34,"changes":[]}' }
@@ -216,6 +226,11 @@ bronze:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-26",
         unique_key: ma-bob-20261126-r30, cowork_session_count: 1, cowork_message_count: 256,
         _airbyte_extracted_at: "2026-11-26T23:00:00Z", _airbyte_meta: '{"sync_id":30,"changes":[]}' }
+
+    # ── Nov 27 · bob, then a later read that counts one and returns no one ────
+    - { $ref: ../templates/claude_team_member_activity.yaml#/templates/bob, metric_date: "2026-11-27",
+        unique_key: ma-bob-20261127-r31, cowork_session_count: 1, cowork_message_count: 512,
+        _airbyte_extracted_at: "2026-11-27T12:00:00Z", _airbyte_meta: '{"sync_id":31,"changes":[]}' }
 
     # ── Nov 28 · members without account_uuid, identified by email ────────────
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/alice, metric_date: "2026-11-28",

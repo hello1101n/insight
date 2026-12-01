@@ -12,13 +12,12 @@
       mismatched    distinct members stored differ from the members the pages
                     returned
 
-    A member is its account_uuid, else its lowercased trimmed email, the same
-    identity the connector keys its bronze row on. `total` decides nothing: it
-    can count accounts the vendor does not return. An unstable sort that repeats
-    one member skips another, so for a fixed list the distinct members falling
-    short of the pages' count is what shows it. -#}
+    A member is claude_team_member_identity(). `total` decides nothing: it can
+    count accounts the vendor does not return. An unstable sort that repeats one
+    member skips another, so for a fixed list the distinct members falling short
+    of the pages' count is what shows it. -#}
 {% macro claude_team_member_activity_reads() %}
-{%- set member = "coalesce(nullIf(trim(ifNull(account_uuid, '')), ''), nullIf(lower(trim(ifNull(email, ''))), ''))" %}
+{%- set member = claude_team_member_identity() %}
 WITH envelope_pages AS (
 
     SELECT
@@ -125,3 +124,11 @@ LEFT JOIN member_reads AS m
       AND m.day = c.day
       AND m.read_id = c.read_id
 {% endmacro %}
+
+
+{#- A member activity row's member: its account_uuid, else its lowercased trimmed
+    email, NULL with neither. INVARIANT: the connector keys the bronze row on the
+    same identity, so two members without a uuid never collapse into one row. -#}
+{% macro claude_team_member_identity() -%}
+coalesce(nullIf(trim(ifNull(account_uuid, '')), ''), nullIf(lower(trim(ifNull(email, ''))), ''))
+{%- endmacro %}

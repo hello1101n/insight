@@ -19,7 +19,7 @@ A read, one sync of one day, is judged whole or rejected, and a rejected read ne
 
 ## Where the two Claude Team streams now differ
 
-- Member activity keeps every read in bronze, with the read in `unique_key`, and stores one envelope per page. A read is admitted when its pages run 1..n ending on `has_more` false, report one `total`, none is truncated, and its distinct members equal the members its pages returned. `total` alone decides nothing, so a vendor that counts accounts it does not return no longer withholds the day. A rejected read leaves the newest admitted one standing, in an incremental run and in a full rebuild.
+- Member activity keeps every read in bronze, with the read in `unique_key`, and stores one envelope per page. A read is admitted when its pages run 1..n ending on `has_more` false, report one `total`, none is truncated, and its distinct members equal the members its pages returned. `total` alone decides nothing, so a vendor that counts accounts it does not return no longer withholds the day. A rejected read changes nothing: each member stays served from the newest admitted read that holds them, in an incremental run and in a full rebuild.
 - Code metrics still judges a read against the vendor's headcount, `total_users`, read by a separate request for the first page only. It still keys a user row on day and email, so bronze keeps only the newest read of a member-day. A later rejected read therefore replaces an earlier sound one, and a staging rebuild then loses the day.
 
 ## Known residual in member activity
