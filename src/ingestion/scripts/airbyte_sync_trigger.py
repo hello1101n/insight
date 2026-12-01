@@ -103,8 +103,7 @@ class JobList(BaseModel):
         if (
             len(ids) > 2
             or any(job.connection != connection or job.kind != "sync" for job in self.data)
-            or len(ids) == 2
-            and ids[0] <= ids[1]
+            or (len(ids) == 2 and ids[0] <= ids[1])
         ):
             raise ValueError("Unexpected Airbyte sync history")
         return ids
