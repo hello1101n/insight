@@ -4,19 +4,20 @@ description: >
   ai.active_days, fed by Claude Team chat and Cowork usage.
   How it's computed (bronze → silver → gold):
     • bronze: the dashboard's per-member daily activity, one row per member per
-      read, plus that read's envelope carrying the members active that day
-    • silver: a read whose distinct members equal its envelope's total becomes the
-      day's state; each member row yields a chat row (chats → conversations,
-      messages → messages) and a Cowork row (sessions, Cowork messages), each only
-      when one of its own counters is above zero
+      read, plus one envelope per page of that read
+    • silver: a read whose pages are whole and whose distinct members equal the
+      members its pages returned becomes the day's state; each member row yields
+      a chat row (chats → conversations, messages → messages) and a Cowork row
+      (sessions, Cowork messages), each only when one of its own counters is
+      above zero
     • gold:   conversations sum chat rows; messages sum both surfaces; a person is
       active on a day with any row
 
-  One read of Jan 05 with an envelope counting three members:
+  One read of Jan 05, one page returning three members:
     alice  4 chats · 20 messages · 2 Cowork sessions · 7 Cowork messages
            (her row arrives twice, as a re-sync does, and must not double)
     bob    Cowork only: 1 session · 3 messages
-    carol  Claude Code only, so she counts toward the envelope's three and
+    carol  Claude Code only, so she counts toward the page's three and
            yields no assistant row
   Cases: each counter lands on its own surface; a member active on two
   surfaces is one active day; a Code-only member serves no assistant metric.
@@ -29,7 +30,7 @@ bronze:
 
   bronze_claude_team.claude_team_member_activity_org:
     - { $ref: ../templates/claude_team_member_activity.yaml#/templates/envelope,
-        metric_date: "2026-01-05", unique_key: ma-org-20260105-r5, total: 3,
+        metric_date: "2026-01-05", unique_key: ma-org-20260105-p1-r5, total: 3, members_returned: 3,
         _airbyte_extracted_at: "2026-01-05T23:50:00Z", _airbyte_meta: '{"sync_id":5,"changes":[]}' }
 
   bronze_claude_team.claude_team_member_activity:

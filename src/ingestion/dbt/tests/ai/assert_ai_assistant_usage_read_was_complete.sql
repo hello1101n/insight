@@ -3,122 +3,79 @@
     severity='warn',
     store_failures=true,
     meta={
-        'title': 'every stored Claude Team chat and Cowork day came from a read that brought every active member',
+        'title': 'every Claude Team chat and Cowork day is served from a whole page walk that brought every member the vendor returns',
         'domain': 'ai',
         'category': 'completeness',
         'tier': 'error',
-        'remediation': 'A row here is a day whose newest read of claude_team_member_activity did not bring every member its own envelope counted as active, so claude_team__ai_assistant_usage held that read back and the day is served from an older read or not at all. Every member ties on the one-day sort the endpoint pages, so a member can fall between two pages while both requests succeed (#3172); the next scheduled sync re-reads the last three days and the row clears once a read comes back whole. verdict=short means fewer distinct members than total, which can also happen if the vendor counts a member it no longer returns; such a day stays held back. verdict=truncated means the envelope said truncated. verdict=unreferenced means the read stored no envelope to judge it against. verdict=empty means the envelope counted members and the read stored none.'
+        'remediation': 'A row here is a Claude Team chat and Cowork day that is withheld or served short, judged by its newest admitted read, or by its newest read when none was admitted. verdict=shortfall: the day is served, but its newest admitted read serves fewer members than the vendor counted, because the vendor counts accounts it does not return (most likely members who have left) or a returned member has no email; nothing in the page walk can fix it. Every other verdict means no read of the day was admitted, so it serves nothing, and names what the newest read showed. unreferenced: member rows and no envelope, a read the envelope stream did not repeat. incomplete: the envelope pages do not run 1..n ending on has_more false, so a page failed or was refused part way through the walk. moving: the pages reported different totals, so the list changed during the walk. truncated: a page said truncated. unidentified: a member row had no account_uuid, so a repeated member cannot be told apart. mismatched: the distinct members stored differ from the members the pages returned, so the unstable one-day sort repeated one member and skipped another (#3172), or the two streams walked different lists. The next scheduled sync re-reads the last three days and the row clears once a read is admitted; a day outside that window needs a re-sync from a start_date before it.'
     }
 ) }}
 
-{#- Reads the reference the gate in claude_team__ai_assistant_usage reads and
-    reports what it withheld. Candidates come from the envelopes AND the member
-    reads, so a day whose envelope counted members while none arrived is still
-    judged. -#}
+{#- Judges reads exactly as the gate in claude_team__ai_assistant_usage does, so a
+    day is reported withheld only when no read of it was admitted. -#}
 
-WITH reference AS (
+WITH reads AS (
 
-    SELECT
-        coalesce(insight_tenant_id, '')                 AS insight_tenant_id,
-        coalesce(insight_source_id, '')                 AS insight_source_id,
-        toDate(metric_date)                             AS day,
-        JSONExtractInt(_airbyte_meta, 'sync_id')        AS read_id,
-        max(toInt64OrNull(toString(total)))             AS read_total,
-        max(lower(ifNull(toString(truncated), '')) NOT IN ('false', '0')) AS read_truncated
-    FROM {{ source('bronze_claude_team', 'claude_team_member_activity_org') }} FINAL
-    WHERE metric_date IS NOT NULL
-    GROUP BY insight_tenant_id, insight_source_id, day, read_id
+    {{ claude_team_member_activity_reads() }}
 
 ),
 
-member_reads AS (
-
-    SELECT
-        coalesce(insight_tenant_id, '')                 AS insight_tenant_id,
-        coalesce(insight_source_id, '')                 AS insight_source_id,
-        toDate(metric_date)                             AS day,
-        JSONExtractInt(_airbyte_meta, 'sync_id')        AS read_id,
-        uniqExactIf(lower(trim(email)),
-                    email IS NOT NULL AND trim(email) != '') AS members,
-        max(_airbyte_extracted_at)                      AS last_seen
-    FROM {{ source('bronze_claude_team', 'claude_team_member_activity') }}
-    WHERE metric_date IS NOT NULL
-    GROUP BY insight_tenant_id, insight_source_id, day, read_id
-
-),
-
-newest_member_read AS (
-
-    SELECT
-        insight_tenant_id,
-        insight_source_id,
-        day,
-        argMax(read_id, last_seen)                      AS read_id,
-        argMax(members, last_seen)                      AS members,
-        toUInt8(1)                                      AS had_rows
-    FROM member_reads
-    GROUP BY insight_tenant_id, insight_source_id, day
-
-),
-
-newest_reference_read AS (
+newest_read AS (
 
     SELECT
         insight_tenant_id,
         insight_source_id,
         day,
         max(read_id)                                    AS read_id
-    FROM reference
+    FROM reads
     GROUP BY insight_tenant_id, insight_source_id, day
 
 ),
 
-candidates AS (
+newest_admitted_read AS (
 
-    SELECT insight_tenant_id, insight_source_id, day FROM reference
-    UNION DISTINCT
-    SELECT insight_tenant_id, insight_source_id, day FROM member_reads
+    SELECT
+        insight_tenant_id,
+        insight_source_id,
+        day,
+        max(read_id)                                    AS read_id,
+        toUInt8(1)                                      AS admitted
+    FROM reads
+    WHERE verdict = 'admitted'
+    GROUP BY insight_tenant_id, insight_source_id, day
 
 ),
 
 judged AS (
 
     SELECT
-        c.insight_tenant_id                             AS insight_tenant_id,
-        c.insight_source_id                             AS insight_source_id,
-        c.day                                           AS day,
-        if(coalesce(m.had_rows, 0) = 1, m.read_id, nr.read_id) AS read_id,
-        coalesce(m.members, 0)                          AS members,
-        coalesce(m.had_rows, 0)                         AS had_rows
-    FROM candidates AS c
-    LEFT JOIN newest_member_read AS m
-           ON m.insight_tenant_id = c.insight_tenant_id
-          AND m.insight_source_id = c.insight_source_id
-          AND m.day = c.day
-    LEFT JOIN newest_reference_read AS nr
-           ON nr.insight_tenant_id = c.insight_tenant_id
-          AND nr.insight_source_id = c.insight_source_id
-          AND nr.day = c.day
+        n.insight_tenant_id                             AS insight_tenant_id,
+        n.insight_source_id                             AS insight_source_id,
+        n.day                                           AS day,
+        if(coalesce(a.admitted, 0) = 1, a.read_id, n.read_id) AS read_id
+    FROM newest_read AS n
+    LEFT JOIN newest_admitted_read AS a
+           ON a.insight_tenant_id = n.insight_tenant_id
+          AND a.insight_source_id = n.insight_source_id
+          AND a.day = n.day
 
 )
 
 SELECT
-    j.insight_tenant_id                                 AS insight_tenant_id,
-    j.insight_source_id                                 AS insight_source_id,
-    j.day                                               AS day,
-    j.read_id                                           AS read_id,
-    j.members                                           AS members_the_read_returned,
-    r.read_total                                        AS members_the_vendor_counted,
-    multiIf(r.read_total IS NULL, 'unreferenced',
-            j.had_rows = 0, 'empty',
-            r.read_truncated = 1, 'truncated',
-            'short')                                    AS verdict
+    r.insight_tenant_id                                 AS insight_tenant_id,
+    r.insight_source_id                                 AS insight_source_id,
+    r.day                                               AS day,
+    r.read_id                                           AS read_id,
+    r.members_the_pages_returned                        AS members_the_pages_returned,
+    r.members_the_read_stored                           AS members_the_read_stored,
+    r.members_served                                    AS members_served,
+    r.members_the_vendor_counted                        AS members_the_vendor_counted,
+    if(r.verdict = 'admitted', 'shortfall', r.verdict)  AS verdict
 FROM judged AS j
-LEFT JOIN reference AS r
-       ON r.insight_tenant_id = j.insight_tenant_id
-      AND r.insight_source_id = j.insight_source_id
-      AND r.day = j.day
-      AND r.read_id = j.read_id
-WHERE r.read_total IS NULL
-   OR j.members != r.read_total
-   OR r.read_truncated = 1
+INNER JOIN reads AS r
+        ON r.insight_tenant_id = j.insight_tenant_id
+       AND r.insight_source_id = j.insight_source_id
+       AND r.day = j.day
+       AND r.read_id = j.read_id
+WHERE r.verdict != 'admitted'
+   OR r.members_the_vendor_counted > r.members_served

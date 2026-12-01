@@ -19,56 +19,17 @@
     'days_active', 'estimated_spend_us_dollars', 'last_active', 'marble_heron_message_count'
 ] %}
 
--- Completeness gate (#3172). Every member ties on the one-day sort, so a page
--- walk can skip or repeat a member while every request succeeds. A read whose
--- distinct members fall short of its own envelope's `total`, or whose envelope
--- says `truncated`, is dropped whole and the day keeps the last sound read.
-WITH reference AS (
-
-    SELECT
-        {{ bronze_tenant() }}                           AS insight_tenant_id,
-        coalesce(insight_source_id, '')                 AS insight_source_id,
-        toDate(metric_date)                             AS day,
-        JSONExtractInt(_airbyte_meta, 'sync_id')        AS read_id,
-        -- Not aliased `total`: the alias would shadow the source column inside max().
-        max(toInt64OrNull(toString(total)))             AS read_total
-    FROM {{ source('bronze_claude_team', 'claude_team_member_activity_org') }} FINAL
-    WHERE metric_date IS NOT NULL
-      AND total IS NOT NULL
-      -- Bool, UInt8 or 'true'/'false' depending on destination typing; a missing flag fails closed.
-      AND lower(toString(truncated)) IN ('false', '0')
-    GROUP BY insight_tenant_id, insight_source_id, day, read_id
-
-),
-
-read_state AS (
-
-    SELECT
-        {{ bronze_tenant() }}                           AS insight_tenant_id,
-        coalesce(insight_source_id, '')                 AS insight_source_id,
-        toDate(metric_date)                             AS day,
-        JSONExtractInt(_airbyte_meta, 'sync_id')        AS read_id,
-        -- Only attributable members count, so a member without an email fails the gate closed.
-        uniqExactIf(lower(trim(email)),
-                    email IS NOT NULL AND trim(email) != '') AS members
-    FROM {{ source('bronze_claude_team', 'claude_team_member_activity') }}
-    WHERE metric_date IS NOT NULL
-    GROUP BY insight_tenant_id, insight_source_id, day, read_id
-
-),
-
-admitted_reads AS (
+-- INVARIANT: bronze keeps every read, so a read the gate rejects leaves the day
+-- to the newest admitted read, in an incremental run and in a full rebuild.
+WITH admitted_reads AS (
 
     SELECT
         insight_tenant_id,
         insight_source_id,
         day,
         read_id
-    FROM read_state
-    WHERE (insight_tenant_id, insight_source_id, day, read_id, members) IN (
-              SELECT insight_tenant_id, insight_source_id, day, read_id, read_total
-              FROM reference
-          )
+    FROM ({{ claude_team_member_activity_reads() }})
+    WHERE verdict = 'admitted'
 
 ),
 
