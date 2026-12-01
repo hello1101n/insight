@@ -6,12 +6,13 @@ and each re-reads its own lookback window from them, so once they part, a day is
 re-read by one stream without the other.
 
 For Claude Code that re-read is held back for good, so the cursors must agree. For
-member activity a one-sided re-read is never admitted and the older admitted read
-stands, so parting costs a re-read, not a day. They still agree on an empty day
-and when a later page of a walk fails, since both streams walk the same pages.
-They part on a day whose envelope counts members the vendor does not return: that
-envelope is kept so the day is reported, and the member stream has no row to move
-its cursor.
+member activity a one-sided re-read is never admitted, so an older admitted read
+stands; a day with none stays withheld until both streams read it in one sync.
+They still agree on an empty day and when a later page of a walk keeps failing,
+since both streams walk the same pages. They part on a day whose envelope counts
+members the vendor does not return, since that envelope is kept so the day is
+reported and the member stream has no row to move its cursor, and when one
+stream's request fails while the other's succeeds.
 """
 
 from __future__ import annotations
