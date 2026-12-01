@@ -828,7 +828,10 @@ reconcile_sources() {
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-name
   workspace_id="$(ab_workspace_id)"
-  sources_json="$(ab_list_sources "${workspace_id}")"
+  if ! sources_json="$(ab_list_sources "${workspace_id}")" || [[ -z "${sources_json}" ]]; then
+    reconcile__log ERROR "${connector_name}" "Source listing failed. Reconcile stops before a create."
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-name
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-diff-source-config:p1:inst-dsc-if-none
@@ -1339,28 +1342,32 @@ reconcile_recreate_with_state() {
 
   # If caller didn't supply, find the (single) connection for this source.
   if [[ -z "${connection_id}" ]]; then
-    local conns
-    conns="$(ab_list_connections "${workspace_id}")"
-    connection_id="$(printf '%s' "${conns}" \
-      | python3 "${_RECONCILE_PY_DIR}/select_connection_by_source.py" "${source_id}")"
+    if ! connection_id="$(ab_list_connections "${workspace_id}" \
+          | python3 "${_RECONCILE_PY_DIR}/select_connection_by_source.py" "${source_id}")"; then
+      reconcile__log ERROR "${source_name}" "Connection listing failed. The recreate stops before a delete."
+      return 1
+    fi
   fi
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
-  local state_json="" state_backup=""
+  # INVARIANT: the state goes to the backup Secret before the delete. A pass
+  # that stops after the delete leaves no source, and the next pass restores
+  # the state onto the connection it creates.
+  local state_json="" state_backed_up=0
   if [[ -n "${connection_id}" ]]; then
     if ! state_json="$(ab_get_state "${connection_id}")"; then
-      reconcile__log ERROR "${source_name}" "state export failed — aborting recreate"
+      reconcile__log ERROR "${source_name}" "State export for connection ${connection_id} failed. The recreate stops before a delete."
       return 1
     fi
-    # Persist the exported state to a 0600 tempfile *before* destructive
-    # ab_delete_source so an operator can re-import via the legacy
-    # /api/v1/state/create_or_update endpoint if a later step in this
-    # function fails and the in-memory state_json is lost.
-    state_backup="$(mktemp -t insight-state.XXXXXX)" \
-      && chmod 600 "${state_backup}" \
-      && printf '%s' "${state_json}" > "${state_backup}" \
-      || { reconcile__log ERROR "${source_name}" "state backup tempfile failed — aborting"; return 1; }
-    reconcile__log INFO "${source_name}" "state backup: ${state_backup}"
+  fi
+  if [[ -n "${connection_id}" ]] && reconcile_state_is_set "${state_json}"; then
+    if ! printf '%s' "${state_json}" | state_backup_put "${source_name}"; then
+      reconcile__log ERROR "${source_name}" \
+        "State backup to Secret ${RECONCILE_STATE_BACKUP_SECRET:-} failed. The recreate stops before a delete."
+      return 1
+    fi
+    reconcile__log INFO "${source_name}" "State of ${source_name} is in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}."
+    state_backed_up=1
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-try
 
@@ -1371,7 +1378,10 @@ reconcile_recreate_with_state() {
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
   # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-  ab_delete_source "${source_id}" >/dev/null
+  if ! ab_delete_source "${source_id}" >/dev/null; then
+    reconcile__log ERROR "${source_name}" "Delete of source ${source_id} failed. The recreate stops before a create."
+    return 1
+  fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-delete
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
@@ -1381,7 +1391,7 @@ reconcile_recreate_with_state() {
                       "${source_name}" "${target_cfg_json}")" \
       || ! new_source_id="$(reconcile__json_field sourceId <<<"${new_source_json}")"; then
     reconcile__log ERROR "${source_name}" \
-      "source create failed after the old source was deleted — recover the state from ${state_backup:-<none>}"
+      "Source create failed after the delete. The state stays in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}; the next pass restores it."
     return 1
   fi
 
@@ -1401,23 +1411,16 @@ reconcile_recreate_with_state() {
                     "${tags_json}" "" "${namespace_format}")" \
       || ! new_connection_id="$(reconcile__json_field connectionId <<<"${new_conn_json}")"; then
     reconcile__log ERROR "${source_name}" \
-      "connection create failed for new source ${new_source_id} — recover the state from ${state_backup:-<none>}"
+      "Connection create for source ${new_source_id} failed. The state stays in Secret ${RECONCILE_STATE_BACKUP_SECRET:-}; the next pass restores it."
     return 1
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-create
 
   # @cpt-begin:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-import
-  if [[ -n "${state_json}" && -n "${new_connection_id}" ]]; then
-    # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
-    # state restore failure on a fresh recreate means the new connection
-    # will resync from cursor zero; surface the error so an operator can
-    # re-import from the state_backup tempfile instead of silently
-    # losing cursors.
-    if ! ab_create_or_update_state "${new_connection_id}" "${state_json}" >/dev/null; then
-      reconcile__log ERROR "${source_name}" \
-        "state restore failed for new connection ${new_connection_id} — recover from ${state_backup}"
-      return 1
-    fi
+  # RECONCILE_DRY_RUN guarded at top of reconcile_recreate_with_state.
+  if [[ "${state_backed_up}" -eq 1 ]] \
+      && ! reconcile_restore_state_backup "${connector_name}" "${source_name}" "${new_connection_id}"; then
+    return 1
   fi
   # @cpt-end:cpt-insightspec-algo-reconcile-export-import-state-on-recreate:p1:inst-eisor-import
 

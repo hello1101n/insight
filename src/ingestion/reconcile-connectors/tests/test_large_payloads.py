@@ -157,3 +157,61 @@ def test_a_failed_config_diff_fails_the_instance(tmp_path: Path, stub: str) -> N
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
 
     assert result.returncode != 0, f"a failed diff must not pass as noop: {result.stdout}"
+
+
+RECREATE_STUBS = """
+calls() { printf '%s\\n' "$*" >> "$CALLS"; }
+ab_workspace_id() { printf 'ws-1'; }
+ab_list_connections() { printf '[{"connectionId": "conn-1", "sourceId": "src-1"}]'; }
+ab_get_state() { printf '{"stateType": "stream"}'; }
+reconcile_resolve_destination_id() { printf 'dest-1'; }
+ab_resolve_tags() { printf '[]'; }
+state_backup_put() { cat >/dev/null; calls backup "$1"; }
+ab_delete_source() { calls delete "$1"; return "$DELETE_RC"; }
+ab_create_source() { calls create; return 1; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("delete_rc", "expected"),
+    [
+        pytest.param(1, ["backup example", "delete src-1"], id="failed-delete-stops-before-create"),
+        pytest.param(0, ["backup example", "delete src-1", "create"], id="state-is-in-the-secret-before-delete"),
+    ],
+)
+def test_a_recreate_keeps_the_state_and_stops_at_a_failed_step(
+    tmp_path: Path, delete_rc: int, expected: list[str]
+) -> None:
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=example-namespace CALLS="{tmp_path / "calls"}"
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}" DELETE_RC={delete_rc}
+    export RECONCILE_STATE_BACKUP_SECRET=example-state
+    source "{ROOT}/lib/reconcile.sh"
+    {RECREATE_STUBS}
+    reconcile_recreate_with_state "" src-1 def-1 example '{{}}' {"a" * 64} example bronze_example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0, result.stdout
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == expected
+
+
+def test_a_failed_source_listing_creates_nothing(tmp_path: Path) -> None:
+    calls = tmp_path / "calls"
+    script = f"""
+    set -uo pipefail
+    export AIRBYTE_URL=http://127.0.0.1:1 INSIGHT_NAMESPACE=example-namespace
+    export CONNECTORS_DIR="{ROOT.parent / "connectors"}"
+    source "{ROOT}/lib/reconcile.sh"
+    ab_workspace_id() {{ printf 'ws-1'; }}
+    ab_list_sources() {{ return 1; }}
+    ab_create_source() {{ printf 'create\\n' >> "{calls}"; printf '{{"sourceId": "src-2"}}'; }}
+    reconcile_sources example '{{"token": "a"}}' {"a" * 64} def-1 example bronze_example
+    """
+
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0, result.stdout
+    assert not calls.exists(), "a failed listing must not lead to a second source"
