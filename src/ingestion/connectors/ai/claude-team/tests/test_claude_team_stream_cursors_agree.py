@@ -1,19 +1,29 @@
-"""Each per-member stream and its envelope stream must leave the same cursor.
+"""Each per-member stream and its envelope stream leave the same cursor where they can.
 
-The staging completeness gate admits a day's member rows only when the same read
-stored the day's envelope with its headcount. The two streams keep separate
-cursors and each re-reads its own lookback window from them, so a day the member
-stream still re-reads while the envelope stream has moved past it is re-read
-without its envelope, and the gate then holds that day back for good.
+The staging completeness gates admit a day's member rows only when the same read
+stored the envelope that vouches for them. The two streams keep separate cursors
+and each re-reads its own lookback window from them, so once they part, a day is
+re-read by one stream without the other.
+
+For Claude Code that re-read is held back for good, so the cursors must agree. For
+member activity a one-sided re-read is never admitted and the older admitted read
+stands, so parting costs a re-read, not a day. They still agree on an empty day
+and when a later page of a walk fails, since both streams walk the same pages.
+They part on a day whose envelope counts members the vendor does not return: that
+envelope is kept so the day is reported, and the member stream has no row to move
+its cursor.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import pytest
+from airbyte_cdk.models import SyncMode
+from airbyte_cdk.test.state_builder import StateBuilder
 from config import MEMBER_ACTIVITY_URL, METRICS_URL, ORG_ID, ClaudeTeamConfigBuilder
 from connector_tests import HttpMocker, HttpRequest, HttpResponse, load_fixture, read_streams
 from freezegun import freeze_time
@@ -49,22 +59,34 @@ def _mock_code_metrics_day(http_mocker: HttpMocker, day: str, emails: list[str])
     http_mocker.get(HttpRequest(METRICS_URL, query_params=base | {"limit": "1"}), _code_metrics_envelope(day, emails))
 
 
-def _mock_member_activity_day(http_mocker: HttpMocker, day: str, emails: list[str]) -> None:
-    members = [
-        load_fixture(__file__, "member_activity_user.json", account_uuid=f"00000000-0000-4000-8000-{i:012d}", email=e)
-        for i, e in enumerate(emails, start=1)
-    ]
-    body = load_fixture(__file__, "member_activity_page.json", members=members, total=len(emails), data_as_of=day)
-    params = {
+def _member_activity_params(day: str, page: int = 1) -> dict[str, str]:
+    return {
         "sort": "days_active",
         "order": "desc",
-        "page": "1",
+        "page": str(page),
         "page_size": "100",
         "start_date": day,
         "end_date": day,
     }
+
+
+def _member_activity_page(day: str, emails: list[str], *, total: int, has_more: bool = False) -> HttpResponse:
+    members = [
+        load_fixture(__file__, "member_activity_user.json", account_uuid=f"00000000-0000-4000-8000-{i:012d}", email=e)
+        for i, e in enumerate(emails, start=1)
+    ]
+    body = load_fixture(
+        __file__, "member_activity_page.json", members=members, total=total, has_more=has_more, data_as_of=day
+    )
+    return HttpResponse(body=json.dumps(body))
+
+
+def _mock_member_activity_day(http_mocker: HttpMocker, day: str, emails: list[str]) -> None:
     # Both streams send this one request, so the mock answers it as often as asked.
-    http_mocker.get(HttpRequest(MEMBER_ACTIVITY_URL, query_params=params), HttpResponse(body=json.dumps(body)))
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_member_activity_params(day)),
+        _member_activity_page(day, emails, total=len(emails)),
+    )
 
 
 @dataclass(frozen=True)
@@ -118,3 +140,37 @@ def test_an_empty_day_stores_no_envelope(http_mocker: HttpMocker, pair: _Pair) -
     envelope_days = [r.record.data["metric_date"] for r in output.records if r.record.stream == pair.envelope]
     assert not output.errors, f"the read failed: {output.errors}"
     assert envelope_days == [_WORKED_DAY]
+
+
+def test_a_failure_on_a_later_page_stops_both_member_activity_streams_on_that_day(
+    http_mocker: HttpMocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both streams walk the same pages, so a page that keeps failing fails both on the
+    same day, and neither cursor moves past a day the other still owes."""
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    saved, failing, after = "2026-08-17", "2026-08-18", "2026-08-19"
+    for day in (saved, after):
+        _mock_member_activity_day(http_mocker, day, _PEOPLE)
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_member_activity_params(failing)),
+        _member_activity_page(failing, _PEOPLE, total=3, has_more=True),
+    )
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_member_activity_params(failing, page=2)),
+        HttpResponse(body="{}", status_code=500),
+    )
+    streams = ["claude_team_member_activity", "claude_team_member_activity_org"]
+    state = StateBuilder()
+    for stream in streams:
+        state = state.with_stream_state(stream, {"metric_date": saved})
+    config = ClaudeTeamConfigBuilder().with_start_date(saved).build()
+
+    with freeze_time(f"{after}T23:50:00Z"):
+        output = read_streams(
+            _CONNECTOR, streams, config, state=state.build(), sync_mode=SyncMode.incremental, expecting_exception=True
+        )
+
+    failed = {e.trace.error.stream_descriptor.name for e in output.errors if e.trace.error.stream_descriptor}
+    assert failed == set(streams), f"both streams must fail on the page: {output.errors}"
+    cursors = [_final_cursor(output, stream) for stream in streams]
+    assert cursors == [{"metric_date": saved}] * 2

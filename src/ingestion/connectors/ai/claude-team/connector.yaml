@@ -23,9 +23,9 @@
 #                                  rankings); per-day, no pagination
 #   6. claude_team_member_activity — per-member, per-day dashboard
 #                                  activity; page-paginated
-#   7. claude_team_member_activity_org — the envelope of the same
-#                                  response (the day's active-member
-#                                  total); per-day, no pagination
+#   7. claude_team_member_activity_org — the envelope of every page
+#                                  of the same walk (paging flags, the
+#                                  day's active-member total)
 
 version: "7.0.4"
 type: DeclarativeSource
@@ -580,6 +580,7 @@ streams:
     primary_key:
       - metric_date
       - account_uuid
+      - collected_at
     schema_loader:
       type: InlineSchemaLoader
       schema:
@@ -665,8 +666,9 @@ streams:
           type: DpathExtractor
           field_path: [members]
       # Every member ties on a one-day read, so no page walk is exact; the
-      # staging gate rejects a read whose distinct members fall short of `total`.
-      paginator:
+      # staging gate rejects a read whose distinct members differ from the
+      # members its pages returned.
+      paginator: &member_activity_paginator
         type: DefaultPaginator
         pagination_strategy:
           type: CursorPagination
@@ -704,11 +706,14 @@ streams:
             path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
           - type: AddedFieldDefinition
-            path: [unique_key]
-            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['account_uuid'] }}"
-          - type: AddedFieldDefinition
             path: [collected_at]
             value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the read is in the key. Keyed on day and account alone, a
+          # later read of the day replaces this read's rows, and the gate can then
+          # neither judge this read nor fall back to it when the later one fails.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['account_uuid'] }}-{{ record['collected_at'] }}"
           - type: AddedFieldDefinition
             path: [data_source]
             value: insight_claude_team
@@ -717,13 +722,18 @@ streams:
             value: "{{ stream_interval.start_time }}"
 
   # ── Stream 7: claude_team_member_activity_org ───────────────────────
-  # The envelope of the same request's first page: `total`, the members
-  # the vendor counts as active that day, is the reference the staging
-  # gate judges each read of claude_team_member_activity against.
+  # The envelope of every page of the same walk, with the number of members
+  # that page returned. The staging gate judges each read of
+  # claude_team_member_activity by it: pages 1..n ending on has_more false,
+  # one `total` throughout, nothing truncated, and as many distinct members
+  # stored as the pages returned. The two streams walk the pages in separate
+  # requests.
   - type: DeclarativeStream
     name: claude_team_member_activity_org
     primary_key:
       - metric_date
+      - page
+      - collected_at
     schema_loader:
       type: InlineSchemaLoader
       schema:
@@ -748,6 +758,7 @@ streams:
           truncated: { type: [boolean, "null"] }
           data_as_of: { type: [string, "null"] }
           median_spend_us_dollars: { type: [number, "null"] }
+          members_returned: { type: integer }
     retriever:
       type: SimpleRetriever
       requester: *member_activity_requester
@@ -756,13 +767,21 @@ streams:
         extractor:
           type: DpathExtractor
           field_path: []
-        # INVARIANT: an envelope is stored only for a day the member stream also
-        # returns rows for, or this cursor moves past the member cursor (#4296).
+        # INVARIANT: an empty day (total 0, no members) stores nothing, or this
+        # cursor passes the member cursor on every quiet day. A page that counts
+        # members it does not return is kept, so that day is reported, not silent.
         record_filter:
           type: RecordFilter
-          condition: "{{ (record.get('members') or []) | length > 0 }}"
+          condition: "{{ (record.get('members') or []) | length > 0 or (record.get('total') or 0) > 0 }}"
+      paginator: *member_activity_paginator
     incremental_sync: *member_activity_cursor
     transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [members_returned]
+            value: "{{ (record.get('members') or []) | length }}"
+            value_type: integer
       - type: RemoveFields
         field_pointers:
           - [members]
@@ -774,14 +793,14 @@ streams:
           - type: AddedFieldDefinition
             path: [insight_source_id]
             value: "{{ config['insight_source_id'] }}"
-          # The read is in the key: `total` is true only as of the read that
-          # returned it, and the gate judges each read against its own.
-          - type: AddedFieldDefinition
-            path: [unique_key]
-            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
           - type: AddedFieldDefinition
             path: [collected_at]
             value: "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          # INVARIANT: the page and the read are in the key, so every page of every
+          # read keeps its own envelope; `total` is true only as of its own read.
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: "{{ config['insight_tenant_id'] }}-{{ config['insight_source_id'] }}-{{ stream_interval.start_time }}-{{ record['page'] }}-{{ record['collected_at'] }}"
           - type: AddedFieldDefinition
             path: [data_source]
             value: insight_claude_team

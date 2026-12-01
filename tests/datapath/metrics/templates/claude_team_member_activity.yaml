@@ -1,10 +1,11 @@
 # Reusable Claude Team member-activity records
-# (bronze_claude_team.claude_team_member_activity) and their per-read envelopes
+# (bronze_claude_team.claude_team_member_activity) and their per-page envelopes
 # (bronze_claude_team.claude_team_member_activity_org). The completeness gate in
-# claude_team__ai_assistant_usage joins the two on
+# claude_team__ai_assistant_usage judges each read, keyed by
 # (tenant, source, metric_date, _airbyte_meta.sync_id), so a fixture that wants a
-# day admitted sets metric_date and a matching sync_id on both sides, a `total`
-# equal to the members that read stored, and `truncated: false`.
+# day admitted sets metric_date and a matching sync_id on both sides, envelope pages
+# 1..n with `has_more: false` on the last, one `total` on every page, and
+# `members_returned` summing to the distinct accounts the read stored.
 # Every counter defaults to 0; the fields under test are set in each spec.
 templates:
   member_activity:
@@ -80,3 +81,4 @@ templates:
     truncated: false
     data_as_of: null
     median_spend_us_dollars: 0
+    members_returned: 0

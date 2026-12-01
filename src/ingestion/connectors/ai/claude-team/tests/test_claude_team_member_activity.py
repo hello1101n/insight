@@ -3,8 +3,10 @@
 `claude_team_member_activity` asks for one day sorted by `days_active`, and on a
 one-day read every member ties on that sort, so a page walk is not exact. The
 connector walks every page the vendor says exists, by `has_more` rather than by
-page length, and stores the envelope's `total` beside it; the staging gate
-compares the two.
+page length. The envelope stream walks the same pages and stores each one's
+paging fields, `total` and the number of members it returned; the staging gate
+compares those with the distinct members the read stored. Every read keeps its
+own rows, so a later read never replaces an earlier one.
 """
 
 from __future__ import annotations
@@ -99,17 +101,26 @@ def test_the_walk_follows_has_more_past_a_short_page(http_mocker: HttpMocker) ->
     assert sorted(_uuids(output)) == sorted(m["account_uuid"] for m in first + second)
 
 
-def test_each_member_row_is_keyed_by_day_and_account(http_mocker: HttpMocker) -> None:
+def test_each_read_of_a_day_keeps_its_own_member_rows(http_mocker: HttpMocker) -> None:
+    """Keyed on day and account alone, the second read's row would replace the first's,
+    and the gate could not fall back to the first read when the second one fails."""
     http_mocker.get(
         HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), _page([_member(1)], page=1, total=1, has_more=False)
     )
+    later = f"{_DAY}T23:50:00Z"
 
-    with freeze_time(_NOW):
-        output = read_stream(_CONNECTOR, _MEMBER_STREAM, _config())
+    keys = []
+    for read_at in (_NOW, later):
+        with freeze_time(read_at):
+            row = read_stream(_CONNECTOR, _MEMBER_STREAM, _config()).records[0].record.data
+        assert row["metric_date"] == _DAY
+        keys.append(row["unique_key"])
 
-    row = output.records[0].record.data
-    assert row["metric_date"] == _DAY
-    assert row["unique_key"].endswith(f"-{_DAY}-00000000-0000-4000-8000-000000000001"), row["unique_key"]
+    account = _member(1)["account_uuid"]
+    assert keys == [
+        f"test-tenant-test-source-{_DAY}-{account}-{_NOW}",
+        f"test-tenant-test-source-{_DAY}-{account}-{later}",
+    ]
 
 
 def test_bronze_keeps_every_field_the_source_returns(http_mocker: HttpMocker) -> None:
@@ -129,9 +140,10 @@ def test_bronze_keeps_every_field_the_source_returns(http_mocker: HttpMocker) ->
 
 
 def test_the_envelope_carries_the_day_s_total_per_read(http_mocker: HttpMocker) -> None:
-    """The gate needs the read's own `total` and `truncated`, the member rows
-    stored once rather than again inside the envelope, and the read in the key so
-    a later read of the day does not replace this one's reference."""
+    """The gate needs the read's own `total` and `truncated` and the members the page
+    returned, the member rows stored once rather than again inside the envelope, and
+    the page and the read in the key so neither another page nor a later read
+    replaces this envelope."""
     http_mocker.get(
         HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)),
         _page([_member(1), _member(2)], page=1, total=3, has_more=False, truncated=True),
@@ -145,9 +157,71 @@ def test_the_envelope_carries_the_day_s_total_per_read(http_mocker: HttpMocker) 
     envelope = output.records[0].record.data
     assert envelope["total"] == 3
     assert envelope["truncated"] is True
+    assert envelope["members_returned"] == 2
     assert envelope["metric_date"] == _DAY
     assert "members" not in envelope
-    assert envelope["unique_key"].endswith(f"-{_DAY}-{_NOW}"), envelope["unique_key"]
+    assert envelope["unique_key"] == f"test-tenant-test-source-{_DAY}-1-{_NOW}"
+
+
+def test_the_envelope_stream_stores_every_page_of_the_walk(http_mocker: HttpMocker) -> None:
+    """The gate proves a walk complete from its pages: 1..n, the last one without
+    `has_more`, one `total` throughout, and how many members each page returned."""
+    first = [_member(i) for i in range(1, 99)]
+    second = [_member(i) for i in range(99, 106)]
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), _page(first, page=1, total=105, has_more=True)
+    )
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(2)), _page(second, page=2, total=105, has_more=False)
+    )
+
+    with freeze_time(_NOW):
+        output = read_stream(_CONNECTOR, _ORG_STREAM, _config())
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    pages = sorted(
+        (r.record.data["page"], r.record.data["has_more"], r.record.data["total"], r.record.data["members_returned"])
+        for r in output.records
+    )
+    assert pages == [(1, True, 105, 98), (2, False, 105, 7)]
+    assert len({r.record.data["unique_key"] for r in output.records}) == 2
+
+
+def test_a_page_that_counts_members_it_does_not_return_is_kept(http_mocker: HttpMocker) -> None:
+    """`total` above zero with no members is the vendor counting accounts it does not
+    return. Its envelope is stored, so the day is reported rather than silent."""
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), _page([], page=1, total=3, has_more=False)
+    )
+
+    with freeze_time(_NOW):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], _config())
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    stored = [(r.record.stream, r.record.data["total"], r.record.data["members_returned"]) for r in output.records]
+    assert stored == [(_ORG_STREAM, 3, 0)]
+
+
+def test_a_member_repeated_across_pages_shows_against_the_page_counts(http_mocker: HttpMocker) -> None:
+    """An unstable sort can serve a member on two pages and skip another while every
+    request succeeds. The pages then returned more members than the read holds
+    distinct accounts, which is what the gate compares; `total` is not trusted."""
+    first = [_member(1), _member(2)]
+    second = [_member(2), _member(3)]
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(1)), _page(first, page=1, total=4, has_more=True)
+    )
+    http_mocker.get(
+        HttpRequest(MEMBER_ACTIVITY_URL, query_params=_params(2)), _page(second, page=2, total=4, has_more=False)
+    )
+
+    with freeze_time(_NOW):
+        output = read_streams(_CONNECTOR, [_MEMBER_STREAM, _ORG_STREAM], _config())
+
+    assert not output.errors, f"the read failed: {output.errors}"
+    returned = sum(r.record.data["members_returned"] for r in output.records if r.record.stream == _ORG_STREAM)
+    accounts = {r.record.data["account_uuid"] for r in output.records if r.record.stream == _MEMBER_STREAM}
+    assert (returned, len(accounts)) == (4, 3)
 
 
 def test_a_403_leaves_both_streams_empty_and_the_sync_green(http_mocker: HttpMocker) -> None:
