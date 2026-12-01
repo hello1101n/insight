@@ -137,6 +137,21 @@ def test_every_seeded_widget_has_the_shape_the_service_accepts_on_write() -> Non
     assert {w: p for w, p in problems.items() if p} == {}
 
 
+def test_every_seeded_stat_draws_a_column_that_is_a_number() -> None:
+    """insight-v3-core refuses on write a stat whose value is not a number."""
+    not_numbers = []
+    for widget in cc.WIDGETS:
+        if widget.body["type"] != "stat":
+            continue
+        metric = _METRICS[widget.body["metric"]]
+        fields = {field["as_name"]: field for field in metric.body["fields"]}
+        value = fields.get(widget.body["value"])
+        if value is None or not _is_number(value):
+            not_numbers.append(widget.id)
+
+    assert not_numbers == []
+
+
 def test_every_field_read_as_a_duration_is_a_number_in_a_known_unit() -> None:
     timed: list[tuple[str, cc.Body]] = []
     for metric in cc.METRICS:
