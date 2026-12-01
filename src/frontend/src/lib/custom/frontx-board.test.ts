@@ -1173,7 +1173,7 @@ describe("frontxBoard percent columns", () => {
   });
 });
 
-describe("frontxBoard percent table cells", () => {
+describe("frontxBoard table number cells", () => {
   type GridColumn = Parameters<typeof shownTextOf>[1];
   type GridValue = Parameters<typeof shownTextOf>[0];
   const TABLE: Widget = { type: "table", metric: "m", columns: ["rate"] };
@@ -1197,6 +1197,50 @@ describe("frontxBoard percent table cells", () => {
       groupedNumber(value, "%")
     );
   });
+
+  it.each([
+    4321.789, 4321, 10, 9.876, 1.2249, 0.5, 0, -2.25, -3.14159, 1234567.25,
+    123456789012,
+  ])("writes the number table cell %d as the current table does", (value) => {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      widget("w", TABLE),
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+    const [column] = (cell.widget.render as { columns: GridColumn[] }).columns;
+    const { data } = drawnData(TABLE, [], {
+      columns: ["rate"],
+      rows: [[value]],
+    });
+    const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+    expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+      groupedNumber(value)
+    );
+  });
+
+  it.each([12.345, 0.0149, 125.5])(
+    "writes the duration table cell %d h from its exact value, as the current table does",
+    (value) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        { ...widget("w", TABLE), units: { rate: "h" } },
+      ]);
+      const [cell] = dashboardOf(board).layout.cells;
+      const [column] = (cell.widget.render as { columns: GridColumn[] })
+        .columns;
+      const { data } = drawnData(
+        TABLE,
+        [],
+        { columns: ["rate"], rows: [[value]] },
+        undefined,
+        { rate: "h" }
+      );
+      const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+      expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+        groupedNumber(value, "h")
+      );
+    }
+  );
 });
 
 describe("frontxBoard duration columns", () => {

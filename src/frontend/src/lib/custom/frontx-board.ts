@@ -128,6 +128,10 @@ const LINK = cel(String.raw`^https?://\S+$`);
 const linked = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${LINK}) ? dyn({'text': ${value}, 'href': ${value}}) : dyn(${value}))`;
 
+// WORKAROUND: the FrontX grid writes up to three decimals, and the current table rounds a plain number as `rounded` does.
+const tableCell = (value: string) =>
+  `(type(${value}) == double || type(${value}) == int ? dyn(${rounded(`double(${value})`)}) : ${linked(value)})`;
+
 const isDate = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${DATE}))`;
 
@@ -414,6 +418,11 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
   switch (widget.type) {
     case "table": {
       const formats = widget.columns.map((name) => format(name));
+      const cellOf = (name: string, shown: ValueFormat | undefined) => {
+        const at = `r[${column(name)}]`;
+        if (isPercent(shown)) return number("r", column(name), true, rounded);
+        return isDuration(shown) ? linked(at) : tableCell(at);
+      };
       return {
         type: "grid",
         render: {
@@ -425,7 +434,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true, rounded) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => cellOf(name, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":
