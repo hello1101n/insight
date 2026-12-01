@@ -72,7 +72,6 @@ member_reads AS (
         toDate(metric_date)                                         AS day,
         JSONExtractInt(_airbyte_meta, 'sync_id')                    AS read_id,
         uniqExact({{ member }})                                     AS stored,
-        uniqExactIf({{ member }}, trim(ifNull(email, '')) != '')    AS served,
         countIf({{ member }} IS NULL)                               AS unidentified_rows,
         toUInt8(1)                                                  AS has_rows
     FROM {{ source('bronze_claude_team', 'claude_team_member_activity') }}
@@ -99,7 +98,6 @@ SELECT
     if(coalesce(e.has_envelope, 0) = 1, e.read_total_high, NULL)    AS members_the_vendor_counted,
     if(coalesce(e.has_envelope, 0) = 1, e.pages_returned, NULL)     AS members_the_pages_returned,
     if(coalesce(m.has_rows, 0) = 1, m.stored, 0)                    AS members_the_read_stored,
-    if(coalesce(m.has_rows, 0) = 1, m.served, 0)                    AS members_served,
     multiIf(
         coalesce(e.has_envelope, 0) = 0,                            'unreferenced',
         e.first_page != 1
