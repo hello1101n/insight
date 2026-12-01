@@ -566,11 +566,10 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    const cells = within(screen.getByTestId("scoring-metric-row")).getAllByRole("cell");
-    expect(cells.map((cell) => cell.textContent)).toEqual(["Review wait", "25%", "20%"]);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 25% · Median 20%$/);
   });
 
-  it("opens a pillar's metrics as a table of the person's value and the median", async () => {
+  it("opens a pillar's metrics as plain lines, not a table", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
@@ -581,9 +580,10 @@ describe("ScoringScreen", () => {
     await user.click(flow);
 
     expect(flow).toHaveAttribute("aria-expanded", "true");
-    const metrics = within(screen.getByRole("table", { name: "Flow metrics" }));
-    expect(metrics.getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Metric", "You", "Median"]);
-    expect(metrics.getAllByRole("row")).toHaveLength(2);
+    const metrics = within(screen.getByRole("list", { name: "Flow metrics" }));
+    expect(metrics.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.queryByRole("table", { name: "Flow metrics" })).not.toBeInTheDocument();
+    expect(screen.queryByText("You")).not.toBeInTheDocument();
   });
 
   it("colours a metric value by whether it is better than the median", async () => {
@@ -595,13 +595,13 @@ describe("ScoringScreen", () => {
     const { unmount } = render(<ScoringScreen person={MANAGER} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
-    expect(within(screen.getByTestId("scoring-metric-row")).getAllByRole("cell")[1]).toHaveClass("text-success");
+    expect(screen.getByText("0.1 share")).toHaveClass("text-success");
     unmount();
 
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
     await user.click(screen.getByRole("button", { name: /Flow/ }));
-    expect(within(screen.getByTestId("scoring-metric-row")).getAllByRole("cell")[1]).toHaveClass("text-destructive");
+    expect(screen.getByText("0.43 share")).toHaveClass("text-destructive");
   });
 
   it("shows a median without trailing zeros", async () => {
@@ -614,7 +614,7 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    expect(within(screen.getByTestId("scoring-metric-row")).getAllByRole("cell")[2]).toHaveTextContent("68.5 PRs");
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent("Median 68.5 PRs");
   });
 
   it("compares each metric with the median of the people the viewer can see", async () => {
@@ -625,8 +625,7 @@ describe("ScoringScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
 
-    const cells = within(screen.getByTestId("scoring-metric-row")).getAllByRole("cell");
-    expect(cells.map((cell) => cell.textContent)).toEqual(["Review wait", "0.43 share", "0.2 share"]);
+    expect(screen.getByTestId("scoring-metric-row")).toHaveTextContent(/^Review wait — 0.43 share · Median 0.2 share$/);
     expect(
       screen.getByText("What the score is made of. Open a pillar to compare its metrics with the median of the 2 scored people you can see."),
     ).toBeInTheDocument();

@@ -245,38 +245,27 @@ export function ScoreDetailView({
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
                 {open === pillar.id ? (
-                  <table
+                  <ul
                     aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
-                    className="mb-3 ml-5 text-sm"
+                    className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
                   >
-                    <thead>
-                      <tr className="text-xs text-muted-foreground">
-                        <th className="pb-1 pr-8 text-left font-normal">
-                          <span className="sr-only">{t("scoring.metric")}</span>
-                        </th>
-                        <th className="pb-1 pr-8 text-right font-normal">{t("scoring.you")}</th>
-                        <th className="pb-1 text-right font-normal">{t("scoring.median_column")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pillar.factors.map((factor) => (
-                        <tr key={factor.id} data-testid="scoring-metric-row">
-                          <td className="py-1 pr-8">
-                            <span className="inline-flex items-center gap-1">
-                              {factor.label}
-                              <MetricInfo factor={factor} />
-                            </span>
-                          </td>
-                          <td className={cn("py-1 pr-8 text-right tabular-nums", versusMedian(factor))}>
-                            {formatValue(factor.raw, factor.unit)}
-                          </td>
-                          <td className="py-1 text-right tabular-nums text-muted-foreground">
-                            {factor.median == null ? "—" : formatValue(factor.median, factor.unit)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                    {pillar.factors.map((factor) => (
+                      <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
+                        <span>{factor.label}</span>
+                        <MetricInfo factor={factor} />{" "}
+                        <span className="text-muted-foreground">—</span>{" "}
+                        <span className={cn("tabular-nums", versusMedian(factor))}>
+                          {formatValue(factor.raw, factor.unit)}
+                        </span>{" "}
+                        <span className="text-muted-foreground">·</span>{" "}
+                        <span className="tabular-nums text-muted-foreground">
+                          {t("scoring.median_value", {
+                            value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 ) : null}
               </li>
             ))}
