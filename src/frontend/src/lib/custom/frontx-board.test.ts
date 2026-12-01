@@ -944,6 +944,31 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("names a pie slice whose label is null with a dash, as a series with no name", () => {
+    const pie: Widget = {
+      type: "pie",
+      metric: "m",
+      label: "state",
+      value: "n",
+    };
+    const answer = {
+      columns: ["state", "n"],
+      rows: [
+        ["open", 3],
+        [null, 2],
+        [2024, 1],
+      ],
+    };
+
+    expect(drawnData(pie, [], answer).data).toEqual({
+      slices: [
+        { label: "open", value: 3 },
+        { label: "—", value: 2 },
+        { label: 2024, value: 1 },
+      ],
+    });
+  });
+
   it("writes a true or false value as its text, as the current chart and table do, since FrontX takes text and numbers only", () => {
     const answer = {
       columns: ["automated", "n"],
