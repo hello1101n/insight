@@ -41,14 +41,14 @@ pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
 
 pub(crate) struct ScoringService {
     client: authenticator_sdk::ServiceTokenClient,
-    tenant_id: String,
+    context: toolkit_security::SecurityContext,
 }
 
 impl std::fmt::Debug for ScoringService {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ScoringService")
-            .field("tenant_id", &self.tenant_id)
+            .field("tenant_id", &self.context.subject_tenant_id())
             .finish_non_exhaustive()
     }
 }
@@ -62,14 +62,20 @@ impl ScoringService {
     ) -> Result<Self, CanonicalError> {
         let client =
             authenticator_sdk::ServiceTokenClient::from_key_file(name, key_path, endpoint)?;
-        Ok(Self {
-            client,
-            tenant_id: tenant_id.to_owned(),
-        })
+        let tenant = Uuid::parse_str(tenant_id).map_err(|error| {
+            CanonicalError::internal(format!("the scoring tenant is not a UUID: {error}")).create()
+        })?;
+        let context = toolkit_security::SecurityContext::builder()
+            .subject_id(Uuid::now_v7())
+            .subject_tenant_id(tenant)
+            .build()
+            .map_err(|error| CanonicalError::internal(error.to_string()).create())?;
+
+        Ok(Self { client, context })
     }
 
     async fn bearer(&self) -> Result<String, CanonicalError> {
-        self.client.bearer(&self.tenant_id).await
+        self.client.bearer(&self.context).await
     }
 }
 

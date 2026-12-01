@@ -3,7 +3,6 @@ import { Navigate, Outlet } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { useViewer } from "@/auth";
-import { ViewAsBanner } from "@/components/view-as-banner";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { ContextPane, ZonePages } from "@/components/portal/context-pane";
 import {
@@ -66,7 +65,6 @@ export function PortalLayout() {
           {/* WORKAROUND: the kit's SidebarProvider sets a tooltip delay of 0
               for everything inside it, sidebar or not. */}
           <TooltipProvider delay={TOOLTIP_DELAY_MS}>
-            <ViewAsBanner />
             <PortalTopBar />
             <ZoneGuard>
               <Outlet />
