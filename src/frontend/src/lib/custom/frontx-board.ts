@@ -135,12 +135,23 @@ const tableCell = (value: string) =>
 const isDate = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${DATE}))`;
 
-const spansYears = `cel.bind(ys, response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x].substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
+const datedX = `response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x])`;
 
-// WORKAROUND: a FrontX category axis writes a date as it arrives, and the current chart writes `Nov 3`.
-// INVARIANT: the transform binds `w` to whether the x column spans more than one year.
-const shortDate = (value: string) =>
-  `(${isDate(value)} ? dyn(${MONTHS}[int(${value}.substring(5, 7)) - 1] + ' ' + string(int(${value}.substring(8, 10))) + (w ? ', ' + ${value}.substring(0, 4) : '')) : ${value})`;
+const spansYears = `cel.bind(ys, ${datedX}.map(d, d.substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
+
+const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01'))`;
+
+// INVARIANT: `w` tells whether the x dates span more than one year, and `m` whether two or more fall each on a first of the month.
+const dated = (body: string) =>
+  `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, ${body}))`;
+
+// WORKAROUND: a FrontX category axis writes a date as it arrives, and the current chart writes `Nov 3`. A monthly bucket shows as `Nov 2026`.
+const shortDate = (value: string) => {
+  const month = `${MONTHS}[int(${value}.substring(5, 7)) - 1] + ' '`;
+  const year = `${value}.substring(0, 4)`;
+  const day = `string(int(${value}.substring(8, 10))) + (w ? ', ' + ${year} : '')`;
+  return `(${isDate(value)} ? dyn(${month} + (m ? ${year} : ${day})) : ${value})`;
+};
 
 function dataWidgetId(type: string, key: string): string {
   return `${DATA_WIDGET_TYPE_ID}frontx.dashboard.widget.${type}.v1~${uuidv5(key, NAMESPACE)}`;
@@ -207,7 +218,7 @@ function chart(
       y_axis: { type: "value" },
       ...render,
     },
-    transform: `cel.bind(x, ${column(x)}, cel.bind(w, ${spansYears}, cel.bind(y, ${column(y)}, {'series': ${series(point, cel(y))}})))`,
+    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(y))}})`)})`,
   };
 }
 
@@ -307,7 +318,7 @@ function heatmap(
       ...formatted(format),
       type: "heatmap",
       render: {},
-      transform: `cel.bind(x, ${column(widget.x)}, cel.bind(w, ${spansYears}, cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))))`,
+      transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
     };
   }
   if (!daily) {

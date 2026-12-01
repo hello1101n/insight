@@ -1053,6 +1053,25 @@ describe("frontxBoard x values", () => {
     }
   );
 
+  it.each<[string, Widget]>([
+    ["line over buckets", LINE],
+    ["bar", BAR],
+    ["bar with a series column", STACKED],
+  ])(
+    "writes the month and year for monthly buckets of a %s, and keeps the day for other dates",
+    (kind, body) => {
+      expect(
+        xs(body, ["2023-04-01", "2023-05-01 00:00:00", "team", null]),
+        kind
+      ).toEqual(["Apr 2023", "May 2023", "team", null]);
+      expect(xs(body, ["2023-05-01", "2023-05-08"]), kind).toEqual([
+        "May 1",
+        "May 8",
+      ]);
+      expect(xs(body, ["2023-05-01"]), kind).toEqual(["May 1"]);
+    }
+  );
+
   it("leaves a string that only starts like a date with no real month as it is", () => {
     expect(xs(BAR, ["2026-13-01", "2026-00-10"])).toEqual([
       "2026-13-01",
@@ -1783,6 +1802,23 @@ describe("frontxBoard new types", () => {
           { x: "Nov 4", y: "Borealis", value: null },
         ],
       },
+    });
+  });
+
+  it("writes the month and year on the x of a matrix heatmap over monthly buckets", () => {
+    const answer = {
+      columns: ["bucket", "team", "n"],
+      rows: [
+        ["2026-10-01", "Atlas", 4],
+        ["2026-11-01", "Atlas", 2],
+      ],
+    };
+
+    expect(drawnData(MATRIX, [], answer, "PQC").data).toEqual({
+      rows: [
+        { x: "Oct 2026", y: "Atlas", value: 4 },
+        { x: "Nov 2026", y: "Atlas", value: 2 },
+      ],
     });
   });
 
