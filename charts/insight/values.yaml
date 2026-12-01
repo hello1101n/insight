@@ -226,14 +226,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.11.30.17.09-72a2374" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.01.20.46-b6f09e6" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.11.30.17.09-72a2374" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.01.20.46-b6f09e6" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -853,10 +853,9 @@ gitCliProxy:
     serveConcurrency: 4
     caCertPath: ""
   caCertSecret: ""
-  # Bearer token the proxy requires on every /v1 request. Empty = generated on
-  # first install and reused on every upgrade; reconcile hands it to the
-  # connectors, so an operator never needs to see or copy it. Set it only to
-  # pin a specific value.
+  # HMAC key of the proxy. Empty = generated on first install and reused on
+  # every upgrade. Reconcile signs one source token for each connector with this
+  # key. The key itself never goes to a connector. Set it only to pin a value.
   #
   # Under `credentials.autoGenerate: false` — which every gitops overlay runs —
   # the chart emits no Secret at all and this value is unused: pre-create
@@ -978,7 +977,8 @@ frontend:
     # entries absent from this list are treated as live. Planned entries are
     # toggled by the viewer's "Show planned sections" switch. A path in both
     # lists is hidden.
-    planned: []
+    planned:
+      - "zone:people/item:scoring"
   metricsView:
     # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.
     defaultMetrics: []
