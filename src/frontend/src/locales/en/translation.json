@@ -680,9 +680,6 @@
   "settings": {
     "nav_label": "Settings"
   },
-  "release": {
-    "version": "Insight {{version}}"
-  },
   "feedback": {
     "nav_label": "Feedback",
     "title": "Submit feedback / bug report",

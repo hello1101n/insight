@@ -88,9 +88,7 @@ export function AppSidebarFooter({
       ) : null}
       {release ? (
         <div className="flex min-w-0 flex-col px-2 text-xs leading-tight text-sidebar-foreground/60">
-          <span className="truncate">
-            {t("release.version", { version: release.version })}
-          </span>
+          <span className="truncate">{release.version}</span>
           <span className="truncate">{release.build}</span>
         </div>
       ) : null}

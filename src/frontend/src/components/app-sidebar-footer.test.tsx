@@ -218,7 +218,7 @@ describe("AppSidebarFooter", () => {
 
     renderFooter(<AppSidebarFooter />);
 
-    expect(await screen.findByText("Insight 1.2.3")).toBeInTheDocument();
+    expect(await screen.findByText("1.2.3")).toBeInTheDocument();
     expect(screen.getByText("2026.01.01.00.00-abc1234")).toBeInTheDocument();
   });
 
@@ -228,6 +228,6 @@ describe("AppSidebarFooter", () => {
     await waitFor(() => expect(fetchMock()).toHaveBeenCalled());
     await waitFor(() => expect(client.isFetching()).toBe(0));
 
-    expect(screen.queryByText(/Insight/)).toBeNull();
+    expect(screen.queryByText(/^\d+\.\d+\.\d+/)).toBeNull();
   });
 });
