@@ -452,7 +452,7 @@ fn default_document() -> ScoringConfig {
                     builtin("git.review_wait_share"),
                     Direction::LowerIsBetter,
                     100,
-                    Some("share"),
+                    Some("%"),
                 )],
             ),
             pillar(
@@ -489,7 +489,7 @@ fn default_document() -> ScoringConfig {
                         builtin("git.pr_abandonment_rate"),
                         Direction::LowerIsBetter,
                         50,
-                        Some("rate"),
+                        Some("%"),
                     ),
                     factor(
                         "unreviewed",
@@ -497,7 +497,7 @@ fn default_document() -> ScoringConfig {
                         builtin("git.merges_without_approval_rate"),
                         Direction::LowerIsBetter,
                         50,
-                        Some("rate"),
+                        Some("%"),
                     ),
                 ],
             ),
@@ -520,7 +520,7 @@ fn default_document() -> ScoringConfig {
                         builtin("git.review_coverage"),
                         Direction::HigherIsBetter,
                         20,
-                        Some("rate"),
+                        Some("%"),
                     ),
                     factor(
                         "comments",

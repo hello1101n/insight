@@ -166,6 +166,21 @@ fn the_default_config_shows_no_context_metric() {
 }
 
 #[test]
+fn the_default_config_labels_percent_factors_with_a_percent_sign() {
+    let config = super::default_config();
+    let units: BTreeMap<&str, Option<&str>> = config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .map(|factor| (factor.id.as_str(), factor.unit.as_deref()))
+        .collect();
+
+    for id in ["friction", "abandonment", "unreviewed", "coverage"] {
+        assert_eq!(units.get(id), Some(&Some("%")), "{id}");
+    }
+}
+
+#[test]
 fn the_default_config_is_scoring_version_1_0() {
     let config = super::default_config();
 
