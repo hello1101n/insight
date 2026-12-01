@@ -41,7 +41,7 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 1. No accepted sort is a total order, since every member ties on a one-day read. Page by 100 and let the gate reject a read that skipped or repeated a member (#3172).
 2. Reject a short read whole, per `_airbyte_meta.sync_id`, against the same read's `total` (#3172).
 3. The member and `_org` streams keep identical cursors. Store the envelope only on days with member rows (#4296).
-4. Read up to today and re-read the revision tail. Registry `revision` is at least `lookback_window` (#2682).
+4. Read up to today and re-read the revision tail through `lookback_window`. The `ai_usage` source's `revision` in the metric registry stays at least `lookback_window` (#2682).
 5. Gate emission on activity, never on seat state.
 6. Bound staging increments by extraction time per instance, never by business date (#752, #4297).
 7. Treat a 403 as an empty stream. A 403 leaves no read and no envelope, so the gate never sees it. A check like `assert_ai_overage_stream_not_silent` flags an instance that stored no `claude_team_member_activity_org` read in the seven days up to its newest `claude_team_code_metrics_org` read.
@@ -56,4 +56,4 @@ One dashboard request serves both surfaces. Both land in `class_ai_assistant_usa
 
 ## Open question
 
-How long does the vendor revise a day's counts? Past three days, raise `lookback_window` and `revision`.
+How long does the vendor revise a day's counts? If longer than `lookback_window`, raise it and the `ai_usage` source's `revision`.
