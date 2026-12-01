@@ -423,7 +423,6 @@ fn fallback_default() -> ScoringConfig {
     default_document()
 }
 
-#[expect(clippy::too_many_lines)]
 fn default_document() -> ScoringConfig {
     ScoringConfig {
         notes: "Coaching context for one person. Not a performance rating.".to_owned(),
@@ -443,22 +442,9 @@ fn default_document() -> ScoringConfig {
         ],
         pillars: vec![
             pillar(
-                "flow",
-                "Flow",
-                33,
-                vec![factor(
-                    "friction",
-                    "Review wait",
-                    builtin("git.review_wait_share"),
-                    Direction::LowerIsBetter,
-                    100,
-                    Some("%"),
-                )],
-            ),
-            pillar(
                 "delivery",
                 "Delivery",
-                24,
+                34,
                 vec![
                     factor(
                         "merged",
@@ -479,72 +465,56 @@ fn default_document() -> ScoringConfig {
                 ],
             ),
             pillar(
-                "craft",
-                "Craft & rework",
-                24,
+                "quality",
+                "Quality",
+                33,
                 vec![
-                    factor(
-                        "abandonment",
-                        "PR abandonment",
-                        builtin("git.pr_abandonment_rate"),
-                        Direction::LowerIsBetter,
-                        50,
-                        Some("%"),
-                    ),
                     factor(
                         "unreviewed",
                         "Merges without approval",
                         builtin("git.merges_without_approval_rate"),
                         Direction::LowerIsBetter,
-                        50,
+                        34,
+                        Some("%"),
+                    ),
+                    factor(
+                        "pr_size",
+                        "PR size",
+                        builtin("git.pr_size"),
+                        Direction::LowerIsBetter,
+                        33,
+                        Some("lines"),
+                    ),
+                    factor(
+                        "reopened",
+                        "Tasks reopened",
+                        builtin("tasks.reopen_rate"),
+                        Direction::LowerIsBetter,
+                        33,
                         Some("%"),
                     ),
                 ],
             ),
             pillar(
-                "engagement",
-                "Engagement",
-                19,
+                "code_review",
+                "Code review",
+                33,
                 vec![
                     factor(
                         "reviews",
                         "Reviews performed",
                         builtin("git.reviews_performed"),
                         Direction::HigherIsBetter,
-                        20,
+                        50,
                         Some("reviews"),
-                    ),
-                    factor(
-                        "coverage",
-                        "Review coverage",
-                        builtin("git.review_coverage"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("%"),
                     ),
                     factor(
                         "comments",
                         "Comments on others",
                         builtin("git.pr_comments_on_others"),
                         Direction::HigherIsBetter,
-                        20,
+                        50,
                         Some("comments"),
-                    ),
-                    factor(
-                        "commits",
-                        "Commits",
-                        builtin("git.default_branch_commits"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("commits"),
-                    ),
-                    factor(
-                        "opened",
-                        "PRs opened",
-                        builtin("git.default_branch_prs_created"),
-                        Direction::HigherIsBetter,
-                        20,
-                        Some("PRs"),
                     ),
                 ],
             ),
