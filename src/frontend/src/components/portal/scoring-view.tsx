@@ -541,7 +541,7 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
       <p className="font-medium">
         {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2 md:flex-nowrap">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <div className="flex min-w-0 flex-col gap-1.5">
           {pillar.factors.map((factor, index) => (
             <div key={factor.id} className={SCHEME_BOX}>
@@ -563,14 +563,33 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
             </div>
           ))}
         </div>
-        <SchemeArrow />
-        <span className={cn(SCHEME_BOX, "shrink-0 whitespace-nowrap font-medium")}>
-          {t("scoring.formula.pillar_value_box", { label: pillar.label, value: pillar.level })}
-        </span>
-        <SchemeArrow />
-        <span className={cn(SCHEME_BOX, "shrink-0 whitespace-nowrap")}>
-          {t("scoring.formula.points_box", { value: pillar.level, weight: pillar.weight, points: pillar.points })}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <SchemeArrow />
+          <span className={SCHEME_BOX}>
+            <span className="block whitespace-nowrap font-medium">
+              {t("scoring.formula.pillar_value_box", { label: pillar.label, value: pillar.level })}
+            </span>
+            {several ? (
+              <span className="block max-w-60 text-muted-foreground">
+                {t("scoring.formula.pillar_value_sum", {
+                  terms: pillar.factors
+                    .map((factor, index) =>
+                      t("scoring.formula.pillar_value_term", {
+                        percentile: Math.round(factor.percentile),
+                        share: shares[index],
+                      }),
+                    )
+                    .join(" + "),
+                  value: pillar.level,
+                })}
+              </span>
+            ) : null}
+          </span>
+          <SchemeArrow />
+          <span className={cn(SCHEME_BOX, "whitespace-nowrap")}>
+            {t("scoring.formula.points_box", { value: pillar.level, weight: pillar.weight, points: pillar.points })}
+          </span>
+        </div>
       </div>
     </div>
   );

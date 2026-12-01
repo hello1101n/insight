@@ -1297,6 +1297,8 @@
       "ahead": "ahead of {{percentile}}%",
       "share": "{{share}}% of {{pillar}}",
       "pillar_value_box": "{{label}}: {{value}} of 100",
+      "pillar_value_term": "{{percentile}} × {{share}}%",
+      "pillar_value_sum": "{{terms}} ≈ {{value}}",
       "points_box": "{{value}} × {{weight}}% ≈ {{points}} pts",
       "score_box": "Score {{score}} of 100",
       "band_box": "Band: {{label}}, {{min}}–{{max}}",

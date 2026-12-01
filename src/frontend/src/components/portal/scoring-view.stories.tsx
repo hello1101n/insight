@@ -97,8 +97,8 @@ const DETAIL: ScoreDetail = {
         ["friction", "Review wait", "%", 43, 20],
       ]),
       pillar("delivery", "Delivery", 24, 16, 67, "solid", "Solid", [
-        ["merged", "PRs merged", "PRs", 6, 4],
-        ["closed", "Tasks closed", "tasks", 9, 7],
+        ["merged", "PRs merged", "PRs", 6, 4, 42],
+        ["closed", "Tasks closed", "tasks", 9, 7, 92],
       ]),
       pillar("craft", "Craft & rework", 24, 16, 67, "solid", "Solid", [
         ["abandonment", "PR abandonment", "%", 8, 12],
@@ -150,7 +150,7 @@ function pillar(
   level: number,
   band: string,
   bandLabel: string,
-  factors: Array<[string, string, string, number, number]>,
+  factors: Array<[string, string, string, number, number, number?]>,
 ): ScoreDetail["person"]["pillars"][number] {
   return {
     id,
@@ -160,12 +160,12 @@ function pillar(
     level,
     band_id: band,
     band_label: bandLabel,
-    factors: factors.map(([factorId, factorLabel, unit, raw, median]) => ({
+    factors: factors.map(([factorId, factorLabel, unit, raw, median, percentile]) => ({
       id: factorId,
       label: factorLabel,
       unit,
       raw,
-      percentile: level,
+      percentile: percentile ?? level,
       median,
       weight: Math.round(100 / factors.length),
       direction: LOWER_IS_BETTER.has(factorId) ? "lower_is_better" : "higher_is_better",

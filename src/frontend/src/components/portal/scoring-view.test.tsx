@@ -395,6 +395,7 @@ describe("ScoringScreen", () => {
     expect(pillar.getByText("Review wait: 25%")).toBeInTheDocument();
     expect(pillar.getByText("Less is better · ahead of 40%")).toBeInTheDocument();
     expect(pillar.getByText("Flow: 40 of 100")).toBeInTheDocument();
+    expect(pillar.queryByText(/40 × 100% ≈ 40$/)).not.toBeInTheDocument();
     expect(pillar.getByText("40 × 100% ≈ 40 pts")).toBeInTheDocument();
     expect(pillar.queryByText(/has one factor/)).not.toBeInTheDocument();
   });
@@ -425,10 +426,11 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/built-in default/)).not.toBeInTheDocument();
   });
 
-  it("shows each metric's share of its pillar when a pillar has several metrics", async () => {
+  it("shows each metric's share of its pillar and how they make the pillar value", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const partial = detail();
+    partial.person.pillars[0].level = 48;
     partial.person.pillars[0].factors = [
       { ...partial.person.pillars[0].factors[0], weight: 30 },
       {
@@ -450,6 +452,7 @@ describe("ScoringScreen", () => {
     const pillar = within(screen.getByTestId("scoring-scheme-pillar"));
     expect(pillar.getByText("Less is better · ahead of 40% · 60% of Flow")).toBeInTheDocument();
     expect(pillar.getByText("Less is better · ahead of 60% · 40% of Flow")).toBeInTheDocument();
+    expect(pillar.getByText("40 × 60% + 60 × 40% ≈ 48")).toBeInTheDocument();
     expect(pillar.queryByText(/mixes the factor percentiles/)).not.toBeInTheDocument();
   });
 
