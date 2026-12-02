@@ -173,6 +173,22 @@ fn a_stored_body_with_a_bad_size_is_refused_at_its_item() {
 }
 
 #[test]
+fn a_stored_item_is_read_the_same_with_or_without_a_size() {
+    for item in [
+        json!({ "widget": "one", "note": "x" }),
+        json!({ "widget": "one", "note": "x", "size": "large" }),
+        json!({ "label": "Commits" }),
+    ] {
+        let refused = refusal(&json!({ "items": [{ "heading": "Commits" }, item] }));
+
+        assert!(
+            refused.contains("items[1]"),
+            "should refuse {item} at its place, said: {refused}"
+        );
+    }
+}
+
+#[test]
 fn a_stored_body_with_sizes_or_none_is_accepted() {
     for body in [
         json!({ "items": [{ "widget": "one" }, { "heading": "Commits" }] }),

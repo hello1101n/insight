@@ -173,23 +173,24 @@ pub(crate) fn check(body: &Value) -> Result<(), KindError> {
         RequestedRange::parse(token).map_err(KindError::Range)?;
     }
 
-    sized_items(body).map_err(KindError::Body)
-}
-
-fn sized_items(body: &Value) -> Result<(), serde_json::Error> {
-    let Some(Value::Array(items)) = body.get("items") else {
-        return Ok(());
-    };
-
-    for (place, item) in items.iter().enumerate() {
-        if item.get("size").is_none() {
-            continue;
-        }
-        Item::deserialize(item)
-            .map_err(|error| de::Error::custom(format_args!("items[{place}]: {error}")))?;
-    }
+    items(body).map_err(KindError::Body)?;
 
     Ok(())
+}
+
+fn items(body: &Value) -> Result<Vec<Item>, serde_json::Error> {
+    let Some(Value::Array(items)) = body.get("items") else {
+        return Ok(Vec::new());
+    };
+
+    items
+        .iter()
+        .enumerate()
+        .map(|(place, item)| {
+            Item::deserialize(item)
+                .map_err(|error| de::Error::custom(format_args!("items[{place}]: {error}")))
+        })
+        .collect()
 }
 
 pub(crate) fn refers_to(body: &Value) -> Vec<Reference> {
