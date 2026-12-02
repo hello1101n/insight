@@ -677,7 +677,10 @@ impl CustomSurfaces {
         };
 
         match self.metric_runs().run(&parsed, &requested).await {
-            Ok(result) => match serde_json::to_value(&result) {
+            Ok(result) => match serde_json::to_value(RunResult {
+                periods: None,
+                ..result
+            }) {
                 Ok(value) => CallToolResult::structured(value),
                 Err(error) => {
                     tracing::error!(%error, "a metric result could not be encoded");
