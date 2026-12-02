@@ -70,6 +70,9 @@ vi.mock("@/components/portal/team-state-view", () => ({
 vi.mock("@/components/portal/metrics-view", () => ({
   MetricsView: () => <div data-testid="metrics-view" />,
 }));
+vi.mock("@/components/portal/scoring-view", () => ({
+  ScoringScreen: () => <div data-testid="scoring-view" />,
+}));
 vi.mock("@/components/portal/employees-view", () => ({
   EmployeesView: () => <div data-testid="employees" />,
 }));
@@ -99,9 +102,6 @@ vi.mock("@/components/portal/context-pane", () => ({
 }));
 vi.mock("@/components/portal/portal-topbar", () => ({
   PortalTopBar: () => <div>{mocks.topBar}</div>,
-}));
-vi.mock("@/components/view-as-banner", () => ({
-  ViewAsBanner: () => <div data-testid="view-as-banner" />,
 }));
 
 import { usePortalScope, usePortalSlice } from "@/lib/portal/portal-nav";
