@@ -364,6 +364,21 @@ fn put_widget_tells_a_client_every_kind_of_widget() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_describe_a_widget() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"description\": \"Merge commits excluded\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 160 characters"), "{description}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_read_a_duration() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {

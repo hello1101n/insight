@@ -141,6 +141,8 @@ export async function renameDashboard(id: string, to: string): Promise<void> {
 
 export const DEFINITION_NAME_MAX = 128;
 
+export const WIDGET_DESCRIPTION_MAX = 160;
+
 export type OwnedFilter = "me" | "shared";
 
 export type DashboardOrder = "name" | "recent";

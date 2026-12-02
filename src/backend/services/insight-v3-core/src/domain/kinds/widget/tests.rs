@@ -621,3 +621,57 @@ fn a_funnel_and_a_scatter_of_sums_stand_for_no_group_so_any_detail_narrows_them(
         );
     }
 }
+
+async fn stored_lines_per_day() -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = crate::store::definitions::memory::MemoryDefinitions::new();
+    let name = DefinitionId::parse("lines_per_day")
+        .unwrap_or_else(|error| panic!("the name parses: {error}"));
+    store
+        .seed(
+            DefinitionKind::Metric,
+            &name,
+            &json!({
+                "table": "events",
+                "fields": [{ "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }]
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    store
+}
+
+#[tokio::test]
+async fn a_description_is_one_line_of_1_to_160_characters() {
+    let store = stored_lines_per_day().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let cases = [
+        (None, true),
+        (Some(json!(null)), true),
+        (Some(json!("Merge commits excluded")), true),
+        (Some(json!("é".repeat(160))), true),
+        (Some(json!(" Merge commits excluded ")), true),
+        (Some(json!("")), false),
+        (Some(json!("   ")), false),
+        (Some(json!("a".repeat(161))), false),
+        (Some(json!("First line\nsecond line")), false),
+        (Some(json!(7)), false),
+    ];
+
+    for (description, accepted) in cases {
+        let mut body = json!({ "type": "stat", "metric": "lines_per_day", "value": "total" });
+        if let Some(given) = description {
+            body["description"] = given;
+        }
+
+        let checked = check(&body, &store, &datasets).await;
+
+        if accepted {
+            assert!(checked.is_ok(), "should accept: {body}: {checked:?}");
+        } else {
+            assert!(
+                matches!(checked, Err(KindError::Widget(WidgetError::Description))),
+                "should refuse: {body}: {checked:?}"
+            );
+        }
+    }
+}

@@ -59,6 +59,9 @@ const FUNNEL_LABEL = 80;
 // INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
 const TONE_NAME = 64;
 
+// INVARIANT: a FrontX widget description holds 1 to 160 characters.
+const WIDGET_DESCRIPTION = 160;
+
 const NO_NAME = "—";
 
 const NAMESPACE = uuidv5("insight.custom.dashboards");
@@ -367,6 +370,9 @@ function previousFigure(
   return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
+const shortened = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most - 1)}…` : text;
+
 const clipped = (text: string, most: number) =>
   `(size(${text}) > ${most} ? ${text}.substring(0, ${most - 1}) + '…' : ${text})`;
 
@@ -423,10 +429,8 @@ function funnel(
   format: ValueFormat | undefined,
   labels: boolean
 ): Drawn {
-  const shortened = (text: string) =>
-    text.length > FUNNEL_LABEL ? `${text.slice(0, FUNNEL_LABEL - 1)}…` : text;
   const stage = (read: string) =>
-    `{'label': ${cel(shortened(name(read)))}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(read)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
+    `{'label': ${cel(shortened(name(read), FUNNEL_LABEL))}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(read)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
 
   return {
     ...formatted(format),
@@ -690,10 +694,16 @@ function widgetCell(
   windowed: boolean
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
+  const badge = [
+    windowed && !widget.clock ? "All time" : "",
+    widget.body.description ?? "",
+  ]
+    .filter((part) => part !== "")
+    .join(" · ");
   const instance = (role: string): WidgetInstance => ({
     id: dataWidgetId(shape.type, `${dashboard}/${key}/${role}`),
     title,
-    ...(windowed && !widget.clock ? { description: "All time" } : {}),
+    ...(badge ? { description: shortened(badge, WIDGET_DESCRIPTION) } : {}),
     render: shape.render,
     ...(shape.value_format ? { value_format: shape.value_format } : {}),
     empty_text: windowed && widget.clock ? EMPTY_WINDOW : NO_DATA,

@@ -7,6 +7,7 @@ import type {
 interface WidgetBase {
   metric: string;
   title?: string;
+  description?: string;
   detail?: string;
 }
 

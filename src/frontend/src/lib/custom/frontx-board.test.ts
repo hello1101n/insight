@@ -326,6 +326,36 @@ describe("frontxBoard", () => {
     expect(plain.widget).not.toHaveProperty("description");
   });
 
+  it("shows a widget's description in its badge, after the All time of a widget without a clock, cut to what FrontX holds", () => {
+    const caveat = "Merge commits excluded";
+    const described = [
+      widget("line", { ...WIDGETS.line.body, description: caveat }),
+      widget("pie", { ...WIDGETS.pie.body, description: caveat }, null),
+      widget(
+        "stat",
+        { ...WIDGETS.stat.body, description: "x".repeat(160) },
+        null
+      ),
+    ];
+    const ranged = read(
+      [{ widget: "line" }, { widget: "pie" }, { widget: "stat" }],
+      ["P7D"]
+    );
+    const [line, pie, stat] = dashboardOf(
+      frontxBoard("board", ranged, described)
+    ).layout.cells;
+    const [plain] = dashboardOf(
+      frontxBoard("board", read([{ widget: "line" }]), described)
+    ).layout.cells;
+
+    expect(line.widget.description).toBe(caveat);
+    expect(line.larger_view?.description).toBe(caveat);
+    expect(pie.widget.description).toBe(`All time · ${caveat}`);
+    expect(pie.larger_view?.description).toBe(`All time · ${caveat}`);
+    expect(stat.widget.description).toBe(`All time · ${"x".repeat(148)}…`);
+    expect(plain.widget.description).toBe(caveat);
+  });
+
   it("gives a widget with a clock on a board with time ranges the window's empty text, and every other widget No data", () => {
     const board = frontxBoard(
       "board",
