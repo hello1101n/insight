@@ -154,18 +154,25 @@ fn a_bucket_is_injected_into_select_grouping_and_default_order() {
     let compiled = compiled(&metric, "PQC", true, TableEngine::MergeTree);
 
     assert!(
-        compiled.sql.starts_with(
-            "SELECT toStartOfWeek(toDateTime(`occurred_at`, 'UTC'), 1, 'UTC') AS `bucket`, count() AS `total`"
+        compiled.sql.contains(
+            "(SELECT toStartOfWeek(toDateTime(`occurred_at`, 'UTC'), 1, 'UTC') AS `bucket`, count() AS `total`"
         ),
         "{}",
         compiled.sql
     );
     assert!(
-        compiled.sql.contains("GROUP BY `bucket` ORDER BY `bucket`"),
+        compiled
+            .sql
+            .contains("GROUP BY `bucket` ORDER BY `bucket` WITH FILL"),
         "{}",
         compiled.sql
     );
-    assert_eq!(compiled.binds.len(), 2);
+    assert!(
+        compiled.sql.ends_with(" ORDER BY `bucket` LIMIT 1000"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(compiled.binds.len(), 4);
 }
 
 #[test]
@@ -2384,6 +2391,153 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
         dated.compile_over(&people(), &Window::legacy(), over),
         Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
     ));
+}
+
+fn runs_per_repo() -> MetricQuery {
+    query(json!({
+        "table": "silver.ci_runs",
+        "time": { "column": "started_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "column": "minutes", "type": "int", "agg": "sum", "as_name": "total_minutes" },
+            { "column": "minutes", "type": "int", "agg": "avg", "as_name": "mean" },
+            { "column": "minutes", "type": "int", "agg": "max", "as_name": "longest" },
+            { "divide": ["total_minutes", "runs"], "type": "float", "as_name": "per_run" }
+        ],
+        "group_by": ["repo"]
+    }))
+}
+
+#[test]
+fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
+    let compiled = compiled(
+        &runs_per_repo(),
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+    let day = "toStartOfDay(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')";
+
+    assert!(
+        compiled.sql.starts_with(
+            "SELECT `bucket`, `repo`, if(`__rows` = 0, 0, `runs`) AS `runs`, \
+             if(`__rows` = 0, 0, `total_minutes`) AS `total_minutes`, \
+             if(`__rows` = 0, NULL, `mean`) AS `mean`, \
+             if(`__rows` = 0, NULL, `longest`) AS `longest`, \
+             if(`__rows` = 0, NULL, `per_run`) AS `per_run` \
+             FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT "
+        ),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled
+            .sql
+            .contains(", count() AS `__rows` FROM `silver`.`ci_runs` WHERE "),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled.sql.ends_with(&format!(
+            "GROUP BY `bucket`, `repo` ORDER BY `repo`, `bucket` \
+             WITH FILL FROM {day} TO {day} + INTERVAL 1 DAY STEP INTERVAL 1 DAY)) \
+             WHERE `__seen` > 0 ORDER BY `bucket`, `repo` LIMIT 1000"
+        )),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec![
+            "1788220800000".to_owned(),
+            "1788825600000".to_owned(),
+            "1788220800000".to_owned(),
+            "1788825599999".to_owned()
+        ],
+        "the fill starts at the bucket of the first millisecond and ends past the bucket of the last"
+    );
+}
+
+#[test]
+fn every_grain_fills_by_its_own_step_from_the_bucket_of_the_window_start() {
+    for (token, bound, unit) in [
+        (
+            "PDC",
+            "toStartOfHour(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "HOUR",
+        ),
+        (
+            "P30D",
+            "toStartOfDay(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "DAY",
+        ),
+        (
+            "PQC",
+            "toStartOfWeek(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 1, 'UTC')",
+            "WEEK",
+        ),
+        (
+            "P1Y",
+            "toStartOfMonth(toDateTime(fromUnixTimestamp64Milli(?, 'UTC'), 'UTC'), 'UTC')",
+            "MONTH",
+        ),
+    ] {
+        let sql = compiled(&runs_per_repo(), token, true, TableEngine::MergeTree).sql;
+
+        assert!(
+            sql.contains(&format!(
+                "WITH FILL FROM {bound} TO {bound} + INTERVAL 1 {unit} STEP INTERVAL 1 {unit})"
+            )),
+            "{token}: {sql}"
+        );
+    }
+}
+
+#[test]
+fn an_all_time_run_fills_only_between_the_buckets_each_series_holds() {
+    let compiled = compiled(&runs_per_repo(), "inf", true, TableEngine::MergeTree);
+
+    assert!(
+        compiled.sql.contains(
+            "ORDER BY `repo`, `bucket` WITH FILL STEP INTERVAL 1 MONTH)) WHERE `__seen` > 0"
+        ),
+        "{}",
+        compiled.sql
+    );
+    assert!(compiled.binds.is_empty(), "{:?}", compiled.binds);
+}
+
+#[test]
+fn a_run_with_no_bucket_or_no_aggregate_fills_nothing() {
+    let listed = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "actor", "type": "string", "as_name": "actor" }]
+    }));
+    let distinct = query(json!({
+        "table": "events",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "actor", "type": "string", "as_name": "actor" }],
+        "group_by": ["actor"]
+    }));
+    let unbucketed = compiled(&runs_per_repo(), "P30D", false, TableEngine::MergeTree).sql;
+    let unwindowed = runs_per_repo()
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"))
+        .sql;
+
+    for sql in [
+        unbucketed,
+        unwindowed,
+        compiled(&listed, "P30D", true, TableEngine::MergeTree).sql,
+        compiled(&distinct, "P30D", true, TableEngine::MergeTree).sql,
+    ] {
+        assert!(
+            !sql.contains("WITH FILL") && !sql.contains("__rows"),
+            "{sql}"
+        );
+    }
 }
 
 #[test]

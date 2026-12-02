@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::clock::{TimeField, add_window_predicates, bucket_expression, clock_expression};
+use super::clock::{
+    TimeField, add_window_predicates, bucket_expression, clock_expression, fill_clause,
+};
 use super::field::{Agg, Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
 use super::over::Over;
@@ -16,12 +18,13 @@ use crate::domain::kinds::dataset::read::Form;
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::personal::{PersonalSettings, SettingsError};
 use crate::domain::query::metric_query::TableEngine;
-use crate::domain::query::time_window::Window;
+use crate::domain::query::time_window::{Grain, Window};
 
 const DEFAULT_LIMIT: u32 = 1000;
 const MAX_LIMIT: u32 = 10000;
 const PERSON_COLUMN: &str = "__person_id";
 const ROWS_COLUMN: &str = "__rows";
+const SEEN_COLUMN: &str = "__seen";
 
 impl super::MetricQuery {
     pub(crate) fn imposed_limit(&self) -> Option<u32> {
@@ -325,6 +328,12 @@ impl MetricQuery {
 
         let (hidden, numbered) =
             self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
+        let fill = bucket
+            .filter(|_| self.fields.iter().any(|field| field.agg.is_some()))
+            .map(|(grain, _)| grain);
+        if fill.is_some() {
+            parts.push(format!("count() AS `{ROWS_COLUMN}`"));
+        }
 
         let mut where_parts = Vec::with_capacity(self.filters.len() + 2);
         binds.reserve(self.filters.len() + 2);
@@ -342,20 +351,12 @@ impl MetricQuery {
         } else {
             people.prelude(&handles)?
         };
-        let mut sql = format!("{prelude}SELECT {} FROM {from}{joins}", parts.join(", "));
+        let mut sql = format!("SELECT {} FROM {from}{joins}", parts.join(", "));
         if !where_parts.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&where_parts.join(" AND "));
         }
-        let mut groups: Vec<String> = self
-            .group_by
-            .iter()
-            .filter(|group| *group != BUCKET_COLUMN)
-            .cloned()
-            .collect();
-        if bucket.is_some() && self.groups_its_rows() {
-            groups.insert(0, BUCKET_COLUMN.to_owned());
-        }
+        let groups = self.grouping(bucket.is_some());
         let ordering = match &self.order_by {
             Some(order) if as_names.contains(order.field.as_str()) => Some(order),
             Some(order) if order.field == BUCKET_COLUMN => None,
@@ -368,6 +369,10 @@ impl MetricQuery {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
+        if let Some(grain) = fill {
+            sql = self.filled(&sql, grain, window, &groups, &mut binds);
+        }
+        sql.insert_str(0, &prelude);
 
         let mut columns: Vec<String> = self
             .fields
@@ -391,6 +396,50 @@ impl MetricQuery {
             hidden,
             numbered,
         })
+    }
+
+    fn grouping(&self, bucketed: bool) -> Vec<String> {
+        let mut groups: Vec<String> = self
+            .group_by
+            .iter()
+            .filter(|group| *group != BUCKET_COLUMN)
+            .cloned()
+            .collect();
+        if bucketed && self.groups_its_rows() {
+            groups.insert(0, BUCKET_COLUMN.to_owned());
+        }
+
+        groups
+    }
+
+    fn filled(
+        &self,
+        grouped: &str,
+        grain: Grain,
+        window: &Window,
+        groups: &[String],
+        binds: &mut Vec<FilterBind>,
+    ) -> String {
+        // INVARIANT: the bucket sorts last, so ClickHouse fills the buckets of each series separately.
+        let mut sorting: Vec<String> = groups
+            .iter()
+            .filter(|group| *group != BUCKET_COLUMN)
+            .map(|group| format!("`{group}`"))
+            .collect();
+        sorting.push(format!("`{BUCKET_COLUMN}`"));
+        let fill = fill_clause(window, grain, binds);
+
+        let mut shown = vec![format!("`{BUCKET_COLUMN}`")];
+        shown.extend(self.fields.iter().map(filled_column));
+
+        // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
+        // series column. The filter on `__seen` removes these rows.
+        format!(
+            "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}` \
+             FROM ({grouped} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
+            shown.join(", "),
+            sorting.join(", ")
+        )
     }
 
     fn distinguished(
@@ -949,6 +998,19 @@ fn named_value(flag: bool) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+// INVARIANT: a filled row holds the default value of each column type. Only a filled row has
+// `__rows` = 0.
+fn filled_column(field: &Field) -> String {
+    let name = &field.as_name;
+    let empty = match (&field.divide, field.agg) {
+        (None, None) => return format!("`{name}`"),
+        (None, Some(agg)) if agg.zero_without_rows() => "0",
+        (Some(_), _) | (None, Some(_)) => "NULL",
+    };
+
+    format!("if(`{ROWS_COLUMN}` = 0, {empty}, `{name}`) AS `{name}`")
 }
 
 fn handle_of(field: &Field, over: Option<Over<'_>>) -> Option<PersonHandle> {

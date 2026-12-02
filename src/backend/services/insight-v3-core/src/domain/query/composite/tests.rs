@@ -201,6 +201,19 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
 }
 
 #[test]
+fn a_windowed_child_fills_its_empty_buckets_and_is_not_cut() {
+    let deploys = per_team("deploys", &[counted()], &[]);
+
+    let sql = subquery_sql(&deploys, &last_week(true));
+
+    assert!(
+        sql.contains(" ORDER BY `team`, `bucket` WITH FILL FROM "),
+        "{sql}"
+    );
+    assert!(sql.ends_with(" WHERE `__seen` > 0"), "{sql}");
+}
+
+#[test]
 fn an_unbucketed_window_folds_by_the_keys_alone() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
