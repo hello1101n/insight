@@ -54,6 +54,9 @@ const TREEMAP_GROUP = 40;
 // INVARIANT: a FrontX funnel stage label holds 1 to 80 characters.
 const FUNNEL_LABEL = 80;
 
+// INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
+const TONE_NAME = 64;
+
 const NO_NAME = "—";
 
 const NAMESPACE = uuidv5("insight.custom.dashboards");
@@ -245,7 +248,16 @@ function oneSeries(
 }
 
 // INVARIANT: the transform binds `v` to one distinct value of the series column.
-const seriesName = `(v == null ? ${cel(NO_NAME)} : string(v))`;
+const seriesName = `(v == null || string(v) == '' ? ${cel(NO_NAME)} : string(v))`;
+
+// INVARIANT: a blank series value draws as the dash, so its tone goes by the dash too.
+function seriesTones(colors: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(colors)
+      .map(([name, tone]) => [name === "" ? NO_NAME : name, tone])
+      .filter(([name]) => [...name].length <= TONE_NAME)
+  );
+}
 
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
@@ -471,7 +483,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const round = widget.labels && !shown ? tenths : undefined;
       const render = {
         ...width,
-        ...(widget.colors ? { series_tones: widget.colors } : {}),
+        ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),

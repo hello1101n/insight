@@ -1489,6 +1489,37 @@ describe("frontxBoard options", () => {
     expect(renderOf(plain)).not.toHaveProperty("series_tones");
   });
 
+  it("names a blank series value and its colour with a dash, and leaves out a colour FrontX cannot name, so the bar still draws", () => {
+    const long = "x".repeat(65);
+    const toned: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "n",
+      series: "outcome",
+      colors: { "": "neutral", ok: "success", [long]: "danger" },
+    };
+    const answer = {
+      columns: ["team", "outcome", "n"],
+      rows: [
+        ["Atlas", "", 2],
+        ["Atlas", "ok", 3],
+      ],
+    };
+    const names = (
+      drawnData(toned, [], answer).data as { series: { name: string }[] }
+    ).series.map((series) => series.name);
+
+    expect(renderOf(toned)).toMatchObject({
+      series_tones: { "—": "neutral", ok: "success" },
+    });
+    expect(Object.keys(renderOf(toned).series_tones as object)).toEqual([
+      "—",
+      "ok",
+    ]);
+    expect(names).toEqual(["—", "ok"]);
+  });
+
   const STAT: Widget = { type: "stat", metric: "m", value: "n", label: "runs" };
   const now = { columns: ["n"], rows: [[125]] };
 
