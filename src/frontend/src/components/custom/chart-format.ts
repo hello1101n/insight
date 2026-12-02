@@ -32,7 +32,9 @@ const LABEL_GAP_PX = 4;
 export function compactNumber(value: unknown, unit: ValueUnit = ""): string {
   const number = toNumber(value);
   if (number === null) return blank(value);
-  if (unit !== "" && unit !== "%") return durationText(number, unit);
+  if (unit !== "" && unit !== "%") {
+    return number === 0 ? "0" : durationText(number, unit);
+  }
 
   return `${COMPACT.format(number)}${unit}`;
 }
