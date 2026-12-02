@@ -113,6 +113,9 @@ async fn save_bronze_retry(
         started_at: queued,
         ended_at: None,
         holder: None,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
     let mut run = RunSnapshot {
         uid: uuid::Uuid::new_v4().to_string(),
@@ -178,6 +181,9 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
         started_at: queued,
         ended_at: None,
         holder: Some("example-holder".into()),
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
     save(&db, &stand, &run, now).await?;
     save(&db, &stand, &run, now).await?;
@@ -225,6 +231,9 @@ fn merge_waits_keeps_one_open_wait_until_the_reason_changes() {
         started_at: first,
         ended_at: None,
         holder: None,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
     merge_waits(&mut waits, &observed, second);
     merge_waits(&mut waits, &observed, second);
@@ -234,6 +243,9 @@ fn merge_waits_keeps_one_open_wait_until_the_reason_changes() {
         started_at: second,
         ended_at: None,
         holder: None,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
     merge_waits(&mut waits, &observed, third);
     assert_eq!(waits.len(), 2);
@@ -306,12 +318,18 @@ fn closed_capacity_wait_survives_a_missed_watch_event_and_does_not_merge_with_po
         started_at: at(2),
         ended_at: Some(at(3)),
         holder: None,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
     stage.wait = Some(StageWait {
         kind: WaitKind::Placement,
         started_at: at(4),
         ended_at: None,
         holder: None,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     });
 
     let mut waits = Vec::new();
@@ -395,6 +413,9 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
             started_at: queued,
             ended_at: None,
             holder: None,
+            reason: None,
+            withdrawn_job: None,
+            episode_started_at: None,
         };
         run.stages[0].status = "queued";
         run.stages[0].wait = Some(wait.clone());
@@ -577,6 +598,9 @@ async fn retention_keeps_newest_runs_per_instance_and_cascades_attempts() -> any
                 started_at: at,
                 ended_at: Some(finished),
                 holder: None,
+                reason: None,
+                withdrawn_job: None,
+                episode_started_at: None,
             });
             let uid = uuid::Uuid::new_v4().to_string();
             let run = RunSnapshot {

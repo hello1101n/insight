@@ -164,10 +164,11 @@ export function projectRun(run: ConnectorRun): ConnectorRun {
 
 export function queueTone(
   duration: number,
-  tone: ConnectorTone
+  tone: ConnectorTone,
+  warningDuration = duration
 ): ConnectorTone {
   if (tone === "failing" || duration > 6 * HOUR_MS) return "failing";
-  if (tone === "unknown" || duration > 3 * HOUR_MS) return "unknown";
+  if (tone === "unknown" || warningDuration > 3 * HOUR_MS) return "unknown";
   return "idle";
 }
 
@@ -178,7 +179,31 @@ export function queueReason(
     return i18n.t("connectors.runs.queue_reason.lock_holder", {
       holder: wait.holder,
     });
+  if (wait.kind === "placement") {
+    const { holder, reason } = wait;
+    if (holder && reason)
+      return i18n.t("connectors.runs.queue_reason.placement_holder_reason", {
+        holder,
+        reason,
+      });
+    if (holder)
+      return i18n.t("connectors.runs.queue_reason.placement_holder", {
+        holder,
+      });
+    if (reason)
+      return i18n.t("connectors.runs.queue_reason.placement_reason", {
+        reason,
+      });
+  }
   return i18n.t(`connectors.runs.queue_reason.${wait.kind}`);
+}
+
+export function representedJobs(run: ConnectorRun): string[] {
+  return run.stages.flatMap(({ airbyte_job_id, waits }) =>
+    [airbyte_job_id, ...(waits ?? []).map((wait) => wait.withdrawn_job)].filter(
+      (job): job is string => job != null
+    )
+  );
 }
 
 export function queueDetails(reasons: string[], tone: ConnectorTone): string[] {

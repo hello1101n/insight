@@ -24,6 +24,9 @@ export interface ConnectorRunStage {
   waits?: {
     kind: "lock" | "placement";
     holder?: string | null;
+    reason?: string | null;
+    withdrawn_job?: string | null;
+    episode_started_at?: string | null;
     started_at: string;
     ended_at?: string | null;
   }[];

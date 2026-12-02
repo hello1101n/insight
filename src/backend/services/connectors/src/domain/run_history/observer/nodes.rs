@@ -81,6 +81,9 @@ pub(super) fn wait(kind: WaitKind, started_at: DateTime<Utc>, holder: Option<Str
         started_at,
         ended_at: None,
         holder,
+        reason: None,
+        withdrawn_job: None,
+        episode_started_at: None,
     }
 }
 

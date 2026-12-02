@@ -869,6 +869,13 @@
               "null"
             ]
           },
+          "episode_started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "holder": {
             "type": [
               "string",
@@ -878,9 +885,21 @@
           "kind": {
             "$ref": "#/components/schemas/WaitKind"
           },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "withdrawn_job": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

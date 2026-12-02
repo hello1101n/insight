@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use kube::api::DynamicObject;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{airbyte, nodes, pods::PodState};
@@ -13,6 +13,7 @@ use crate::domain::{
 
 const LAUNCH_ANNOTATION: &str = "insight.cyberfabric.com/airbyte-launch";
 const CAPACITY_ANNOTATION: &str = "insight.cyberfabric.com/airbyte-capacity-wait";
+const WAIT_TEXT_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Deserialize)]
 struct LaunchReceipt {
@@ -39,6 +40,26 @@ struct CapacityWait {
     attempt: u32,
     started_at: DateTime<Utc>,
     ended_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    holder: Option<String>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    withdrawn_job: Option<u64>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    episode_started_at: Option<DateTime<Utc>>,
+}
+
+fn optional_wait_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
+}
+
+fn wait_text(text: &str) -> String {
+    text.chars().take(WAIT_TEXT_MAX_CHARS).collect()
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -261,7 +282,15 @@ fn apply_capacity_wait(
         kind: WaitKind::Placement,
         started_at: capacity.started_at,
         ended_at,
-        holder: None,
+        holder: capacity.holder.as_deref().map(wait_text),
+        reason: capacity.reason.as_deref().map(wait_text),
+        withdrawn_job: capacity
+            .withdrawn_job
+            .filter(|id| *id > 0)
+            .map(|id| id.to_string()),
+        episode_started_at: capacity
+            .episode_started_at
+            .filter(|at| capacity.workflow_started_at <= *at && *at <= capacity.started_at),
     };
     if wait.ended_at.is_none() && stage.job.is_none() {
         stage.started_at = None;

@@ -22,6 +22,9 @@ pub(crate) struct StageWait {
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
     pub holder: Option<String>,
+    pub reason: Option<String>,
+    pub withdrawn_job: Option<String>,
+    pub episode_started_at: Option<DateTime<Utc>>,
 }
 
 fn stored_waits(json: &str) -> serde_json::Result<Vec<StageWait>> {
@@ -45,6 +48,9 @@ fn stored_waits_preserve_current_kinds_alongside_retired_kinds() -> anyhow::Resu
     let waits = stored_waits(&entries.to_string())?;
     assert_eq!(waits.len(), 1);
     assert_eq!(waits[0].kind, WaitKind::Placement);
+    assert_eq!(waits[0].reason, None);
+    assert_eq!(waits[0].withdrawn_job, None);
+    assert_eq!(waits[0].episode_started_at, None);
     Ok(())
 }
 

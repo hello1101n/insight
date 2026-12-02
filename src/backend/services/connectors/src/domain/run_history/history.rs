@@ -69,15 +69,20 @@ const RUN_COLUMNS: &str = "r.sync_id,r.tenant,r.connector,r.source_id,IF(r.ready
 fn ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
     u64::try_from((to - from).num_milliseconds()).unwrap_or_default()
 }
-fn stage_status(r: &Record, now: DateTime<Utc>) -> String {
-    if r.status == "queued"
-        && waits(r).iter().any(|wait| {
-            wait.ended_at.is_none() && now - wait.started_at > chrono::Duration::hours(3)
+fn stage_status(status: &str, waits: &[StageWait], now: DateTime<Utc>) -> String {
+    let episode = waits
+        .iter()
+        .filter_map(|wait| wait.episode_started_at)
+        .min();
+    if status == "queued"
+        && waits.iter().any(|wait| {
+            wait.ended_at.is_none()
+                && now - episode.unwrap_or(wait.started_at) > chrono::Duration::hours(3)
         })
     {
         return "wait_warning".into();
     }
-    r.status.clone()
+    status.into()
 }
 
 fn total(intervals: &mut [(DateTime<Utc>, DateTime<Utc>)]) -> u64 {
@@ -147,11 +152,11 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
             reported = r.records_reported;
         }
         stages.push(RunStage {
+            status: stage_status(&r.status, &stage_waits, now),
             waits: stage_waits,
             airbyte_job_id: r.airbyte_job_id.clone(),
             stage: r.stage.clone(),
             attempt: r.attempt,
-            status: stage_status(r, now),
             queued_at: r.queued_at,
             started_at: r.started_at,
             finished_at: r.finished_at,
@@ -343,11 +348,43 @@ mod tests {
         for (minutes, expected) in [(179, "queued"), (180, "queued"), (181, "wait_warning")] {
             let now = start + chrono::Duration::minutes(minutes);
             assert_eq!(
-                stage_status(&record, now),
+                stage_status(&record.status, &waits(&record), now),
                 expected,
                 "waited {minutes} minutes"
             );
         }
+    }
+
+    #[test]
+    fn capacity_warning_uses_the_episode_across_withdrawals_and_unplaced_resends()
+    -> anyhow::Result<()> {
+        let at = |minutes| DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::minutes(minutes);
+        let mut waits = super::super::stored_waits(
+            &serde_json::json!([
+                {"kind": "placement", "started_at": at(1), "ended_at": at(20),
+                 "episode_started_at": at(1), "withdrawn_job": "19"},
+                {"kind": "placement", "started_at": at(161),
+                 "episode_started_at": at(2), "withdrawn_job": "20"}
+            ])
+            .to_string(),
+        )?;
+        for resent in [false, true] {
+            if resent {
+                waits[1].ended_at = Some(at(170));
+                waits.extend(super::super::stored_waits(
+                    &serde_json::json!([
+                        {"kind": "placement", "started_at": at(171)}
+                    ])
+                    .to_string(),
+                )?);
+            }
+            assert_eq!(stage_status("queued", &waits, at(181)), "queued");
+            assert_eq!(stage_status("queued", &waits, at(182)), "wait_warning");
+            assert_eq!(stage_status("loading", &waits, at(182)), "loading");
+        }
+        waits[2].ended_at = Some(at(182));
+        assert_eq!(stage_status("queued", &waits, at(183)), "queued");
+        Ok(())
     }
 
     #[test]
