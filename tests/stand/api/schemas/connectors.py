@@ -229,9 +229,12 @@ class StageWait(BaseModel):
         extra='forbid',
     )
     ended_at: AwareDatetime | None = None
+    episode_started_at: AwareDatetime | None = None
     holder: str | None = None
     kind: WaitKind
+    reason: str | None = None
     started_at: AwareDatetime
+    withdrawn_job: str | None = None
 
 
 class HealthScheduleRequest(BaseModel):
