@@ -4,78 +4,131 @@ import { Ellipsis } from "lucide-react";
 import type { CellAction } from "@gears-frontx/frontx-dashboard-root";
 import { toast } from "@gears-frontx/ui-kit";
 
-import type {
-  DashboardRead,
-  DashboardWidget,
-  Dependents,
-  WidgetSize,
+import {
+  DefinitionChanged,
+  type DashboardRead,
+  type DashboardWidget,
+  type Dependents,
+  type WidgetSize,
 } from "@/api/custom-client";
 import { refusal } from "@/components/custom/refusal";
 import {
   WidgetMenu,
+  type OtherBoards,
   type WidgetMenuTarget,
 } from "@/components/custom/widget-menu";
-import { runOptions } from "@/lib/custom/board-range";
 import {
   chartChoices,
   chartKind,
-  type ChartChoice,
+  detailColumns,
+  switchedTo,
+  type ChartKind,
 } from "@/lib/custom/chart-types";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
-import { DEFAULT_SIZE, resized } from "@/lib/custom/widget-size";
+import { placeOf, resized, widgetSize } from "@/lib/custom/widget-size";
 import {
-  dashboardWidgetResultQuery,
   dependentsQuery,
-  useStoreDashboardBody,
-  useStoreDashboardWidget,
+  metricQuery,
+  useChangeDashboardBody,
+  useChangeDashboardWidget,
 } from "@/queries/custom";
-import { queryClient } from "@/query-client";
 
 const RESIZE_FAILED = "The widget could not be resized.";
 const RETYPE_FAILED = "The chart type could not be changed.";
+const CHANGED_MEANWHILE =
+  "The board changed after it was opened. Try again on the board as it is now.";
 
-export function useWidgetMenu(
-  id: string,
-  read: DashboardRead,
-  range: string | undefined
-) {
-  const storeBody = useStoreDashboardBody(id);
-  const storeWidget = useStoreDashboardWidget(id);
+interface Refocus {
+  place: number;
+  from: HTMLElement;
+}
+
+export function useWidgetMenu(id: string, read: DashboardRead) {
   const [shown, setShown] = useState<{
     target: WidgetMenuTarget;
     open: boolean;
   }>();
-  const refocus = useRef<{ place: number; from: HTMLElement }>(undefined);
+  const refocus = useRef<Refocus>(undefined);
+  const savedPlace = useRef<number>(undefined);
+  const drawnButtons = useRef(new Map<number, HTMLElement>());
+
+  // INVARIANT: a failed save puts the board back, which draws its cells again, so the button drawn now gives the focus to the next one.
+  const failed = (error: unknown, fallback: string) => {
+    const place = savedPlace.current;
+    const from =
+      place === undefined ? undefined : drawnButtons.current.get(place);
+    if (place !== undefined && from) refocus.current = { place, from };
+    toast.add({
+      type: "error",
+      title:
+        error instanceof DefinitionChanged
+          ? CHANGED_MEANWHILE
+          : refusal(error, fallback),
+    });
+  };
+  const changeBody = useChangeDashboardBody(id, (error) =>
+    failed(error, RESIZE_FAILED)
+  );
+  const changeWidget = useChangeDashboardWidget(id, (error) =>
+    failed(error, RETYPE_FAILED)
+  );
+
+  const open = shown?.open === true;
   const widget = shown?.target.widget;
+  const detail = widget?.body.detail;
+  const detailMetric = useQuery({
+    ...metricQuery(detail ?? ""),
+    enabled: open && detail !== undefined,
+  });
   const charts = widget
-    ? chartChoices(widget.body, columnsOf(id, widget, range))
+    ? chartChoices(
+        widget.body,
+        detailMetric.data && detailColumns(detailMetric.data)
+      )
     : [];
   const holders = useQuery({
     ...dependentsQuery("widgets", widget?.id ?? ""),
-    enabled: shown?.open === true && charts.length > 0,
+    enabled: open && charts.length > 0,
+    staleTime: 0,
   });
 
-  const action = (drawn: DashboardWidget, place: number) =>
-    moreAction(
-      drawn.body.title ?? drawn.name,
-      (button) => {
-        const pending = refocus.current;
-        if (pending?.place !== place || pending.from === button) return;
-        refocus.current = undefined;
-        button.focus();
+  const focusAgain = (button: HTMLElement, place: number) => {
+    const pending = refocus.current;
+    if (pending?.place !== place || pending.from === button) return;
+    refocus.current = undefined;
+    button.focus();
+  };
+
+  const action = (drawn: DashboardWidget, place: number): CellAction => {
+    const title = drawn.body.title ?? drawn.name;
+    let button: HTMLButtonElement | null = null;
+
+    return {
+      label: `More for ${title}`,
+      icon: <Ellipsis />,
+      buttonRef: (element) => {
+        button = element;
+        if (!element) return;
+        focusAgain(element, place);
+        drawnButtons.current.set(place, element);
       },
-      (anchor) =>
+      menu: { open: open && shown.target.place === place },
+      onSelect: () => {
+        if (!button) return;
+        refocus.current = undefined;
         setShown({
           target: {
             widget: drawn,
-            title: drawn.body.title ?? drawn.name,
+            title,
             place,
-            anchor,
-            at: anchor.getBoundingClientRect(),
+            anchor: button,
+            at: button.getBoundingClientRect(),
           },
           open: true,
-        })
-    );
+        });
+      },
+    };
+  };
 
   if (!shown) return { action, menu: null };
 
@@ -84,25 +137,27 @@ export function useWidgetMenu(
   const chart = chartKind(target.widget.body);
   // INVARIANT: the board reloads its cells after a change, so the new More button at this place takes the focus.
   const keepFocus = () => {
+    savedPlace.current = target.place;
     refocus.current = { place: target.place, from: target.anchor };
   };
 
   const resize = (next: WidgetSize) => {
     if (next === size) return;
     keepFocus();
-    storeBody.mutate(
-      { name: read.name, body: resized(read.body, target.place, next) },
-      { onError: (error) => failed(error, RESIZE_FAILED) }
-    );
+    const { place, widget: resizing } = target;
+    changeBody.mutate((body) => {
+      const at = placeOf(body, place, resizing.id);
+      return at === undefined ? undefined : resized(body, at, next);
+    });
   };
 
-  const retype = (choice: ChartChoice) => {
-    if (choice.kind === chart) return;
+  const retype = (kind: ChartKind) => {
+    if (kind === chart) return;
     keepFocus();
-    storeWidget.mutate(
-      { id: target.widget.id, name: target.widget.name, body: choice.body },
-      { onError: (error) => failed(error, RETYPE_FAILED) }
-    );
+    changeWidget.mutate({
+      id: target.widget.id,
+      change: (body) => switchedTo(body, kind),
+    });
   };
 
   const menu = (
@@ -112,8 +167,8 @@ export function useWidgetMenu(
       size={size}
       charts={charts}
       chart={chart}
-      otherBoards={holders.data && otherBoards(holders.data, id)}
-      onOpenChange={(open) => setShown({ target, open })}
+      otherBoards={otherBoardsOf(holders, id)}
+      onOpenChange={(next) => setShown({ target, open: next })}
       onResize={resize}
       onChart={retype}
     />
@@ -122,54 +177,20 @@ export function useWidgetMenu(
   return { action, menu };
 }
 
-function moreAction(
-  title: string,
-  onMount: (button: HTMLElement) => void,
-  onOpen: (anchor: HTMLElement) => void
-): CellAction {
-  let button: HTMLElement | null = null;
-
-  return {
-    label: `More for ${title}`,
-    icon: (
-      <Ellipsis
-        ref={(icon) => {
-          button = icon?.closest("button") ?? null;
-          if (button) onMount(button);
-        }}
-      />
-    ),
-    onSelect: () => {
-      if (button) onOpen(button);
-    },
-  };
-}
-
 function sizeAt(read: DashboardRead, place: number): WidgetSize {
   const item = dashboardItems(read.body)[place];
-  return item && "widget" in item ? (item.size ?? DEFAULT_SIZE) : DEFAULT_SIZE;
+  return widgetSize(item && "widget" in item ? item.size : undefined);
 }
 
-function columnsOf(
-  dashboard: string,
-  widget: DashboardWidget,
-  range: string | undefined
-): string[] {
-  const { queryKey } = dashboardWidgetResultQuery(
-    dashboard,
-    widget.id,
-    runOptions(widget, range)
-  );
-  return queryClient.getQueryData(queryKey)?.columns ?? [];
-}
+function otherBoardsOf(
+  holders: { data?: Dependents; isError: boolean; isFetching: boolean },
+  board: string
+): OtherBoards {
+  if (holders.isFetching) return { state: "checking" };
+  if (holders.isError || !holders.data) return { state: "unknown" };
 
-function otherBoards({ holders, hidden }: Dependents, board: string): number {
-  const seen = holders.filter(
+  const seen = holders.data.holders.filter(
     (holder) => holder.kind === "dashboards" && holder.id !== board
   );
-  return seen.length + hidden;
-}
-
-function failed(error: unknown, fallback: string): void {
-  toast.add({ type: "error", title: refusal(error, fallback) });
+  return { state: "known", count: seen.length + holders.data.hidden };
 }

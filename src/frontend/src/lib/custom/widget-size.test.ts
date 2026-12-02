@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Dashboard } from "@/api/custom-client";
-import { resized, sizedWidgets } from "@/lib/custom/widget-size";
+import { placeOf, resized, sizedWidgets } from "@/lib/custom/widget-size";
 
 describe("sizedWidgets", () => {
   it.each([
@@ -82,6 +82,23 @@ describe("resized", () => {
     });
   });
 
+  it("moves each widget the shorthand names beside an item list into the items, so the board keeps every widget it refers to", () => {
+    const body = {
+      title: "Delivery",
+      items: [{ widget: "w1" }, { widget: "w2" }],
+      widgets: ["w2", "w3"],
+    } as Dashboard;
+
+    expect(resized(body, 0, "small")).toEqual({
+      title: "Delivery",
+      items: [
+        { widget: "w1", size: "small" },
+        { widget: "w2" },
+        { widget: "w3" },
+      ],
+    });
+  });
+
   it("leaves a heading, a text or a place past the end as it is", () => {
     const body: Dashboard = {
       title: "Delivery",
@@ -99,5 +116,35 @@ describe("resized", () => {
     resized(body, 0, "small");
 
     expect(body).toEqual({ title: "Delivery", items: [{ widget: "w1" }] });
+  });
+});
+
+describe("placeOf", () => {
+  const body = {
+    items: [
+      { heading: "Throughput" },
+      { widget: "w1" },
+      { widget: "w2" },
+      { widget: "w2" },
+    ],
+  };
+
+  it.each([
+    [
+      "the place it was read at, while that item still names the widget",
+      2,
+      "w2",
+      2,
+    ],
+    ["the one item that names the widget, after the items moved", 3, "w1", 1],
+    ["no place for a widget the board no longer holds", 1, "w9", undefined],
+    [
+      "no place for a widget held twice, neither at the place read",
+      1,
+      "w2",
+      undefined,
+    ],
+  ] as const)("finds %s", (_case, place, widget, expected) => {
+    expect(placeOf(body, place, widget)).toBe(expected);
   });
 });

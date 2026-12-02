@@ -137,6 +137,124 @@ describe("FrontxBoard on the FrontX runtime", () => {
     ).toBeInTheDocument();
   }, 20_000);
 
+  function showEditable(answerPut: () => Promise<Response>) {
+    const read = readOf(["w1"]);
+    let stored = read.body;
+    const puts: unknown[] = [];
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const sent = JSON.parse(String(init.body)) as {
+            body: DashboardRead["body"];
+          };
+          puts.push(sent);
+          const answer = await answerPut();
+          if (answer.ok) stored = sent.body;
+          return answer;
+        }
+        const body = url.endsWith("/board-e")
+          ? { name: "Board", body: stored, access: "owner" }
+          : url.endsWith("/dependents")
+            ? { holders: [], hidden: 0 }
+            : { items: WIDGETS };
+        return new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+    );
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: 60 * 60_000 },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(dashboardReadQuery("board-e").queryKey, read);
+    function Page() {
+      const { data } = useQuery(dashboardReadQuery("board-e"));
+      return data ? (
+        <FrontxBoard id="board-e" read={data} range={undefined} />
+      ) : null;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>
+    );
+    return puts;
+  }
+
+  async function pickFullWidth(user: ReturnType<typeof userEvent.setup>) {
+    const more = await screen.findByRole(
+      "button",
+      { name: "More for Deploys" },
+      { timeout: 5000 }
+    );
+    more.focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu", { name: "More for Deploys" });
+    await waitFor(() => expect(menu).toContainElement(focused()));
+    await user.keyboard("{ArrowDown}{ArrowRight}");
+    await waitFor(() =>
+      expect(screen.getByRole("menuitemradio", { name: "Small" })).toHaveFocus()
+    );
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  }
+
+  it("marks the More button as the opener of a menu, and says when that menu is open", async () => {
+    showEditable(async () => new Response(null, { status: 204 }));
+    const user = userEvent.setup();
+
+    const more = await screen.findByRole(
+      "button",
+      { name: "More for Deploys" },
+      { timeout: 5000 }
+    );
+    expect(more).toHaveAttribute("aria-haspopup", "menu");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(more);
+    await screen.findByRole("menu", { name: "More for Deploys" });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "More for Deploys" })
+      ).toHaveAttribute("aria-expanded", "true")
+    );
+  }, 20_000);
+
+  it("gives the focus back to the More button when a resize fails and the board is put back", async () => {
+    let refuse: (answer: Response) => void = () => undefined;
+    const refused = new Promise<Response>((resolve) => {
+      refuse = resolve;
+    });
+    const puts = showEditable(() => refused);
+    const user = userEvent.setup();
+
+    await pickFullWidth(user);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "More for Deploys" })
+        ).toHaveFocus(),
+      { timeout: 5000 }
+    );
+    const drawnWhileSaving = screen.getByRole("button", {
+      name: "More for Deploys",
+    });
+
+    refuse(new Response(JSON.stringify({}), { status: 500 }));
+
+    await waitFor(
+      () => {
+        const more = screen.getByRole("button", { name: "More for Deploys" });
+        expect(more).not.toBe(drawnWhileSaving);
+        expect(more).toHaveFocus();
+      },
+      { timeout: 5000 }
+    );
+  }, 20_000);
+
   it("resizes a widget by keyboard from the More button in its cell, and gives the focus back to that button", async () => {
     const read = readOf(["w1"]);
     let stored = read.body;

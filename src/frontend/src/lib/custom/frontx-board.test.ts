@@ -421,6 +421,14 @@ describe("frontxBoard", () => {
     }
   );
 
+  it("draws a widget whose stored size is not one of the three as a medium cell, as the editor shows it", () => {
+    const [cell] = cells([
+      { widget: "line", size: "xl" } as unknown as DashboardItem,
+    ]);
+
+    expect(cell).toMatchObject({ size: "medium" });
+  });
+
   it("keeps a cell's ids when its widget changes size, so a resize redraws the same cell", () => {
     const [unsized] = cells([{ widget: "line" }, { widget: "line" }]);
     const [sized] = cells([

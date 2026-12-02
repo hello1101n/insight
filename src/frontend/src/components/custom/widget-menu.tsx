@@ -15,6 +15,11 @@ import type { DashboardWidget, WidgetSize } from "@/api/custom-client";
 import type { ChartChoice, ChartKind } from "@/lib/custom/chart-types";
 import { WIDGET_SIZES } from "@/lib/custom/widget-size";
 
+export type OtherBoards =
+  | { state: "checking" }
+  | { state: "unknown" }
+  | { state: "known"; count: number };
+
 export interface WidgetMenuTarget {
   widget: DashboardWidget;
   title: string;
@@ -39,11 +44,13 @@ export function WidgetMenu({
   size: WidgetSize;
   charts: readonly ChartChoice[];
   chart: ChartKind | undefined;
-  otherBoards: number | undefined;
+  otherBoards: OtherBoards;
   onOpenChange: (open: boolean) => void;
   onResize: (size: WidgetSize) => void;
-  onChart: (choice: ChartChoice) => void;
+  onChart: (kind: ChartKind) => void;
 }) {
+  const reach = reachText(otherBoards);
+
   const { left, top, width, height } = target.at;
 
   return (
@@ -87,20 +94,19 @@ export function WidgetMenu({
             <DropdownMenuSubTrigger>Chart type</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <DropdownMenuGroup>
-                {otherBoards ? (
-                  <DropdownMenuLabel>{alsoOn(otherBoards)}</DropdownMenuLabel>
-                ) : null}
+                {reach ? <DropdownMenuLabel>{reach}</DropdownMenuLabel> : null}
                 <DropdownMenuRadioGroup
                   value={chart ?? ""}
                   onValueChange={(next) => {
                     const picked = charts.find((one) => one.kind === next);
-                    if (picked) onChart(picked);
+                    if (picked) onChart(picked.kind);
                   }}
                 >
                   {charts.map((choice) => (
                     <DropdownMenuRadioItem
                       key={choice.kind}
                       value={choice.kind}
+                      disabled={otherBoards.state === "checking"}
                       closeOnClick
                     >
                       {choice.label}
@@ -116,6 +122,16 @@ export function WidgetMenu({
   );
 }
 
-function alsoOn(boards: number): string {
-  return `Also changes it on ${boards} other ${boards === 1 ? "board" : "boards"}`;
+function reachText(otherBoards: OtherBoards): string | undefined {
+  switch (otherBoards.state) {
+    case "checking":
+      return "Checking other boards…";
+    case "unknown":
+      return "It may also change on other boards";
+    case "known": {
+      const { count } = otherBoards;
+      if (count === 0) return undefined;
+      return `Also changes it on ${count} other ${count === 1 ? "board" : "boards"}`;
+    }
+  }
 }

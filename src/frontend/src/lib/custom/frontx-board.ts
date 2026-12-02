@@ -28,7 +28,7 @@ import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
-import { DEFAULT_SIZE } from "@/lib/custom/widget-size";
+import { widgetSize } from "@/lib/custom/widget-size";
 import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
@@ -720,8 +720,14 @@ export function frontxBoard(
       ];
     }
 
-    const size = item.size ?? DEFAULT_SIZE;
-    const cell = widgetCell(id, widget, shape, key, windowed, size);
+    const cell = widgetCell(
+      id,
+      widget,
+      shape,
+      key,
+      windowed,
+      widgetSize(item.size)
+    );
     drawnWidgets.set(cell.widget.id, widget);
     places.set(cell.widget.id, index);
     if (cell.larger_view) drawnWidgets.set(cell.larger_view.id, widget);

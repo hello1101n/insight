@@ -190,7 +190,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     open: boolean;
   }>();
   const editable = dashboardAllows(read.access).edit;
-  const widgetMenu = useWidgetMenu(id, read, range);
+  const widgetMenu = useWidgetMenu(id, read);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);

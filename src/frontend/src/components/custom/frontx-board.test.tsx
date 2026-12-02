@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   QueryClient,
@@ -7,12 +7,13 @@ import {
 } from "@tanstack/react-query";
 import * as Sentry from "@sentry/react";
 import { toast } from "@gears-frontx/ui-kit";
-import type {
-  CellAction,
-  CellActionTarget,
-  CellFailureReport,
-  DashboardHost,
-  FrameTexts,
+import {
+  CellFrame,
+  type CellAction,
+  type CellActionTarget,
+  type CellFailureReport,
+  type DashboardHost,
+  type FrameTexts,
 } from "@gears-frontx/frontx-dashboard-root";
 import type {
   Dashboard as FrontxDashboard,
@@ -24,7 +25,6 @@ import {
   dashboardWidgetPath,
   type DashboardRead,
   type DashboardWidget,
-  type Dependents,
 } from "@/api/custom-client";
 import FrontxBoard from "@/components/custom/frontx-board";
 import { dashboardReadQuery } from "@/queries/custom";
@@ -551,15 +551,26 @@ describe("FrontxBoard widget menu", () => {
     },
   };
 
+  interface Served {
+    widgets?: DashboardWidget[];
+    dependents?: () => Response | Promise<Response>;
+    stored?: DashboardRead["body"];
+    name?: string;
+    metrics?: Record<string, unknown>;
+  }
+
   function serving(
     read: DashboardRead,
-    answerPut: () => Response,
+    answerPut: () => Response | Promise<Response>,
     {
       widgets = WIDGETS,
-      dependents = { holders: [], hidden: 0 },
-    }: { widgets?: DashboardWidget[]; dependents?: Dependents } = {}
+      dependents = () => json({ holders: [], hidden: 0 }),
+      stored: storedFirst = read.body,
+      name = read.name,
+      metrics = {},
+    }: Served = {}
   ) {
-    let stored = read.body;
+    let stored = storedFirst;
     let drawn = widgets;
     const puts: unknown[] = [];
     fetchWithAuth.mockImplementation(
@@ -569,7 +580,7 @@ describe("FrontxBoard widget menu", () => {
             body: DashboardRead["body"] & DashboardWidget["body"];
           };
           puts.push(sent);
-          const answer = answerPut();
+          const answer = await answerPut();
           if (!answer.ok) return answer;
           if (url.includes("/widgets/")) {
             drawn = drawn.map((one) =>
@@ -584,9 +595,21 @@ describe("FrontxBoard widget menu", () => {
           return json({ columns: ["bucket", "deploys"], rows: [] });
         }
         if (url.endsWith("/widgets")) return json({ items: drawn });
-        if (url.endsWith("/dependents")) return json(dependents);
+        if (url.endsWith("/dependents")) return dependents();
+
+        const metric = /\/metrics\/([^/]+)$/.exec(url)?.[1];
+        if (metric !== undefined) {
+          return metric in metrics
+            ? json(metrics[metric])
+            : json({ detail: "no such metric" }, 404);
+        }
+        const widget = /\/widgets\/([^/]+)$/.exec(url)?.[1];
+        if (widget !== undefined) {
+          const one = drawn.find((each) => each.id === widget);
+          return json({ name: one?.name, body: one?.body });
+        }
         return json({
-          name: read.name,
+          name,
           body: stored,
           access: read.access,
           owner_person_id: null,
@@ -596,10 +619,19 @@ describe("FrontxBoard widget menu", () => {
     return puts;
   }
 
+  function deferred() {
+    let release: (answer: Response) => void = () => undefined;
+    const answer = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    return { answer, release };
+  }
+
   async function showPage(id: string, read: DashboardRead) {
+    // INVARIANT: the app keeps a read for an hour, so a save can start from a cached board that another writer changed since.
     const client = new QueryClient({
       defaultOptions: {
-        queries: { retry: false },
+        queries: { retry: false, staleTime: 60 * 60_000 },
         mutations: { retry: false },
       },
     });
@@ -617,14 +649,16 @@ describe("FrontxBoard widget menu", () => {
     return fx.hosts.at(-1)!;
   }
 
+  function drawAction(action: CellAction) {
+    const view = render(
+      <CellFrame title="Cell" state="shown" actions={[action]} />
+    );
+    return within(view.container).getByRole("button", { name: action.label });
+  }
+
   async function openSubmenu(action: CellAction, submenu: string) {
     const user = userEvent.setup();
-    render(
-      <button type="button" aria-label={action.label} onClick={action.onSelect}>
-        {action.icon}
-      </button>
-    );
-    screen.getByRole("button", { name: action.label }).focus();
+    drawAction(action).focus();
     await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu", { name: action.label });
     await waitFor(() => expect(menu).toContainElement(focused()));
@@ -638,8 +672,12 @@ describe("FrontxBoard widget menu", () => {
     await waitFor(() =>
       expect(focused()).toHaveAttribute("role", "menuitemradio")
     );
+    await waitFor(() =>
+      expect(screen.getByRole("menuitemradio", { name: option })).toBeEnabled()
+    );
     await arrowDownTo(user, "menuitemradio", option);
     await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
 
   async function arrowDownTo(
@@ -664,9 +702,12 @@ describe("FrontxBoard widget menu", () => {
       action.label.startsWith("More")
     )!;
 
+  const chartLabels = () =>
+    screen.getAllByRole("menuitemradio").map((item) => item.textContent);
+
   it.each([
-    ["owner", false, ["More for Deploys"]],
-    ["editor", false, ["More for Deploys"]],
+    ["owner", true, ["Details", "More for Deploys"]],
+    ["editor", true, ["Details", "More for Deploys"]],
     ["ownerless", true, ["Details", "More for Deploys"]],
     ["viewer", true, ["Details"]],
     ["viewer", false, []],
@@ -691,7 +732,6 @@ describe("FrontxBoard widget menu", () => {
   );
 
   it("resizes one widget from its More menu by keyboard, saves only that item's size, and redraws the board in place", async () => {
-    role.isAdmin = false;
     const puts = serving(EDITED, () => new Response(null, { status: 204 }));
     const host = await showPage("board-resize", EDITED);
     const before = await shownDashboard(host);
@@ -728,21 +768,151 @@ describe("FrontxBoard widget menu", () => {
     expect(toast.add).not.toHaveBeenCalled();
   });
 
-  it("marks the widget's current size in the menu", async () => {
-    role.isAdmin = false;
+  it("saves the size onto the board as it is stored now, so a change another writer made after the board loaded stays", async () => {
+    const puts = serving(EDITED, () => new Response(null, { status: 204 }), {
+      name: "Board renamed",
+      stored: {
+        title: "Board renamed",
+        items: [
+          { heading: "Delivery" },
+          { widget: "w1" },
+          { widget: "w1", size: "large" },
+          { text: "Added later." },
+        ],
+        widgets: ["w2"],
+        time_ranges: ["P7D"],
+      },
+    });
+    const host = await showPage("board-fresh", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+
+    await chooseSize(moreOf(before, first.widget.id), "Small");
+
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          name: "Board renamed",
+          body: {
+            title: "Board renamed",
+            items: [
+              { heading: "Delivery" },
+              { widget: "w1", size: "small" },
+              { widget: "w1", size: "large" },
+              { text: "Added later." },
+              { widget: "w2" },
+            ],
+            time_ranges: ["P7D"],
+          },
+        },
+      ])
+    );
+  });
+
+  it.each([
+    [
+      "resizes the widget where it moved to when the board holds it once",
+      [{ heading: "Moved" }, { heading: "Delivery" }, { widget: "w1" }],
+      [
+        {
+          name: "Board",
+          body: {
+            title: "Board",
+            items: [
+              { heading: "Moved" },
+              { heading: "Delivery" },
+              { widget: "w1", size: "small" },
+            ],
+          },
+        },
+      ],
+      [],
+    ],
+    [
+      "saves nothing and says the board changed when the widget is gone or held twice elsewhere",
+      [{ widget: "w1" }, { heading: "Delivery" }, { widget: "w1" }],
+      [],
+      [
+        {
+          type: "error",
+          title:
+            "The board changed after it was opened. Try again on the board as it is now.",
+        },
+      ],
+    ],
+  ])("%s", async (_case, items, expectedPuts, expectedToasts) => {
+    const read: DashboardRead = {
+      ...EDITED,
+      body: {
+        title: "Board",
+        items: [{ heading: "Delivery" }, { widget: "w1" }],
+      },
+    };
+    const puts = serving(read, () => new Response(null, { status: 204 }), {
+      stored: { title: "Board", items },
+    });
+    const host = await showPage(`board-moved-${expectedPuts.length}`, read);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+
+    await chooseSize(moreOf(before, first.widget.id), "Small");
+
+    await waitFor(() =>
+      expect(toastsOf(vi.mocked(toast.add), "error")).toEqual(expectedToasts)
+    );
+    await waitFor(() => expect(puts).toEqual(expectedPuts));
+  });
+
+  it("runs a board's saves one after another, so the second save reads the size the first one stored", async () => {
+    const first = deferred();
+    let answered = 0;
+    const puts = serving(EDITED, () => {
+      answered += 1;
+      return answered === 1
+        ? first.answer
+        : new Response(null, { status: 204 });
+    });
+    const host = await showPage("board-queue", EDITED);
+    const before = await shownDashboard(host);
+    const [, one, two] = before.layout.cells;
+
+    await chooseSize(moreOf(before, one.widget.id), "Small");
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await chooseSize(moreOf(before, two.widget.id), "Medium");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(puts).toHaveLength(1);
+
+    first.release(new Response(null, { status: 204 }));
+
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toMatchObject({
+      body: {
+        items: [
+          { heading: "Delivery" },
+          { widget: "w1", size: "small" },
+          { widget: "w1", size: "medium" },
+        ],
+      },
+    });
+    const after = await shownDashboard(host);
+    await waitFor(() =>
+      expect(after.layout.cells.slice(1).map((cell) => cell.size)).toEqual([
+        "small",
+        "medium",
+      ])
+    );
+  });
+
+  it("marks the widget's current size in the menu and says the More button's menu is open", async () => {
     serving(EDITED, () => new Response(null, { status: 204 }));
     const host = await showPage("board-current", EDITED);
     const dashboard = await shownDashboard(host);
     const [, , large] = dashboard.layout.cells;
     const user = userEvent.setup();
     const more = moreOf(dashboard, large.widget.id);
+    expect(more.menu).toEqual({ open: false });
 
-    render(
-      <button type="button" aria-label={more.label} onClick={more.onSelect}>
-        {more.icon}
-      </button>
-    );
-    await user.click(screen.getByRole("button", { name: more.label }));
+    await user.click(drawAction(more));
     await user.click(await screen.findByRole("menuitem", { name: "Size" }));
 
     expect(
@@ -751,10 +921,10 @@ describe("FrontxBoard widget menu", () => {
     expect(
       screen.getByRole("menuitemradio", { name: "Medium" })
     ).toHaveAttribute("aria-checked", "false");
+    expect(moreOf(dashboard, large.widget.id).menu).toEqual({ open: true });
   });
 
   it("puts the size back and says so when the save fails", async () => {
-    role.isAdmin = false;
     serving(EDITED, () => json({}, 500));
     const host = await showPage("board-refused", EDITED);
     const before = await shownDashboard(host);
@@ -775,7 +945,6 @@ describe("FrontxBoard widget menu", () => {
     "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.pie_chart.v1~";
 
   it("changes a widget's chart type by keyboard from its More menu, saves only the widget's new body, and redraws the board in place", async () => {
-    role.isAdmin = false;
     const puts = serving(EDITED, () => new Response(null, { status: 204 }));
     const host = await showPage("board-chart", EDITED);
     const before = await shownDashboard(host);
@@ -805,16 +974,85 @@ describe("FrontxBoard widget menu", () => {
     expect(toast.add).not.toHaveBeenCalled();
   });
 
-  it("offers only the chart types the widget's columns fit, marks its own, and says which other boards the change reaches", async () => {
-    role.isAdmin = false;
-    serving(EDITED, () => new Response(null, { status: 204 }), {
-      dependents: {
-        holders: [
-          { kind: "dashboards", id: "board-reach", name: "Board" },
-          { kind: "dashboards", id: "other", name: "Other" },
-        ],
-        hidden: 1,
+  it("changes the chart type of the widget as it is stored now, keeping a change another writer made after the board loaded", async () => {
+    serving(EDITED, () => new Response(null, { status: 204 }));
+    const host = await showPage("board-chart-fresh", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+    const stored: DashboardWidget = {
+      ...WIDGETS[0],
+      name: "Deploys renamed",
+      body: {
+        type: "line",
+        metric: "m2",
+        title: "Retitled",
+        x: "bucket",
+        y: "deploys",
       },
+    };
+    const sent = serving(EDITED, () => new Response(null, { status: 204 }), {
+      widgets: [stored],
+    });
+
+    await choose(moreOf(before, first.widget.id), "Chart type", "Bar");
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          name: "Deploys renamed",
+          body: {
+            type: "bar",
+            metric: "m2",
+            title: "Retitled",
+            x: "bucket",
+            y: "deploys",
+          },
+        },
+      ])
+    );
+  });
+
+  it("saves no chart type and says the board changed when the stored widget no longer takes it", async () => {
+    serving(EDITED, () => new Response(null, { status: 204 }));
+    const host = await showPage("board-chart-gone", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+    const action = moreOf(before, first.widget.id);
+    serving(EDITED, () => new Response(null, { status: 204 }), {
+      widgets: [
+        {
+          ...WIDGETS[0],
+          body: { type: "table", metric: "m", columns: ["bucket"] },
+        },
+      ],
+    });
+
+    await choose(action, "Chart type", "Bar");
+
+    await waitFor(() =>
+      expect(toastsOf(vi.mocked(toast.add), "error")).toEqual([
+        {
+          type: "error",
+          title:
+            "The board changed after it was opened. Try again on the board as it is now.",
+        },
+      ])
+    );
+    expect(
+      fetchWithAuth.mock.calls.filter(([, init]) => init?.method === "PUT")
+    ).toEqual([]);
+  });
+
+  it("offers only the chart types the widget's columns fit, marks its own, and says which other boards the change reaches", async () => {
+    serving(EDITED, () => new Response(null, { status: 204 }), {
+      dependents: () =>
+        json({
+          holders: [
+            { kind: "dashboards", id: "board-reach", name: "Board" },
+            { kind: "dashboards", id: "other", name: "Other" },
+          ],
+          hidden: 1,
+        }),
     });
     const host = await showPage("board-reach", EDITED);
     const dashboard = await shownDashboard(host);
@@ -825,26 +1063,142 @@ describe("FrontxBoard widget menu", () => {
     expect(
       await screen.findByText("Also changes it on 2 other boards")
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("menuitemradio").map((item) => item.textContent)
-    ).toEqual(["Line", "Area", "Bar", "Horizontal bar", "Pie", "Table"]);
+    expect(chartLabels()).toEqual([
+      "Line",
+      "Area",
+      "Bar",
+      "Horizontal bar",
+      "Pie",
+      "Calendar heatmap",
+    ]);
     expect(screen.getByRole("menuitemradio", { name: "Line" })).toHaveAttribute(
       "aria-checked",
       "true"
     );
   });
 
-  it("offers no chart type for a stat", async () => {
-    role.isAdmin = false;
-    const stat: DashboardWidget = {
-      id: "w1",
-      name: "Deploys",
-      body: { type: "stat", metric: "m", value: "deploys" },
-    };
+  it("holds the chart types until it knows which other boards hold the widget, and warns in general when it cannot find out", async () => {
+    const reach = deferred();
     serving(EDITED, () => new Response(null, { status: 204 }), {
-      widgets: [stat],
+      dependents: () => reach.answer,
     });
-    const host = await showPage("board-stat", EDITED);
+    const host = await showPage("board-reach-unknown", EDITED);
+    const dashboard = await shownDashboard(host);
+    const [, first] = dashboard.layout.cells;
+
+    await openSubmenu(moreOf(dashboard, first.widget.id), "Chart type");
+
+    expect(
+      await screen.findByText("Checking other boards…")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: "Pie" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+
+    reach.release(json({ detail: "busy" }, 504));
+
+    expect(
+      await screen.findByText("It may also change on other boards")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: "Pie" })
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  const DRILLED: DashboardWidget = {
+    id: "w1",
+    name: "Deploys",
+    body: {
+      type: "bar",
+      metric: "m",
+      detail: "rows",
+      x: "bucket",
+      y: "deploys",
+      series: "team",
+    },
+  };
+
+  it.each([
+    [
+      "offers the types that narrow by the series when the detail metric holds that column",
+      {
+        rows: {
+          name: "Rows",
+          body: {
+            table: "t",
+            fields: [{ field: "team", type: "string", as_name: "team" }],
+          },
+        },
+      },
+      true,
+    ],
+    [
+      "leaves out the types that narrow by the series when the detail metric lacks that column",
+      {
+        rows: {
+          name: "Rows",
+          body: {
+            table: "t",
+            fields: [{ field: "id", type: "string", as_name: "id" }],
+          },
+        },
+      },
+      false,
+    ],
+    [
+      "leaves out the types that narrow by the series when the detail metric cannot be read",
+      {},
+      false,
+    ],
+  ])("%s", async (_case, metrics, offered) => {
+    const read: DashboardRead = {
+      ...EDITED,
+      body: { title: "Board", items: [{ widget: "w1" }] },
+    };
+    serving(read, () => new Response(null, { status: 204 }), {
+      widgets: [DRILLED],
+      metrics,
+    });
+    const host = await showPage(
+      `board-drilled-${String(offered)}-${Object.keys(metrics).length}`,
+      read
+    );
+    const dashboard = await shownDashboard(host);
+    const [cell] = dashboard.layout.cells;
+
+    await openSubmenu(moreOf(dashboard, cell.widget.id), "Chart type");
+    await waitFor(() =>
+      expect(
+        fetchWithAuth.mock.calls.some(([url]) =>
+          String(url).endsWith("/metrics/rows")
+        )
+      ).toBe(true)
+    );
+
+    const grouped = [
+      "Line",
+      "Area",
+      "Stacked bar",
+      "Horizontal stacked bar",
+      "100% stacked bar",
+      "Horizontal 100% stacked bar",
+    ];
+    await waitFor(() =>
+      expect(chartLabels()).toEqual(
+        offered ? [...grouped, "Treemap", "Heatmap"] : grouped
+      )
+    );
+  });
+
+  it.each<[string, DashboardWidget["body"]]>([
+    ["a stat", { type: "stat", metric: "m", value: "deploys" }],
+    ["a table", { type: "table", metric: "m", columns: ["bucket", "deploys"] }],
+  ])("offers no chart type for %s", async (kind, body) => {
+    serving(EDITED, () => new Response(null, { status: 204 }), {
+      widgets: [{ id: "w1", name: "Deploys", body }],
+    });
+    const host = await showPage(`board-plain-${kind}`, EDITED);
     const dashboard = await shownDashboard(host);
     const [, first] = dashboard.layout.cells;
 
@@ -856,7 +1210,6 @@ describe("FrontxBoard widget menu", () => {
   });
 
   it("puts the chart type back and says so when the save fails", async () => {
-    role.isAdmin = false;
     serving(EDITED, () => json({}, 500));
     const host = await showPage("board-chart-refused", EDITED);
     const before = await shownDashboard(host);

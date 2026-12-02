@@ -1,4 +1,4 @@
-import type { BarWidget, Widget } from "@/api/custom-client";
+import type { BarWidget, StoredMetric, Widget } from "@/api/custom-client";
 
 export type ChartKind =
   | "line"
@@ -10,13 +10,11 @@ export type ChartKind =
   | "pie"
   | "treemap"
   | "heatmap"
-  | "calendar"
-  | "table";
+  | "calendar";
 
 export interface ChartChoice {
   kind: ChartKind;
   label: string;
-  body: Widget;
 }
 
 interface Plot {
@@ -30,29 +28,38 @@ interface Shape {
   kind: ChartKind;
   label: (plot: Plot) => string;
   fits: (plot: Plot) => boolean;
-  draw: (plot: Plot, from: Widget, columns: readonly string[]) => Widget;
+  narrows: (plot: Plot) => string[];
+  draw: (plot: Plot, from: Widget) => Widget;
 }
+
+const BUCKET = "bucket";
 
 const always = () => true;
 const grouped = (plot: Plot) => plot.series !== undefined;
+const byCategory = (plot: Plot) => [plot.category];
+const byCategoryAndSeries = (plot: Plot) =>
+  plot.series === undefined ? [plot.category] : [plot.category, plot.series];
 
 const SHAPES: readonly Shape[] = [
   {
     kind: "line",
     label: () => "Line",
     fits: always,
+    narrows: byCategory,
     draw: (plot, from) => ({ type: "line", ...cartesian(plot, from) }),
   },
   {
     kind: "area",
     label: () => "Area",
     fits: always,
+    narrows: byCategory,
     draw: (plot, from) => ({ type: "area", ...cartesian(plot, from) }),
   },
   {
     kind: "bar",
     label: (plot) => (grouped(plot) ? "Stacked bar" : "Bar"),
     fits: always,
+    narrows: byCategory,
     draw: (plot, from) => bar(plot, from, {}),
   },
   {
@@ -60,18 +67,21 @@ const SHAPES: readonly Shape[] = [
     label: (plot) =>
       grouped(plot) ? "Horizontal stacked bar" : "Horizontal bar",
     fits: always,
+    narrows: byCategory,
     draw: (plot, from) => bar(plot, from, { horizontal: true }),
   },
   {
     kind: "percent-bar",
     label: () => "100% stacked bar",
     fits: grouped,
+    narrows: byCategory,
     draw: (plot, from) => bar(plot, from, { stack: "percent" }),
   },
   {
     kind: "horizontal-percent-bar",
     label: () => "Horizontal 100% stacked bar",
     fits: grouped,
+    narrows: byCategory,
     draw: (plot, from) =>
       bar(plot, from, { horizontal: true, stack: "percent" }),
   },
@@ -79,6 +89,7 @@ const SHAPES: readonly Shape[] = [
     kind: "pie",
     label: () => "Pie",
     fits: (plot) => !grouped(plot) && !plot.calendar,
+    narrows: byCategory,
     draw: (plot, from) => ({
       type: "pie",
       ...base(from),
@@ -90,6 +101,7 @@ const SHAPES: readonly Shape[] = [
     kind: "treemap",
     label: () => "Treemap",
     fits: grouped,
+    narrows: byCategoryAndSeries,
     draw: (plot, from) => ({
       type: "treemap",
       ...base(from),
@@ -102,6 +114,7 @@ const SHAPES: readonly Shape[] = [
     kind: "heatmap",
     label: () => "Heatmap",
     fits: grouped,
+    narrows: byCategoryAndSeries,
     draw: (plot, from) => ({
       type: "heatmap",
       ...base(from),
@@ -113,7 +126,8 @@ const SHAPES: readonly Shape[] = [
   {
     kind: "calendar",
     label: () => "Calendar heatmap",
-    fits: (plot) => plot.calendar === true,
+    fits: (plot) => !grouped(plot) && plot.category === BUCKET,
+    narrows: byCategory,
     draw: (plot, from) => ({
       type: "heatmap",
       ...base(from),
@@ -121,39 +135,47 @@ const SHAPES: readonly Shape[] = [
       value: plot.measure,
     }),
   },
-  {
-    kind: "table",
-    label: () => "Table",
-    fits: always,
-    draw: (plot, from, columns) => ({
-      type: "table",
-      ...base(from),
-      columns:
-        columns.length > 0
-          ? [...columns]
-          : [plot.category, plot.series, plot.measure].filter(
-              (column) => column !== undefined
-            ),
-    }),
-  },
 ];
 
+// INVARIANT: the backend refuses a widget whose `detail` metric lacks a column the widget narrows by.
 export function chartChoices(
   widget: Widget,
-  columns: readonly string[]
+  detailColumns: readonly string[] | undefined
 ): ChartChoice[] {
   const plot = plotOf(widget);
   if (!plot) return [];
 
-  const current = chartKind(widget);
-  const offered = SHAPES.filter(
-    (shape) => shape.kind === current || shape.fits(plot)
-  );
-  return offered.map((shape) => ({
-    kind: shape.kind,
-    label: shape.label(plot),
-    body: shape.draw(plot, widget, columns),
-  }));
+  const current = SHAPES.find((shape) => shape.kind === chartKind(widget));
+  const narrowed = new Set([
+    ...(current?.narrows(plot) ?? []),
+    ...(detailColumns ?? []),
+  ]);
+  const detailHolds = (shape: Shape) =>
+    widget.detail === undefined ||
+    shape.narrows(plot).every((column) => narrowed.has(column));
+
+  return SHAPES.filter(
+    (shape) => shape === current || (shape.fits(plot) && detailHolds(shape))
+  ).map((shape) => ({ kind: shape.kind, label: shape.label(plot) }));
+}
+
+export function detailColumns({ definition, clock }: StoredMetric): string[] {
+  return [
+    ...(clock ? [BUCKET] : []),
+    ...definition.fields.map((field) => field.as_name),
+  ];
+}
+
+export function switchedTo(
+  widget: Widget,
+  kind: ChartKind
+): Widget | undefined {
+  const plot = plotOf(widget);
+  const shape = SHAPES.find((one) => one.kind === kind);
+  if (!plot || !shape) return undefined;
+  if (kind !== chartKind(widget) && !shape.fits(plot)) return undefined;
+
+  return shape.draw(plot, widget);
 }
 
 export function chartKind(widget: Widget): ChartKind | undefined {
