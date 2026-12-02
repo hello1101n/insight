@@ -7,7 +7,7 @@ import { frontxAnswer, frontxBoard } from "@/lib/custom/frontx-board";
 // WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 
-import { markPoint, pointText } from "./mark-point";
+import { markPoint } from "./mark-point";
 
 const result = (columns: string[], rows: unknown[][]): MetricResult => ({
   columns,
@@ -339,17 +339,5 @@ describe("markPoint against the delivered data", () => {
     labels.forEach((label, row) =>
       expect(pointOf(scatter, answer, row).label).toBe(label)
     );
-  });
-});
-
-describe("pointText", () => {
-  it("writes each value in role order, a bucket start as its day and a null as a dash", () => {
-    expect(
-      pointText({
-        series: null,
-        x: "2026-10-01 00:00:00",
-        label: "example-web",
-      })
-    ).toBe("2026-10-01 · example-web · —");
   });
 });

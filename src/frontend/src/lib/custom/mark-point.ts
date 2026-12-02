@@ -1,13 +1,12 @@
 import type { PickedMark } from "@gears-frontx/frontx-dashboard-root/contract";
 
 import type { DrilldownPoint, MetricResult, Widget } from "@/api/custom-client";
+import { POINT_ROLES } from "@/lib/custom/drilldown";
 import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
 import { dailyBuckets } from "@/lib/custom/time-range";
 
 type Row = Record<string, unknown>;
 type Role = keyof DrilldownPoint;
-
-const ROLES: readonly Role[] = ["x", "y", "label", "group", "series"];
 
 // INVARIANT: this is the DATE rule of the calendar transform in frontx-board.ts, so the calendar days count the same rows.
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/;
@@ -71,7 +70,7 @@ function pointOf(
   roles: Partial<Record<Role, string | undefined>>
 ): DrilldownPoint {
   return Object.fromEntries(
-    ROLES.flatMap((role) => {
+    POINT_ROLES.flatMap((role) => {
       const column = roles[role];
       return column === undefined ? [] : [[role, row[column]]];
     })
@@ -120,18 +119,4 @@ function scatterRows(
   return (answer.distinct[series] ?? []).flatMap((value) =>
     drawn.filter((row) => row[series] === value)
   );
-}
-
-const DAY_START = /^(\d{4}-\d{2}-\d{2})[ T]00:00(:00(\.0+)?)?(Z|[+-]00:?00)?$/;
-
-/** The point as a reader names it: each value, a bucket start as its day, a null as a dash. */
-export function pointText(point: DrilldownPoint): string {
-  return ROLES.filter((role) => role in point)
-    .map((role) => {
-      const value = point[role];
-      if (value == null) return "—";
-      const text = String(value);
-      return DAY_START.exec(text)?.[1] ?? text;
-    })
-    .join(" · ");
 }

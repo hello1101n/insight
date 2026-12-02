@@ -23,8 +23,11 @@ import {
   DialogTitle,
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
-import { drawable, refusedForRebuiltSource } from "@/lib/custom/drilldown";
-import { pointText } from "@/lib/custom/mark-point";
+import {
+  drawable,
+  pointText,
+  refusedForRebuiltSource,
+} from "@/lib/custom/drilldown";
 import { nextSort } from "@/lib/metrics/evidence-rows";
 import {
   dashboardWidgetsQuery,

@@ -1,12 +1,23 @@
 import {
   CustomApiError,
   type DrilldownColumn,
+  type DrilldownPoint,
   type DrilldownRow,
 } from "@/api/custom-client";
 import type { MetricEvidenceRow } from "@/api/metric-drilldown-client";
 import { durationText } from "@/lib/custom/duration";
 
 const URL_CELL = /^https?:\/\/\S+$/;
+
+const DAY_START = /^(\d{4}-\d{2}-\d{2})[ T]00:00(:00(\.0+)?)?(Z|[+-]00:?00)?$/;
+
+export const POINT_ROLES: readonly (keyof DrilldownPoint)[] = [
+  "x",
+  "y",
+  "label",
+  "group",
+  "series",
+];
 
 const ROUNDED = new Intl.NumberFormat("en", {
   maximumFractionDigits: 2,
@@ -58,4 +69,16 @@ export function refusedForRebuiltSource(error: unknown): boolean {
     error instanceof CustomApiError &&
     JSON.stringify(error.body ?? null).includes("SOURCE_REBUILT")
   );
+}
+
+/** The point as a reader names it: each value, a bucket start as its day, a null as a dash. */
+export function pointText(point: DrilldownPoint): string {
+  return POINT_ROLES.filter((role) => role in point)
+    .map((role) => {
+      const value = point[role];
+      if (value == null) return "—";
+      const text = String(value);
+      return DAY_START.exec(text)?.[1] ?? text;
+    })
+    .join(" · ");
 }
