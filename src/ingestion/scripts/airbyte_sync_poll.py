@@ -204,8 +204,6 @@ def watch_capacity(
     try:
         try:
             committed = requeue.watch(url, token, claim)
-        except WorkflowReadTimeout as error:
-            raise CapacityUnreadable("Confirm the Workflow capacity wait", error) from error
         except OSError as error:
             if not transient_error(error):
                 raise
@@ -315,10 +313,11 @@ def main() -> int:
             continue
         last_readable_at = time.monotonic()
 
+        readback_pending = requeue is not None and requeue.wait_to_confirm is not None
         if (
             capacity_enabled
             and claim is not None
-            and status not in (JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED)
+            and (readback_pending or status not in (JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED))
         ):
             if requeue is None:
                 try:
@@ -341,6 +340,8 @@ def main() -> int:
                     last_progress = None
                 else:
                     time.sleep(poll_interval)
+                continue
+            if requeue.wait_to_confirm is not None:
                 continue
 
         try:

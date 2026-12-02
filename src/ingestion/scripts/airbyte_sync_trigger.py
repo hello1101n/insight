@@ -39,7 +39,6 @@ from airbyte_launch import (
     Launch,
     WorkflowLaunch,
     WorkflowMetadata,
-    WorkflowReadTimeout,
     read_claim,
 )
 from airbyte_requeue import (
@@ -317,7 +316,7 @@ def launch(
     read_deadline = (
         time.monotonic() + workflow_read_seconds if workflow_read_seconds and workflow_read_seconds > 0 else None
     )
-    outage = CheckOutage(unreadable_window)
+    outage = CheckOutage(workflow_read_seconds or unreadable_window)
     capacity = None
     conflicts = 0
     initial_read = True
@@ -346,7 +345,7 @@ def launch(
                 if confirmed_withdrawal != withdrawal.withdrawn_job:
                     operation = "Confirm the Airbyte job withdrawal"
                     if not finish_withdrawal(capacity, url, oauth_token(), prior, withdrawal, jobs, unreadable_window):
-                        if abandon_withdrawal(store, metadata, withdrawal):
+                        if abandon_withdrawal(store, metadata, withdrawal, prior.attempt):
                             return prior
                         conflicts += 1
                         continue
@@ -470,12 +469,14 @@ def launch(
                 holder_id = current_holder
             reason = withdrawal.reason if withdrawal is not None else scheduling_reason(placement.reason)
             try:
-                wait = start_wait(store, metadata, attempt, reason=reason, holder=holder)
+                wait, wait_written = start_wait(store, metadata, attempt, reason=reason, holder=holder)
             except urllib.error.HTTPError as error:
                 if error.code != 409:
                     raise
                 conflicts += 1
                 continue
+            if wait_written:
+                conflicts = 0
             if capacity is not None and wait is not None:
                 wait_deadline = wait.deadline(capacity.settings.wait_limit_seconds)
             outage.progressed()
@@ -485,7 +486,7 @@ def launch(
                 insight_logging.configure("airbyte-sync").warning(
                     "The Airbyte capacity Lease operation did not complete.", extra={"error_type": type(error).__name__}
                 )
-        except (CapacityUnreadable, WorkflowReadTimeout):
+        except CapacityUnreadable:
             raise
         except OSError as error:
             if claim_written or (initial_read and workflow_read_seconds is not None):

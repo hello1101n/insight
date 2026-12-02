@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum, auto
 from typing import Literal
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from airbyte_launch import (
 )
 from airbyte_resources import Response
 from api_response import UnreadableResponse, parse_response, transient_error
+from capacity_lease import CapacityConfigurationError
 from pod_capacity import Condition, Pod
 from pydantic import Field, JsonValue, NonNegativeInt
 
@@ -87,17 +89,22 @@ def scheduling_reason(message: str | None) -> str | None:
     return message[:MAX_REASON_CHARS] if message else None
 
 
-def holder_connection(pods: Iterable[Pod], connection: UUID) -> UUID | None:
-    oldest = None
+def replication_connections(pods: Iterable[Pod]) -> Iterator[tuple[Pod, UUID]]:
     for pod in pods:
         labels = pod.metadata.labels
         job = labels.get("job_id", "")
         if not job or replication_attempt(pod, job) is None:
             continue
         try:
-            holder = UUID(labels.get("connection_id", ""))
+            connection = UUID(labels.get("connection_id", ""))
         except ValueError:
             continue
+        yield pod, connection
+
+
+def holder_connection(pods: Iterable[Pod], connection: UUID) -> UUID | None:
+    oldest = None
+    for pod, holder in replication_connections(pods):
         if holder == connection:
             continue
         order = pod.metadata.created_at or datetime.max.replace(tzinfo=UTC), pod.metadata.name
@@ -149,12 +156,17 @@ def commit_wait(store: WorkflowLaunch, metadata: WorkflowMetadata, wait: Capacit
         if not transient_error(error):
             raise
         current = store.read_until(time.monotonic() + CLAIM_WRITE_TIMEOUT_SECONDS)
-    return current.started_at == wait.workflow_started_at and read_wait(current) == wait
+    return matches_wait(current, wait)
 
 
-def abandon_withdrawal(store: WorkflowLaunch, metadata: WorkflowMetadata, wait: CapacityWait) -> bool:
+def matches_wait(metadata: WorkflowMetadata, wait: CapacityWait) -> bool:
+    return metadata.started_at == wait.workflow_started_at and read_wait(metadata) == wait
+
+
+def abandon_withdrawal(store: WorkflowLaunch, metadata: WorkflowMetadata, wait: CapacityWait, attempt: int) -> bool:
     abandoned = wait.model_copy(
         update={
+            "attempt": attempt,
             "ended_at": max(wait.started_at, datetime.now(UTC)),
             "withdrawn_job": None,
             "withdrawn_pod": None,
@@ -203,8 +215,14 @@ class Requeue:
     def reset(self) -> None:
         self.observation: Unscheduled | None = None
         self.replication_started = False
+        self.wait_to_confirm: CapacityWait | None = None
 
     def watch(self, url: str, token: str, claim: Launch) -> bool:
+        if self.wait_to_confirm is not None:
+            committed = matches_wait(self.store.read(), self.wait_to_confirm)
+            self.wait_to_confirm = None
+            return committed
+
         observation = self.observe(claim)
         if observation is None:
             return False
@@ -217,7 +235,11 @@ class Requeue:
         if state.job.status in TERMINAL_JOBS or not state.first_replication_has_not_started():
             return False
 
-        active = self.admission.active_jobs()
+        try:
+            active = self.admission.active_jobs()
+        except (OSError, ValueError, CapacityConfigurationError):
+            return False
+
         holder_id = holder_connection(active, claim.connection)
         holder = holder_name(url, token, holder_id) if holder_id is not None else None
         metadata = self.store.read()
@@ -236,12 +258,22 @@ class Requeue:
         wait = withdrawal_wait(
             claim, read_wait(metadata), seen, active, scheduling_reason(condition.message), holder, threshold, now
         )
-        return commit_wait(self.store, metadata, wait)
+        if wait_expired(wait, self.admission.settings.wait_limit_seconds, now):
+            return False
+
+        self.wait_to_confirm = wait
+        committed = commit_wait(self.store, metadata, wait)
+        self.wait_to_confirm = None
+        return committed
 
     def observe(self, claim: Launch) -> tuple[Unscheduled, Condition] | None:
         if self.replication_started or claim.job_id is None:
             return None
-        current = self.admission.current_replication(claim.connection, claim.job_id)
+        try:
+            current = self.admission.current_replication(claim.connection, claim.job_id)
+        except (OSError, ValueError, CapacityConfigurationError):
+            self.observation = None
+            return None
         if current is not None and (current[0] != 0 or current[1].spec.node):
             self.replication_started = True
         reading = unscheduled_replication(current)
@@ -279,12 +311,27 @@ def withdrawal_wait(
         withdrawn_job=claim.job_id,
         withdrawn_pod=observation.pod,
         episode_started_at=origin,
-        watched_pods=tuple(pod.metadata.uid for pod in active_jobs if pod.metadata.uid is not None),
+        watched_pods=tuple(
+            pod.metadata.uid
+            for pod, connection in replication_connections(active_jobs)
+            if pod.metadata.uid is not None and connection != claim.connection
+        ),
         probe_delay_seconds=delay,
         next_probe_at=now + timedelta(seconds=delay),
         reason=reason,
         holder=holder,
     )
+
+
+def wait_expired(wait: CapacityWait, limit_seconds: int, now: datetime) -> bool:
+    deadline = wait.deadline(limit_seconds)
+    return deadline is not None and now >= deadline
+
+
+class CancelGuard(Enum):
+    READY = auto()
+    ABANDON = auto()
+    AWAIT_TERMINAL = auto()
 
 
 def finish_withdrawal(
@@ -293,7 +340,7 @@ def finish_withdrawal(
     log = insight_logging.configure("airbyte-sync")
     deadline = time.monotonic() + min(retry_seconds, MAX_CANCEL_CONFIRMATION_SECONDS)
     cancel_sent = False
-    cancel_returned = False
+    await_terminal = False
     while True:
         try:
             state = read_job(url, token, claim)
@@ -307,15 +354,18 @@ def finish_withdrawal(
                 )
             if status in TERMINAL_JOBS:
                 return cancel_sent
-            if not cancel_returned:
-                allowed = cancel_guard(admission, url, token, claim, wait, jobs, state)
-                if not allowed and not cancel_sent:
+            if not await_terminal:
+                guard = cancel_guard(admission, url, token, claim, wait, jobs, state)
+                expired = wait_expired(wait, admission.settings.wait_limit_seconds, datetime.now(UTC))
+                if guard is CancelGuard.AWAIT_TERMINAL:
+                    await_terminal = True
+                elif not cancel_sent and (guard is CancelGuard.ABANDON or expired):
                     return False
-                if allowed and time.monotonic() < deadline:
+                elif guard is CancelGuard.READY and not expired and time.monotonic() < deadline:
                     cancel_sent = True
                     body = json.dumps({"id": claim.job_id}).encode()
                     request(f"{url}/api/v1/jobs/cancel", token, body)
-                    cancel_returned = True
+                    await_terminal = True
                     continue
         except OSError as error:
             if not transient_error(error):
@@ -334,7 +384,13 @@ def finish_withdrawal(
 
 def cancel_guard(
     admission: Admission, url: str, token: str, claim: Launch, wait: CapacityWait, jobs: JobHistory, state: JobState
-) -> bool:
+) -> CancelGuard:
+    if claim.job_id is None:
+        return CancelGuard.ABANDON
+    replication = admission.current_replication(claim.connection, claim.job_id)
+    if replication is None or replication[1].metadata.deleted_at is not None:
+        return CancelGuard.AWAIT_TERMINAL
+
     history = jobs(url, claim.connection, token)
     current = history[0] if history else None
     if current != claim.job_id:
@@ -342,12 +398,13 @@ def cancel_guard(
             "The Airbyte connection has a different current job.",
             extra={"job_id": claim.job_id, "current_job_id": current},
         )
-        return False
-    if claim.job_id is None:
-        return False
-    pod = unscheduled_replication(admission.current_replication(claim.connection, claim.job_id))
-    return (
+        return CancelGuard.ABANDON
+
+    pod = unscheduled_replication(replication)
+    if (
         pod is not None
         and (wait.withdrawn_pod is None or pod[0] == wait.withdrawn_pod)
         and state.first_replication_has_not_started()
-    )
+    ):
+        return CancelGuard.READY
+    return CancelGuard.ABANDON

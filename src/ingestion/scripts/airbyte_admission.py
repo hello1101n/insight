@@ -211,14 +211,14 @@ def start_wait(
     *,
     reason: str | None = None,
     holder: str | None = None,
-) -> CapacityWait | None:
+) -> tuple[CapacityWait | None, bool]:
     if metadata.started_at is None:
-        return None
+        return None, False
     existing = capacity_wait(metadata, attempt)
     if existing is not None:
         wait = existing.model_copy(update={"reason": reason, "holder": holder})
         if wait == existing:
-            return existing
+            return existing, False
     else:
         wait = CapacityWait(
             workflow_uid=metadata.uid,
@@ -229,4 +229,4 @@ def start_wait(
             holder=holder,
         )
     store.write_annotations(metadata, {CAPACITY_WAIT: wait.mark_json()})
-    return wait
+    return wait, True
