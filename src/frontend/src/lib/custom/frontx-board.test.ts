@@ -1878,6 +1878,36 @@ describe("frontxBoard new types", () => {
     });
   });
 
+  it.each([11.9166, 1484.2667, 0.12345, -3.14159, 40])(
+    "writes the heatmap value %d as the current heatmap table does",
+    (value) => {
+      const calendar = drawnData(
+        CALENDAR,
+        [],
+        { columns: ["bucket", "n"], rows: [["2026-11-03", value]] },
+        "P30D"
+      );
+      const matrix = drawnData(
+        MATRIX,
+        [],
+        {
+          columns: ["bucket", "team", "n"],
+          rows: [["2026-11-03", "Atlas", value]],
+        },
+        "PQC"
+      );
+      const shown = ({ data, format }: typeof calendar) =>
+        formatValue(
+          (data as { rows: { value: number }[] }).rows[0].value,
+          format,
+          "en"
+        );
+
+      expect(shown(calendar)).toBe(groupedNumber(value));
+      expect(shown(matrix)).toBe(groupedNumber(value));
+    }
+  );
+
   it("draws a calendar heatmap over wider buckets as bars over time", () => {
     const answer = {
       columns: ["bucket", "n"],

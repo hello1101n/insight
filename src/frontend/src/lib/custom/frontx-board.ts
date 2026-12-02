@@ -323,7 +323,12 @@ function heatmap(
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
-  const value = number("r", "v", isPercent(format));
+  const value = number(
+    "r",
+    "v",
+    isPercent(format),
+    isDuration(format) ? undefined : rounded
+  );
 
   if (widget.y !== undefined) {
     return {
