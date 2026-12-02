@@ -25,6 +25,7 @@ export interface SeriesWidget extends WidgetBase {
   x: string;
   y: string;
   series?: string;
+  labels?: boolean;
   target?: Target;
 }
 
@@ -55,6 +56,7 @@ export interface PieWidget extends WidgetBase {
   type: "pie";
   label: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface HeatmapWidget extends WidgetBase {
@@ -62,11 +64,13 @@ export interface HeatmapWidget extends WidgetBase {
   x: string;
   y?: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface FunnelWidget extends WidgetBase {
   type: "funnel";
   stages: string[];
+  labels?: boolean;
 }
 
 export interface TreemapWidget extends WidgetBase {

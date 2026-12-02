@@ -331,6 +331,8 @@ function heatmap(
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
+  const labels = widget.labels !== false;
+  const values = labels ? { show_cell_values: true } : {};
   const value = number(
     "r",
     "v",
@@ -342,28 +344,29 @@ function heatmap(
     return {
       ...formatted(format),
       type: "heatmap",
-      render: {},
+      render: values,
       transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
     };
   }
   if (!daily) {
     return oneSeries({ x: widget.x, y: widget.value }, "bar", format, {
       ...BARS,
-      value_labels: "never",
+      value_labels: labels ? "always" : "never",
     });
   }
 
   return {
     ...formatted(format),
     type: "heatmap",
-    render: { mode: "calendar" },
+    render: { mode: "calendar", ...values },
     transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, ${isDate("r[x]")}).map(r, {'x': r[x].substring(0, 10), 'value': ${value}})}))`,
   };
 }
 
 function funnel(
   stages: readonly string[],
-  format: ValueFormat | undefined
+  format: ValueFormat | undefined,
+  labels: boolean
 ): Drawn {
   const stage = (name: string) =>
     `{'label': ${cel(name.length > FUNNEL_LABEL ? `${name.slice(0, FUNNEL_LABEL - 1)}…` : name)}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(name)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
@@ -371,7 +374,7 @@ function funnel(
   return {
     ...formatted(format),
     type: "funnel_chart",
-    render: {},
+    render: labels ? {} : { value_labels: "never" },
     transform: `{'stages': [${stages.map(stage).join(", ")}]}`,
   };
 }
@@ -477,23 +480,39 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
     case "area": {
       const shown = format(widget.y);
       const lines = targetLines(widget.target, isPercent(shown));
+      const labels = widget.labels !== false;
+      const values = labels ? { point_labels: "always" } : {};
+      const round = labels && !shown ? tenths : undefined;
       if (!widget.series) {
-        return oneSeries(widget, widget.type, shown, lines);
+        return oneSeries(
+          widget,
+          widget.type,
+          shown,
+          { ...lines, ...values },
+          round
+        );
       }
-      return seriesPerValue({ ...widget, series: widget.series }, shown, {
-        ...lines,
-        unlisted_type: widget.type,
-        ...(widget.type === "area"
-          ? { unlisted_stack_group: widget.series }
-          : {}),
-      });
+      // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
+      return seriesPerValue(
+        { ...widget, series: widget.series },
+        shown,
+        {
+          ...lines,
+          unlisted_type: widget.type,
+          ...(widget.type === "area"
+            ? { unlisted_stack_group: widget.series, ...values }
+            : {}),
+        },
+        widget.type === "area" ? round : undefined
+      );
     }
     case "bar": {
       const shown = format(widget.y);
       const share = widget.series !== undefined && widget.stack === "percent";
+      const labels = widget.labels !== false;
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
-      const width = widget.labels && isDuration(shown) ? {} : BARS;
-      const round = widget.labels && !shown ? tenths : undefined;
+      const width = labels && isDuration(shown) ? {} : BARS;
+      const round = labels && !shown ? tenths : undefined;
       const render = {
         ...width,
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
@@ -508,7 +527,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           {
             ...render,
             unlisted_stack_group: widget.series,
-            ...(widget.labels
+            ...(labels
               ? { value_labels: "always", stack_labels: "total" }
               : {}),
           },
@@ -519,7 +538,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
         widget,
         "bar",
         shown,
-        { ...render, value_labels: widget.labels ? "always" : "never" },
+        { ...render, value_labels: labels ? "always" : "never" },
         round
       );
     }
@@ -556,6 +575,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
         render: {
           radius: ["80%"],
           legend_position: "right",
+          ...(widget.labels !== false ? { slice_labels: "share" } : {}),
         },
         transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': (r[l] == null ? dyn(${cel(NO_NAME)}) : dyn(r[l])), 'value': ${number("r", "v", isPercent(shown))}})}))`,
       };
@@ -563,7 +583,11 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
     case "heatmap":
       return heatmap(widget, format(widget.value), daily);
     case "funnel":
-      return funnel(widget.stages, format(...widget.stages));
+      return funnel(
+        widget.stages,
+        format(...widget.stages),
+        widget.labels !== false
+      );
     case "treemap":
       return treemap(widget, format(widget.value));
     case "scatter":
