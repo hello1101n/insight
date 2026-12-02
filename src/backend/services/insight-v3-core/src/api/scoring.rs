@@ -327,6 +327,16 @@ pub(crate) async fn run_calculation(
     caller: Caller,
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
+    let by = caller.person.to_string();
+    run_calculation_by(state, caller, &by, request).await
+}
+
+pub(crate) async fn run_calculation_by(
+    state: &AppState,
+    caller: Caller,
+    by: &str,
+    request: RecalculateRequest,
+) -> Result<Value, CanonicalError> {
     check_window(&request.from, &request.to).map_err(field("from"))?;
     let compare = match (&request.compare_from, &request.compare_to) {
         (None, None) => None,
@@ -410,7 +420,7 @@ pub(crate) async fn run_calculation(
     });
     state
         .scoring()
-        .insert_run(&id, &document, &caller.person.to_string())
+        .insert_run(&id, &document, by)
         .await
         .map_err(|error| store_error(&error))?;
     Ok(json!({
@@ -1876,6 +1886,116 @@ mod tests {
         );
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    fn day(raw: &str) -> chrono::NaiveDate {
+        chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+            .unwrap_or_else(|error| panic!("{raw}: {error}"))
+    }
+
+    fn engineer(id: &str, value: f64) -> InputPerson {
+        let factors = [
+            "closed",
+            "bugs",
+            "merged",
+            "merge_rate",
+            "stale",
+            "reopened",
+            "reviews",
+            "comments",
+            "logged_time",
+            "ai_days",
+        ]
+        .into_iter()
+        .map(|factor| (factor.to_owned(), value))
+        .collect();
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors,
+            context: BTreeMap::new(),
+        }
+    }
+
+    async fn latest_run(state: &AppState) -> crate::store::scoring::StoredRun {
+        state
+            .scoring()
+            .latest_run()
+            .await
+            .unwrap_or_else(|error| panic!("latest run: {error}"))
+            .unwrap_or_else(|| panic!("a run is stored"))
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_is_stored_by_system() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(app, "PUT", "/v1/scoring/config", Some(sample(2, 100))).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.created_by, "system");
+        assert_eq!(run.document["from"], "2026-09-04");
+        assert_eq!(run.document["to"], "2026-12-03");
+        assert_eq!(run.document["compare_from"], "2026-06-06");
+        assert_eq!(run.document["compare_to"], "2026-09-04");
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_without_a_saved_config_uses_the_default() {
+        let readings = |value: f64| {
+            vec![
+                engineer(MANAGER, value),
+                engineer(REPORT, value + 1.0),
+                engineer(INDIRECT, value + 2.0),
+                engineer(STRANGER, value + 3.0),
+            ]
+        };
+        let state = state().with_preset_scores(PresetReadings {
+            now: readings(2.0),
+            prior: readings(1.0),
+        });
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["config_version"], Value::Null);
+        let pillars: Vec<&str> = run.document["report"]["pillars"]
+            .as_array()
+            .map(|pillars| {
+                pillars
+                    .iter()
+                    .filter_map(|pillar| pillar["id"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(pillars, ["delivery", "quality", "engagement"]);
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_waits_while_another_run_holds_the_slot() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(app, "PUT", "/v1/scoring/config", Some(sample(2, 100))).await;
+        assert_eq!(status, StatusCode::OK);
+        let held = Arc::clone(state.scoring_slots()).try_acquire_owned();
+        assert!(held.is_ok());
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        let Err(error) = ran else {
+            panic!("the run should wait for the slot");
+        };
+        let status = axum::response::IntoResponse::into_response(error).status();
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            state.scoring().latest_run().await.ok().flatten().is_none(),
+            "no run is stored"
+        );
     }
 
     #[tokio::test]
