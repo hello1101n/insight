@@ -15,6 +15,8 @@ pub(crate) struct DrawnWidget {
     name: String,
     body: Value,
     clock: Option<EffectiveClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail_clock: Option<EffectiveClock>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     percents: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -48,6 +50,7 @@ impl Surfaces<'_> {
                 continue;
             };
             let (clock, compiled) = self.drawn_reading(&named, &stored.body).await?;
+            let detail_clock = self.detail_clock(&stored.body).await?;
             let (percents, units) = compiled
                 .map(|compiled| (compiled.percents().to_vec(), compiled.units().clone()))
                 .unwrap_or_default();
@@ -57,6 +60,7 @@ impl Surfaces<'_> {
                 name: stored.name,
                 body: stored.body,
                 clock,
+                detail_clock,
                 percents,
                 units,
             });
@@ -107,6 +111,24 @@ impl Surfaces<'_> {
             .await
             .map_err(CustomError::Store)?
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
+    }
+
+    async fn detail_clock(&self, widget: &Value) -> Result<Option<EffectiveClock>, CustomError> {
+        let Some(detail) =
+            kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(body) = self
+            .definitions
+            .get(DefinitionKind::Metric, &detail)
+            .await
+            .map_err(CustomError::Store)?
+        else {
+            return Ok(None);
+        };
+
+        Ok(self.clock_of(DefinitionKind::Metric, &body).await)
     }
 
     async fn drawn_reading(
