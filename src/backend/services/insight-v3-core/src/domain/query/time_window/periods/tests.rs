@@ -35,7 +35,7 @@ fn starts_a_bucket(grain: Grain, instant: DateTime<Utc>) -> bool {
 }
 
 #[test]
-fn a_period_is_complete_exactly_when_its_whole_bucket_is_inside_the_range() {
+fn the_periods_of_a_range_cover_it_in_whole_buckets_without_a_gap() {
     let tokens = [
         "PDC",
         "P7D",
@@ -92,11 +92,6 @@ fn a_period_is_complete_exactly_when_its_whole_bucket_is_inside_the_range() {
                 assert!(
                     starts_a_bucket(grain, period.start) && starts_a_bucket(grain, period.end),
                     "{case}: {period:?} is one {grain:?} bucket"
-                );
-                assert_eq!(
-                    period.complete,
-                    from <= period.start && period.end <= to,
-                    "{case}: {period:?}"
                 );
             }
         }
@@ -169,6 +164,78 @@ fn each_range_has_its_complete_periods_at_a_pinned_now() {
             "{token}"
         );
     }
+}
+
+fn completeness(token: &str, now: &str) -> Vec<(DateTime<Utc>, bool)> {
+    let now = at(now);
+
+    periods_at(&resolve(token, now), now, &[])
+        .iter()
+        .map(|period| (period.start, period.complete))
+        .collect()
+}
+
+#[test]
+fn a_day_is_complete_only_once_it_has_ended_though_the_range_runs_past_it() {
+    let cases: [(&str, &str, &[(&str, bool)]); 3] = [
+        (
+            "2026-11-15/2026-11-20",
+            PINNED_NOW,
+            &[
+                ("2026-11-15T00:00:00Z", true),
+                ("2026-11-16T00:00:00Z", true),
+                ("2026-11-17T00:00:00Z", true),
+                ("2026-11-18T00:00:00Z", false),
+                ("2026-11-19T00:00:00Z", false),
+            ],
+        ),
+        (
+            "2026-12-01/2026-12-04",
+            PINNED_NOW,
+            &[
+                ("2026-12-01T00:00:00Z", false),
+                ("2026-12-02T00:00:00Z", false),
+                ("2026-12-03T00:00:00Z", false),
+            ],
+        ),
+        (
+            "2026-11-15/2026-11-18",
+            "2026-11-18T00:00:00Z",
+            &[
+                ("2026-11-15T00:00:00Z", true),
+                ("2026-11-16T00:00:00Z", true),
+                ("2026-11-17T00:00:00Z", true),
+            ],
+        ),
+    ];
+
+    for (token, now, expected) in cases {
+        let expected: Vec<(DateTime<Utc>, bool)> = expected
+            .iter()
+            .map(|(start, complete)| (at(start), *complete))
+            .collect();
+
+        assert_eq!(completeness(token, now), expected, "{token} at {now}");
+    }
+}
+
+#[test]
+fn an_hour_of_today_is_complete_only_once_it_has_ended() {
+    let today = completeness("2026-11-18/2026-11-19", PINNED_NOW);
+    let complete: Vec<DateTime<Utc>> = today
+        .iter()
+        .filter(|(_, complete)| *complete)
+        .map(|(start, _)| *start)
+        .collect();
+
+    assert_eq!(today.len(), 24);
+    assert_eq!(complete.len(), 15);
+    assert_eq!(complete.first(), Some(&at("2026-11-18T00:00:00Z")));
+    assert_eq!(
+        complete.last(),
+        Some(&at("2026-11-18T14:00:00Z")),
+        "the hour from 15:00 ends after 15:30"
+    );
 }
 
 #[test]

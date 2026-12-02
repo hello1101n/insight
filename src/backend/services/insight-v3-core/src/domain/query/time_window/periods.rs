@@ -70,6 +70,7 @@ impl Window {
         let Some(opening) = from.or_else(|| first_rows.keys().min().copied()) else {
             return Some(Vec::new());
         };
+        let completed_by = to.min(now);
 
         let mut periods = Vec::new();
         let mut start = grain.start_of(opening)?;
@@ -81,7 +82,7 @@ impl Window {
             periods.push(Period {
                 start,
                 end,
-                complete: from.is_none_or(|from| from <= start) && end <= to,
+                complete: from.is_none_or(|from| from <= start) && end <= completed_by,
                 row: first_rows.get(&start).copied(),
             });
             start = end;
