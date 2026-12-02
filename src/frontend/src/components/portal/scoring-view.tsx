@@ -182,6 +182,7 @@ export function ScoreDetailView({
       <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
         ← {t("scoring.all_scores")}
       </button>
+      <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -190,7 +191,6 @@ export function ScoreDetailView({
               {subject.score ?? "—"}{" "}
               <span className="text-lg font-normal text-muted-foreground">{t("scoring.of_100")}</span>
             </p>
-            <p className="mt-1 text-sm">{subject.name}</p>
           </div>
           <div className="text-right text-sm">
             <p className="text-muted-foreground">

@@ -515,7 +515,7 @@ describe("People pane on Metrics view", () => {
     act(() => portalRouter.go("/people/boss@x/team/score"));
     pane();
 
-    expect(screen.getByText("Scoring")).toBeInTheDocument();
+    expect(screen.getByText("Work profiles")).toBeInTheDocument();
     expect(screen.queryByTestId("org-tree")).toBeNull();
     expect(screen.queryByLabelText("Find someone in the org")).toBeNull();
   });

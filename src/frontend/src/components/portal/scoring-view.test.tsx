@@ -290,7 +290,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: scored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Bea Report")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
   });
 
@@ -367,10 +367,20 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/First of/)).not.toBeInTheDocument();
   });
 
-  it("keeps the formula version out of the title", () => {
+  it("titles the list Work profiles, without the formula version", () => {
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("heading", { name: "Scoring" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work profiles" })).toBeInTheDocument();
+  });
+
+  it("titles a person's page with the person's name", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+    expect(screen.queryByText("Bea Report")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "← All work profiles" })).toBeInTheDocument();
   });
 
   it("shows the formula version on a person's score", () => {
