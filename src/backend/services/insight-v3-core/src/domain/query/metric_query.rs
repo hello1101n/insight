@@ -6,6 +6,7 @@ mod filter;
 pub(crate) mod over;
 mod people;
 mod runner;
+mod top;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -28,6 +29,7 @@ pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 use clock::TimeField;
 use field::Field;
 use filter::Filter;
+use top::Top;
 
 use crate::domain::query::time_window::WindowError;
 
@@ -98,6 +100,8 @@ pub(crate) struct MetricQuery {
     order_by: Option<OrderBy>,
     #[serde(default)]
     limit: Option<u32>,
+    #[serde(default)]
+    top: Option<Box<Top>>,
 }
 
 impl MetricQuery {
@@ -256,6 +260,10 @@ impl MetricQuery {
 
     pub(crate) fn names_a_limit(&self) -> bool {
         self.limit.is_some()
+    }
+
+    pub(crate) fn names_a_top(&self) -> bool {
+        self.top.is_some()
     }
 
     pub(crate) fn adds_up(&self, column: &str) -> bool {
@@ -527,6 +535,20 @@ pub(crate) enum MetricQueryError {
     Personal(#[from] SettingsError),
     #[error("a personal value needs at least one person")]
     NoPersons,
+    #[error("`top` ranks the first `group_by` entry other than `bucket`, and this metric has none")]
+    TopUngrouped,
+    #[error(
+        "`top.by` names `{0}`, which is not a count or a sum of this metric; the groups rank by \
+         their total over every series and bucket"
+    )]
+    TopBy(String),
+    #[error("`{0}` is not text, so its groups after `top.n` cannot fold into one named group")]
+    TopOtherOfNonText(String),
+    #[error(
+        "`{0}` cannot fold into the `top.other` group: only a count, a sum, a min, a max, or a \
+         divide of these folds"
+    )]
+    TopUnfolded(String),
 }
 
 #[cfg(test)]

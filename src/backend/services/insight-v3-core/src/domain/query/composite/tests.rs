@@ -583,3 +583,43 @@ fn a_composite_field_that_is_not_a_number_cannot_carry_a_unit() {
         Err(CompositeError::Unit(ref name)) if name == "latest"
     ));
 }
+
+#[test]
+fn a_composite_combines_no_metric_that_ranks_its_own_top_groups() {
+    let incidents = query(json!({
+        "table": "incidents",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "team", "type": "string", "as_name": "team" },
+            { "agg": "count", "type": "int", "as_name": "count" }
+        ],
+        "group_by": ["team"],
+        "top": { "by": "count", "n": 5, "other": true }
+    }));
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let composite = incidents_per_deploy();
+    let candidates: Vec<Candidate<'_>> = composite
+        .combine()
+        .iter()
+        .map(|combined| {
+            let child = if combined.alias.as_str() == "incidents" {
+                &incidents
+            } else {
+                &deploys
+            };
+            Candidate {
+                alias: &combined.alias,
+                query: child,
+                kinds: child.column_kinds(None, false),
+                dated: true,
+            }
+        })
+        .collect();
+
+    let admitted = composite.admit(&candidates);
+
+    assert!(
+        matches!(&admitted, Err(CompositeError::Topped(alias)) if alias == "incidents"),
+        "a folded `Other` key matches no key of the other metrics: {admitted:?}"
+    );
+}

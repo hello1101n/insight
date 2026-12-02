@@ -384,7 +384,10 @@ impl MetricQuery {
         }
         let carried: &[String] = if numbered { &[] } else { &hidden };
         let ordered: Vec<String> = columns.iter().chain(carried.iter()).cloned().collect();
-        bound_by(&mut sql, bound, self.limit, ordering, &groups, &ordered);
+        match &self.top {
+            Some(top) => sql = self.ranked(top, &sql, bucket.is_some(), over, bound, &mut binds)?,
+            None => bound_by(&mut sql, bound, self.limit, ordering, &groups, &ordered),
+        }
 
         Ok(CompiledQuery {
             sql,

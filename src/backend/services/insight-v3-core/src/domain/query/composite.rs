@@ -337,6 +337,11 @@ pub(crate) enum CompositeError {
     )]
     Limited(String),
     #[error(
+        "`{0}` folds its rows with a `top` of its own, which would change its keys before they \
+         are combined"
+    )]
+    Topped(String),
+    #[error(
         "`{alias}` groups by {theirs}; every combined metric must group by exactly this \
          composite's `group_by`: {ours}"
     )]
