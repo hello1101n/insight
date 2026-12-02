@@ -430,7 +430,7 @@ describe("<CustomWidget>", () => {
 
     const cells = screen.getAllByRole("cell");
     expect(cells).toHaveLength(4);
-    expect(cells[1]).toHaveTextContent("2026-09-01");
+    expect(cells[1]).toHaveTextContent("1 Sep 2026");
     expect(cells[2]).toHaveTextContent("59");
     expect(cells[3]).toHaveTextContent("");
   });
@@ -445,7 +445,7 @@ describe("<CustomWidget>", () => {
 
     const cells = screen.getAllByRole("cell");
     expect(cells).toHaveLength(2);
-    expect(cells[1]).toHaveTextContent("2026-09-01");
+    expect(cells[1]).toHaveTextContent("1 Sep 2026");
   });
 
   it.each([

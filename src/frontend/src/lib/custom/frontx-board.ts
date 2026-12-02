@@ -27,7 +27,7 @@ import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
-import { HOURS_UNIT } from "@/lib/format";
+import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
   dashboardId: string;
@@ -766,6 +766,12 @@ const scalar = (value: unknown) =>
     ? value
     : String(value);
 
+// INVARIANT: a FrontX grid sorts a cell by its value, so a date cell keeps the warehouse text, which sorts as its date.
+const tableValue = (value: unknown) => {
+  const text = formatTableDate(value);
+  return text === null ? value : { text, value };
+};
+
 export function frontxAnswer(
   answer: MetricResult,
   widget: Widget
@@ -795,7 +801,7 @@ export function frontxAnswer(
     shownRows:
       widget.type === "treemap"
         ? largestRows(result, widget.value)
-        : result.rows.slice(0, TABLE_ROWS),
+        : result.rows.slice(0, TABLE_ROWS).map((row) => row.map(tableValue)),
   };
 }
 

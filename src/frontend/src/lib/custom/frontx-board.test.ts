@@ -10,7 +10,7 @@ import type {
   Widget,
 } from "@/api/custom-client";
 import { groupedNumber } from "@/components/custom/chart-format";
-import { formatMetricValue } from "@/lib/format";
+import { formatMetricValue, formatTableDate } from "@/lib/format";
 import {
   frontxAnswer,
   frontxBoard,
@@ -21,8 +21,11 @@ import {
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 // WORKAROUND: the FrontX widgets write a number with this module, and the package does not export it.
 import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
-// WORKAROUND: the FrontX grid writes a cell with this module, and the package does not export it.
-import { shownTextOf } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
+// WORKAROUND: the FrontX grid writes and sorts a cell with this module, and the package does not export it.
+import {
+  shownTextOf,
+  sortRows,
+} from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
@@ -105,6 +108,8 @@ const ALL = Object.values(WIDGETS);
 function dashboardOf(board: ReturnType<typeof frontxBoard>): FrontxDashboard {
   return board.file.instances[0] as unknown as FrontxDashboard;
 }
+
+type GridCell = Parameters<typeof shownTextOf>[0];
 
 const partsOf = (duration: string) =>
   [...duration.matchAll(/(-?[\d,]+) ?([a-z])/g)].map(
@@ -798,6 +803,30 @@ describe("frontxBoard data", () => {
       ],
       total_rows: 6,
     });
+  });
+
+  it("writes a table date cell as the current table does, and sorts it by its date", () => {
+    const table: Widget = { type: "table", metric: "m", columns: ["day"] };
+    const days = [
+      "2026-10-02 00:00:00.000",
+      "2026-09-15 14:30:00",
+      "2026-08-01",
+    ];
+    const { data } = drawnData(table, [], {
+      columns: ["day"],
+      rows: days.map((day) => [day]),
+    });
+    const cells = (data as { rows: GridCell[][] }).rows.map(([cell]) => cell);
+    const textOf = (cell: GridCell) =>
+      shownTextOf(cell, { key: "c0" }, undefined, "en");
+    const ascending = sortRows(cells, (cell) => cell, "asc", "en");
+
+    expect(cells.map(textOf)).toEqual(days.map(formatTableDate));
+    expect(ascending.map(textOf)).toEqual([
+      "1 Aug 2026",
+      "15 Sep 2026, 14:30",
+      "2 Oct 2026",
+    ]);
   });
 
   it("gives every series each x in row order, so the dates of a series that starts later stay in place", () => {
