@@ -517,6 +517,22 @@ fn an_add_field_that_does_not_hold_together_is_refused() {
             json!({ "fields": [
                 { "as_name": "incidents", "field": "incidents.count" },
                 { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "incidents"] }
+            ] }),
+            "`total` adds `incidents` more than once",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                { "as_name": "total", "add": ["incidents", "deploys", "incidents"] }
+            ] }),
+            "`total` adds `incidents` more than once",
+        ),
+        (
+            json!({ "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
                 { "as_name": "total", "add": ["incidents", "deploys"], "percent": true }
             ] }),
             "only a `divide` is a percentage",
@@ -817,7 +833,7 @@ fn a_total_reads_in_the_unit_its_addends_share() {
                 &[],
                 &[
                     json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
-                    json!({ "column": "seconds", "type": "int", "agg": "sum", "as_name": "seconds", "unit": "s" }),
+                    json!({ "column": "spent", "type": "int", "agg": "sum", "as_name": "spent" }),
                 ],
             ),
         ),
@@ -839,7 +855,12 @@ fn a_total_reads_in_the_unit_its_addends_share() {
             Some(Unit::Minutes),
         ),
         (
-            json!(["a_seconds_read_as_minutes", "b_minutes"]),
+            json!(["a_spent_in_minutes", "b_minutes"]),
+            json!(null),
+            Some(Unit::Minutes),
+        ),
+        (
+            json!(["b_minutes_read_as_hours", "a_minutes"]),
             json!(null),
             Some(Unit::Minutes),
         ),
@@ -854,8 +875,9 @@ fn a_total_reads_in_the_unit_its_addends_share() {
         let composite = over_both_orgs(json!({
             "fields": [
                 { "as_name": "a_minutes", "field": "a.minutes" },
-                { "as_name": "a_seconds_read_as_minutes", "field": "a.seconds", "unit": "min" },
+                { "as_name": "a_spent_in_minutes", "field": "a.spent", "unit": "min" },
                 { "as_name": "b_minutes", "field": "b.minutes" },
+                { "as_name": "b_minutes_read_as_hours", "field": "b.minutes", "unit": "h" },
                 { "as_name": "total", "add": addends, "unit": unit }
             ]
         }));
@@ -884,11 +906,21 @@ fn a_total_of_fields_in_different_units_is_refused() {
                 ],
             ),
         ),
-        ("b", per_org("activity_b", &[], &[counted()])),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                    counted(),
+                ],
+            ),
+        ),
     ];
     let cases = [
         (json!(["a_minutes", "a_seconds"]), "a_seconds"),
-        (json!(["a_minutes", "a_minutes", "b_count"]), "b_count"),
+        (json!(["a_minutes", "b_minutes", "b_count"]), "b_count"),
         (json!(["b_count", "a_minutes"]), "a_minutes"),
     ];
 
@@ -897,6 +929,7 @@ fn a_total_of_fields_in_different_units_is_refused() {
             "fields": [
                 { "as_name": "a_minutes", "field": "a.minutes" },
                 { "as_name": "a_seconds", "field": "a.seconds" },
+                { "as_name": "b_minutes", "field": "b.minutes" },
                 { "as_name": "b_count", "field": "b.count" },
                 { "as_name": "total", "add": addends }
             ]
@@ -913,6 +946,51 @@ fn a_total_of_fields_in_different_units_is_refused() {
             "should refuse {addends} at {odd}: {refusal:?}"
         );
     }
+}
+
+#[test]
+fn a_total_compares_the_unit_a_column_holds_not_the_unit_a_pick_names() {
+    let children = [
+        (
+            "a",
+            per_org(
+                "activity_a",
+                &[],
+                &[
+                    json!({ "column": "seconds", "type": "int", "agg": "sum", "as_name": "seconds", "unit": "s" }),
+                ],
+            ),
+        ),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "minutes", "type": "int", "agg": "sum", "as_name": "minutes", "unit": "min" }),
+                ],
+            ),
+        ),
+    ];
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_seconds_read_as_minutes", "field": "a.seconds", "unit": "min" },
+            { "as_name": "b_minutes", "field": "b.minutes" },
+            { "as_name": "total", "add": ["a_seconds_read_as_minutes", "b_minutes"] }
+        ]
+    }));
+
+    let refusal = admitted(&composite, &children);
+
+    let Err(error) = refusal else {
+        panic!("should refuse to add seconds to minutes: {refusal:?}");
+    };
+    assert!(
+        error
+            .to_string()
+            .starts_with("`total` adds `a_seconds_read_as_minutes` (s) and `b_minutes` (min);"),
+        "{error}"
+    );
 }
 
 #[test]

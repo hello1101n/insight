@@ -3,7 +3,7 @@ mod compiler;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -154,6 +154,13 @@ impl TryFrom<RawField> for Field {
             (None, None, Some(addends)) if !raw.percent => {
                 if addends.len() < FEWEST_ADDENDS {
                     return Err(CompositeError::Addends(raw.as_name));
+                }
+                let mut named = BTreeSet::new();
+                if let Some(name) = addends.iter().find(|name| !named.insert(name.as_str())) {
+                    return Err(CompositeError::AddedTwice {
+                        as_name: raw.as_name,
+                        name: name.clone(),
+                    });
                 }
 
                 Ok(Self::Total {
@@ -336,6 +343,8 @@ pub(crate) enum CompositeError {
     Percent(String),
     #[error("`{0}` must add two or more earlier fields")]
     Addends(String),
+    #[error("`{as_name}` adds `{name}` more than once; an `add` names each field once")]
+    AddedTwice { as_name: String, name: String },
     #[error("`{0}` must read a combined metric's column as `<alias>.<column>`")]
     Pick(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
@@ -355,7 +364,7 @@ pub(crate) enum CompositeError {
     NotANumber { as_name: String, name: String },
     #[error(
         "`{as_name}` adds `{first}` ({first_unit}) and `{other}` ({other_unit}); every field it \
-         adds must hold the same unit"
+         adds must hold the same unit, and a `unit` on a field changes its label, not its value"
     )]
     Units {
         as_name: String,

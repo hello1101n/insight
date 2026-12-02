@@ -17,6 +17,7 @@ pub(crate) struct Candidate<'a> {
 pub(crate) struct Admitted {
     dated: bool,
     kinds: Vec<(String, ColumnKind)>,
+    units: Vec<(String, Option<Unit>)>,
 }
 
 impl Admitted {
@@ -32,6 +33,10 @@ impl Admitted {
         kinds.extend(self.kinds.iter().cloned());
 
         kinds
+    }
+
+    pub(crate) fn held_unit(&self, field: &str) -> Option<Unit> {
+        unit_held(&self.units, field)
     }
 }
 
@@ -77,7 +82,7 @@ impl Composite {
             };
             kinds.push((key.clone(), kind));
         }
-        let mut units: Vec<(&str, Option<Unit>)> = Vec::with_capacity(self.fields.len());
+        let mut units: Vec<(String, Option<Unit>)> = Vec::with_capacity(self.fields.len());
         for field in &self.fields {
             let (kind, read_unit) = match field {
                 Field::Pick { alias, column, .. } => value_of(children, &keys, alias, column)?,
@@ -93,12 +98,14 @@ impl Composite {
                 return Err(CompositeError::Unit(field.as_name().to_owned()));
             }
             kinds.push((field.as_name().to_owned(), kind));
-            units.push((field.as_name(), field.unit().or(read_unit)));
+            // INVARIANT: a `unit` on a field changes the label of the value, not the value.
+            units.push((field.as_name().to_owned(), read_unit.or(field.unit())));
         }
 
         Ok(Admitted {
             dated: first.dated,
             kinds,
+            units,
         })
     }
 }
@@ -166,7 +173,7 @@ fn added_unit(
     as_name: &str,
     addends: &[String],
     kinds: &[(String, ColumnKind)],
-    units: &[(&str, Option<Unit>)],
+    units: &[(String, Option<Unit>)],
 ) -> Result<Option<Unit>, CompositeError> {
     if let Some(name) = addends
         .iter()
@@ -178,27 +185,31 @@ fn added_unit(
         });
     }
 
-    let unit_of = |name: &str| {
-        units
-            .iter()
-            .find(|(named, _)| *named == name)
-            .and_then(|(_, unit)| *unit)
-    };
     let Some((first, rest)) = addends.split_first() else {
         return Ok(None);
     };
-    let first_unit = unit_of(first);
-    if let Some(other) = rest.iter().find(|name| unit_of(name) != first_unit) {
+    let first_unit = unit_held(units, first);
+    if let Some(other) = rest
+        .iter()
+        .find(|name| unit_held(units, name) != first_unit)
+    {
         return Err(CompositeError::Units {
             as_name: as_name.to_owned(),
             first: first.clone(),
             first_unit: unit_named(first_unit),
             other: other.clone(),
-            other_unit: unit_named(unit_of(other)),
+            other_unit: unit_named(unit_held(units, other)),
         });
     }
 
     Ok(first_unit)
+}
+
+fn unit_held(units: &[(String, Option<Unit>)], field: &str) -> Option<Unit> {
+    units
+        .iter()
+        .find(|(named, _)| named == field)
+        .and_then(|(_, unit)| *unit)
 }
 
 fn unit_named(unit: Option<Unit>) -> String {

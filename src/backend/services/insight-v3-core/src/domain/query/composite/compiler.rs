@@ -38,7 +38,7 @@ impl Folded {
         }
     }
 
-    fn total(&mut self, as_name: &str, addends: &[String]) {
+    fn total(&mut self, as_name: &str, addends: &[String], unit: Option<Unit>) {
         let whole = addends
             .iter()
             .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
@@ -49,11 +49,6 @@ impl Folded {
         };
         self.column_types.insert(as_name.to_owned(), field_type);
 
-        // INVARIANT: admission refuses addends with different units.
-        let unit = addends
-            .first()
-            .and_then(|name| self.units.get(name))
-            .copied();
         if let Some(unit) = unit {
             self.units.insert(as_name.to_owned(), unit);
         }
@@ -79,7 +74,7 @@ impl Composite {
         let backticked: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
 
         let (arms, binds) = self.stacked(children, &backticked);
-        let folded = self.folded(children);
+        let folded = self.folded(admitted, children);
 
         let mut selected = backticked.clone();
         selected.extend(folded.parts);
@@ -147,7 +142,7 @@ impl Composite {
         (arms, binds)
     }
 
-    fn folded(&self, children: &[Stacked<'_>]) -> Folded {
+    fn folded(&self, admitted: &Admitted, children: &[Stacked<'_>]) -> Folded {
         let mut folded = Folded::default();
         if let Some(first) = children.first() {
             for key in &self.group_by {
@@ -191,7 +186,7 @@ impl Composite {
                 Field::Total {
                     as_name, addends, ..
                 } => {
-                    folded.total(as_name, addends);
+                    folded.total(as_name, addends, admitted.held_unit(as_name));
 
                     total_sql(addends)
                 }
