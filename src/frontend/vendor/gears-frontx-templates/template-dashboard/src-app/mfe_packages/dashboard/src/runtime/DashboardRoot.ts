@@ -9,6 +9,7 @@ import {
   type CellFailureKind,
   type CellFailureReason,
   type Dashboard,
+  type PickedMark,
   type WidgetInstance,
 } from '../contract';
 import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
@@ -61,6 +62,14 @@ export interface CellFailureReport {
   widgetType: string;
   role: Role;
   reason: CellFailureReason;
+}
+
+/** A mark a viewer picked in a cell or a larger view, as the root's pick listeners get it. */
+export interface MarkPick {
+  dashboardId: string;
+  widgetId: string;
+  role: Role;
+  mark: PickedMark;
 }
 
 /** How long the root waits for a cell to take its widget's container before it sends `render_widget` anyway. */
@@ -139,6 +148,9 @@ export class DashboardRoot {
   /** The number of `reload` calls: a read or a load that started under an older count is superseded. */
   private reloads = 0;
   private readonly reloadListeners = new Set<() => void>();
+  private readonly pickListeners = new Set<(pick: MarkPick) => void>();
+  /** The slot each generated extension last ran for, so a pick it sends names its cell. */
+  private readonly slots = new Map<string, Omit<MarkPick, 'mark'>>();
   private readonly onFailure?: (failure: CellFailureReport) => void;
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure }: DashboardRootOptions) {
@@ -158,6 +170,11 @@ export class DashboardRoot {
           if (this.leaving.delete(id)) return;
           // The root did not ask for this unmount: it is the fallback of a `render_widget` chain.
           this.renderFallbacks.get(id)?.();
+        },
+        picked: (id, mark) => {
+          const slot = this.slots.get(id);
+          if (!slot) return;
+          for (const listener of [...this.pickListeners]) listener({ ...slot, mark });
         },
       });
     } catch (error) {
@@ -207,6 +224,12 @@ export class DashboardRoot {
   onReload(listener: () => void): () => void {
     this.reloadListeners.add(listener);
     return () => this.reloadListeners.delete(listener);
+  }
+
+  /** Calls `listener` with each mark a viewer picks in a chart whose `drill_down` is `host`; returns the call that stops it. */
+  onPick(listener: (pick: MarkPick) => void): () => void {
+    this.pickListeners.add(listener);
+    return () => this.pickListeners.delete(listener);
   }
 
   /** Loads a dashboard id: the served file once until the next `reload`, then the dashboard's registrations. A failed load is retried on the next call. */
@@ -398,6 +421,7 @@ export class DashboardRoot {
       await Promise.all(this.releasing.values());
       if (!live) return;
       extensionId = id;
+      this.slots.set(id, { dashboardId, widgetId: widget.id, role });
       try {
         if (!registry.getExtension(id)) await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
         let ids = this.extensions.get(dashboardId);
