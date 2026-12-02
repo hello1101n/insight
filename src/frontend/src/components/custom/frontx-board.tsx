@@ -24,13 +24,13 @@ import {
   isBusy,
   type DashboardRead,
   type DashboardWidget,
-  type DrilldownPoint,
   type RunOptions,
 } from "@/api/custom-client";
 import { previousOptions, runOptions } from "@/lib/custom/board-range";
 import {
   frontxAnswer,
   frontxBoard,
+  type FrontxAnswer,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
 import { markPoint } from "@/lib/custom/mark-point";
@@ -43,7 +43,10 @@ import { queryClient } from "@/query-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { refusal } from "@/components/custom/refusal";
-import { WidgetDrilldown } from "@/components/custom/widget-drilldown";
+import {
+  WidgetDrilldown,
+  type ClickedMark,
+} from "@/components/custom/widget-drilldown";
 
 const WIDGET_LIST = "/widgets/widgets.json";
 
@@ -55,6 +58,12 @@ let shown: Drawn & { id: string; key: string } = {
   runs: new Map(),
   widgets: new Map(),
 };
+
+// INVARIANT: FrontX hands a pick the answer object this host returned, so a lookup by identity proves its shape.
+const answers = new WeakMap<object, FrontxAnswer>();
+
+const answerOf = (value: unknown): FrontxAnswer | undefined =>
+  typeof value === "object" && value !== null ? answers.get(value) : undefined;
 
 const host: DashboardHost = {
   loadFile: async (signal) => {
@@ -87,6 +96,7 @@ const host: DashboardHost = {
     ]);
 
     const answer = frontxAnswer(result, run.widget.body);
+    answers.set(answer, answer);
     if (earlier === undefined) return answer;
     return {
       ...answer,
@@ -188,7 +198,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
     open: boolean;
-    point?: DrilldownPoint;
+    mark?: ClickedMark;
   }>();
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
@@ -235,19 +245,18 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     ];
   };
 
-  const openMark = ({ widgetId, mark }: MarkPick) => {
+  const openMark = ({ widgetId, mark, answer }: MarkPick) => {
     const widget = board.widgets.get(widgetId);
     // INVARIANT: as with Details, a mark of a widget whose run the warehouse refused as busy opens no drilldown.
     if (!widget || busy.has(widget.id)) return;
 
-    const { queryKey } = dashboardWidgetResultQuery(
-      id,
-      widget.id,
-      runOptions(widget, range)
-    );
-    const result = queryClient.getQueryData(queryKey);
-    const point = result && markPoint(widget.body, result, mark, range);
-    setDrilldown({ widget, open: true, point });
+    const drawn = answerOf(answer);
+    const point = drawn && markPoint(widget.body, drawn, mark, range);
+    setDrilldown({
+      widget,
+      open: true,
+      mark: point ? { kind: "point", point } : { kind: "unread" },
+    });
   };
 
   return (
@@ -286,7 +295,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
           options={runOptions(drilldown.widget, range)}
-          point={drilldown.point}
+          mark={drilldown.mark}
         />
       ) : null}
     </>

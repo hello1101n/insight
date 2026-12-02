@@ -112,13 +112,23 @@ describe("drawable", () => {
 });
 
 describe("pointText", () => {
-  it("writes each value in role order, a bucket start as its day and a null as a dash", () => {
+  it("names the column of each role in role order, a bucket start as its day and a null as empty", () => {
     expect(
-      pointText({
-        series: null,
-        x: "2026-10-01 00:00:00",
-        label: "example-web",
-      })
-    ).toBe("2026-10-01 · example-web · —");
+      pointText(
+        {
+          series: null,
+          x: "2026-10-01 00:00:00",
+          label: "example-web",
+        },
+        {
+          type: "scatter",
+          metric: "m",
+          x: "bucket",
+          y: "runs",
+          series: "team",
+          label: "repo",
+        }
+      )
+    ).toBe("bucket is 2026-10-01 and repo is example-web and team is empty");
   });
 });

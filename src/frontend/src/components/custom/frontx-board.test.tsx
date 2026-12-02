@@ -484,7 +484,8 @@ describe("FrontxBoard", () => {
               exact: false,
             })),
             rows: rows.filter(
-              ({ values }) => point?.x === undefined || values.bucket === point.x
+              ({ values }) =>
+                point?.x === undefined || values.bucket === point.x
             ),
             next_cursor: null,
           });
@@ -499,7 +500,11 @@ describe("FrontxBoard", () => {
           });
         }
         if (url.includes("/metrics/")) {
-          return json({ name: "m", body: { table: "t", fields: [] } });
+          return json({
+            name: "m",
+            body: { table: "t", fields: [] },
+            clock: { field: "day", from: "metric" },
+          });
         }
         return json({ items: WIDGETS });
       }
@@ -508,10 +513,11 @@ describe("FrontxBoard", () => {
     const dashboard = await shownDashboard(host);
     const [cell] = dashboard.layout.cells;
     const { request } = cell.widget.data as { request: DashboardRequest };
-    await host.request(
+    const answer = await host.request(
       { ...request, body: { ...(request.body as object), range: "P7D" } },
       new AbortController().signal
     );
+    queryClient.clear();
 
     expect(cell.widget.render).toMatchObject({ drill_down: "host" });
     act(() =>
@@ -520,17 +526,19 @@ describe("FrontxBoard", () => {
         widgetId: cell.widget.id,
         role: "cell",
         mark: { row: 1, series: 0, values: ["Oct 2", 5] },
+        answer,
       })
     );
 
     const dialog = await screen.findByRole("dialog", { name: "Deploys" });
     expect(
-      await within(dialog).findByText("Rows for 2026-10-02")
+      await within(dialog).findByText("Rows where bucket is 2026-10-02")
     ).toBeInTheDocument();
     const drilled = fetchWithAuth.mock.calls.find(([url]) =>
       String(url).endsWith("/drilldown")
     );
     expect(JSON.parse(String(drilled?.[1]?.body))).toMatchObject({
+      range: "P7D",
       point: { x: "2026-10-02" },
     });
     // INVARIANT: ARIA counts the header as row 1, so one row behind the mark is a count of 2.
@@ -538,6 +546,53 @@ describe("FrontxBoard", () => {
       "aria-rowcount",
       "2"
     );
+  });
+
+  it("opens all rows of a mark whose drawn answer it does not hold, and says so", async () => {
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/drilldown")) {
+          return json({
+            selection: {
+              metric: "m",
+              sort: { key: "bucket", direction: "asc" },
+            },
+            columns: [],
+            rows: [],
+            next_cursor: null,
+          });
+        }
+        if (url.includes("/metrics/")) {
+          return json({ name: "m", body: { table: "t", fields: [] } });
+        }
+        return init?.method === "POST"
+          ? json({ columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] })
+          : json({ items: WIDGETS });
+      }
+    );
+    const dashboard = await shownDashboard(await hostOf("board-u"));
+    const [cell] = dashboard.layout.cells;
+
+    act(() =>
+      fx.onMarkPick?.({
+        dashboardId: dashboard.id,
+        widgetId: cell.widget.id,
+        role: "cell",
+        mark: { row: 0, values: ["Oct 1", 3] },
+        answer: { columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] },
+      })
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Deploys" });
+    expect(
+      await within(dialog).findByText(
+        "Couldn't narrow the rows to the clicked mark, so all rows show."
+      )
+    ).toBeInTheDocument();
+    const drilled = fetchWithAuth.mock.calls.find(([url]) =>
+      String(url).endsWith("/drilldown")
+    );
+    expect(JSON.parse(String(drilled?.[1]?.body))).not.toHaveProperty("point");
   });
 
   it("gives a viewer who is not an admin no clickable mark", async () => {

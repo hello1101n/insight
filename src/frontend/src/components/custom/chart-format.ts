@@ -24,7 +24,7 @@ const DAY_IN_YEAR = new Intl.DateTimeFormat("en", {
 
 const TICK_CHARS = 14;
 
-// The width of one character and the height of one line of a value label at its 11 px size, and the room between labels.
+// INVARIANT: these match a value label at its 11 px size; a change of that size changes how far labels thin.
 const LABEL_CHAR_PX = 6.8;
 const LABEL_LINE_PX = 14;
 const LABEL_GAP_PX = 4;
@@ -100,7 +100,6 @@ function blank(value: unknown): string {
   return value === null || value === undefined ? "—" : String(value);
 }
 
-// Value labels thin out to every 2nd, 3rd... bar from the first where the longest one would touch the next, as axis ticks thin.
 export function labelStep(
   longest: number,
   band: number,
