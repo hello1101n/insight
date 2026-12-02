@@ -94,11 +94,13 @@ export function ScoreListView({
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-6">
       <header className="flex items-baseline justify-between gap-4">
-        <h1 className="text-xl font-semibold">
-          {t("nav.items.scoring")}{" "}
-          <span className="font-normal text-muted-foreground">{list.scoring_version}</span>
-        </h1>
-        <p className="text-sm text-muted-foreground">{periodLabel(list.from, list.to)}</p>
+        <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
+        <p className="text-sm text-muted-foreground">
+          {t("scoring.formula.version_period", {
+            version: list.scoring_version,
+            period: periodLabel(list.from, list.to),
+          })}
+        </p>
       </header>
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full text-sm">
@@ -206,12 +208,9 @@ export function ScoreDetailView({
         </div>
         <BandBar score={subject.score} bands={detail.bands} />
         {detail.show_ranks && subject.rank != null ? (
-          <div className="mt-2 flex justify-between text-sm text-muted-foreground">
-            <span>{t("scoring.rank", { rank: subject.rank, scored: detail.scored })}</span>
-            <span>
-              {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
-            </span>
-          </div>
+          <p className="mt-2 text-right text-sm text-muted-foreground">
+            {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
+          </p>
         ) : null}
       </section>
 
@@ -276,28 +275,6 @@ export function ScoreDetailView({
             <span className="w-16 text-right tabular-nums">{subject.score} pts</span>
           </div>
         </section>
-      ) : null}
-
-      {detail.show_ranks && subject.ahead ? (
-        <p className="text-sm">
-          {subject.ahead.rank == null || subject.ahead.gap == null
-            ? t("scoring.behind_hidden", {
-                name: subject.ahead.name,
-                pillar: subject.ahead.pillar_label,
-              })
-            : t("scoring.behind", {
-                rank: subject.ahead.rank,
-                name: subject.ahead.name,
-                gap: subject.ahead.gap,
-                pillar: subject.ahead.pillar_label,
-              })}
-          {subject.ahead.you != null && subject.ahead.them != null
-            ? ` — ${t("scoring.versus", {
-                you: formatValue(subject.ahead.you, subject.ahead.unit ?? subject.ahead.factor_label),
-                them: formatValue(subject.ahead.them, subject.ahead.unit ?? subject.ahead.factor_label),
-              })}`
-            : null}
-        </p>
       ) : null}
 
       {subject.context.map((item) => (

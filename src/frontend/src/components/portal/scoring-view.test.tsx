@@ -267,27 +267,20 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/40 = 40/)).not.toBeInTheDocument();
   });
 
-  it("does not reveal a hidden neighbor's score or rank", () => {
+  it("shows no rank and no person ahead on a person's score", () => {
     portalRouter.set({ focus: REPORT });
-    const hidden = detail();
-    hidden.person.ahead = {
-      person_id: "",
-      name: "the next person",
-      rank: null,
-      gap: null,
-      pillar_id: "flow",
-      pillar_label: "Flow",
-      factor_id: null,
-      factor_label: null,
-      unit: null,
-      you: null,
-      them: null,
-    };
-    mocks.detail = { data: hidden, isPending: false, isError: false, error: null };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText(/The next person is ahead, mostly Flow/)).toBeInTheDocument();
-    expect(screen.queryByText(/by \d+ pts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Rank \d+ of/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ada Manager/)).not.toBeInTheDocument();
+    expect(screen.getByText("Median of the 2 is 50")).toBeInTheDocument();
+  });
+
+  it("keeps the Rank column in the list of scores", () => {
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
   });
 
   it("does not call a scored person unscored when the run has no comparison", () => {
@@ -306,7 +299,7 @@ describe("ScoringScreen", () => {
     vi.setSystemTime(new Date(2026, 6, 10));
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("6 Jun – 6 Jul")).toBeInTheDocument();
+    expect(screen.getByText("Formula 1.2 · 6 Jun – 6 Jul")).toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -374,19 +367,19 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/First of/)).not.toBeInTheDocument();
   });
 
-  it("shows the scoring version next to the title", () => {
+  it("keeps the formula version out of the title", () => {
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("heading", { name: "Scoring 1.2" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Scoring" })).toBeInTheDocument();
   });
 
-  it("shows the scoring version on a person's score", () => {
+  it("shows the formula version on a person's score", () => {
     portalRouter.set({ focus: REPORT });
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Scoring 1.2")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Scoring 1.2" })).not.toBeInTheDocument();
+    expect(screen.getByText("Formula 1.2")).toBeInTheDocument();
+    expect(screen.queryByText("Scoring 1.2")).not.toBeInTheDocument();
   });
 
   it("keeps the calculation closed at the end of the page until it is opened", () => {
@@ -556,7 +549,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: unscored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Scoring 1.2")).toBeInTheDocument();
+    expect(screen.getByText("Formula 1.2")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "How it was calculated" }));
 
     expect(screen.getByRole("heading", { name: "How it works" })).toBeInTheDocument();
