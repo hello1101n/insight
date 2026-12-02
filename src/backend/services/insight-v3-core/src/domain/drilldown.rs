@@ -315,4 +315,7 @@ fn default_sort(own: Option<&(String, bool)>, columns: &[Column]) -> Sort {
 }
 
 #[cfg(test)]
+mod point_live_tests;
+
+#[cfg(test)]
 mod tests;
