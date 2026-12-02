@@ -419,3 +419,100 @@ describe("<WidgetDrilldown>", () => {
     expect(width()).toContain("80rem");
   });
 });
+
+describe("<WidgetDrilldown> for a picked mark", () => {
+  const POINT = [{ column: "service", value: "example-api" }];
+
+  function renderPoint(point: { column: string; value: unknown }[] = POINT) {
+    return render(
+      <WidgetDrilldown
+        dashboard="board"
+        widgetId="w1"
+        widget={A_WIDGET}
+        name="services"
+        label="Service health"
+        open
+        onOpenChange={vi.fn()}
+        point={point}
+      />,
+      { wrapper }
+    );
+  }
+
+  it("shows only the rows behind the mark, names the mark, and shows every row again from Show all rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([
+        { service: "example-api", commits: 96 },
+        { service: "example-web", commits: 128 },
+        { service: "example-api", commits: 7 },
+      ])
+    );
+
+    renderPoint();
+
+    expect(await screen.findByText("Rows for example-api")).toBeInTheDocument();
+    expect(screen.getByText("96")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.queryByText("example-web")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Show all rows" }));
+
+    expect(await screen.findByText("example-web")).toBeInTheDocument();
+    expect(screen.queryByText("Rows for example-api")).not.toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the next page while no row read so far is behind the mark", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage)
+      .mockResolvedValueOnce(
+        page([{ service: "example-web", commits: 128 }], { next_cursor: "c1" })
+      )
+      .mockResolvedValue(page([{ service: "example-api", commits: 96 }]));
+
+    renderPoint();
+
+    expect(await screen.findByText("96")).toBeInTheDocument();
+    expect(screen.queryByText("example-web")).not.toBeInTheDocument();
+    expect(customClient.fetchDashboardDrilldownPage).toHaveBeenLastCalledWith(
+      "board",
+      "w1",
+      { limit: 100, cursor: "c1" },
+      expect.anything()
+    );
+  });
+
+  it("says no row is behind the mark rather than drawing an empty table", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([{ service: "example-web", commits: 128 }])
+    );
+
+    renderPoint();
+
+    expect(
+      await screen.findByText("No rows for example-api.")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Show all rows" })
+    ).toBeInTheDocument();
+  });
+
+  it("narrows by the columns the rows carry, and names only those", async () => {
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([
+        { service: "example-api", commits: 96 },
+        { service: "example-web", commits: 128 },
+      ])
+    );
+
+    renderPoint([...POINT, { column: "team", value: "web" }]);
+
+    expect(await screen.findByText("Rows for example-api")).toBeInTheDocument();
+    expect(screen.getByText("96")).toBeInTheDocument();
+    expect(screen.queryByText("example-web")).not.toBeInTheDocument();
+  });
+});

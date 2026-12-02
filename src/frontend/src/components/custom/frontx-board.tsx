@@ -17,6 +17,7 @@ import {
   type CellFailureReport,
   type DashboardHost,
   type FrameTexts,
+  type MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
 
 import {
@@ -31,6 +32,7 @@ import {
   frontxBoard,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
+import { markPoint, type MarkPoint } from "@/lib/custom/mark-point";
 import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
@@ -185,12 +187,13 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
     open: boolean;
+    point?: MarkPoint;
   }>();
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
-    const drawn = frontxBoard(id, read, widgets.data, range);
+    const drawn = frontxBoard(id, read, widgets.data, range, isAdmin);
     return { ...drawn, id, key: JSON.stringify(drawn.file.instances) };
-  }, [id, read, widgets.data, range]);
+  }, [id, read, widgets.data, range, isAdmin]);
   // WORKAROUND: the React Compiler keeps a FrontX cell's actions until cellActions changes, so a run that turns busy must change it.
   const busy = new Set(
     useSyncExternalStore(subscribeRuns, () =>
@@ -231,6 +234,21 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     ];
   };
 
+  const openMark = ({ widgetId, mark }: MarkPick) => {
+    const widget = board.widgets.get(widgetId);
+    // INVARIANT: as with Details, a mark of a widget whose run the warehouse refused as busy opens no drilldown.
+    if (!widget || busy.has(widget.id)) return;
+
+    const { queryKey } = dashboardWidgetResultQuery(
+      id,
+      widget.id,
+      runOptions(widget, range)
+    );
+    const result = queryClient.getQueryData(queryKey);
+    const point = result && markPoint(widget.body, result, mark, range);
+    setDrilldown({ widget, open: true, point });
+  };
+
   return (
     <>
       <Dashboard
@@ -255,6 +273,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         variables={range ? { range } : {}}
         overlayContainer={document.body}
         cellActions={isAdmin ? details : undefined}
+        onMarkPick={isAdmin ? openMark : undefined}
       />
       {isAdmin && drilldown ? (
         <WidgetDrilldown
@@ -266,6 +285,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
           options={runOptions(drilldown.widget, range)}
+          point={drilldown.point}
         />
       ) : null}
     </>

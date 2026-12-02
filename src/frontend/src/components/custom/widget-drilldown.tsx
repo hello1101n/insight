@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 
@@ -20,6 +20,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { drawable, refusedForRebuiltSource } from "@/lib/custom/drilldown";
+import { holdsPoint, pointText, type MarkPoint } from "@/lib/custom/mark-point";
 import { nextSort } from "@/lib/metrics/evidence-rows";
 import { drilldownPagesQuery, metricQuery } from "@/queries/custom";
 import type { RunOptions } from "@/api/custom-client";
@@ -40,6 +41,7 @@ export function WidgetDrilldown({
   open,
   onOpenChange,
   options,
+  point,
 }: {
   dashboard: string;
   widgetId: string;
@@ -49,14 +51,17 @@ export function WidgetDrilldown({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   options?: RunOptions;
+  point?: MarkPoint;
 }) {
   const [view, setView] = useState<View>({ kind: "rows" });
   const [filling, setFilling] = useState(false);
+  const [allRows, setAllRows] = useState(false);
 
   function change(next: boolean) {
     if (!next) {
       setView({ kind: "rows" });
       setFilling(false);
+      setAllRows(false);
     }
     onOpenChange(next);
   }
@@ -119,6 +124,8 @@ export function WidgetDrilldown({
               metric={widget.detail ?? widget.metric}
               options={options}
               filling={filling}
+              point={allRows ? undefined : point}
+              onShowAll={() => setAllRows(true)}
             />
             <Definitions widget={widget} name={name} onOpen={setView} />
           </>
@@ -212,12 +219,16 @@ function Rows({
   metric,
   options,
   filling,
+  point,
+  onShowAll,
 }: {
   dashboard: string;
   widgetId: string;
   metric: string;
   options?: RunOptions;
   filling: boolean;
+  point?: MarkPoint;
+  onShowAll: () => void;
 }) {
   const definition = useQuery(metricQuery(metric));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
@@ -235,16 +246,56 @@ function Rows({
     () => pages.data?.pages[0]?.columns ?? [],
     [pages.data]
   );
+  // INVARIANT: a detail metric carries the columns a widget narrows by, but not always its series, so the rows narrow by the columns they carry.
+  const narrowing = useMemo(
+    () =>
+      point?.filter(({ column }) =>
+        columns.some(({ key }) => key === column)
+      ) ?? [],
+    [point, columns]
+  );
   const rows = useMemo(
     () =>
       pages.data?.pages.flatMap((page) =>
-        page.rows.map((row) => drawable(row, columns))
+        page.rows
+          .filter((row) => holdsPoint(row.values, narrowing))
+          .map((row) => drawable(row, columns))
       ) ?? [],
-    [pages.data, columns]
+    [pages.data, columns, narrowing]
   );
   const shownSort = pages.data?.pages[0]?.selection.sort ?? null;
   const pageLimitReached =
     (pages.data?.pages.length ?? 0) >= MAX_PAGES && pages.hasNextPage;
+  const scanning =
+    rows.length === 0 &&
+    narrowing.length > 0 &&
+    pages.hasNextPage &&
+    !pageLimitReached &&
+    !pages.isFetchNextPageError;
+  const { isFetching, fetchNextPage } = pages;
+
+  useEffect(() => {
+    if (scanning && !isFetching) void fetchNextPage();
+  }, [scanning, isFetching, fetchNextPage]);
+
+  const narrowed =
+    narrowing.length > 0 ? (
+      <div
+        className={cn(
+          TEXT_LABEL,
+          "flex flex-wrap items-center gap-x-3 gap-y-1"
+        )}
+      >
+        <span>
+          {rows.length === 0
+            ? `No rows for ${pointText(narrowing)}.`
+            : `Rows for ${pointText(narrowing)}`}
+        </span>
+        <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
+          Show all rows
+        </Button>
+      </div>
+    ) : null;
 
   if (definition.isError) {
     return (
@@ -272,17 +323,19 @@ function Rows({
       </div>
     );
   }
+  if (scanning) return <CenteredSpinner className="min-h-40" />;
   if (rows.length === 0 && !pages.isFetching) {
-    return <p className={TEXT_BODY}>No data.</p>;
+    return narrowed ?? <p className={TEXT_BODY}>No data.</p>;
   }
 
   return (
     <div
       className={cn(
-        "relative flex min-w-0 flex-col",
+        "relative flex min-w-0 flex-col gap-2",
         filling ? "h-[calc(96vh-11rem)]" : "h-[60vh]"
       )}
     >
+      {narrowed}
       <MetricEvidenceTable
         metricKey={null}
         rows={rows}

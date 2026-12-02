@@ -203,7 +203,7 @@ interface Note {
   note: string;
 }
 
-// INVARIANT: no chart sets drill_down. With it, FrontX draws a "Show data" row inside the cell under the frame's own actions.
+// INVARIANT: no chart sets drill_down to true. With it, FrontX draws a "Show data" row inside the cell under the frame's own actions.
 type PointOf = (row: string, xAt: string, yAt: string) => string;
 
 function chart(
@@ -398,7 +398,7 @@ function treemap(
   };
 }
 
-// INVARIANT: no chart sets drill_down.
+// INVARIANT: no chart sets drill_down to true.
 function scatter(
   widget: Widget & { type: "scatter" },
   format: ValueFormat | undefined,
@@ -597,6 +597,19 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
   }
 }
 
+// INVARIANT: markPoint in mark-point.ts maps a picked row of these charts back to the widget's rows. A funnel stage is a column, so it has no rows of its own.
+const PICKABLE = new Set([
+  "cartesian_chart",
+  "pie_chart",
+  "heatmap",
+  "treemap_chart",
+]);
+
+const pickable = (shape: Drawn): Drawn =>
+  PICKABLE.has(shape.type)
+    ? { ...shape, render: { ...shape.render, drill_down: "host" } }
+    : shape;
+
 const EMPTY_WINDOW = "Nothing in this window. Try a wider range.";
 
 const NO_DATA = "No data.";
@@ -698,7 +711,8 @@ export function frontxBoard(
   id: string,
   read: DashboardRead,
   widgets: DashboardWidget[],
-  range?: string
+  range?: string,
+  picks = false
 ): FrontxBoard {
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
@@ -737,7 +751,13 @@ export function frontxBoard(
       ];
     }
 
-    const cell = widgetCell(id, widget, shape, key, windowed);
+    const cell = widgetCell(
+      id,
+      widget,
+      picks ? pickable(shape) : shape,
+      key,
+      windowed
+    );
     drawnWidgets.set(cell.widget.id, widget);
     if (cell.larger_view) drawnWidgets.set(cell.larger_view.id, widget);
     return [cell];

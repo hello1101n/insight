@@ -642,6 +642,59 @@ describe("frontxBoard", () => {
     }
   });
 
+  it("sends the picked marks of a chart cell and its larger view to the host when the board takes picks, and of no other cell", () => {
+    const heatmap = widget("heatmap", {
+      type: "heatmap",
+      metric: "m",
+      x: "bucket",
+      y: "team",
+      value: "deploys",
+    });
+    const funnel = widget("funnel", {
+      type: "funnel",
+      metric: "m",
+      stages: ["opened", "merged"],
+    });
+    const items = [
+      "line",
+      "stacked",
+      "pie",
+      "heatmap",
+      "table",
+      "stat",
+      "funnel",
+    ];
+    const drawnWith = (picks: boolean) =>
+      dashboardOf(
+        frontxBoard(
+          "board",
+          read(items.map((id) => ({ widget: id }))),
+          [...ALL, heatmap, funnel],
+          undefined,
+          picks
+        )
+      ).layout.cells.map((cell) =>
+        [cell.widget, cell.larger_view].map(
+          (instance) => instance && "drill_down" in instance.render
+        )
+      );
+
+    expect(drawnWith(true)).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+      [true, true],
+      [false, false],
+      [false, undefined],
+      [false, false],
+    ]);
+    expect(drawnWith(false).flat().some(Boolean)).toBe(false);
+    const [line] = dashboardOf(
+      frontxBoard("board", read([{ widget: "line" }]), ALL, undefined, true)
+    ).layout.cells;
+    expect(line.widget.render).toMatchObject({ drill_down: "host" });
+  });
+
   it("draws every x column on a category axis, as the current chart does, and titles no axis", () => {
     const [line, bar, stacked] = cells([
       { widget: "line" },
