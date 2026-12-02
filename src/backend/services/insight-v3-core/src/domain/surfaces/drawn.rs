@@ -7,7 +7,8 @@ use super::{CustomError, Surfaces, not_found};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
-use crate::domain::query::metric_query::{CompiledQuery, Unit};
+use crate::domain::query::metric::Metric;
+use crate::domain::query::metric_query::{CompiledQuery, FieldLabel, Unit};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct DrawnWidget {
@@ -19,6 +20,15 @@ pub(crate) struct DrawnWidget {
     percents: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     units: BTreeMap<String, Unit>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    labels: BTreeMap<String, FieldLabel>,
+}
+
+#[derive(Debug, Default)]
+struct DrawnReading {
+    clock: Option<EffectiveClock>,
+    compiled: Option<CompiledQuery>,
+    labels: BTreeMap<String, FieldLabel>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +57,9 @@ impl Surfaces<'_> {
             else {
                 continue;
             };
-            let (clock, compiled) = self.drawn_reading(&named, &stored.body).await?;
-            let (percents, units) = compiled
+            let reading = self.drawn_reading(&named, &stored.body).await?;
+            let (percents, units) = reading
+                .compiled
                 .map(|compiled| (compiled.percents().to_vec(), compiled.units().clone()))
                 .unwrap_or_default();
 
@@ -56,9 +67,10 @@ impl Surfaces<'_> {
                 id: named,
                 name: stored.name,
                 body: stored.body,
-                clock,
+                clock: reading.clock,
                 percents,
                 units,
+                labels: reading.labels,
             });
         }
 
@@ -113,11 +125,11 @@ impl Surfaces<'_> {
         &self,
         widget_id: &str,
         widget: &Value,
-    ) -> Result<(Option<EffectiveClock>, Option<CompiledQuery>), CustomError> {
+    ) -> Result<DrawnReading, CustomError> {
         let Some(metric) =
             kinds::widget::drawn_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
         else {
-            return Ok((None, None));
+            return Ok(DrawnReading::default());
         };
         let Some(body) = self
             .definitions
@@ -125,7 +137,7 @@ impl Surfaces<'_> {
             .await
             .map_err(CustomError::Store)?
         else {
-            return Ok((None, None));
+            return Ok(DrawnReading::default());
         };
 
         let clock = self.clock_of(DefinitionKind::Metric, &body).await;
@@ -144,7 +156,14 @@ impl Surfaces<'_> {
                 None
             }
         };
+        let labels = Metric::parse(body)
+            .map(|parsed| parsed.labels())
+            .unwrap_or_default();
 
-        Ok((clock, compiled))
+        Ok(DrawnReading {
+            clock,
+            compiled,
+            labels,
+        })
     }
 }

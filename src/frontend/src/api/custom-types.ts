@@ -215,6 +215,7 @@ export interface DashboardWidget {
   clock?: EffectiveClock | null;
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  labels?: Partial<Record<string, string>>;
 }
 
 export type GrantLevel = "viewer" | "editor";

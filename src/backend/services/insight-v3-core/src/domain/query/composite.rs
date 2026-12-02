@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::domain::definition::DefinitionId;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    MetricQueryError, OrderBy, Unit, imposed_limit, is_identifier,
+    FieldLabel, MetricQueryError, OrderBy, Unit, imposed_limit, is_identifier,
 };
 
 pub(crate) use admission::{Admitted, Candidate};
@@ -63,6 +63,7 @@ enum Field {
         alias: String,
         column: String,
         unit: Option<Unit>,
+        label: Option<FieldLabel>,
     },
     Ratio {
         as_name: String,
@@ -70,6 +71,7 @@ enum Field {
         denominator: String,
         percent: bool,
         unit: Option<Unit>,
+        label: Option<FieldLabel>,
     },
 }
 
@@ -83,6 +85,12 @@ impl Field {
     fn unit(&self) -> Option<Unit> {
         match self {
             Self::Pick { unit, .. } | Self::Ratio { unit, .. } => *unit,
+        }
+    }
+
+    fn label(&self) -> Option<&FieldLabel> {
+        match self {
+            Self::Pick { label, .. } | Self::Ratio { label, .. } => label.as_ref(),
         }
     }
 }
@@ -112,6 +120,8 @@ struct RawField {
     percent: bool,
     #[serde(default)]
     unit: Option<Unit>,
+    #[serde(default)]
+    label: Option<FieldLabel>,
 }
 
 impl TryFrom<RawField> for Field {
@@ -132,6 +142,7 @@ impl TryFrom<RawField> for Field {
                     alias: alias.to_owned(),
                     column: column.to_owned(),
                     unit: raw.unit,
+                    label: raw.label,
                 })
             }
             (None, Some([numerator, denominator])) => Ok(Self::Ratio {
@@ -140,6 +151,7 @@ impl TryFrom<RawField> for Field {
                 denominator,
                 percent: raw.percent,
                 unit: raw.unit,
+                label: raw.label,
             }),
             (Some(_), None) => Err(CompositeError::Percent(raw.as_name)),
             (Some(_), Some(_)) | (None, None) => Err(CompositeError::FieldShape(raw.as_name)),
@@ -267,6 +279,13 @@ impl Composite {
 
     pub(crate) fn imposed_limit(&self) -> Option<u32> {
         imposed_limit(self.limit)
+    }
+
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name().to_owned(), field.label()?.clone())))
+            .collect()
     }
 
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {

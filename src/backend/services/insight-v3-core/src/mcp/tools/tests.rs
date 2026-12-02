@@ -376,6 +376,21 @@ fn put_metric_tells_a_client_how_to_read_a_duration() {
 }
 
 #[test]
+fn put_metric_tells_a_client_how_to_label_a_column() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"label\": \"Code sessions\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 64 characters"), "{description}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_combine_metrics() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {

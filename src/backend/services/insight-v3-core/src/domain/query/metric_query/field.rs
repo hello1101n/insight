@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::MetricQueryError;
 use super::filter::{Filter, FilterBind};
+use super::label::FieldLabel;
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
@@ -93,6 +94,8 @@ pub(super) struct Field {
     pub(super) exact: bool,
     #[serde(default)]
     pub(super) unit: Option<Unit>,
+    #[serde(default)]
+    pub(super) label: Option<FieldLabel>,
 }
 
 impl Field {

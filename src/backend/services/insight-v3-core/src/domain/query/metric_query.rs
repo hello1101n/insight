@@ -3,6 +3,7 @@ mod compiler;
 mod engine;
 mod field;
 mod filter;
+mod label;
 pub(crate) mod over;
 mod people;
 mod runner;
@@ -22,6 +23,7 @@ pub(crate) use compiler::{Bound, bound_by, imposed_limit};
 pub(crate) use engine::TableEngine;
 pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
+pub(crate) use label::FieldLabel;
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 
@@ -173,6 +175,13 @@ impl MetricQuery {
         }
 
         named
+    }
+
+    pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name.clone(), field.label.clone()?)))
+            .collect()
     }
 
     pub(crate) fn output_names(&self) -> Vec<&str> {
