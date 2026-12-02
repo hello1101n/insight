@@ -4,9 +4,20 @@ vi.mock("@/api/custom-client", async (importOriginal) => {
     ...actual,
     fetchMetric: vi.fn(),
     fetchWidget: vi.fn(),
+    fetchDashboardWidgets: vi.fn(),
     fetchDashboardDrilldownPage: vi.fn(),
   };
 });
+const role = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock("@/queries/identity-me", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/queries/identity-me")>()),
+  useIsAdmin: () => ({
+    isAdmin: role.isAdmin,
+    isPending: false,
+    isError: false,
+    retry: () => {},
+  }),
+}));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getVirtualItems: () =>
@@ -26,7 +37,12 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as customClient from "@/api/custom-client";
-import { CustomApiError, type DrilldownPage, type Widget } from "@/api/custom-client";
+import {
+  CustomApiError,
+  type DashboardWidget,
+  type DrilldownPage,
+  type Widget,
+} from "@/api/custom-client";
 
 import { WidgetDrilldown } from "./widget-drilldown";
 
@@ -37,15 +53,7 @@ function wrapper({ children }: { children: ReactNode }) {
   return createElement(QueryClientProvider, { client: queryClient }, children);
 }
 
-const CLOCKED = {
-  name: "Merged pull requests",
-  definition: {
-    dataset: "pull_requests",
-    time: { field: "merged_at" },
-    fields: [{ field: "id", type: "int", agg: "count", as_name: "merged" }],
-  },
-  clock: { field: "merged_at", from: "metric" as const },
-};
+const CLOCK = { field: "merged_at", from: "metric" as const };
 
 const CLOCKLESS = {
   name: "Pull requests",
@@ -94,6 +102,12 @@ function renderDrilldown(
   );
 }
 
+function listed(drawn: Partial<DashboardWidget> = {}) {
+  vi.mocked(customClient.fetchDashboardWidgets).mockResolvedValue([
+    { id: "w1", name: "services", body: A_WIDGET, ...drawn },
+  ]);
+}
+
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};
   const promise = new Promise<T>((settle) => {
@@ -104,11 +118,14 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  role.isAdmin = true;
+  listed();
+  vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
 });
 
 describe("<WidgetDrilldown>", () => {
   it("reads the window the card read, so the two cannot disagree", async () => {
-    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKED);
+    listed({ clock: CLOCK });
     vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(page([]));
 
     renderDrilldown(
@@ -127,7 +144,6 @@ describe("<WidgetDrilldown>", () => {
   });
 
   it("does not window a metric that carries no clock of its own", async () => {
-    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKLESS);
     vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(page([]));
 
     renderDrilldown(
@@ -143,6 +159,52 @@ describe("<WidgetDrilldown>", () => {
         expect.anything()
       );
     }, { timeout: 5000 });
+  });
+
+  it.each([
+    ["the metric it draws", {}, { clock: CLOCK }, true],
+    ["its detail metric", { detail: "d" }, { clock: CLOCK }, false],
+    [
+      "its detail metric",
+      { detail: "d" },
+      { clock: CLOCK, detail_clock: CLOCK },
+      true,
+    ],
+  ])("windows the rows by the clock of %s", async (_metric, detail, clocks, windowed) => {
+    listed(clocks);
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(page([]));
+
+    renderDrilldown(
+      { type: "table", metric: "m", columns: ["service"], ...detail },
+      { range: "P30D", bucket: false }
+    );
+
+    await waitFor(() => {
+      expect(customClient.fetchDashboardDrilldownPage).toHaveBeenCalledWith(
+        "board",
+        "w1",
+        {
+          ...(windowed ? { range: "P30D", bucket: false } : {}),
+          limit: 100,
+          cursor: undefined,
+        },
+        expect.anything()
+      );
+    }, { timeout: 5000 });
+  });
+
+  it("draws the rows for a viewer who is not an admin, with no way into the stored definitions", async () => {
+    role.isAdmin = false;
+    vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
+      page([{ service: "example-api", commits: 96 }])
+    );
+
+    renderDrilldown();
+
+    expect(await screen.findByText("example-api")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "services" })).toBeNull();
+    expect(screen.queryByText("Metric")).toBeNull();
+    expect(customClient.fetchMetric).not.toHaveBeenCalled();
   });
 
   it("draws the page the service ordered, headers announcing that order", async () => {
@@ -187,7 +249,7 @@ describe("<WidgetDrilldown>", () => {
 
   it("asks the service for the order a header click chooses, over the same window", async () => {
     const user = userEvent.setup();
-    vi.mocked(customClient.fetchMetric).mockResolvedValue(CLOCKED);
+    listed({ clock: CLOCK });
     vi.mocked(customClient.fetchDashboardDrilldownPage).mockResolvedValue(
       page([{ service: "example-api", commits: 96 }])
     );

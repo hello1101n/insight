@@ -711,8 +711,7 @@ export function frontxBoard(
   id: string,
   read: DashboardRead,
   widgets: DashboardWidget[],
-  range?: string,
-  picks = false
+  range?: string
 ): FrontxBoard {
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
@@ -751,13 +750,7 @@ export function frontxBoard(
       ];
     }
 
-    const cell = widgetCell(
-      id,
-      widget,
-      picks ? pickable(shape) : shape,
-      key,
-      windowed
-    );
+    const cell = widgetCell(id, widget, pickable(shape), key, windowed);
     drawnWidgets.set(cell.widget.id, widget);
     if (cell.larger_view) drawnWidgets.set(cell.larger_view.id, widget);
     return [cell];

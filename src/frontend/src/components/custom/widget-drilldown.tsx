@@ -22,7 +22,12 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { drawable, refusedForRebuiltSource } from "@/lib/custom/drilldown";
 import { holdsPoint, pointText, type MarkPoint } from "@/lib/custom/mark-point";
 import { nextSort } from "@/lib/metrics/evidence-rows";
-import { drilldownPagesQuery, metricQuery } from "@/queries/custom";
+import {
+  dashboardWidgetsQuery,
+  drilldownPagesQuery,
+  metricQuery,
+} from "@/queries/custom";
+import { useIsAdmin } from "@/queries/identity-me";
 import type { RunOptions } from "@/api/custom-client";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -53,6 +58,7 @@ export function WidgetDrilldown({
   options?: RunOptions;
   point?: MarkPoint;
 }) {
+  const { isAdmin } = useIsAdmin();
   const [view, setView] = useState<View>({ kind: "rows" });
   const [filling, setFilling] = useState(false);
   const [allRows, setAllRows] = useState(false);
@@ -121,13 +127,15 @@ export function WidgetDrilldown({
             <Rows
               dashboard={dashboard}
               widgetId={widgetId}
-              metric={widget.detail ?? widget.metric}
+              detailed={Boolean(widget.detail)}
               options={options}
               filling={filling}
               point={allRows ? undefined : point}
               onShowAll={() => setAllRows(true)}
             />
-            <Definitions widget={widget} name={name} onOpen={setView} />
+            {isAdmin ? (
+              <Definitions widget={widget} name={name} onOpen={setView} />
+            ) : null}
           </>
         ) : null}
         {view.kind === "widget" ? (
@@ -216,7 +224,7 @@ const MAX_PAGES = 50;
 function Rows({
   dashboard,
   widgetId,
-  metric,
+  detailed,
   options,
   filling,
   point,
@@ -224,22 +232,24 @@ function Rows({
 }: {
   dashboard: string;
   widgetId: string;
-  metric: string;
+  detailed: boolean;
   options?: RunOptions;
   filling: boolean;
   point?: MarkPoint;
   onShowAll: () => void;
 }) {
-  const definition = useQuery(metricQuery(metric));
+  const widgets = useQuery(dashboardWidgetsQuery(dashboard));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
 
-  const windowed = options && Boolean(definition.data?.clock);
+  const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
+  const clock = detailed ? listed?.detail_clock : listed?.clock;
+  const windowed = options && Boolean(clock);
   const pages = useInfiniteQuery({
     ...drilldownPagesQuery(dashboard, widgetId, {
       ...(windowed ? options : {}),
       ...(sort ? { sort } : {}),
     }),
-    enabled: definition.isSuccess,
+    enabled: widgets.isSuccess,
   });
 
   const columns = useMemo(
@@ -297,14 +307,14 @@ function Rows({
       </div>
     ) : null;
 
-  if (definition.isError) {
+  if (widgets.isError) {
     return (
       <p role="alert" className={cn(TEXT_BODY, "text-destructive")}>
-        {refusal(definition.error, "That metric is not there.")}
+        {refusal(widgets.error, "Couldn't load the widgets.")}
       </p>
     );
   }
-  if (definition.isPending || pages.isPending)
+  if (widgets.isPending || pages.isPending)
     return <CenteredSpinner className="min-h-40" />;
   if (pages.isError && !pages.data) {
     return (

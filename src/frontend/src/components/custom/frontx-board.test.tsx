@@ -447,15 +447,22 @@ describe("FrontxBoard", () => {
     expect(actionsOf(dashboard, text.widget.id)).toEqual([]);
   });
 
-  it("gives a viewer who is not an admin no action on a widget cell", async () => {
+  it("gives a viewer who is not an admin the Details action on a widget cell and its larger view, which opens the widget's drilldown", async () => {
     role.isAdmin = false;
-    const dashboard = await shownDashboard(await hostOf("board-v"));
+    const dashboard = await shownDashboard(
+      await hostOf("board-v", { ...READ, access: "viewer" })
+    );
     const [cell] = dashboard.layout.cells;
 
-    expect(actionsOf(dashboard, cell.widget.id)).toEqual([]);
-    expect(actionsOf(dashboard, cell.larger_view!.id, "larger_view")).toEqual(
-      []
-    );
+    const onCell = actionsOf(dashboard, cell.widget.id);
+    const onLarger = actionsOf(dashboard, cell.larger_view!.id, "larger_view");
+
+    expect(onCell.map((action) => action.label)).toEqual(["Details"]);
+    expect(onLarger.map((action) => action.label)).toEqual(["Details"]);
+    act(() => onCell[0].onSelect());
+    expect(
+      await screen.findByRole("dialog", { name: "Deploys" })
+    ).toBeInTheDocument();
   });
 
   it("opens the drilldown of a mark an admin picks, narrowed to the rows behind it", async () => {
@@ -527,13 +534,26 @@ describe("FrontxBoard", () => {
     );
   });
 
-  it("gives a viewer who is not an admin no clickable mark", async () => {
+  it("opens the drilldown of a mark a viewer who is not an admin picks", async () => {
     role.isAdmin = false;
-    const dashboard = await shownDashboard(await hostOf("board-n"));
+    const dashboard = await shownDashboard(
+      await hostOf("board-n", { ...READ, access: "viewer" })
+    );
     const [cell] = dashboard.layout.cells;
 
-    expect(fx.onMarkPick).toBeUndefined();
-    expect(cell.widget.render).not.toHaveProperty("drill_down");
+    expect(cell.widget.render).toMatchObject({ drill_down: "host" });
+    act(() =>
+      fx.onMarkPick?.({
+        dashboardId: dashboard.id,
+        widgetId: cell.widget.id,
+        role: "cell",
+        mark: { row: 0, series: 0, values: ["Oct 1", 3] },
+      })
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Deploys" })
+    ).toBeInTheDocument();
   });
 
   it("reports a failed cell once with its kind, role, widget type and Insight ids, and without its message", async () => {

@@ -213,6 +213,7 @@ export interface DashboardWidget {
   name: string;
   body: Widget;
   clock?: EffectiveClock | null;
+  detail_clock?: EffectiveClock;
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
 }
