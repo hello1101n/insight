@@ -6,6 +6,34 @@ use thiserror::Error;
 
 pub(crate) use periods::Period;
 
+const PRESETS: [(&str, RequestedRange); 7] = [
+    ("PDC", RequestedRange::PreviousDay),
+    (
+        "P7D",
+        RequestedRange::RollingDays {
+            days: 7,
+            grain: Grain::Day,
+        },
+    ),
+    (
+        "P30D",
+        RequestedRange::RollingDays {
+            days: 30,
+            grain: Grain::Day,
+        },
+    ),
+    ("PMC", RequestedRange::PreviousMonth),
+    ("PQC", RequestedRange::PreviousQuarter),
+    (
+        "P1Y",
+        RequestedRange::RollingDays {
+            days: 365,
+            grain: Grain::Month,
+        },
+    ),
+    ("inf", RequestedRange::AllTime),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Grain {
     Hour,
@@ -89,24 +117,9 @@ pub(crate) enum RequestedRange {
 
 impl RequestedRange {
     pub(crate) fn parse(value: &str) -> Result<Self, WindowError> {
-        match value {
-            "PDC" => Ok(Self::PreviousDay),
-            "P7D" => Ok(Self::RollingDays {
-                days: 7,
-                grain: Grain::Day,
-            }),
-            "P30D" => Ok(Self::RollingDays {
-                days: 30,
-                grain: Grain::Day,
-            }),
-            "PMC" => Ok(Self::PreviousMonth),
-            "PQC" => Ok(Self::PreviousQuarter),
-            "P1Y" => Ok(Self::RollingDays {
-                days: 365,
-                grain: Grain::Month,
-            }),
-            "inf" => Ok(Self::AllTime),
-            _ => Self::parse_interval(value),
+        match PRESETS.iter().find(|(token, _)| *token == value) {
+            Some((_, preset)) => Ok(*preset),
+            None => Self::parse_interval(value),
         }
     }
 

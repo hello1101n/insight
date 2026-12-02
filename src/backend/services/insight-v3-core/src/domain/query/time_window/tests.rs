@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeZone as _, Utc};
 
@@ -288,8 +288,14 @@ fn the_browser_reads_the_grain_the_service_buckets_each_range_by() {
     let grains: RangeGrains = serde_json::from_str(RANGE_GRAINS)
         .unwrap_or_else(|error| panic!("range-grains.json parses: {error}"));
 
-    for (token, grain) in &grains.presets {
-        assert_eq!(grain_name(range(token).grain()), grain, "{token}");
+    let parsed: BTreeSet<&str> = PRESETS.iter().map(|(token, _)| *token).collect();
+    let read: BTreeSet<&str> = grains.presets.keys().map(String::as_str).collect();
+    assert_eq!(
+        read, parsed,
+        "range-grains.json lists each preset the service parses"
+    );
+    for (token, preset) in PRESETS {
+        assert_eq!(grain_name(preset.grain()), grains.presets[token], "{token}");
     }
 
     let Some(widest) = grains.interval_days.last() else {
