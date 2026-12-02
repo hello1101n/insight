@@ -7,7 +7,7 @@ import { frontxAnswer, frontxBoard } from "@/lib/custom/frontx-board";
 // WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 
-import { holdsPoint, markPoint, pointText } from "./mark-point";
+import { markPoint, pointText } from "./mark-point";
 
 const result = (columns: string[], rows: unknown[][]): MetricResult => ({
   columns,
@@ -40,7 +40,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 2, series: 0, values: ["Oct 2", 2] },
       undefined,
-      { bucket: "2026-10-02" },
+      { x: "2026-10-02" },
     ],
     [
       "a stacked bar names its x place and its series value",
@@ -48,7 +48,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 1, series: 1, values: ["Oct 2", 0, 2] },
       undefined,
-      { bucket: "2026-10-02", team: "web" },
+      { x: "2026-10-02", series: "web" },
     ],
     [
       "a line band of a series chart names its x place only",
@@ -56,7 +56,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 0, values: ["Oct 1", 1, 3] },
       undefined,
-      { bucket: "2026-10-01" },
+      { x: "2026-10-01" },
     ],
     [
       "a null series value stays null",
@@ -70,7 +70,7 @@ describe("markPoint", () => {
       ),
       { row: 0, series: 0, values: ["Oct 1", 4, 1] },
       undefined,
-      { bucket: "2026-10-01", team: null },
+      { x: "2026-10-01", series: null },
     ],
     [
       "a pie slice names its label",
@@ -78,7 +78,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 1, values: ["api", 1] },
       undefined,
-      { team: "api" },
+      { label: "api" },
     ],
     [
       "a treemap tile names its label and group, among the largest tiles first",
@@ -92,7 +92,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 1, values: ["web", "2026-10-02", 2] },
       undefined,
-      { team: "web", bucket: "2026-10-02" },
+      { label: "web", group: "2026-10-02" },
     ],
     [
       "a heatmap cell names its x and y",
@@ -106,7 +106,7 @@ describe("markPoint", () => {
       DAYS,
       { row: 1, values: ["Oct 1", "api", 1] },
       undefined,
-      { bucket: "2026-10-01", team: "api" },
+      { x: "2026-10-01", y: "api" },
     ],
     [
       "a calendar day counts only the rows with a date",
@@ -121,7 +121,7 @@ describe("markPoint", () => {
       ),
       { row: 1, values: ["2026-10-02", 2] },
       "P7D",
-      { bucket: "2026-10-02" },
+      { x: "2026-10-02" },
     ],
     [
       "a heatmap drawn as bars over a long range names the x of its row",
@@ -135,7 +135,7 @@ describe("markPoint", () => {
       ),
       { row: 0, series: 0, values: ["unknown", 9] },
       "P1Y",
-      { bucket: "unknown" },
+      { x: "unknown" },
     ],
     [
       "a scatter point names its label and series, counting the drawn points of earlier series",
@@ -158,7 +158,7 @@ describe("markPoint", () => {
       ),
       { row: 2, series: 1, values: ["web", "example-app", 5, 12] },
       undefined,
-      { repo: "example-app", team: "web" },
+      { label: "example-app", series: "web" },
     ],
     [
       "a scatter point with no label or series names its x and y",
@@ -173,7 +173,7 @@ describe("markPoint", () => {
       ),
       { row: 1, series: 0, values: ["lines", 5, 12] },
       undefined,
-      { files: 5, lines: 12 },
+      { x: 5, y: 12 },
     ],
     [
       "a row past the answer names nothing",
@@ -192,12 +192,7 @@ describe("markPoint", () => {
       undefined,
     ],
   ])("%s", (_case, widget, answer, mark, range, expected) => {
-    const point = markPoint(widget, answer, mark, range);
-    expect(
-      point &&
-        Object.fromEntries(point.map(({ column, value }) => [column, value])),
-      _case
-    ).toEqual(expected);
+    expect(markPoint(widget, answer, mark, range), _case).toEqual(expected);
   });
 });
 
@@ -233,16 +228,12 @@ const pointOf = (
   row: number,
   { series, range }: { series?: number; range?: string } = {}
 ) =>
-  Object.fromEntries(
-    (
-      markPoint(
-        widget,
-        answer,
-        { row, ...(series === undefined ? {} : { series }), values: [] },
-        range
-      ) ?? []
-    ).map(({ column, value }) => [column, value])
-  );
+  markPoint(
+    widget,
+    answer,
+    { row, ...(series === undefined ? {} : { series }), values: [] },
+    range
+  ) ?? {};
 
 describe("markPoint against the delivered data", () => {
   it("names the series and the x place of each delivered stacked bar", () => {
@@ -259,7 +250,9 @@ describe("markPoint against the delivered data", () => {
 
     series.forEach(({ name, points }, index) =>
       points.forEach(({ y }, row) => {
-        const { bucket, team } = pointOf(stacked, DAYS, row, { series: index });
+        const { x: bucket, series: team } = pointOf(stacked, DAYS, row, {
+          series: index,
+        });
         const sum = DAYS.rows
           .filter((held) => held[0] === bucket && held[1] === team)
           .reduce((total, held) => total + Number(held[2]), 0);
@@ -283,8 +276,8 @@ describe("markPoint against the delivered data", () => {
 
     items.forEach((item, row) =>
       expect(pointOf(treemap, DAYS, row)).toEqual({
-        team: item.label,
-        bucket: item.group,
+        label: item.label,
+        group: item.group,
       })
     );
   });
@@ -310,7 +303,7 @@ describe("markPoint against the delivered data", () => {
 
     rows.forEach(({ x }, row) =>
       expect(
-        String(pointOf(calendar, answer, row, { range: "P7D" }).bucket).slice(
+        String(pointOf(calendar, answer, row, { range: "P7D" }).x).slice(
           0,
           10
         )
@@ -344,52 +337,19 @@ describe("markPoint against the delivered data", () => {
     );
 
     labels.forEach((label, row) =>
-      expect(pointOf(scatter, answer, row).repo).toBe(label)
+      expect(pointOf(scatter, answer, row).label).toBe(label)
     );
   });
 });
 
-describe("holdsPoint", () => {
-  const point = [
-    { column: "bucket", value: "2026-10-01" },
-    { column: "team", value: null },
-    { column: "deploys", value: 3 },
-  ];
-
-  it.each<[string, Record<string, unknown>, boolean]>([
-    [
-      "a row with every value",
-      { bucket: "2026-10-01", team: null, deploys: 3 },
-      true,
-    ],
-    [
-      "a number sent as text",
-      { bucket: "2026-10-01", team: null, deploys: "3" },
-      true,
-    ],
-    [
-      "a row with another x",
-      { bucket: "2026-10-02", team: null, deploys: 3 },
-      false,
-    ],
-    [
-      "a row with a series value in place of null",
-      { bucket: "2026-10-01", team: "web", deploys: 3 },
-      false,
-    ],
-  ])("matches %s as it should", (_case, values, holds) => {
-    expect(holdsPoint(values, point), _case).toBe(holds);
-  });
-});
-
 describe("pointText", () => {
-  it("writes each value, a bucket start as its day and a null as a dash", () => {
+  it("writes each value in role order, a bucket start as its day and a null as a dash", () => {
     expect(
-      pointText([
-        { column: "bucket", value: "2026-10-01 00:00:00" },
-        { column: "team", value: null },
-        { column: "repo", value: "example-web" },
-      ])
-    ).toBe("2026-10-01 · — · example-web");
+      pointText({
+        series: null,
+        x: "2026-10-01 00:00:00",
+        label: "example-web",
+      })
+    ).toBe("2026-10-01 · example-web · —");
   });
 });

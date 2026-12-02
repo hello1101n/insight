@@ -465,14 +465,22 @@ describe("FrontxBoard", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens the drilldown of a mark an admin picks, narrowed to the rows behind it", async () => {
+  it("opens the drilldown of a mark an admin picks, narrowed by the service to the rows behind it", async () => {
     fetchWithAuth.mockImplementation(
       async (url: string, init?: RequestInit) => {
         if (url.endsWith("/drilldown")) {
+          const { point } = JSON.parse(String(init?.body)) as {
+            point?: { x?: string };
+          };
+          const rows = [
+            { values: { bucket: "2026-10-01", deploys: 3 } },
+            { values: { bucket: "2026-10-02", deploys: 5 } },
+          ];
           return json({
             selection: {
               metric: "m",
               sort: { key: "bucket", direction: "asc" },
+              point,
             },
             columns: ["bucket", "deploys"].map((key) => ({
               key,
@@ -482,10 +490,9 @@ describe("FrontxBoard", () => {
               percent: false,
               exact: false,
             })),
-            rows: [
-              { values: { bucket: "2026-10-01", deploys: 3 } },
-              { values: { bucket: "2026-10-02", deploys: 5 } },
-            ],
+            rows: rows.filter(
+              ({ values }) => point?.x === undefined || values.bucket === point.x
+            ),
             next_cursor: null,
           });
         }
@@ -527,6 +534,12 @@ describe("FrontxBoard", () => {
     expect(
       await within(dialog).findByText("Rows for 2026-10-02")
     ).toBeInTheDocument();
+    const drilled = fetchWithAuth.mock.calls.find(([url]) =>
+      String(url).endsWith("/drilldown")
+    );
+    expect(JSON.parse(String(drilled?.[1]?.body))).toMatchObject({
+      point: { x: "2026-10-02" },
+    });
     // INVARIANT: ARIA counts the header as row 1, so one row behind the mark is a count of 2.
     expect(within(dialog).getByRole("table")).toHaveAttribute(
       "aria-rowcount",

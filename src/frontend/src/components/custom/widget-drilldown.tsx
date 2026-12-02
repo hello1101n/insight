@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 
-import type { DrilldownSort, Widget } from "@/api/custom-client";
+import type {
+  DrilldownPoint,
+  DrilldownSort,
+  Widget,
+} from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { refusal } from "@/components/custom/refusal";
 import { MetricEvidenceTable } from "@/components/metric-evidence-table";
@@ -20,7 +24,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { drawable, refusedForRebuiltSource } from "@/lib/custom/drilldown";
-import { holdsPoint, pointText, type MarkPoint } from "@/lib/custom/mark-point";
+import { pointText } from "@/lib/custom/mark-point";
 import { nextSort } from "@/lib/metrics/evidence-rows";
 import {
   dashboardWidgetsQuery,
@@ -56,7 +60,7 @@ export function WidgetDrilldown({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   options?: RunOptions;
-  point?: MarkPoint;
+  point?: DrilldownPoint;
 }) {
   const { isAdmin } = useIsAdmin();
   const [view, setView] = useState<View>({ kind: "rows" });
@@ -235,7 +239,7 @@ function Rows({
   detailed: boolean;
   options?: RunOptions;
   filling: boolean;
-  point?: MarkPoint;
+  point?: DrilldownPoint;
   onShowAll: () => void;
 }) {
   const widgets = useQuery(dashboardWidgetsQuery(dashboard));
@@ -248,6 +252,7 @@ function Rows({
     ...drilldownPagesQuery(dashboard, widgetId, {
       ...(windowed ? options : {}),
       ...(sort ? { sort } : {}),
+      ...(point ? { point } : {}),
     }),
     enabled: widgets.isSuccess,
   });
@@ -256,40 +261,20 @@ function Rows({
     () => pages.data?.pages[0]?.columns ?? [],
     [pages.data]
   );
-  // INVARIANT: a detail metric carries the columns a widget narrows by, but not always its series, so the rows narrow by the columns they carry.
-  const narrowing = useMemo(
-    () =>
-      point?.filter(({ column }) =>
-        columns.some(({ key }) => key === column)
-      ) ?? [],
-    [point, columns]
-  );
   const rows = useMemo(
     () =>
       pages.data?.pages.flatMap((page) =>
-        page.rows
-          .filter((row) => holdsPoint(row.values, narrowing))
-          .map((row) => drawable(row, columns))
+        page.rows.map((row) => drawable(row, columns))
       ) ?? [],
-    [pages.data, columns, narrowing]
+    [pages.data, columns]
   );
   const shownSort = pages.data?.pages[0]?.selection.sort ?? null;
+  const applied = pages.data?.pages[0]?.selection.point ?? {};
   const pageLimitReached =
     (pages.data?.pages.length ?? 0) >= MAX_PAGES && pages.hasNextPage;
-  const scanning =
-    rows.length === 0 &&
-    narrowing.length > 0 &&
-    pages.hasNextPage &&
-    !pageLimitReached &&
-    !pages.isFetchNextPageError;
-  const { isFetching, fetchNextPage } = pages;
-
-  useEffect(() => {
-    if (scanning && !isFetching) void fetchNextPage();
-  }, [scanning, isFetching, fetchNextPage]);
 
   const narrowed =
-    narrowing.length > 0 ? (
+    Object.keys(applied).length > 0 ? (
       <div
         className={cn(
           TEXT_LABEL,
@@ -298,8 +283,8 @@ function Rows({
       >
         <span>
           {rows.length === 0
-            ? `No rows for ${pointText(narrowing)}.`
-            : `Rows for ${pointText(narrowing)}`}
+            ? `No rows for ${pointText(applied)}.`
+            : `Rows for ${pointText(applied)}`}
         </span>
         <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
           Show all rows
@@ -333,7 +318,6 @@ function Rows({
       </div>
     );
   }
-  if (scanning) return <CenteredSpinner className="min-h-40" />;
   if (rows.length === 0 && !pages.isFetching) {
     return narrowed ?? <p className={TEXT_BODY}>No data.</p>;
   }

@@ -24,6 +24,7 @@ import {
   isBusy,
   type DashboardRead,
   type DashboardWidget,
+  type DrilldownPoint,
   type RunOptions,
 } from "@/api/custom-client";
 import { previousOptions, runOptions } from "@/lib/custom/board-range";
@@ -32,7 +33,7 @@ import {
   frontxBoard,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
-import { markPoint, type MarkPoint } from "@/lib/custom/mark-point";
+import { markPoint } from "@/lib/custom/mark-point";
 import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
@@ -187,7 +188,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
     open: boolean;
-    point?: MarkPoint;
+    point?: DrilldownPoint;
   }>();
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
