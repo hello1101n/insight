@@ -140,9 +140,8 @@ impl Field {
         }
 
         match (self.agg, read) {
-            (Some(Agg::Count), _) | (Some(Agg::Sum), FieldType::Int | FieldType::String) => {
-                FieldType::Int
-            }
+            (Some(Agg::Count | Agg::CountDistinct), _)
+            | (Some(Agg::Sum), FieldType::Int | FieldType::String) => FieldType::Int,
 
             (Some(Agg::Avg), _) | (Some(Agg::Sum), FieldType::Float) => FieldType::Float,
 
@@ -417,6 +416,8 @@ impl FieldType {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Agg {
     Count,
+    #[serde(rename = "count_distinct")]
+    CountDistinct,
     Sum,
     Avg,
     Min,
@@ -427,13 +428,21 @@ impl Agg {
     pub(super) fn arithmetic(self) -> bool {
         match self {
             Self::Sum | Self::Avg => true,
-            Self::Count | Self::Min | Self::Max => false,
+            Self::Count | Self::CountDistinct | Self::Min | Self::Max => false,
+        }
+    }
+
+    pub(super) fn zero_without_rows(self) -> bool {
+        match self {
+            Self::Count | Self::CountDistinct | Self::Sum => true,
+            Self::Avg | Self::Min | Self::Max => false,
         }
     }
 
     pub(super) fn sql(self) -> &'static str {
         match self {
             Self::Count => "count",
+            Self::CountDistinct => "uniqExact",
             Self::Sum => "sum",
             Self::Avg => "avg",
             Self::Min => "min",

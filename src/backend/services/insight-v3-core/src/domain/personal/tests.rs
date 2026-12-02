@@ -201,6 +201,7 @@ fn each_aggregate_is_its_own_calculation() {
 
     for (agg, calculation) in [
         ("count", Calculation::Count),
+        ("count_distinct", Calculation::CountDistinct),
         ("sum", Calculation::Sum),
         ("avg", Calculation::Avg),
         ("min", Calculation::Min),

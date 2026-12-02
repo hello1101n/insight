@@ -262,7 +262,7 @@ impl MetricQuery {
         self.fields.iter().any(|field| {
             field.as_name == column
                 && field.divide.is_none()
-                && matches!(field.agg, Some(field::Agg::Count | field::Agg::Sum))
+                && field.agg.is_some_and(Agg::zero_without_rows)
         })
     }
 
@@ -337,7 +337,7 @@ impl MetricQuery {
 }
 
 fn column_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
-    let counted = field.agg == Some(Agg::Count)
+    let counted = matches!(field.agg, Some(Agg::Count | Agg::CountDistinct))
         || field.agg.is_some_and(Agg::arithmetic)
         || field.divide.is_some();
     if counted {

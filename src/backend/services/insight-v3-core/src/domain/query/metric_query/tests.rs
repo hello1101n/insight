@@ -1218,6 +1218,7 @@ fn column_types_number_exactly_the_columns_column_kinds_calls_numbers() {
             { "agg": "avg", "column": "n", "type": "int", "as_name": "averaged" },
             { "agg": "min", "column": "n", "type": "string", "as_name": "smallest_text" },
             { "agg": "max", "column": "n", "type": "int", "as_name": "largest_int" },
+            { "agg": "count_distinct", "column": "n", "type": "string", "as_name": "distinct_text" },
             { "divide": ["summed_int", "counted_int"], "type": "int", "as_name": "rate" }
         ],
         "group_by": [],
@@ -1229,7 +1230,7 @@ fn column_types_number_exactly_the_columns_column_kinds_calls_numbers() {
         .unwrap_or_else(|error| panic!("the query compiles: {error}"));
     let kinds = metric.column_kinds(None, false);
 
-    assert_eq!(kinds.len(), 9);
+    assert_eq!(kinds.len(), 10);
     for (name, kind) in kinds {
         let field_type = compiled.column_types[name.as_str()];
         let numeric = matches!(field_type, FieldType::Int | FieldType::Float);
@@ -2383,4 +2384,85 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
         dated.compile_over(&people(), &Window::legacy(), over),
         Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
     ));
+}
+
+#[test]
+fn a_distinct_count_counts_each_value_of_its_field_once() {
+    let metric = query(json!({
+        "table": "silver.activity_days",
+        "fields": [
+            { "column": "person_id", "type": "string", "agg": "count_distinct", "as_name": "active" },
+            { "column": "person_id", "type": "string", "agg": "count_distinct", "as_name": "authors",
+              "when": [{ "column": "kind", "type": "string", "op": "eq", "value": "commit" }] }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for expected in [
+        "uniqExact(`person_id`) AS `active`",
+        "uniqExactIf(`person_id`, `kind` = ?) AS `authors`",
+    ] {
+        assert!(
+            compiled.sql.contains(expected),
+            "should select {expected}: {}",
+            compiled.sql
+        );
+    }
+    for column in ["active", "authors"] {
+        assert_eq!(compiled.column_types[column], FieldType::Int, "{column}");
+    }
+    assert_eq!(
+        metric.column_kinds(None, false),
+        vec![
+            ("active".to_owned(), ColumnKind::Number),
+            ("authors".to_owned(), ColumnKind::Number)
+        ]
+    );
+}
+
+#[test]
+fn a_distinct_count_needs_a_field_to_count_and_its_exact_name() {
+    let counted_nothing = query(json!({
+        "table": "events",
+        "fields": [{ "agg": "count_distinct", "type": "int", "as_name": "active" }]
+    }));
+    assert!(matches!(
+        counted_nothing.compile(&people()),
+        Err(MetricQueryError::FieldSource(_))
+    ));
+
+    for misspelt in ["distinct", "countdistinct", "count-distinct", "uniq"] {
+        let parsed: Result<MetricQuery, _> = serde_json::from_value(json!({
+            "table": "events",
+            "fields": [{ "column": "actor", "type": "string", "agg": misspelt, "as_name": "n" }]
+        }));
+        assert!(parsed.is_err(), "should refuse: {misspelt}");
+    }
+}
+
+#[test]
+fn over_a_dataset_a_distinct_count_reads_a_field_of_any_type() {
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let metric = query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "string", "agg": "count_distinct", "as_name": "reviewers" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile_over(&people(), &Window::legacy(), over)
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(compiled.sql.contains("uniqExact("), "{}", compiled.sql);
+    assert!(compiled.sql.contains(" AS `reviewers`"), "{}", compiled.sql);
+    assert_eq!(compiled.column_types["reviewers"], FieldType::Int);
 }

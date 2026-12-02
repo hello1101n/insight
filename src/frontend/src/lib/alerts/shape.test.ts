@@ -46,6 +46,12 @@ describe("columnKinds", () => {
       table: "gold.prs",
       fields: [
         { column: "id", type: "string", agg: "count", as_name: "total" },
+        {
+          column: "author",
+          type: "string",
+          agg: "count_distinct",
+          as_name: "authors",
+        },
         { column: "age", type: "int", agg: "avg", as_name: "mean_age" },
         { column: "repo", type: "string", as_name: "repo" },
         { column: "opened", type: "string", agg: "max", as_name: "latest" },
@@ -56,6 +62,7 @@ describe("columnKinds", () => {
 
     expect(columnKinds(definition)).toEqual([
       ["total", "number"],
+      ["authors", "number"],
       ["mean_age", "number"],
       ["repo", "text"],
       ["latest", "text"],

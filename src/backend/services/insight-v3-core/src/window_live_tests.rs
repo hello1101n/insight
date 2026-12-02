@@ -757,3 +757,56 @@ struct GrainCase {
     grain: &'static str,
     buckets: &'static [(&'static str, &'static str)],
 }
+
+#[tokio::test]
+async fn a_distinct_count_counts_a_person_once_however_many_days_they_were_active() {
+    let Some(stand) =
+        stand_or_skip("(day Date, person String) ENGINE = MergeTree ORDER BY day").await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "day, person",
+            &[
+                "('2026-08-03', 'ann')",
+                "('2026-08-04', 'ann')",
+                "('2026-08-05', 'bob')",
+                "('2026-08-10', 'ann')",
+                "('2026-08-17', 'ann')",
+                "('2026-08-18', 'bob')",
+                "('2026-08-19', 'cid')",
+                "('2026-08-24', 'bob')",
+                "('2026-08-25', 'bob')",
+                "('2026-08-31', 'ann')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "day" },
+        "fields": [
+            { "column": "person", "type": "string", "agg": "count_distinct", "as_name": "active" }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-08-03/2026-09-07", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        pairs(&result),
+        vec![
+            ("2026-08-03".to_owned(), "2".to_owned()),
+            ("2026-08-10".to_owned(), "1".to_owned()),
+            ("2026-08-17".to_owned(), "3".to_owned()),
+            ("2026-08-24".to_owned(), "1".to_owned()),
+            ("2026-08-31".to_owned(), "1".to_owned()),
+        ]
+    );
+
+    stand.drop_table().await;
+}

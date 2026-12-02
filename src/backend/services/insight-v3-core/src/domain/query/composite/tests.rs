@@ -220,7 +220,7 @@ fn an_unbucketed_window_folds_by_the_keys_alone() {
 }
 
 #[test]
-fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
+fn only_a_count_a_distinct_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
     let incidents = per_team(
         "incidents",
         &[
@@ -229,6 +229,7 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
             json!({ "column": "minutes", "type": "int", "agg": "avg", "as_name": "mean" }),
             json!({ "column": "minutes", "type": "int", "agg": "max", "as_name": "longest" }),
             json!({ "type": "float", "as_name": "per_incident", "divide": ["minutes", "count"] }),
+            json!({ "column": "responder", "type": "string", "agg": "count_distinct", "as_name": "responders" }),
         ],
         &[],
     );
@@ -242,7 +243,8 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
             { "as_name": "mean", "field": "incidents.mean" },
             { "as_name": "longest", "field": "incidents.longest" },
             { "as_name": "per_incident", "field": "incidents.per_incident" },
-            { "as_name": "deploys", "field": "deploys.count" }
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "responders", "field": "incidents.responders" }
         ]
     }));
 
@@ -259,6 +261,7 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
         "any(`__c3`) AS `longest`",
         "any(`__c4`) AS `per_incident`",
         "coalesce(any(`__c5`), 0) AS `deploys`",
+        "coalesce(any(`__c6`), 0) AS `responders`",
     ] {
         assert!(
             compiled.sql().contains(&format!(", {expected}")),
