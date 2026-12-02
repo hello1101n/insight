@@ -116,6 +116,8 @@ pub(super) struct DrilldownBody {
     limit: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
+    /// The values of a clicked chart mark, by role. Only the widget drilldown
+    /// route takes a point; the metric route refuses each role.
     #[serde(default)]
     point: Option<BTreeMap<Role, serde_json::Value>>,
 }
