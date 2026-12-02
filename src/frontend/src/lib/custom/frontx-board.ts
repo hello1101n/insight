@@ -294,6 +294,7 @@ function targetLines(
 }
 
 // INVARIANT: the host adds `previous` only to the answer of a compared stat over a bounded range.
+// INVARIANT: a change from 0 has no percent, so a stat that is not a percent gets no reference of 0, as the current stat shows no change.
 function previousFigure(
   value: string,
   percent: boolean,
@@ -306,8 +307,11 @@ function previousFigure(
     percent,
     round ? rounded : undefined
   );
+  const comparable = percent
+    ? figure
+    : `cel.bind(f, ${figure}, type(f) == double && f == 0.0 ? dyn(null) : f)`;
 
-  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${figure}))`;
+  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
 const clipped = (text: string, most: number) =>

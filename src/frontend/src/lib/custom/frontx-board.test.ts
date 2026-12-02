@@ -1590,6 +1590,24 @@ describe("frontxBoard options", () => {
       frontxAnswer({ columns: ["n"], rows: [] }, STAT),
       null,
     ],
+    [
+      "no reference when the previous value is 0, since no change from it can be computed",
+      [],
+      frontxAnswer({ columns: ["n"], rows: [[0]] }, STAT),
+      null,
+    ],
+    [
+      "no reference when the previous value rounds to 0",
+      [],
+      frontxAnswer({ columns: ["n"], rows: [[0.004]] }, STAT),
+      null,
+    ],
+    [
+      "a previous 0 on a percent column, since the change is in points",
+      ["n"],
+      frontxAnswer({ columns: ["n"], rows: [[0]] }, STAT),
+      0,
+    ],
   ])("gives a compared stat %s", (_, percents, previous, reference) => {
     const data = compared({ ...STAT, compare: {} }, percents, previous) as {
       reference_value: unknown;
