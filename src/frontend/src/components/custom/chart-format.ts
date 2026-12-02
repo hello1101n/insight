@@ -24,6 +24,11 @@ const DAY_IN_YEAR = new Intl.DateTimeFormat("en", {
 
 const TICK_CHARS = 14;
 
+// The width of one character and the height of one line of a value label at its 11 px size, and the room between labels.
+const LABEL_CHAR_PX = 6.8;
+const LABEL_LINE_PX = 14;
+const LABEL_GAP_PX = 4;
+
 export function compactNumber(value: unknown, unit: ValueUnit = ""): string {
   const number = toNumber(value);
   if (number === null) return blank(value);
@@ -91,4 +96,16 @@ export function toNumber(value: unknown): number | null {
 
 function blank(value: unknown): string {
   return value === null || value === undefined ? "—" : String(value);
+}
+
+// Value labels thin out to every 2nd, 3rd... bar from the first where the longest one would touch the next, as axis ticks thin.
+export function labelStep(
+  longest: number,
+  band: number,
+  horizontal: boolean
+): number {
+  const needed =
+    (horizontal ? LABEL_LINE_PX : longest * LABEL_CHAR_PX) + LABEL_GAP_PX;
+
+  return band > 0 ? Math.max(1, Math.ceil(needed / band)) : 1;
 }
