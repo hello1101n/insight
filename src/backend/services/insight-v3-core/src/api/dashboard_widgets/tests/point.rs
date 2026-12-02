@@ -16,6 +16,9 @@ use crate::domain::query::metric_query::{MetricRunner, People};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
+mod narrowing;
+mod window;
+
 type Seen = Arc<Mutex<Vec<String>>>;
 
 const BOARD: &str = "board";
@@ -73,7 +76,7 @@ fn commits() -> Value {
     })
 }
 
-fn metrics() -> [(&'static str, Value); 4] {
+fn metrics() -> [(&'static str, Value); 6] {
     let count = json!({ "agg": "count", "type": "int", "as_name": "total" });
     let team = json!({ "field": "team", "type": "string", "as_name": "team" });
     let outcome = json!({ "field": "outcome", "type": "string", "as_name": "outcome" });
@@ -102,10 +105,25 @@ fn metrics() -> [(&'static str, Value); 4] {
             "per-day",
             json!({ "dataset": "commits", "time": { "field": "occurred_at" }, "fields": [count] }),
         ),
+        (
+            "per-day-capped",
+            json!({
+                "dataset": "commits", "time": { "field": "occurred_at" }, "max_range": "P31D",
+                "fields": [count]
+            }),
+        ),
+        (
+            "per-size",
+            json!({
+                "dataset": "commits",
+                "fields": [{ "field": "team", "type": "string", "as_name": "bucket" }, count],
+                "group_by": ["bucket"]
+            }),
+        ),
     ]
 }
 
-fn widgets() -> [(&'static str, Value); 5] {
+fn widgets() -> [(&'static str, Value); 7] {
     [
         (
             "by-team",
@@ -131,6 +149,14 @@ fn widgets() -> [(&'static str, Value); 5] {
         (
             "daily",
             json!({ "type": "bar", "metric": "per-day", "x": "bucket", "y": "total" }),
+        ),
+        (
+            "capped-daily",
+            json!({ "type": "bar", "metric": "per-day-capped", "x": "bucket", "y": "total" }),
+        ),
+        (
+            "by-size",
+            json!({ "type": "bar", "metric": "per-size", "x": "bucket", "y": "total" }),
         ),
     ]
 }
@@ -237,239 +263,4 @@ fn millis(year: i32, month: u32, day: u32) -> i64 {
         .single()
         .unwrap_or_else(|| panic!("{year}-{month}-{day} is one instant"))
         .timestamp_millis()
-}
-
-#[tokio::test]
-async fn a_point_narrows_the_rows_by_the_columns_its_widget_maps_each_role_to() {
-    let harness = Harness::new(true).await;
-    let cases = [
-        (
-            "a bar by its x",
-            "by-team",
-            json!({ "x": "core" }),
-            ") AS __m WHERE toString(__m.`team`) = 'core'",
-        ),
-        (
-            "a stacked segment by its x and its series",
-            "stacked",
-            json!({ "x": "core", "series": "pass" }),
-            ") AS __m WHERE toString(__m.`team`) = 'core' AND toString(__m.`outcome`) = 'pass'",
-        ),
-        (
-            "a bar for rows that hold no x",
-            "by-team",
-            json!({ "x": null }),
-            ") AS __m WHERE isNull(__m.`team`)",
-        ),
-        (
-            "a bar over a whole number",
-            "by-lines",
-            json!({ "x": 4 }),
-            ") AS __m WHERE toInt64OrNull(toString(__m.`lines`)) = 4",
-        ),
-    ];
-
-    for (case, widget, point, expected) in cases {
-        let (status, body) = harness.drill(widget, &json!({ "point": point })).await;
-
-        assert_eq!(status, StatusCode::OK, "{case}: {body}");
-        assert_eq!(body["selection"]["point"], point, "{case}: {body}");
-        assert_eq!(narrowed(&harness.last_read()), expected, "{case}");
-    }
-}
-
-#[tokio::test]
-async fn a_read_without_a_point_is_not_narrowed_and_names_no_point() {
-    let harness = Harness::new(true).await;
-
-    let (status, body) = harness.drill("stacked", &json!({})).await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body["selection"].get("point").is_none(), "{body}");
-    assert_eq!(narrowed(&harness.last_read()), ") AS __m");
-}
-
-#[tokio::test]
-async fn a_role_the_detail_metric_does_not_carry_is_dropped_and_left_out_of_the_answer() {
-    let harness = Harness::new(true).await;
-
-    let (status, body) = harness
-        .drill(
-            "detailed",
-            &json!({ "point": { "x": "core", "series": "pass" } }),
-        )
-        .await;
-
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["selection"]["point"], json!({ "x": "core" }), "{body}");
-    assert_eq!(
-        narrowed(&harness.last_read()),
-        ") AS __m WHERE toString(__m.`team`) = 'core'"
-    );
-}
-
-#[tokio::test]
-async fn a_bucket_point_reads_one_bucket_of_the_board_range_and_no_more() {
-    let harness = Harness::new(true).await;
-    let cases = [
-        (
-            "a day of a two-week range",
-            "2026-09-01/2026-09-15",
-            "2026-09-03 00:00:00",
-            millis(2026, 9, 3),
-            millis(2026, 9, 4),
-        ),
-        (
-            "a week that starts before the range",
-            "2026-09-02/2026-11-01",
-            "2026-08-31",
-            millis(2026, 9, 2),
-            millis(2026, 9, 7),
-        ),
-        (
-            "a month of all time",
-            "inf",
-            "2026-09-01",
-            millis(2026, 9, 1),
-            millis(2026, 10, 1),
-        ),
-    ];
-
-    for (case, range, bucket, from, to) in cases {
-        let asked = json!({ "range": range, "bucket": true, "point": { "x": bucket } });
-
-        let (status, body) = harness.drill("daily", &asked).await;
-
-        assert_eq!(status, StatusCode::OK, "{case}: {body}");
-        assert_eq!(body["selection"]["point"], json!({ "x": bucket }), "{case}");
-        let sql = harness.last_read();
-        assert!(
-            sql.contains(&format!(">= fromUnixTimestamp64Milli({from}, 'UTC')")),
-            "{case}: {sql}"
-        );
-        assert!(
-            sql.contains(&format!("< fromUnixTimestamp64Milli({to}, 'UTC')")),
-            "{case}: {sql}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_point_that_cannot_be_read_is_refused_by_its_role_before_any_read() {
-    let harness = Harness::new(true).await;
-    let cases = [
-        (
-            "text for a whole number",
-            "by-lines",
-            json!({ "point": { "x": "many" } }),
-            "point.x",
-        ),
-        (
-            "a fraction for a whole number",
-            "by-lines",
-            json!({ "point": { "x": 2.5 } }),
-            "point.x",
-        ),
-        (
-            "an object for text",
-            "by-team",
-            json!({ "point": { "x": { "column": "author", "value": "core" } } }),
-            "point.x",
-        ),
-        (
-            "a role the widget does not map",
-            "by-team",
-            json!({ "point": { "series": "pass" } }),
-            "point.series",
-        ),
-        (
-            "a column name in place of a role",
-            "by-team",
-            json!({ "point": { "author": "core" } }),
-            "body",
-        ),
-        (
-            "a bucket that is not a date",
-            "daily",
-            json!({ "range": "2026-09-01/2026-09-15", "bucket": true, "point": { "x": "soon" } }),
-            "point.x",
-        ),
-        (
-            "a bucket that starts no week",
-            "daily",
-            json!({ "range": "2026-09-02/2026-11-01", "bucket": true, "point": { "x": "2026-09-03" } }),
-            "point.x",
-        ),
-        (
-            "a bucket past the board range",
-            "daily",
-            json!({ "range": "2026-09-02/2026-11-01", "bucket": true, "point": { "x": "2026-11-02" } }),
-            "point.x",
-        ),
-    ];
-
-    for (case, widget, asked, field) in cases {
-        let (status, body) = harness.drill(widget, &asked).await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {body}");
-        assert_eq!(field_of(&body), field, "{case}: {body}");
-    }
-    let reads = harness.reads();
-    assert!(
-        reads.iter().all(|sql| !sql.contains("__drilldown_flag")),
-        "a refused point reads no rows: {reads:?}"
-    );
-}
-
-#[tokio::test]
-async fn the_next_page_keeps_the_point_and_its_cursor_refuses_a_wider_read() {
-    let harness = Harness::new(true).await;
-    let point = json!({ "x": "core", "series": "pass" });
-    let (status, first) = harness
-        .drill("stacked", &json!({ "limit": 1, "point": point }))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{first}");
-    let cursor = first["next_cursor"].clone();
-    assert!(cursor.is_string(), "{first}");
-
-    let (status, second) = harness
-        .drill(
-            "stacked",
-            &json!({ "limit": 1, "point": point, "cursor": cursor }),
-        )
-        .await;
-
-    assert_eq!(status, StatusCode::OK, "{second}");
-    assert_eq!(second["selection"]["point"], point, "{second}");
-    let sql = harness.last_read();
-    assert!(
-        narrowed(&sql).starts_with(
-            ") AS __m WHERE toString(__m.`team`) = 'core' AND toString(__m.`outcome`) = 'pass' AND tuple("
-        ),
-        "{sql}"
-    );
-
-    for wider in [
-        json!({ "limit": 1, "cursor": cursor }),
-        json!({ "limit": 1, "cursor": cursor, "point": { "x": "core" } }),
-    ] {
-        let (status, body) = harness.drill("stacked", &wider).await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{wider}: {body}");
-        assert_eq!(field_of(&body), "cursor", "{wider}: {body}");
-    }
-}
-
-#[tokio::test]
-async fn a_point_does_not_change_who_may_read_the_rows_behind_a_widget() {
-    for administrator in [true, false] {
-        let harness = Harness::new(administrator).await;
-
-        let (plain, _) = harness.drill("by-team", &json!({})).await;
-        let (pointed, body) = harness
-            .drill("by-team", &json!({ "point": { "x": "core" } }))
-            .await;
-
-        assert_eq!(pointed, plain, "administrator {administrator}: {body}");
-    }
 }

@@ -70,6 +70,8 @@ export interface MarkPick {
   widgetId: string;
   role: Role;
   mark: PickedMark;
+  /** The host answer that the drawn data came from: the response the chart's transform read. Absent for a chart with no request. */
+  answer?: unknown;
 }
 
 /** How long the root waits for a cell to take its widget's container before it sends `render_widget` anyway. */
@@ -150,7 +152,9 @@ export class DashboardRoot {
   private readonly reloadListeners = new Set<() => void>();
   private readonly pickListeners = new Set<(pick: MarkPick) => void>();
   /** The slot each generated extension last ran for, so a pick it sends names its cell. */
-  private readonly slots = new Map<string, Omit<MarkPick, 'mark'>>();
+  private readonly slots = new Map<string, Omit<MarkPick, 'mark' | 'answer'>>();
+  /** The host answer each generated extension of a chart whose drill_down is host last drew, so a pick hands it over. */
+  private readonly answers = new Map<string, unknown>();
   private readonly onFailure?: (failure: CellFailureReport) => void;
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure }: DashboardRootOptions) {
@@ -174,7 +178,8 @@ export class DashboardRoot {
         picked: (id, mark) => {
           const slot = this.slots.get(id);
           if (!slot) return;
-          for (const listener of [...this.pickListeners]) listener({ ...slot, mark });
+          const answer = this.answers.has(id) ? { answer: this.answers.get(id) } : {};
+          for (const listener of [...this.pickListeners]) listener({ ...slot, mark, ...answer });
         },
       });
     } catch (error) {
@@ -305,6 +310,7 @@ export class DashboardRoot {
     const before = this.releasing.get(dashboardId) ?? Promise.resolve();
     const done = before.then(async () => {
       for (const id of ids ?? []) {
+        this.answers.delete(id);
         this.leaving.add(id);
         await this.registry?.unregisterExtension(id).catch(() => undefined);
         this.leaving.delete(id);
@@ -533,9 +539,11 @@ export class DashboardRoot {
     update: (change: CellUpdate) => void;
   }): Promise<void> {
     let payload: Record<string, unknown> = { render, ...(typeof widget.title === 'string' && widget.title.trim() ? { title: widget.title } : {}) };
+    let answer: unknown;
     try {
       const result = await data;
       if (result.dropped || !isCurrent()) return;
+      answer = result.response;
       if (binding && dataType) {
         if (result.data === null || typeof result.data !== 'object' || Array.isArray(result.data)) throw new CellFailure('data', `the transform result is not an object`);
         // The stamp is the data's only identity: a result that names its own GTS id or schema would register under it unchecked.
@@ -565,6 +573,8 @@ export class DashboardRoot {
     }
     if (!isCurrent()) return;
     this.renderFallbacks.set(id, () => fellBack('the render_widget chain ended in fallback or timed out'));
+    // The answer goes with the payload that draws from it, so a pick names the data its mark stands on.
+    if (render.drill_down === 'host' && answer !== undefined) this.answers.set(id, answer);
     registry.executeActionsChain({
       action: { type: RENDER_WIDGET_ACTION_ID, target: id, payload },
       fallback: { action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } },

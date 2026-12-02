@@ -265,6 +265,7 @@
           },
           "point": {
             "additionalProperties": {},
+            "description": "The values of a clicked chart mark, by role. Only the widget drilldown\nroute takes a point; the metric route refuses each role.",
             "propertyNames": {
               "enum": [
                 "x",

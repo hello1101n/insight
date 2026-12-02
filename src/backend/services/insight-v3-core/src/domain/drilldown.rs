@@ -122,7 +122,9 @@ impl<'a> Drilldowns<'a> {
             .await
             .map_err(DrilldownError::Custom)?;
         let columns = columns_of(&prepared.kinds, &prepared.compiled);
-        let narrowing = asked.point.narrowing(&columns, &prepared.compiled)?;
+        let narrowing = asked
+            .point
+            .narrowing(&columns, &prepared.compiled, &window)?;
 
         let sort = match &asked.sort {
             Some(sort) => sort.clone(),

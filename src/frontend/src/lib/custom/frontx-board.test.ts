@@ -1054,7 +1054,7 @@ describe("frontxBoard data", () => {
     ]);
   });
 
-  it("writes a labelled bar's value with at most one decimal, as the current chart does", () => {
+  it("delivers a labelled bar's exact value and rounds only its label to one decimal, as the current chart writes it", () => {
     const answer = {
       columns: ["team", "spend"],
       rows: [
@@ -1079,14 +1079,19 @@ describe("frontxBoard data", () => {
       labels: true,
     };
 
-    expect(ys(bar)).toEqual([17.4, 1.5, -0.3, 2, null]);
-    expect(ys({ ...bar, labels: false })).toEqual([
-      17.377,
-      1.492,
-      -0.25,
-      2,
-      null,
-    ]);
+    const exact = [17.377, 1.492, -0.25, 2, null];
+    const labelDecimals = (body: Widget, percents: string[] = []) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        { ...widget("w", body), percents },
+      ]);
+      return dashboardOf(board).layout.cells[0].widget.render.label_decimals;
+    };
+
+    expect(ys(bar)).toEqual(exact);
+    expect(labelDecimals(bar)).toBe(1);
+    expect(ys({ ...bar, labels: false })).toEqual(exact);
+    expect(labelDecimals({ ...bar, labels: false })).toBeUndefined();
+    expect(labelDecimals(bar, ["spend"])).toBeUndefined();
     expect(ys(bar, ["spend"])).toEqual([
       expect.closeTo(0.17377),
       expect.closeTo(0.01492),
@@ -1939,6 +1944,7 @@ describe("frontxBoard options", () => {
       unlisted_type: "area",
       unlisted_stack_group: "outcome",
       point_labels: "always",
+      label_decimals: 1,
       x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
       y_axis: { type: "value" },
       drill_down: "host",

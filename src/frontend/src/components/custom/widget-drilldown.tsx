@@ -42,6 +42,9 @@ import { cn } from "@/lib/utils";
 type View =
   { kind: "rows" } | { kind: "widget" } | { kind: "metric"; id: string };
 
+export type ClickedMark =
+  { kind: "point"; point: DrilldownPoint } | { kind: "unread" };
+
 const BESIDE_KIT_CLOSE_BUTTON = "absolute top-4 right-14";
 
 export function WidgetDrilldown({
@@ -53,7 +56,7 @@ export function WidgetDrilldown({
   open,
   onOpenChange,
   options,
-  point,
+  mark,
 }: {
   dashboard: string;
   widgetId: string;
@@ -63,7 +66,7 @@ export function WidgetDrilldown({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   options?: RunOptions;
-  point?: DrilldownPoint;
+  mark?: ClickedMark;
 }) {
   const { isAdmin } = useIsAdmin();
   const [view, setView] = useState<View>({ kind: "rows" });
@@ -134,10 +137,13 @@ export function WidgetDrilldown({
             <Rows
               dashboard={dashboard}
               widgetId={widgetId}
-              detailed={Boolean(widget.detail)}
+              widget={widget}
               options={options}
               filling={filling}
-              point={allRows ? undefined : point}
+              point={
+                !allRows && mark?.kind === "point" ? mark.point : undefined
+              }
+              unread={mark?.kind === "unread"}
               onShowAll={() => setAllRows(true)}
             />
             {isAdmin ? (
@@ -231,25 +237,27 @@ const MAX_PAGES = 50;
 function Rows({
   dashboard,
   widgetId,
-  detailed,
+  widget,
   options,
   filling,
   point,
+  unread,
   onShowAll,
 }: {
   dashboard: string;
   widgetId: string;
-  detailed: boolean;
+  widget: Widget;
   options?: RunOptions;
   filling: boolean;
   point?: DrilldownPoint;
+  unread: boolean;
   onShowAll: () => void;
 }) {
   const widgets = useQuery(dashboardWidgetsQuery(dashboard));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
 
   const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
-  const clock = detailed ? listed?.detail_clock : listed?.clock;
+  const clock = widget.detail ? listed?.detail_clock : listed?.clock;
   const windowed = options && Boolean(clock);
   const pages = useInfiniteQuery({
     ...drilldownPagesQuery(dashboard, widgetId, {
@@ -276,6 +284,13 @@ function Rows({
   const pageLimitReached =
     (pages.data?.pages.length ?? 0) >= MAX_PAGES && pages.hasNextPage;
 
+  const showAll = (
+    <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
+      Show all rows
+    </Button>
+  );
+  const unnarrowed =
+    unread || (point !== undefined && Object.keys(applied).length === 0);
   const narrowed =
     Object.keys(applied).length > 0 ? (
       <div
@@ -286,13 +301,15 @@ function Rows({
       >
         <span>
           {rows.length === 0
-            ? `No rows for ${pointText(applied)}.`
-            : `Rows for ${pointText(applied)}`}
+            ? `No rows where ${pointText(applied, widget)}.`
+            : `Rows where ${pointText(applied, widget)}`}
         </span>
-        <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
-          Show all rows
-        </Button>
+        {showAll}
       </div>
+    ) : unnarrowed ? (
+      <p className={TEXT_LABEL}>
+        Couldn't narrow the rows to the clicked mark, so all rows show.
+      </p>
     ) : null;
 
   if (widgets.isError) {
@@ -310,14 +327,17 @@ function Rows({
         <p role="alert" className={cn(TEXT_BODY, "text-destructive")}>
           {refusal(pages.error, "The metric could not be run.")}
         </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void pages.refetch()}
-        >
-          Retry
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void pages.refetch()}
+          >
+            Retry
+          </Button>
+          {point ? showAll : null}
+        </div>
       </div>
     );
   }

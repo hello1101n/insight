@@ -27,7 +27,9 @@ fn metric(table: &str) -> MetricQuery {
             { "column": "ratio", "type": "float", "as_name": "ratio" },
             { "column": "quantity", "type": "int", "as_name": "quantity" },
             { "column": "share", "type": "float", "as_name": "share" },
-            { "column": "code", "type": "int", "as_name": "code" }
+            { "column": "code", "type": "int", "as_name": "code" },
+            { "column": "quantity", "type": "string", "as_name": "quantity_text" },
+            { "column": "ratio", "type": "string", "as_name": "ratio_text" }
         ],
         "group_by": [],
         "filters": []
@@ -41,14 +43,9 @@ async fn labels(
     column: &str,
     value: &Value,
 ) -> Vec<String> {
+    let window = Window::legacy();
     let compiled = metric
-        .compile_paged(
-            runner.people(),
-            &Window::legacy(),
-            TableEngine::Other,
-            None,
-            &[],
-        )
+        .compile_paged(runner.people(), &window, TableEngine::Other, None, &[])
         .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
     let columns = columns_of(&metric.column_kinds(None, false), &compiled);
     let point = Point::resolve(
@@ -57,7 +54,7 @@ async fn labels(
     )
     .unwrap_or_else(|error| panic!("the point resolves: {error}"));
     let narrowing = point
-        .narrowing(&columns, &compiled)
+        .narrowing(&columns, &compiled, &window)
         .unwrap_or_else(|error| panic!("the point narrows `{column}`: {error}"));
     let sort = Sort {
         key: "label".to_owned(),
@@ -99,6 +96,10 @@ async fn a_point_matches_the_number_the_read_shows_whatever_type_stores_it() {
         ("amount", json!(1), "one"),
         ("share", json!(0.1), "one"),
         ("code", json!(3), "three"),
+        ("whole_amount", json!(2.5), "half"),
+        ("whole_ratio", json!(2.5), "half"),
+        ("quantity_text", json!(2), "half"),
+        ("ratio_text", json!(2.5), "half"),
     ];
     let mut misses = Vec::new();
     for (column, value, expected) in cases {

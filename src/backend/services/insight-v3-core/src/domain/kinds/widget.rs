@@ -110,6 +110,12 @@ enum Widget {
         #[serde(default)]
         series: Option<String>,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
@@ -154,6 +160,12 @@ enum Widget {
         #[serde(default)]
         series: Option<String>,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
@@ -173,6 +185,12 @@ enum Widget {
         label: String,
         value: String,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         detail: Option<String>,
     },
     Heatmap {
@@ -182,11 +200,23 @@ enum Widget {
         y: Option<String>,
         value: String,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         detail: Option<String>,
     },
     Funnel {
         metric: String,
         stages: Vec<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
         #[serde(default)]
         detail: Option<String>,
     },
@@ -424,7 +454,8 @@ pub(crate) enum WidgetError {
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
-         to stack by and `labels: true` to print each bar's total; a line or an area may add a \
+         to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
+         and `labels: false` turns them off; a line or an area may add a \
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \

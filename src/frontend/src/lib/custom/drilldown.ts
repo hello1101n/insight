@@ -3,6 +3,7 @@ import {
   type DrilldownColumn,
   type DrilldownPoint,
   type DrilldownRow,
+  type Widget,
 } from "@/api/custom-client";
 import type { MetricEvidenceRow } from "@/api/metric-drilldown-client";
 import { durationText } from "@/lib/custom/duration";
@@ -71,14 +72,26 @@ export function refusedForRebuiltSource(error: unknown): boolean {
   );
 }
 
-/** The point as a reader names it: each value, a bucket start as its day, a null as a dash. */
-export function pointText(point: DrilldownPoint): string {
+export function pointText(point: DrilldownPoint, widget: Widget): string {
   return POINT_ROLES.filter((role) => role in point)
-    .map((role) => {
-      const value = point[role];
-      if (value == null) return "—";
-      const text = String(value);
-      return DAY_START.exec(text)?.[1] ?? text;
-    })
-    .join(" · ");
+    .map(
+      (role) => `${columnOf(widget, role) ?? role} is ${valueText(point[role])}`
+    )
+    .join(" and ");
+}
+
+function columnOf(
+  widget: Widget,
+  role: keyof DrilldownPoint
+): string | undefined {
+  const named: unknown = (
+    widget as Partial<Record<keyof DrilldownPoint, unknown>>
+  )[role];
+  return typeof named === "string" ? named : undefined;
+}
+
+function valueText(value: unknown): string {
+  if (value == null) return "empty";
+  const text = String(value);
+  return DAY_START.exec(text)?.[1] ?? text;
 }

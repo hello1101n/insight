@@ -83,13 +83,30 @@ fn a_bar_stacked_by_a_column_the_metric_does_not_produce_is_refused() {
 }
 
 #[test]
-fn a_bar_says_whether_it_labels_its_totals_with_a_flag() {
-    let refused: Result<Widget, _> = serde_json::from_value(json!({
-        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
-        "labels": "on top"
-    }));
+fn every_chart_that_writes_its_values_turns_them_off_with_a_flag_only() {
+    let charts = [
+        json!({ "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "line", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "area", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "pie", "metric": "runs_per_week", "label": "outcome", "value": "runs" }),
+        json!({ "type": "heatmap", "metric": "runs_per_week", "x": "bucket", "value": "runs" }),
+        json!({ "type": "funnel", "metric": "runs_per_week", "stages": ["opened", "merged"] }),
+    ];
 
-    assert!(refused.is_err());
+    for chart in charts {
+        for (labels, accepted) in [
+            (json!(false), true),
+            (json!("false"), false),
+            (json!("on top"), false),
+        ] {
+            let mut body = chart.clone();
+            body["labels"] = labels.clone();
+
+            let parsed: Result<Widget, _> = serde_json::from_value(body);
+
+            assert_eq!(parsed.is_ok(), accepted, "{chart} with labels {labels}");
+        }
+    }
 }
 
 #[test]

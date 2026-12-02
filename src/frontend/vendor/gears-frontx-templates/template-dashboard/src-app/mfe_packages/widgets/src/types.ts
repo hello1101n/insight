@@ -60,6 +60,8 @@ export interface CartesianRender {
   stack_labels?: 'segments' | 'total';
   /** Values written over the points of the line and area series, thinned at a regular step; a stacked area writes its stack's total. */
   point_labels?: 'always' | 'never';
+  /** The most fraction digits a label on the plot writes for a plain number; the marks, the tooltip and the data view keep the delivered value. */
+  label_decimals?: number;
   /** The largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. */
   max_bar_width?: number;
   /** Marks open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */

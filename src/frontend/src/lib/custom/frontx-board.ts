@@ -71,9 +71,8 @@ const column = (name: string) => `int(response.at[${cel(name)}])`;
 const rounded = (value: string) =>
   `cel.bind(n, ${value}, cel.bind(k, n >= 10.0 || n <= -10.0 ? 10.0 : 100.0, double(int(n * k + (n < 0.0 ? -0.5 : 0.5))) / k))`;
 
-// WORKAROUND: FrontX writes a value label with up to three decimals, and the current chart writes at most one. CEL has no round.
-const tenths = (value: string) =>
-  `cel.bind(n, ${value}, double(int(n * 10.0 + (n < 0.0 ? -0.5 : 0.5))) / 10.0)`;
+// INVARIANT: a plain-number label writes one decimal at most, as the current chart writes it; the bar, the point and the tooltip keep the value.
+const ONE_DECIMAL_LABELS = { label_decimals: 1 } as const;
 
 type Rounding = (value: string) => string;
 
@@ -211,11 +210,10 @@ function chart(
   y: string,
   format: ValueFormat | undefined,
   render: Record<string, unknown>,
-  series: (point: PointOf, value: string) => string,
-  round?: Rounding
+  series: (point: PointOf, value: string) => string
 ): Drawn {
   const point: PointOf = (row, xAt, yAt) =>
-    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format), round)}}`;
+    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format))}}`;
 
   return {
     ...formatted(format),
@@ -233,8 +231,7 @@ function oneSeries(
   widget: { x: string; y: string },
   kind: string,
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {},
-  round?: Rounding
+  render: Record<string, unknown> = {}
 ): Drawn {
   return chart(
     widget.x,
@@ -246,8 +243,7 @@ function oneSeries(
       legend_position: "none",
     },
     (point, name) =>
-      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`,
-    round
+      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
   );
 }
 
@@ -266,8 +262,7 @@ function seriesTones(colors: Record<string, string>): Record<string, string> {
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {},
-  round?: Rounding
+  render: Record<string, unknown> = {}
 ): Drawn {
   const values = `response.distinct[${cel(widget.series)}]`;
 
@@ -277,8 +272,7 @@ function seriesPerValue(
     format,
     { ...render, legend_position: "bottom" },
     (point) =>
-      `${values}.map(v, {'name': ${seriesName}, 'points': response.seriesGrid.filter(g, g[1] == v).map(g, ${point("g", "0", "2")})})`,
-    round
+      `${values}.map(v, {'name': ${seriesName}, 'points': response.seriesGrid.filter(g, g[1] == v).map(g, ${point("g", "0", "2")})})`
   );
 }
 
@@ -481,30 +475,20 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const shown = format(widget.y);
       const lines = targetLines(widget.target, isPercent(shown));
       const labels = widget.labels !== false;
-      const values = labels ? { point_labels: "always" } : {};
-      const round = labels && !shown ? tenths : undefined;
+      const values = labels
+        ? { point_labels: "always", ...(shown ? {} : ONE_DECIMAL_LABELS) }
+        : {};
       if (!widget.series) {
-        return oneSeries(
-          widget,
-          widget.type,
-          shown,
-          { ...lines, ...values },
-          round
-        );
+        return oneSeries(widget, widget.type, shown, { ...lines, ...values });
       }
       // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
-      return seriesPerValue(
-        { ...widget, series: widget.series },
-        shown,
-        {
-          ...lines,
-          unlisted_type: widget.type,
-          ...(widget.type === "area"
-            ? { unlisted_stack_group: widget.series, ...values }
-            : {}),
-        },
-        widget.type === "area" ? round : undefined
-      );
+      return seriesPerValue({ ...widget, series: widget.series }, shown, {
+        ...lines,
+        unlisted_type: widget.type,
+        ...(widget.type === "area"
+          ? { unlisted_stack_group: widget.series, ...values }
+          : {}),
+      });
     }
     case "bar": {
       const shown = format(widget.y);
@@ -512,35 +496,25 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const labels = widget.labels !== false;
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
       const width = labels && isDuration(shown) ? {} : BARS;
-      const round = labels && !shown ? tenths : undefined;
       const render = {
         ...width,
+        ...(labels && !shown ? ONE_DECIMAL_LABELS : {}),
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
       };
       if (widget.series) {
-        return seriesPerValue(
-          { ...widget, series: widget.series },
-          shown,
-          {
-            ...render,
-            unlisted_stack_group: widget.series,
-            ...(labels
-              ? { value_labels: "always", stack_labels: "total" }
-              : {}),
-          },
-          round
-        );
+        return seriesPerValue({ ...widget, series: widget.series }, shown, {
+          ...render,
+          unlisted_stack_group: widget.series,
+          ...(labels ? { value_labels: "always", stack_labels: "total" } : {}),
+        });
       }
-      return oneSeries(
-        widget,
-        "bar",
-        shown,
-        { ...render, value_labels: labels ? "always" : "never" },
-        round
-      );
+      return oneSeries(widget, "bar", shown, {
+        ...render,
+        value_labels: labels ? "always" : "never",
+      });
     }
     case "stat": {
       const shown = format(widget.value);

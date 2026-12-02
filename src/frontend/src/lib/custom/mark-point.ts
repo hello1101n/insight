@@ -1,8 +1,8 @@
 import type { PickedMark } from "@gears-frontx/frontx-dashboard-root/contract";
 
-import type { DrilldownPoint, MetricResult, Widget } from "@/api/custom-client";
+import type { DrilldownPoint, Widget } from "@/api/custom-client";
 import { POINT_ROLES } from "@/lib/custom/drilldown";
-import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
+import type { FrontxAnswer } from "@/lib/custom/frontx-board";
 import { dailyBuckets } from "@/lib/custom/time-range";
 
 type Row = Record<string, unknown>;
@@ -14,11 +14,10 @@ const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/;
 // INVARIANT: each branch reads the rows in the order the widget's transform in frontx-board.ts delivers them, so a picked row of the values table names the same row here.
 export function markPoint(
   widget: Widget,
-  result: MetricResult,
+  answer: FrontxAnswer,
   mark: PickedMark,
   range?: string
 ): DrilldownPoint | undefined {
-  const answer = frontxAnswer(result, widget);
   const rows = answer.rows.map((row) =>
     Object.fromEntries(answer.columns.map((name, at) => [name, row[at]]))
   );
@@ -87,7 +86,7 @@ function rowsOf(answer: FrontxAnswer, list: unknown[][]): Row[] {
   );
 }
 
-// Every series carries every x in row order, so a picked row is an x place, and a picked series is one distinct series value.
+// INVARIANT: every series carries every x in row order, so a picked row is an x place, and a picked series is one distinct series value.
 function seriesPoint(
   answer: FrontxAnswer,
   rows: Row[],

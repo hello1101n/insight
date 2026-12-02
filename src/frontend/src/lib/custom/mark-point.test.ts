@@ -192,11 +192,13 @@ describe("markPoint", () => {
       undefined,
     ],
   ])("%s", (_case, widget, answer, mark, range, expected) => {
-    expect(markPoint(widget, answer, mark, range), _case).toEqual(expected);
+    expect(
+      markPoint(widget, frontxAnswer(answer, widget), mark, range),
+      _case
+    ).toEqual(expected);
   });
 });
 
-// The data the widget's own transform delivers, so a picked row is checked against what the chart draws.
 function delivered(body: Widget, answer: MetricResult, range?: string) {
   const board = frontxBoard(
     "board",
@@ -230,7 +232,7 @@ const pointOf = (
 ) =>
   markPoint(
     widget,
-    answer,
+    frontxAnswer(answer, widget),
     { row, ...(series === undefined ? {} : { series }), values: [] },
     range
   ) ?? {};
@@ -303,10 +305,7 @@ describe("markPoint against the delivered data", () => {
 
     rows.forEach(({ x }, row) =>
       expect(
-        String(pointOf(calendar, answer, row, { range: "P7D" }).x).slice(
-          0,
-          10
-        )
+        String(pointOf(calendar, answer, row, { range: "P7D" }).x).slice(0, 10)
       ).toBe(x)
     );
   });

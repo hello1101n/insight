@@ -1,49 +1,10 @@
-use chrono::{
-    DateTime, Datelike as _, Days, Months, NaiveDate, TimeDelta, Timelike as _, Utc, Weekday,
-};
+mod grain;
+
+use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Grain {
-    Hour,
-    Day,
-    Week,
-    Month,
-}
-
-impl Grain {
-    pub(crate) fn starts(self, instant: DateTime<Utc>) -> bool {
-        let time = instant.time();
-        let hour = time.minute() == 0 && time.second() == 0 && time.nanosecond() == 0;
-        let day = hour && time.hour() == 0;
-
-        match self {
-            Self::Hour => hour,
-            Self::Day => day,
-            Self::Week => day && instant.weekday() == Weekday::Mon,
-            Self::Month => day && instant.day() == 1,
-        }
-    }
-
-    pub(crate) fn end(self, start: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        match self {
-            Self::Hour => start.checked_add_signed(TimeDelta::hours(1)),
-            Self::Day => start.checked_add_days(Days::new(1)),
-            Self::Week => start.checked_add_days(Days::new(7)),
-            Self::Month => start.checked_add_months(Months::new(1)),
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Hour => "hour",
-            Self::Day => "day",
-            Self::Week => "week",
-            Self::Month => "month",
-        }
-    }
-}
+pub(crate) use grain::Grain;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Bounds {
@@ -128,12 +89,7 @@ impl Window {
     }
 
     pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
-        let Self::Requested {
-            bounds,
-            grain,
-            asked,
-        } = self
-        else {
+        let Self::Requested { bounds, grain, .. } = self else {
             return Some(self);
         };
         let (from, to) = match bounds {
@@ -141,10 +97,13 @@ impl Window {
             Bounds::Finite { from, to } => (from.max(start), to.min(end)),
         };
 
+        let narrowed = Bounds::Finite { from, to };
+
+        // INVARIANT: the maximum applies to the bounds a narrowed window reads, as for a window that a cursor carries.
         (from < to).then_some(Self::Requested {
-            bounds: Bounds::Finite { from, to },
+            bounds: narrowed,
             grain,
-            asked,
+            asked: AskedRange(narrowed),
         })
     }
 }

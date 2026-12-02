@@ -28,7 +28,6 @@ class SizedObserver {
 beforeEach(() => vi.stubGlobal("ResizeObserver", SizedObserver));
 afterEach(() => vi.unstubAllGlobals());
 
-// About the width of one character of a value label at its 11 px size.
 const CHARACTER_PX = 6.8;
 
 function labelsOf(container: HTMLElement) {

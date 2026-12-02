@@ -148,14 +148,17 @@ impl Point {
         &self,
         columns: &[Column],
         compiled: &CompiledQuery,
+        window: &Window,
     ) -> Result<Narrowing, PointError> {
         let mut narrowing = Narrowing::default();
+        // INVARIANT: a read with a grain injects the `bucket` column and refuses a field named `bucket`, so only then is `bucket` the window.
+        let injected_bucket = window.grain().is_some();
 
         for pointed in &self.0 {
             let Some(column) = columns.iter().find(|column| column.key == pointed.column) else {
                 continue;
             };
-            if column.key != BUCKET_COLUMN {
+            if !(injected_bucket && column.key == BUCKET_COLUMN) {
                 let held = pointed.held(column.kind, compiled.column_type(&column.key))?;
                 narrowing.equalities.push(Equality {
                     column: column.key.clone(),
@@ -187,13 +190,13 @@ impl Pointed {
         }
 
         let (held, expected) = match kind {
-            ColumnKind::Text => (
-                value.as_str().map(|text| Held::Text(text.to_owned())),
-                "text",
+            ColumnKind::Text => (text(value).map(Held::Text), "text"),
+            ColumnKind::Number if declared == Some(FieldType::Int) => (
+                whole(value)
+                    .map(Held::Whole)
+                    .or_else(|| number(value).map(Held::Number)),
+                "a number",
             ),
-            ColumnKind::Number if declared == Some(FieldType::Int) => {
-                (whole(value).map(Held::Whole), "a whole number")
-            }
             ColumnKind::Number => (number(value).map(Held::Number), "a number"),
             ColumnKind::Date => (
                 instant(value).map(|at| Held::Instant(at.timestamp_millis())),
@@ -215,6 +218,16 @@ fn named(roles: &[(Role, String)]) -> String {
         .map(|(role, _)| role.as_str())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+// INVARIANT: a text field may read a numeric or a boolean column raw, and Text compares `toString` of the column, so the warehouse's JSON number or bool matches as its text.
+fn text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }
 }
 
 fn whole(value: &Value) -> Option<i64> {
