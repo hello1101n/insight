@@ -1,5 +1,9 @@
 import { parseISOCalendarDate } from "@/api/period-to-date-range";
 
+import rangeGrains from "./range-grains.json";
+
+export type Grain = "hour" | "day" | "week" | "month";
+
 export interface RangePreset {
   token: string;
   label: string;
@@ -50,29 +54,20 @@ export function toRangeToken({ from, to }: DateInterval): string {
   return `${from}/${to}`;
 }
 
-export type Grain = "hour" | "day" | "week" | "month";
-
-export interface RangeWindow {
-  from?: number;
-  to: number;
-  grain: Grain;
+interface RangeGrains {
+  presets: Record<string, Grain>;
+  interval_days: { days: number; grain: Grain }[];
 }
 
-const PRESET_GRAINS = new Map<string, Grain>([
-  ["PDC", "hour"],
-  ["P7D", "day"],
-  ["P30D", "day"],
-  ["PMC", "day"],
-  ["PQC", "week"],
-  ["P1Y", "month"],
-  ["inf", "month"],
-]);
+// INVARIANT: a test in insight-v3-core applies the rule of bucketGrain to this table and compares each grain with the service.
+const RANGE_GRAINS = rangeGrains as RangeGrains;
 
-const HOUR_MS = 3_600_000;
+const PRESET_GRAINS = new Map(Object.entries(RANGE_GRAINS.presets));
+
+const INTERVAL_GRAINS = RANGE_GRAINS.interval_days;
+
 const DAY_MS = 86_400_000;
-const WEEK_MS = 7 * DAY_MS;
 
-// INVARIANT: this mirrors the bucket grain that insight-v3-core picks for a range, in domain/query/time_window.rs.
 export function bucketGrain(range: string): Grain | undefined {
   const preset = PRESET_GRAINS.get(range);
   if (preset) return preset;
@@ -80,83 +75,12 @@ export function bucketGrain(range: string): Grain | undefined {
   const interval = toInterval(range);
   if (!interval) return undefined;
 
-  const days = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
-  if (days === 1) return "hour";
-  if (days <= 31) return "day";
-  return days <= 92 ? "week" : "month";
+  const span = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
+  const edge =
+    INTERVAL_GRAINS.find(({ days }) => span <= days) ?? INTERVAL_GRAINS.at(-1);
+  return edge?.grain;
 }
 
 export function dailyBuckets(range: string | undefined): boolean {
   return range !== undefined && bucketGrain(range) === "day";
-}
-
-const monthStart = (instant: number, monthsLater = 0) => {
-  const date = new Date(instant);
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + monthsLater, 1);
-};
-
-// INVARIANT: this mirrors bucket_expression in insight-v3-core domain/query/metric_query/clock.rs: UTC, and a week starts on Monday.
-export function bucketStart(instant: number, grain: Grain): number {
-  const day = Math.floor(instant / DAY_MS) * DAY_MS;
-  switch (grain) {
-    case "hour":
-      return Math.floor(instant / HOUR_MS) * HOUR_MS;
-    case "day":
-      return day;
-    case "week":
-      return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
-    case "month":
-      return monthStart(instant);
-  }
-}
-
-export function nextBucket(start: number, grain: Grain): number {
-  switch (grain) {
-    case "hour":
-      return start + HOUR_MS;
-    case "day":
-      return start + DAY_MS;
-    case "week":
-      return start + WEEK_MS;
-    case "month":
-      return monthStart(start, 1);
-  }
-}
-
-// INVARIANT: this mirrors the bounds that insight-v3-core resolves for a range at `now`, in domain/query/time_window.rs.
-export function rangeWindow(
-  range: string,
-  now: number
-): RangeWindow | undefined {
-  const grain = bucketGrain(range);
-  if (!grain) return undefined;
-
-  const interval = toInterval(range);
-  if (interval) {
-    return {
-      from: Date.parse(interval.from),
-      to: Date.parse(interval.to),
-      grain,
-    };
-  }
-
-  const today = bucketStart(now, "day");
-  const month = monthStart(now);
-  const quarter = monthStart(now, -(new Date(now).getUTCMonth() % 3));
-  switch (range) {
-    case "PDC":
-      return { from: today - DAY_MS, to: today, grain };
-    case "P7D":
-      return { from: now - 7 * DAY_MS, to: now, grain };
-    case "P30D":
-      return { from: now - 30 * DAY_MS, to: now, grain };
-    case "PMC":
-      return { from: monthStart(month, -1), to: month, grain };
-    case "PQC":
-      return { from: monthStart(quarter, -3), to: quarter, grain };
-    case "P1Y":
-      return { from: now - 365 * DAY_MS, to: now, grain };
-    default:
-      return { to: now, grain };
-  }
 }

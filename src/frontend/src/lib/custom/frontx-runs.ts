@@ -10,7 +10,6 @@ import {
   readsLastPeriod,
 } from "@/lib/custom/board-range";
 import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
-import { bucketStart, nextBucket, rangeWindow } from "@/lib/custom/time-range";
 
 export interface CellRuns {
   drawn: RunOptions | undefined;
@@ -24,21 +23,13 @@ export interface CellResults {
   periods?: MetricResult | null;
 }
 
-const BUCKET = "bucket";
-
-// INVARIANT: the service writes a bucket as the UTC date and hour its period starts at.
-const BUCKET_START = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}))?/;
-
-const periodsRange = (options: RunOptions | undefined) =>
-  options?.range ?? ALL_TIME;
-
 export function cellRuns(
   widget: DashboardWidget,
   options: RunOptions | undefined
 ): CellRuns {
   const periods =
     widget.body.type === "stat" && widget.clock
-      ? { range: periodsRange(options), bucket: true }
+      ? { range: options?.range ?? ALL_TIME, bucket: true }
       : undefined;
   if (readsLastPeriod(widget)) return { drawn: periods };
 
@@ -51,17 +42,14 @@ export function cellRuns(
 
 export function cellAnswer(
   widget: DashboardWidget,
-  options: RunOptions | undefined,
-  results: CellResults,
-  now: number
+  results: CellResults
 ): FrontxAnswer {
   const { body } = widget;
   const answer = (result: MetricResult) => frontxAnswer(result, body);
   if (body.type !== "stat") return answer(results.drawn);
 
-  const range = periodsRange(options);
   if (readsLastPeriod(widget)) {
-    const periods = completePeriods(results.drawn, range, now);
+    const periods = completePeriods(results.drawn);
     const period = (row: unknown[] | undefined) =>
       answer({ ...results.drawn, rows: row ? [row] : [] });
     return {
@@ -77,9 +65,7 @@ export function cellAnswer(
     ...(previous === undefined
       ? {}
       : { previous: previous && answer(previous) }),
-    ...(periods
-      ? sparkline(completePeriods(periods, range, now), periods, body)
-      : {}),
+    ...(periods ? sparkline(completePeriods(periods), periods, body) : {}),
   };
 }
 
@@ -97,45 +83,16 @@ function sparkline(
   return values.some((value) => value !== null) ? { sparkline: values } : {};
 }
 
-function bucketOf(value: unknown): number | undefined {
-  const parts = typeof value === "string" ? BUCKET_START.exec(value) : null;
-  if (!parts) return undefined;
+// INVARIANT: a period without rows is a row of nulls, and a period with several rows keeps its first, the row an unbucketed stat reads.
+function completePeriods({
+  columns,
+  rows,
+  periods = [],
+}: MetricResult): unknown[][] {
+  if (rows.length === 0) return [];
 
-  const [, year, month, day, hour = "0"] = parts;
-  return Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour));
-}
-
-// INVARIANT: a period counts once its whole bucket is inside the range, so the bucket a rolling range starts in and the one that holds now drop out.
-// INVARIANT: a period without rows is a row of nulls, and a period with several rows keeps the first, the row an unbucketed stat reads.
-function completePeriods(
-  result: MetricResult,
-  range: string,
-  now: number
-): unknown[][] {
-  const window = rangeWindow(range, now);
-  const at = result.columns.indexOf(BUCKET);
-  if (!window || at < 0) return [];
-
-  const rows = new Map<number, unknown[]>();
-  for (const row of result.rows) {
-    const start = bucketOf(row[at]);
-    if (start !== undefined && !rows.has(start)) rows.set(start, row);
-  }
-  if (rows.size === 0) return [];
-
-  const { from, to, grain } = window;
-  const opening = bucketStart(from ?? Math.min(...rows.keys()), grain);
-  const first =
-    from !== undefined && opening < from ? nextBucket(opening, grain) : opening;
-  const blank = result.columns.map(() => null);
-
-  const periods: unknown[][] = [];
-  for (
-    let start = first;
-    nextBucket(start, grain) <= to;
-    start = nextBucket(start, grain)
-  ) {
-    periods.push(rows.get(start) ?? blank);
-  }
-  return periods;
+  const blank = columns.map(() => null);
+  return periods
+    .filter((period) => period.complete)
+    .map(({ row }) => (row === null ? blank : rows[row]));
 }

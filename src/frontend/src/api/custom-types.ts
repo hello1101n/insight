@@ -338,11 +338,19 @@ export interface DatasetRecords {
 
 export type DurationUnit = "ms" | "s" | "min" | "h" | "d";
 
+export interface RunPeriod {
+  start: string;
+  end: string;
+  complete: boolean;
+  row: number | null;
+}
+
 export interface MetricResult {
   columns: string[];
   rows: unknown[][];
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  periods?: RunPeriod[];
 }
 
 export type DrilldownSort = MetricEvidenceSort;

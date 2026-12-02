@@ -20,7 +20,7 @@ import { compileTransform } from "../../../vendor/gears-frontx-templates/templat
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
-const NOW = Date.parse("2026-11-18T15:30:00Z");
+const DAY_MS = 86_400_000;
 
 function stat(
   body: Partial<StatWidget> = {},
@@ -65,10 +65,8 @@ function cellOf(widget: DashboardWidget, range: string): StatCell {
 }
 
 function card(widget: DashboardWidget, range: string, results: CellResults) {
-  const options: RunOptions = { range, bucket: false };
-  const answer = cellAnswer(widget, options, results, NOW);
   return compileTransform(cellOf(widget, range).data.transform).evaluate({
-    response: answer,
+    response: cellAnswer(widget, results),
   });
 }
 
@@ -77,20 +75,44 @@ const one = (value: unknown): MetricResult => ({
   rows: [[value]],
 });
 
-const days = (rows: unknown[][]): MetricResult => ({
-  columns: ["bucket", "n"],
-  rows,
-});
+type Day = [day: string, complete: boolean, ...values: unknown[]];
 
-const WEEK = days([
-  ["2026-11-11 00:00:00", 4],
-  ["2026-11-12 00:00:00", 10],
-  ["2026-11-13 00:00:00", 12],
-  ["2026-11-15 00:00:00", null],
-  ["2026-11-16 00:00:00", 8],
-  ["2026-11-17 00:00:00", 16],
-  ["2026-11-18 00:00:00", 3],
-]);
+const instant = (time: number) =>
+  new Date(time).toISOString().replace(".000Z", "Z");
+
+function days(...listed: Day[]): MetricResult {
+  const rows: unknown[][] = [];
+  const periods = listed.map(([day, complete, ...values]) => {
+    const start = Date.parse(day);
+    const row = values.length > 0 ? rows.length : null;
+    rows.push(...values.map((value) => [`${day} 00:00:00`, value]));
+    return {
+      start: instant(start),
+      end: instant(start + DAY_MS),
+      complete,
+      row,
+    };
+  });
+
+  return { columns: ["bucket", "n"], rows, periods };
+}
+
+const WEEK_DAYS: Day[] = [
+  ["2026-11-11", false, 4],
+  ["2026-11-12", true, 10],
+  ["2026-11-13", true, 12],
+  ["2026-11-14", true],
+  ["2026-11-15", true, null],
+  ["2026-11-16", true, 8],
+  ["2026-11-17", true, 16],
+  ["2026-11-18", false, 3],
+];
+
+const WEEK = days(...WEEK_DAYS);
+
+const QUIET_WEEK = days(
+  ...WEEK_DAYS.map(([day, complete]): Day => [day, complete])
+);
 
 const WEEK_LINE = [10, 12, null, null, 8, 16];
 
@@ -174,9 +196,9 @@ describe("a stat card over its range", () => {
       { drawn: one(53), previous: one(40), periods: null },
     ],
     [
-      "the range has no periods",
+      "no period has rows",
       COMPARED,
-      { drawn: one(53), previous: one(40), periods: days([]) },
+      { drawn: one(53), previous: one(40), periods: QUIET_WEEK },
     ],
     [
       "no complete period has a value",
@@ -184,7 +206,7 @@ describe("a stat card over its range", () => {
       {
         drawn: one(53),
         previous: one(40),
-        periods: days([["2026-11-18 00:00:00", 3]]),
+        periods: days(["2026-11-17", true], ["2026-11-18", false, 3]),
       },
     ],
   ])("draws no sparkline when %s", (_, widget, results) => {
@@ -240,76 +262,45 @@ describe("a stat card over its last period", () => {
 
   it.each<[string, MetricResult, number, number | null]>([
     [
-      "PDC",
-      days([
-        ["2026-11-17 22:00:00", 5],
-        ["2026-11-17 23:00:00", 7],
-      ]),
-      7,
-      5,
-    ],
-    [
-      "PMC",
-      days([
-        ["2026-10-30 00:00:00", 3],
-        ["2026-10-31 00:00:00", 4],
-      ]),
-      4,
-      3,
-    ],
-    [
-      "PQC",
-      days([
-        ["2026-06-29 00:00:00", 1],
-        ["2026-09-14 00:00:00", 6],
-        ["2026-09-21 00:00:00", 9],
-        ["2026-09-28 00:00:00", 2],
-      ]),
+      "skips the open periods at both ends of the range",
+      days(
+        ["2026-09-13", false, 1],
+        ["2026-09-14", true, 6],
+        ["2026-09-15", true, 9],
+        ["2026-09-16", false, 2]
+      ),
       9,
       6,
     ],
     [
-      "P1Y",
-      days([
-        ["2026-09-01 00:00:00", 30],
-        ["2026-10-01 00:00:00", 40],
-        ["2026-11-01 00:00:00", 5],
-      ]),
-      40,
-      30,
-    ],
-    [
-      "inf",
-      days([
-        ["2026-08-01 00:00:00", 2],
-        ["2026-10-01 00:00:00", 4],
-        ["2026-11-01 00:00:00", 1],
-      ]),
-      4,
-      null,
-    ],
-    [
-      "2026-10-01/2026-10-03",
-      days([
-        ["2026-10-01", 2],
-        ["2026-10-02", 6],
-      ]),
+      "reads the last period when every period is complete",
+      days(["2026-10-01", true, 2], ["2026-10-02", true, 6]),
       6,
       2,
     ],
-  ])(
-    "reads the last complete period of %s and the period before it",
-    (range, periods, value, reference) => {
-      expect(card(LAST, range, { drawn: periods })).toMatchObject({
-        value,
-        reference_value: reference,
-      });
-    }
-  );
+    [
+      "shows no change when the period before has no rows",
+      days(
+        ["2026-10-01", true, 2],
+        ["2026-10-02", true],
+        ["2026-10-03", true, 4],
+        ["2026-10-04", false, 1]
+      ),
+      4,
+      null,
+    ],
+  ])("%s", (_, periods, value, reference) => {
+    expect(card(LAST, "P7D", { drawn: periods })).toMatchObject({
+      value,
+      reference_value: reference,
+    });
+  });
 
   it("shows a dash beside the sparkline when the last complete period has no rows", () => {
     const quiet = days(
-      WEEK.rows.filter(([day]) => day !== "2026-11-17 00:00:00")
+      ...WEEK_DAYS.map(([day, complete, ...values]): Day =>
+        day === "2026-11-17" ? [day, complete] : [day, complete, ...values]
+      )
     );
 
     expect(card(LAST, "P7D", { drawn: quiet })).toMatchObject({
@@ -319,10 +310,11 @@ describe("a stat card over its last period", () => {
   });
 
   it("shows no change when the period before is 0, since no change from it can be computed", () => {
-    const flat = days([
-      ["2026-11-16 00:00:00", 0],
-      ["2026-11-17 00:00:00", 16],
-    ]);
+    const flat = days(
+      ["2026-11-16", true, 0],
+      ["2026-11-17", true, 16],
+      ["2026-11-18", false]
+    );
 
     expect(card(LAST, "P7D", { drawn: flat })).toMatchObject({
       value: 16,
@@ -331,7 +323,7 @@ describe("a stat card over its last period", () => {
   });
 
   it("shows the empty state when no period has rows", () => {
-    expect(card(LAST, "P7D", { drawn: days([]) })).toEqual({});
+    expect(card(LAST, "P7D", { drawn: QUIET_WEEK })).toEqual({});
   });
 
   it("reads the first row of a period, as a stat reads the first row of its range", () => {
@@ -341,6 +333,14 @@ describe("a stat card over its last period", () => {
         ["2026-11-17 00:00:00", "Atlas", 16],
         ["2026-11-17 00:00:00", "Borealis", 99],
       ],
+      periods: [
+        {
+          start: "2026-11-17T00:00:00Z",
+          end: "2026-11-18T00:00:00Z",
+          complete: true,
+          row: 0,
+        },
+      ],
     };
 
     expect(card(LAST, "P7D", { drawn: grouped })).toMatchObject({ value: 16 });
@@ -349,11 +349,17 @@ describe("a stat card over its last period", () => {
 
 describe("a ratio stat card", () => {
   const RATES = {
+    ...days(
+      ["2026-11-11", false],
+      ["2026-11-12", true],
+      ["2026-11-13", true],
+      ["2026-11-14", true],
+      ["2026-11-15", true],
+      ["2026-11-16", true, 50],
+      ["2026-11-17", true, 10],
+      ["2026-11-18", false]
+    ),
     columns: ["bucket", "rate"],
-    rows: [
-      ["2026-11-16 00:00:00", 50],
-      ["2026-11-17 00:00:00", 10],
-    ],
   };
   const ratio = (body: Partial<StatWidget>) =>
     stat({ value: "rate", compare: {}, ...body }, { percents: ["rate"] });

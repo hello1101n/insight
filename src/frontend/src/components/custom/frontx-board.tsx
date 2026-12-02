@@ -84,12 +84,7 @@ const host: DashboardHost = {
       optional(runs.previous),
       optional(runs.periods),
     ]);
-    return cellAnswer(
-      run.widget,
-      options,
-      { drawn, previous, periods },
-      Date.now()
-    );
+    return cellAnswer(run.widget, { drawn, previous, periods });
   },
 };
 
