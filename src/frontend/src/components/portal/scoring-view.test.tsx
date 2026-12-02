@@ -380,7 +380,7 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
     expect(screen.queryByText("Bea Report")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "← All work profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "← All profiles" })).toBeInTheDocument();
   });
 
   it("shows the formula version on a person's score", () => {
