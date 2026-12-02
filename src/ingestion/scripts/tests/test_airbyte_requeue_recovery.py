@@ -64,6 +64,18 @@ def workflow_read_outage(
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
 
+@pytest.mark.parametrize("malformed", ["true", 1])
+def test_malformed_confirmation_requires_airbyte_readback(rig: Rig, malformed: object) -> None:
+    recorded_withdrawal(rig)
+    wait = json.loads(rig.api.workflow[CAPACITY_WAIT])
+    wait["withdrawal_confirmed"] = malformed
+    rig.api.workflow[CAPACITY_WAIT] = json.dumps(wait)
+
+    assert poll.main() == 0
+    assert rig.api.events.index("cancel") < rig.api.events.index("sync")
+    assert rig.evidence_jobs == [FIRST_JOB + 1]
+
+
 @pytest.mark.parametrize("already_cancelled", [False, True])
 def test_withdrawal_readback_recovers_within_the_poll_outage_window(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, already_cancelled: bool
