@@ -89,7 +89,7 @@ fn the_default_config_is_saved_as_written() {
             .iter()
             .map(|pillar| pillar.id.as_str())
             .collect::<Vec<_>>(),
-        ["delivery", "quality", "code_review"]
+        ["delivery", "quality", "engagement"]
     );
     assert!(super::ScoringConfig::parse(serde_json::to_value(&config).unwrap_or_default()).is_ok());
 }
@@ -128,25 +128,54 @@ fn the_default_config_scores_the_engineer_metrics() {
         [
             (
                 "delivery",
+                "tasks.closed_task",
+                Direction::HigherIsBetter,
+                34
+            ),
+            (
+                "delivery",
+                "tasks.bugs_fixed",
+                Direction::HigherIsBetter,
+                33
+            ),
+            (
+                "delivery",
                 "git.default_branch_prs_merged",
                 Direction::HigherIsBetter,
-                50
+                33
             ),
-            ("delivery", "tasks.closed", Direction::HigherIsBetter, 50),
-            ("quality", "git.pr_size", Direction::LowerIsBetter, 50),
+            (
+                "quality",
+                "git.default_branch_merge_rate",
+                Direction::HigherIsBetter,
+                25
+            ),
+            (
+                "quality",
+                "tasks.stale_in_progress",
+                Direction::LowerIsBetter,
+                25
+            ),
             ("quality", "tasks.reopen_rate", Direction::LowerIsBetter, 50),
             (
-                "code_review",
+                "engagement",
                 "git.reviews_performed",
                 Direction::HigherIsBetter,
-                50
+                40
             ),
             (
-                "code_review",
+                "engagement",
                 "git.pr_comments_on_others",
                 Direction::HigherIsBetter,
                 50
             ),
+            (
+                "engagement",
+                "tasks.logged_hours",
+                Direction::HigherIsBetter,
+                5
+            ),
+            ("engagement", "ai.active_days", Direction::HigherIsBetter, 5),
         ]
     );
 }
@@ -232,7 +261,7 @@ fn the_default_config_labels_percent_factors_with_a_percent_sign() {
         .map(|factor| (factor.id.as_str(), factor.unit.as_deref()))
         .collect();
 
-    for id in ["reopened"] {
+    for id in ["merge_rate", "reopened"] {
         assert_eq!(units.get(id), Some(&Some("%")), "{id}");
     }
 }
