@@ -326,14 +326,14 @@ describe("frontxBoard", () => {
     expect(plain.widget).not.toHaveProperty("description");
   });
 
-  it("shows a widget's description in its badge, after the All time of a widget without a clock, cut to what FrontX holds", () => {
+  it("shows a widget's description in the line under its title, cut to what FrontX holds, and keeps All time alone in the badge of a widget without a clock", () => {
     const caveat = "Merge commits excluded";
     const described = [
       widget("line", { ...WIDGETS.line.body, description: caveat }),
       widget("pie", { ...WIDGETS.pie.body, description: caveat }, null),
       widget(
         "stat",
-        { ...WIDGETS.stat.body, description: "x".repeat(160) },
+        { ...WIDGETS.stat.body, description: "x".repeat(161) },
         null
       ),
     ];
@@ -347,13 +347,26 @@ describe("frontxBoard", () => {
     const [plain] = dashboardOf(
       frontxBoard("board", read([{ widget: "line" }]), described)
     ).layout.cells;
+    const [undescribed] = cells([{ widget: "line" }]);
 
-    expect(line.widget.description).toBe(caveat);
-    expect(line.larger_view?.description).toBe(caveat);
-    expect(pie.widget.description).toBe(`All time · ${caveat}`);
-    expect(pie.larger_view?.description).toBe(`All time · ${caveat}`);
-    expect(stat.widget.description).toBe(`All time · ${"x".repeat(148)}…`);
-    expect(plain.widget.description).toBe(caveat);
+    expect(line.widget.subtitle).toBe(caveat);
+    expect(line.larger_view?.subtitle).toBe(caveat);
+    expect(line.widget).not.toHaveProperty("description");
+    expect(pie.widget).toMatchObject({
+      description: "All time",
+      subtitle: caveat,
+    });
+    expect(pie.larger_view).toMatchObject({
+      description: "All time",
+      subtitle: caveat,
+    });
+    expect(stat.widget).toMatchObject({
+      description: "All time",
+      subtitle: `${"x".repeat(159)}…`,
+    });
+    expect(plain.widget.subtitle).toBe(caveat);
+    expect(plain.widget).not.toHaveProperty("description");
+    expect(undescribed.widget).not.toHaveProperty("subtitle");
   });
 
   it("gives a widget with a clock on a board with time ranges the window's empty text, and every other widget No data", () => {

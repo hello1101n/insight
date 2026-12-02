@@ -694,16 +694,14 @@ function widgetCell(
   windowed: boolean
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
-  const badge = [
-    windowed && !widget.clock ? "All time" : "",
-    widget.body.description ?? "",
-  ]
-    .filter((part) => part !== "")
-    .join(" · ");
+  const { description } = widget.body;
   const instance = (role: string): WidgetInstance => ({
     id: dataWidgetId(shape.type, `${dashboard}/${key}/${role}`),
     title,
-    ...(badge ? { description: shortened(badge, WIDGET_DESCRIPTION) } : {}),
+    ...(windowed && !widget.clock ? { description: "All time" } : {}),
+    ...(description
+      ? { subtitle: shortened(description, WIDGET_DESCRIPTION) }
+      : {}),
     render: shape.render,
     ...(shape.value_format ? { value_format: shape.value_format } : {}),
     empty_text: windowed && widget.clock ? EMPTY_WINDOW : NO_DATA,
