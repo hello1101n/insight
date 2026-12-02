@@ -126,6 +126,24 @@ fn a_stat_reads_one_value() {
 }
 
 #[test]
+fn a_stat_shows_its_last_period_only_over_a_metric_with_a_clock() {
+    let last_period = widget(json!({
+        "type": "stat", "metric": "lines_per_day", "value": "total_lines",
+        "value_of": "last_period"
+    }));
+    let range = widget(json!({
+        "type": "stat", "metric": "lines_per_day", "value": "total_lines", "value_of": "range"
+    }));
+
+    assert!(last_period.check_against(&metric(), CLOCKED).is_ok());
+    assert!(matches!(
+        last_period.check_against(&metric(), CLOCKLESS),
+        Err(WidgetError::PeriodsWithoutClock(ref named)) if named == "lines_per_day"
+    ));
+    assert!(range.check_against(&metric(), CLOCKLESS).is_ok());
+}
+
+#[test]
 fn a_chart_can_author_the_bucket_injected_by_a_clocked_metric() {
     let drawn = widget(json!({
         "type": "line", "metric": "events_over_time", "x": "bucket", "y": "total_lines"
@@ -415,6 +433,9 @@ fn the_options_of_a_chart_are_accepted_in_their_shape() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": {} }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "lower" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "neutral" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "range" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_period",
+                "compare": {} }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": true }),
         json!({ "type": "line", "metric": "m", "x": "bucket", "y": "runs",
                 "target": { "value": 15, "label": "Goal" } }),
@@ -436,6 +457,8 @@ fn an_option_out_of_its_shape_is_not_a_widget() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": true }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "up" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "worse": "lower" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_week" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": true }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": "yes" }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "series": "a",
                 "stack": "absolute" }),
