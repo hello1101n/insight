@@ -214,16 +214,22 @@ fn previous(token: Option<&str>, bucketed: Option<bool>) -> Result<WindowRequest
 }
 
 #[test]
-fn a_previous_period_is_as_long_as_the_window_and_ends_where_it_begins() {
+fn a_previous_rolling_or_custom_period_is_as_long_as_the_window_and_ends_where_it_begins() {
     let now = utc(2026, 9, 10, 15);
     let cases = [
         ("PDC", utc(2026, 9, 8, 0), utc(2026, 9, 9, 0)),
         ("P7D", utc(2026, 8, 27, 15), utc(2026, 9, 3, 15)),
-        ("PMC", utc(2026, 7, 1, 0), utc(2026, 8, 1, 0)),
+        ("P30D", utc(2026, 7, 12, 15), utc(2026, 8, 11, 15)),
+        ("P1Y", utc(2024, 9, 10, 15), utc(2025, 9, 10, 15)),
         (
             "2026-09-01/2026-09-04",
             utc(2026, 8, 29, 0),
             utc(2026, 9, 1, 0),
+        ),
+        (
+            "2026-11-01/2026-12-01",
+            utc(2026, 10, 2, 0),
+            utc(2026, 11, 1, 0),
         ),
     ];
 
@@ -234,6 +240,89 @@ fn a_previous_period_is_as_long_as_the_window_and_ends_where_it_begins() {
 
         assert_eq!(bounds(&window), Bounds::Finite { from, to }, "{token}");
         assert_eq!(window.grain(), resolve(token, now).grain(), "{token}");
+    }
+}
+
+#[test]
+fn a_previous_calendar_period_is_the_whole_month_or_quarter_before() {
+    let cases = [
+        (
+            "PMC",
+            utc(2026, 12, 2, 9),
+            utc(2026, 10, 1, 0),
+            utc(2026, 11, 1, 0),
+        ),
+        (
+            "PMC",
+            utc(2026, 11, 15, 9),
+            utc(2026, 9, 1, 0),
+            utc(2026, 10, 1, 0),
+        ),
+        (
+            "PMC",
+            utc(2026, 3, 10, 9),
+            utc(2026, 1, 1, 0),
+            utc(2026, 2, 1, 0),
+        ),
+        (
+            "PMC",
+            utc(2028, 4, 10, 9),
+            utc(2028, 2, 1, 0),
+            utc(2028, 3, 1, 0),
+        ),
+        (
+            "PMC",
+            utc(2028, 3, 5, 9),
+            utc(2028, 1, 1, 0),
+            utc(2028, 2, 1, 0),
+        ),
+        (
+            "PMC",
+            utc(2027, 1, 5, 9),
+            utc(2026, 11, 1, 0),
+            utc(2026, 12, 1, 0),
+        ),
+        (
+            "PQC",
+            utc(2027, 5, 10, 9),
+            utc(2026, 10, 1, 0),
+            utc(2027, 1, 1, 0),
+        ),
+        (
+            "PQC",
+            utc(2026, 12, 2, 9),
+            utc(2026, 4, 1, 0),
+            utc(2026, 7, 1, 0),
+        ),
+        (
+            "PQC",
+            utc(2028, 4, 10, 9),
+            utc(2027, 10, 1, 0),
+            utc(2028, 1, 1, 0),
+        ),
+        (
+            "PQC",
+            utc(2026, 2, 10, 9),
+            utc(2025, 7, 1, 0),
+            utc(2025, 10, 1, 0),
+        ),
+    ];
+
+    for (token, now, from, to) in cases {
+        let window = previous(Some(token), None)
+            .and_then(|requested| requested.resolve(now))
+            .unwrap_or_else(|error| panic!("`{token}` has a previous period: {error}"));
+
+        assert_eq!(
+            bounds(&window),
+            Bounds::Finite { from, to },
+            "{token} at {now}"
+        );
+        assert_eq!(
+            window.grain(),
+            resolve(token, now).grain(),
+            "{token} at {now}"
+        );
     }
 }
 
