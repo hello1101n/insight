@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use super::{KindError, Reference};
 use crate::domain::datasets::Datasets;
@@ -62,6 +63,34 @@ enum Tone {
     Warning,
     Info,
     Neutral,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    X,
+    Y,
+    Label,
+    Group,
+    Series,
+}
+
+impl Role {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Label => "label",
+            Self::Group => "group",
+            Self::Series => "series",
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,6 +263,34 @@ impl Widget {
         }
     }
 
+    fn roles(&self) -> Vec<(Role, &str)> {
+        match self {
+            Self::Line { x, series, .. }
+            | Self::Bar { x, series, .. }
+            | Self::Area { x, series, .. } => {
+                cast([(Role::X, Some(x)), (Role::Series, series.as_ref())])
+            }
+            Self::Heatmap { x, y, .. } => cast([(Role::X, Some(x)), (Role::Y, y.as_ref())]),
+            Self::Pie { label, .. } => vec![(Role::Label, label.as_str())],
+            Self::Treemap { label, group, .. } => {
+                cast([(Role::Label, Some(label)), (Role::Group, group.as_ref())])
+            }
+            Self::Scatter {
+                x,
+                y,
+                label,
+                series,
+                ..
+            } => cast([
+                (Role::X, Some(x)),
+                (Role::Y, Some(y)),
+                (Role::Label, label.as_ref()),
+                (Role::Series, series.as_ref()),
+            ]),
+            Self::Table { .. } | Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
+        }
+    }
+
     fn columns(&self) -> Vec<&str> {
         match self {
             Self::Table { columns, .. } => columns.iter().map(String::as_str).collect(),
@@ -333,6 +390,13 @@ impl Widget {
 
 fn present<const N: usize>(named: [Option<&String>; N]) -> Vec<&str> {
     named.into_iter().flatten().map(String::as_str).collect()
+}
+
+fn cast<const N: usize>(named: [(Role, Option<&String>); N]) -> Vec<(Role, &str)> {
+    named
+        .into_iter()
+        .filter_map(|(role, column)| Some((role, column?.as_str())))
+        .collect()
 }
 
 fn check_stages(stages: &[String]) -> Result<(), WidgetError> {
@@ -464,6 +528,18 @@ const METRIC_KEYS: [&str; 2] = ["metric", "detail"];
 
 pub(crate) fn drawn_metric(body: &Value) -> Option<&str> {
     body.get("metric")?.as_str()
+}
+
+pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
+    let Ok(widget) = Widget::deserialize(body) else {
+        return Vec::new();
+    };
+
+    widget
+        .roles()
+        .into_iter()
+        .map(|(role, column)| (role, column.to_owned()))
+        .collect()
 }
 
 pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {
