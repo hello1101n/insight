@@ -43,6 +43,7 @@ from airbyte_launch import (
 )
 from airbyte_requeue import (
     abandon_withdrawal,
+    commit_wait,
     finish_withdrawal,
     holder_connection,
     holder_name,
@@ -342,14 +343,18 @@ def launch(
             if withdrawal is not None and prior is not None:
                 if capacity is None:
                     capacity = Admission(store)
-                if confirmed_withdrawal != withdrawal.withdrawn_job:
+                if not withdrawal.withdrawal_confirmed:
                     operation = "Confirm the Airbyte job withdrawal"
                     if not finish_withdrawal(capacity, url, oauth_token(), prior, withdrawal, jobs, unreadable_window):
                         if abandon_withdrawal(store, metadata, withdrawal, prior.attempt):
                             return prior
                         conflicts += 1
-                        continue
-                    confirmed_withdrawal = withdrawal.withdrawn_job
+                    else:
+                        confirmed = withdrawal.model_copy(update={"withdrawal_confirmed": True})
+                        if not commit_wait(store, metadata, confirmed):
+                            conflicts += 1
+                    continue
+                confirmed_withdrawal = withdrawal.withdrawn_job
             elif prior is not None and (
                 prior.workflow_started_at == metadata.started_at
                 or (

@@ -86,6 +86,7 @@ class CapacityWait(BaseModel):
     reason: OptionalWaitField[str] = None
     holder: OptionalWaitField[str] = None
     withdrawn_job: OptionalWaitField[PositiveInt] = None
+    withdrawal_confirmed: OptionalWaitField[bool] = None
     episode_started_at: OptionalWaitField[AwareDatetime] = None
     withdrawn_pod: OptionalWaitField[str] = None
     watched_pods: OptionalWaitField[tuple[str, ...]] = None

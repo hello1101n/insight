@@ -156,6 +156,7 @@ class Rig:
             wait = CapacityWait.model_validate_json(patch[CAPACITY_WAIT])
             if (
                 wait.withdrawn_job is not None
+                and not wait.withdrawal_confirmed
                 and wait.ended_at is None
                 and wait.attempt not in {prior.attempt for prior in self.waits}
             ):

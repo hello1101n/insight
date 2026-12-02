@@ -12,7 +12,7 @@ import pytest
 from airbyte_estimate import Settings
 from airbyte_launch import ANNOTATION, CAPACITY_WAIT, CapacityWait, Launch
 from airbyte_requeue_fixture import BASE, FIRST_JOB, OTHER, OTHER_NEW, REASON, STARTED, Rig, pod
-from test_airbyte_admission import SETTINGS, UID
+from test_airbyte_admission import SETTINGS, UID, http_error
 
 fixture = fixtures.fixture
 rig = fixtures.rig
@@ -34,6 +34,8 @@ def test_unschedulable_job_withdraws_and_only_the_resend_completes(
     assert rig.waits[0].attempt == 2
     assert rig.waits[0].workflow_started_at == STARTED
     assert rig.waits[0].withdrawn_job == FIRST_JOB
+    assert not rig.waits[0].withdrawal_confirmed
+    assert CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT]).withdrawal_confirmed is True
     assert rig.evidence_jobs == [21]
     terminal = json.loads((tmp_path / "terminal.json").read_text())
     assert terminal["job_id"] == 21 and terminal["status"] == "succeeded"
@@ -82,19 +84,38 @@ def test_cancel_rechecks_the_job_the_connection_and_the_pod(
         assert '"current_job_id": 21' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("status", ["running", "failed"])
-def test_cancel_response_requires_a_terminal_read_before_resend(
+@pytest.mark.parametrize("status", ["running", "failed", "succeeded"])
+def test_resend_requires_cancelled_status(
     rig: Rig, status: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rig.status_after_cancel = status
     rig.lose_cancel_reply = status == "failed"
-    assert poll.main() == (trigger.UNREADABLE if status == "running" else 0)
+
+    assert poll.main() == {"running": trigger.UNREADABLE, "failed": 1, "succeeded": 0}[status]
     assert rig.api.events.count("cancel") == 1
-    assert ("sync" in rig.api.events) is (status == "failed")
+    assert "sync" not in rig.api.events
     if status == "running":
         assert not (tmp_path / "terminal.json").exists()
         assert rig.seconds == 1060
+        assert not CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT]).withdrawal_confirmed
+    else:
+        wait = CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT])
+        assert wait.ended_at is not None and wait.withdrawn_job is None
+        assert rig.evidence_jobs == [FIRST_JOB]
     assert "Airbyte returned a different job state after cancellation." in capsys.readouterr().err
+
+
+def test_cancel_conflict_preserves_the_original_success(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    def completed(url: str, token: str, body: bytes | None = None, *, timeout: float = 30) -> bytes:
+        if url.endswith("/api/v1/jobs/cancel"):
+            rig.states[FIRST_JOB] = "succeeded"
+            raise http_error(409)
+        return rig.airbyte(url, token, body, timeout=timeout)
+
+    monkeypatch.setattr(requeue, "request", completed)
+    assert poll.main() == 0
+    assert "sync" not in rig.api.events
+    assert rig.evidence_jobs == [FIRST_JOB]
 
 
 @pytest.mark.parametrize("outage", ["pods", "job", "readback", "cancel"])

@@ -162,11 +162,18 @@ function QueuedEvent({
 
 function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
   const { t } = useTranslation();
-  return stages.flatMap((stage) =>
-    (stage.waits ?? []).map((wait) => {
+  return stages.flatMap((stage) => {
+    const waits = stage.waits ?? [];
+    return waits.map((wait, index) => {
       if (!wait.withdrawn_job) return null;
       const resent =
-        stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job;
+        (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
+        waits
+          .slice(index + 1)
+          .some(
+            (later) =>
+              later.withdrawn_job && later.withdrawn_job !== wait.withdrawn_job
+          );
       const message = !wait.ended_at
         ? "connectors.runs.withdrawn.waiting"
         : resent
@@ -181,8 +188,8 @@ function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
           {wait.reason && ` • ${wait.reason}`}
         </p>
       );
-    })
-  );
+    });
+  });
 }
 
 function Timeline({ run, asOf }: { run: ConnectorRun; asOf: string }) {

@@ -47,7 +47,16 @@ struct CapacityWait {
     #[serde(default, deserialize_with = "optional_wait_field")]
     withdrawn_job: Option<u64>,
     #[serde(default, deserialize_with = "optional_wait_field")]
+    withdrawal_confirmed: Option<bool>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
     episode_started_at: Option<DateTime<Utc>>,
+}
+
+impl CapacityWait {
+    fn original_job(&self) -> Option<u64> {
+        self.withdrawn_job
+            .filter(|&job| job > 0 && self.withdrawal_confirmed != Some(true))
+    }
 }
 
 fn optional_wait_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -168,7 +177,12 @@ pub(super) fn observation(
         }
         apply_argo_phase(&mut stage, trigger, poll, workflow_end);
     }
-    if let Some(capacity) = capacity.as_ref().filter(|wait| wait.attempt == attempt) {
+    if let Some(capacity) = capacity.as_ref().filter(|wait| {
+        wait.attempt == attempt
+            || wait
+                .original_job()
+                .is_some_and(|job| stage.job == Some(job))
+    }) {
         if capacity.ended_at.is_none()
             && workflow_end.is_some()
             && nodes::phase(status).is_some_and(|phase| matches!(phase, "Failed" | "Error"))
@@ -286,7 +300,7 @@ fn apply_capacity_wait(
         reason: capacity.reason.as_deref().map(wait_text),
         withdrawn_job: capacity
             .withdrawn_job
-            .filter(|id| *id > 0)
+            .filter(|&id| id > 0 && capacity.withdrawal_confirmed == Some(true))
             .map(|id| id.to_string()),
         episode_started_at: capacity
             .episode_started_at
@@ -400,7 +414,10 @@ fn receipt(
             execution.is_none_or(|execution| receipt.workflow_started_at == execution)
                 && capacity.is_none_or(|wait| {
                     receipt.workflow_started_at == wait.workflow_started_at
-                        && receipt.attempt >= wait.attempt
+                        && (receipt.attempt >= wait.attempt
+                            || wait
+                                .original_job()
+                                .is_some_and(|job| receipt.job_id == Some(job)))
                 })
         })
         .max_by_key(|receipt| {

@@ -1855,6 +1855,46 @@ describe("connector workflow runs", () => {
     ]);
   });
 
+  it("remembers the first resend while the second withdrawal waits", async () => {
+    const started_at = stamp(-600);
+    await openRun({
+      ...run(1),
+      status: "queued",
+      started_at,
+      finished_at: null,
+      stages: [
+        {
+          stage: "bronze",
+          attempt: 1,
+          status: "queued",
+          airbyte_job_id: null,
+          waits: [
+            {
+              kind: "placement",
+              withdrawn_job: "19",
+              started_at,
+              ended_at: stamp(-500),
+              reason: "Insufficient memory",
+            },
+            {
+              kind: "placement",
+              withdrawn_job: "20",
+              started_at: stamp(-250),
+              ended_at: null,
+            },
+          ],
+        },
+      ],
+    });
+
+    const bronze = runSteps().getByText("Bronze").closest("li")!;
+    const lines = within(bronze).getAllByText(/Load cancelled/);
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
+      "Load cancelled: no room on a node. Waiting to send again.",
+    ]);
+  });
+
   it.each([
     [-181, false, "unknown"],
     [-181, true, "unknown"],

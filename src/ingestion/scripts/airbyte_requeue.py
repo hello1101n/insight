@@ -169,6 +169,7 @@ def abandon_withdrawal(store: WorkflowLaunch, metadata: WorkflowMetadata, wait: 
             "attempt": attempt,
             "ended_at": max(wait.started_at, datetime.now(UTC)),
             "withdrawn_job": None,
+            "withdrawal_confirmed": None,
             "withdrawn_pod": None,
             "watched_pods": None,
             "next_probe_at": None,
@@ -245,7 +246,17 @@ class Requeue:
         metadata = self.store.read()
         if superseded_wait(metadata, claim) is not None:
             return True
-        if metadata.started_at != claim.workflow_started_at or read_claim(metadata, claim.connection) != claim:
+        if metadata.started_at != claim.workflow_started_at:
+            return False
+        persisted = read_claim(metadata, claim.connection)
+        if persisted != claim:
+            pending = claim.model_copy(update={"outcome": "pending", "job_id": None, "pod_request": None})
+            if persisted == pending:
+                try:
+                    self.store.write(metadata, claim, timeout=CLAIM_WRITE_TIMEOUT_SECONDS)
+                except urllib.error.HTTPError as error:
+                    if error.code != 409:
+                        raise
             return False
 
         observation = self.observe(claim)
@@ -331,7 +342,7 @@ def wait_expired(wait: CapacityWait, limit_seconds: int, now: datetime) -> bool:
 class CancelGuard(Enum):
     READY = auto()
     ABANDON = auto()
-    AWAIT_TERMINAL = auto()
+    POD_UNAVAILABLE = auto()
 
 
 def finish_withdrawal(
@@ -341,6 +352,7 @@ def finish_withdrawal(
     deadline = time.monotonic() + min(retry_seconds, MAX_CANCEL_CONFIRMATION_SECONDS)
     cancel_sent = False
     await_terminal = False
+    cancel_error: urllib.error.HTTPError | None = None
     while True:
         try:
             state = read_job(url, token, claim)
@@ -353,18 +365,23 @@ def finish_withdrawal(
                     extra={"job_id": claim.job_id, "status": status},
                 )
             if status in TERMINAL_JOBS:
-                return cancel_sent
+                return False
+            if cancel_error is not None:
+                raise cancel_error
             if not await_terminal:
                 guard = cancel_guard(admission, url, token, claim, wait, jobs, state)
                 expired = wait_expired(wait, admission.settings.wait_limit_seconds, datetime.now(UTC))
-                if guard is CancelGuard.AWAIT_TERMINAL:
-                    await_terminal = True
-                elif not cancel_sent and (guard is CancelGuard.ABANDON or expired):
+                if not cancel_sent and (guard is CancelGuard.ABANDON or expired):
                     return False
                 elif guard is CancelGuard.READY and not expired and time.monotonic() < deadline:
                     cancel_sent = True
                     body = json.dumps({"id": claim.job_id}).encode()
-                    request(f"{url}/api/v1/jobs/cancel", token, body)
+                    try:
+                        request(f"{url}/api/v1/jobs/cancel", token, body)
+                    except urllib.error.HTTPError as error:
+                        if transient_error(error):
+                            raise
+                        cancel_error = error
                     await_terminal = True
                     continue
         except OSError as error:
@@ -389,7 +406,7 @@ def cancel_guard(
         return CancelGuard.ABANDON
     replication = admission.current_replication(claim.connection, claim.job_id)
     if replication is None or replication[1].metadata.deleted_at is not None:
-        return CancelGuard.AWAIT_TERMINAL
+        return CancelGuard.POD_UNAVAILABLE
 
     history = jobs(url, claim.connection, token)
     current = history[0] if history else None

@@ -6,6 +6,7 @@ import urllib.request
 from collections.abc import Callable
 from datetime import timedelta
 from io import BytesIO
+from uuid import UUID
 
 import airbyte_requeue as requeue
 import airbyte_requeue_fixture as fixtures
@@ -15,6 +16,7 @@ import pytest
 from airbyte_estimate import Settings
 from airbyte_launch import ANNOTATION, CAPACITY_WAIT, CapacityWait, Launch
 from airbyte_requeue_fixture import BASE, FIRST_JOB, OTHER, Rig, pod
+from pod_capacity import Pod
 from test_airbyte_admission import PODS_PATH, SETTINGS, http_error
 
 fixture = fixtures.fixture
@@ -126,6 +128,66 @@ def test_restart_waits_for_the_recorded_job_after_pod_removal(
         assert rig.evidence_jobs == completed == [FIRST_JOB]
         assert stored_wait(rig).attempt == claim.attempt
         assert stored_wait(rig).withdrawn_job is None
+
+
+def test_missing_pod_can_be_replaced_by_a_running_replication(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded_withdrawal(rig)
+    rig.pods[FIRST_JOB] = []
+    read_replication = requeue.Admission.current_replication
+
+    def replace_after_read(admission: requeue.Admission, connection: UUID, job: int) -> tuple[int, Pod] | None:
+        result = read_replication(admission, connection, job)
+        rig.pods[FIRST_JOB] = [pod(FIRST_JOB, scheduled=True, uid="example-new")]
+        return result
+
+    start = rig.seconds
+
+    def finish_later(seconds: float) -> None:
+        rig.sleep(seconds)
+        if rig.seconds - start >= 180:
+            rig.states[FIRST_JOB] = "succeeded"
+
+    monkeypatch.setattr(requeue.Admission, "current_replication", replace_after_read)
+    monkeypatch.setattr(requeue.time, "sleep", finish_later)
+
+    assert poll.main() == 0
+    assert rig.evidence_jobs == [FIRST_JOB]
+    assert "cancel" not in rig.api.events
+
+
+def test_unscheduled_replacement_recovers_after_receipt_write_outage(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.repeated_withdrawal = True
+    failed_writes = 0
+
+    def write(req: urllib.request.Request, **kwargs: object) -> BytesIO:
+        nonlocal failed_writes
+        if req.full_url.endswith("/workflows/example") and req.data is not None:
+            annotation = json.loads(req.data)["metadata"]["annotations"].get(ANNOTATION)
+            if annotation:
+                receipt = Launch.model_validate_json(annotation)
+                if receipt.job_id == FIRST_JOB + 1 and failed_writes < trigger.WRITE_ATTEMPTS:
+                    failed_writes += 1
+                    raise http_error(503)
+        return rig.urlopen(req, **kwargs)
+
+    def airbyte(url: str, token: str, body: bytes | None = None, *, timeout: float = 30) -> bytes:
+        if url.endswith("/api/v1/connections/sync") and rig.history[0] == FIRST_JOB + 1:
+            rig.repeated_withdrawal = False
+        return rig.airbyte(url, token, body, timeout=timeout)
+
+    def tick(seconds: float) -> None:
+        rig.sleep(seconds)
+        if rig.seconds > 1450 and rig.states.get(FIRST_JOB + 1) == "running":
+            rig.states[FIRST_JOB + 1] = "failed"
+
+    monkeypatch.setattr(urllib.request, "urlopen", write)
+    monkeypatch.setattr(trigger, "request", airbyte)
+    monkeypatch.setattr(trigger.time, "sleep", tick)
+
+    assert poll.main() == 0
+    assert failed_writes == trigger.WRITE_ATTEMPTS
+    assert rig.api.events.count("cancel") == rig.api.events.count("sync") == 2
+    assert rig.evidence_jobs == [FIRST_JOB + 2]
 
 
 def test_abandoned_wait_keeps_the_live_claim_visible(rig: Rig) -> None:

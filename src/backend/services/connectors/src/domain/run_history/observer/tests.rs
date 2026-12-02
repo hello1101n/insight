@@ -576,6 +576,34 @@ fn bronze_launch_mark(execution: i64, attempt: u32, job_id: u64) -> Value {
 }
 
 #[test]
+fn an_unconfirmed_withdrawal_keeps_the_airbyte_job_visible() -> Result<()> {
+    for terminated in [false, true] {
+        let mut replay = CapacityReplay::new(at(1))?;
+        replay.launch(1, Some(19), "accepted");
+        let mut wait = replay.wait(2, 1, Some(19));
+        wait["withdrawal_confirmed"] = json!(false);
+        replay.annotate("capacity-wait", wait);
+        if terminated {
+            replay.wf.data["status"]["phase"] = json!("Failed");
+            replay.wf.data["status"]["finishedAt"] = json!(at(3));
+        }
+        let (stage, lookup) = bronze::observation(
+            &replay.wf,
+            at(1),
+            &HashMap::new(),
+            terminated.then(|| at(3)),
+        );
+        assert!(lookup);
+        assert_eq!(stage.job, Some(19));
+        assert_eq!(
+            stage.capacity_wait.and_then(|wait| wait.withdrawn_job),
+            None
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Result<()> {
     let text = "é".repeat(501);
     for (field, invalid) in [
@@ -584,6 +612,7 @@ fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Re
         ("withdrawn_job", json!(-1)),
         ("withdrawn_job", json!(0)),
         ("withdrawn_job", json!("19")),
+        ("withdrawal_confirmed", json!("invalid")),
         ("episode_started_at", json!("invalid")),
         ("episode_started_at", json!(at(4))),
     ] {
@@ -592,6 +621,7 @@ fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Re
         mark["holder"] = json!(text);
         mark["reason"] = json!(text);
         mark["withdrawn_job"] = json!(19);
+        mark["withdrawal_confirmed"] = json!(true);
         mark["episode_started_at"] = json!(at(2));
         mark[field] = invalid;
         wf.metadata.annotations.get_or_insert_default().insert(
@@ -613,7 +643,7 @@ fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Re
         );
         assert_eq!(
             wait.withdrawn_job.as_deref(),
-            (field != "withdrawn_job").then_some("19")
+            (!matches!(field, "withdrawn_job" | "withdrawal_confirmed")).then_some("19")
         );
         assert_eq!(
             wait.episode_started_at,
@@ -696,6 +726,7 @@ impl CapacityReplay {
         });
         if let Some(job) = withdrawn {
             mark["withdrawn_job"] = json!(job);
+            mark["withdrawal_confirmed"] = json!(true);
             mark["withdrawn_pod"] = json!("example-pod");
             mark["watched_pods"] = json!(["cccccccc-cccc-cccc-cccc-cccccccccccc"]);
             mark["probe_delay_seconds"] = json!(300);
