@@ -92,7 +92,10 @@ written to the GitHub job summary on CI).
 - Make every `condition`, `predicate` and `stop_condition` render `True` or
   `False`. CDK 7.27 reads a rendered `None` as true, so
   `{{ a and b.get('x') }}` passes when `x` is missing. Write
-  `{{ a and b.get('x') not in (none, '') }}`.
+  `{{ a and b.get('x') not in (none, '') }}`. `meta/test_condition_renders.py`
+  renders each one with every field missing and with every field present, and
+  fails on a result that is not a bool. Add an exception to its allowlist only
+  with a reason.
 - CDK interpolation literal-evals rendered Jinja values: a numeric-string id in
   `{{ record['id'] }}` becomes an `int` in the emitted record (and in the
   generated schema — cf. `jira_projects.project_id: number`).
