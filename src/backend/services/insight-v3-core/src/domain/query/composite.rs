@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::domain::definition::DefinitionId;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    FieldLabel, MetricQueryError, OrderBy, Unit, imposed_limit, is_identifier,
+    FieldLabel, MetricQueryError, Money, OrderBy, Unit, imposed_limit, is_identifier,
 };
 
 pub(crate) use admission::{Admitted, Candidate};
@@ -64,6 +64,7 @@ enum Field {
         column: String,
         unit: Option<Unit>,
         label: Option<FieldLabel>,
+        money: Option<Money>,
     },
     Ratio {
         as_name: String,
@@ -72,6 +73,7 @@ enum Field {
         percent: bool,
         unit: Option<Unit>,
         label: Option<FieldLabel>,
+        money: Option<Money>,
     },
 }
 
@@ -91,6 +93,12 @@ impl Field {
     fn label(&self) -> Option<&FieldLabel> {
         match self {
             Self::Pick { label, .. } | Self::Ratio { label, .. } => label.as_ref(),
+        }
+    }
+
+    fn money(&self) -> Option<&Money> {
+        match self {
+            Self::Pick { money, .. } | Self::Ratio { money, .. } => money.as_ref(),
         }
     }
 }
@@ -122,12 +130,18 @@ struct RawField {
     unit: Option<Unit>,
     #[serde(default)]
     label: Option<FieldLabel>,
+    #[serde(default)]
+    money: Option<Money>,
 }
 
 impl TryFrom<RawField> for Field {
     type Error = CompositeError;
 
     fn try_from(raw: RawField) -> Result<Self, Self::Error> {
+        if raw.money.is_some() && (raw.unit.is_some() || raw.percent) {
+            return Err(CompositeError::Money(raw.as_name));
+        }
+
         match (raw.field, raw.divide) {
             (Some(read), None) if !raw.percent => {
                 let Some((alias, column)) = read.split_once('.') else {
@@ -143,6 +157,7 @@ impl TryFrom<RawField> for Field {
                     column: column.to_owned(),
                     unit: raw.unit,
                     label: raw.label,
+                    money: raw.money,
                 })
             }
             (None, Some([numerator, denominator])) => Ok(Self::Ratio {
@@ -152,6 +167,7 @@ impl TryFrom<RawField> for Field {
                 percent: raw.percent,
                 unit: raw.unit,
                 label: raw.label,
+                money: raw.money,
             }),
             (Some(_), None) => Err(CompositeError::Percent(raw.as_name)),
             (Some(_), Some(_)) | (None, None) => Err(CompositeError::FieldShape(raw.as_name)),
@@ -326,6 +342,8 @@ pub(crate) enum CompositeError {
     Pick(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     Unit(String),
+    #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
+    Money(String),
     #[error(
         "`{0}` cannot name a field: it must be 1-128 letters, digits or underscores, not begin \
          with `__`, not be `bucket`, and not repeat a key or another field"

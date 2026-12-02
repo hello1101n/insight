@@ -216,6 +216,12 @@ export interface DashboardWidget {
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
   labels?: Partial<Record<string, string>>;
+  money?: Partial<Record<string, Money>>;
+}
+
+export interface Money {
+  currency: string;
+  cents: boolean;
 }
 
 export type GrantLevel = "viewer" | "editor";

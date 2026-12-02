@@ -19,6 +19,7 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
+  type Money,
   type Target,
   type Widget,
 } from "@/api/custom-client";
@@ -98,6 +99,13 @@ const isPercent = (format: ValueFormat | undefined) =>
 const isDuration = (format: ValueFormat | undefined) =>
   format?.value_type === "duration";
 
+const isCurrency = (format: ValueFormat | undefined) =>
+  format?.value_type === "currency";
+
+// INVARIANT: a duration and a currency show the exact value, as rounding loses a part of a duration or a cent of an amount.
+const exact = (format: ValueFormat | undefined) =>
+  isDuration(format) || isCurrency(format);
+
 const formatted = (format: ValueFormat | undefined) =>
   format ? { value_format: format } : {};
 
@@ -110,9 +118,17 @@ const EVERY_X_LABEL = {
 } as const;
 
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
-function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
+function formatOf({
+  percents = [],
+  units = {},
+  money = {},
+}: DashboardWidget): FormatOf {
   return (...columns) => {
     if (columns.every((name) => percents.includes(name))) return PERCENT;
+
+    const currency = money[columns[0]]?.currency;
+    if (currency && columns.every((name) => money[name]?.currency === currency))
+      return { value_type: "currency", currency };
 
     const unit = units[columns[0]];
     if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
@@ -371,7 +387,7 @@ function heatmap(
     "r",
     "v",
     isPercent(format),
-    isDuration(format) ? undefined : rounded
+    exact(format) ? undefined : rounded
   );
 
   if (widget.y !== undefined) {
@@ -507,6 +523,7 @@ function drawn(
       const cellOf = (read: string, shown: ValueFormat | undefined) => {
         const at = `r[${column(read)}]`;
         if (isPercent(shown)) return number("r", column(read), true, rounded);
+        if (isCurrency(shown)) return number("r", column(read));
         return isDuration(shown) ? linked(at) : tableCell(at);
       };
       return {
@@ -596,8 +613,7 @@ function drawn(
     case "stat": {
       const shown = format(widget.value);
       const percent = isPercent(shown);
-      // INVARIANT: the current stat writes a duration from the exact value, and a rounded value can lose a part.
-      const round = !isDuration(shown);
+      const round = !exact(shown);
       const reference = widget.compare
         ? `, 'reference_value': ${previousFigure(widget.value, percent, round)}`
         : "";
@@ -875,13 +891,27 @@ const tableValue = (value: unknown) => {
   return text === null ? value : { text, value };
 };
 
+// INVARIANT: a cents column holds hundredths of its currency, and a FrontX currency format reads whole units.
+function wholeUnits(
+  columns: string[],
+  money: Partial<Record<string, Money>>
+): (value: unknown, at: number) => unknown {
+  const cents = columns.map((name) => money[name]?.cents === true);
+  return (value, at) =>
+    cents[at] && typeof value === "number" ? value / 100 : value;
+}
+
 export function frontxAnswer(
   answer: MetricResult,
-  widget: Widget
+  widget: Widget,
+  money: Partial<Record<string, Money>> = {}
 ): FrontxAnswer {
+  const whole = wholeUnits(answer.columns, money);
   const result = {
     ...answer,
-    rows: answer.rows.map((row) => row.map(scalar)),
+    rows: answer.rows.map((row) =>
+      row.map((value, at) => whole(scalar(value), at))
+    ),
   };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])

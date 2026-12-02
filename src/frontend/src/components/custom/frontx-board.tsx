@@ -85,11 +85,12 @@ const host: DashboardHost = {
         : undefined,
     ]);
 
-    const answer = frontxAnswer(result, run.widget.body);
+    const answer = frontxAnswer(result, run.widget.body, run.widget.money);
     if (earlier === undefined) return answer;
     return {
       ...answer,
-      previous: earlier && frontxAnswer(earlier, run.widget.body),
+      previous:
+        earlier && frontxAnswer(earlier, run.widget.body, run.widget.money),
     };
   },
 };

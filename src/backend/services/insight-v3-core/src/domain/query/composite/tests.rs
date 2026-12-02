@@ -567,3 +567,77 @@ fn a_composite_field_that_is_not_a_number_cannot_carry_a_unit() {
         Err(CompositeError::Unit(ref name)) if name == "latest"
     ));
 }
+
+#[test]
+fn a_composite_field_keeps_the_money_of_the_column_it_reads_unless_it_names_its_own() {
+    let usd_cents = json!({ "currency": "USD", "cents": true });
+    let incidents = per_team(
+        "incidents",
+        &[
+            counted(),
+            json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost", "money": usd_cents }),
+        ],
+        &[],
+    );
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let composite = composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "cost", "field": "incidents.cost" },
+            { "as_name": "cost_eur", "field": "incidents.cost", "money": { "currency": "EUR" } },
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"], "money": { "currency": "USD", "cents": true } }
+        ]
+    }));
+
+    let compiled = compiled(
+        &composite,
+        &[("incidents", incidents), ("deploys", deploys)],
+        &Window::legacy(),
+    );
+
+    let served = serde_json::to_value(compiled.money())
+        .unwrap_or_else(|error| panic!("money serialises: {error}"));
+    assert_eq!(
+        served,
+        json!({
+            "cost": usd_cents,
+            "cost_eur": { "currency": "EUR", "cents": false },
+            "cost_per_deploy": usd_cents
+        })
+    );
+}
+
+#[test]
+fn a_composite_field_refuses_money_beside_a_unit_or_a_percent() {
+    let usd = json!({ "currency": "USD" });
+    let refused = [
+        json!({ "as_name": "spend", "field": "incidents.count", "unit": "h", "money": usd }),
+        json!({ "as_name": "spend", "divide": ["incidents", "deploys"], "percent": true, "money": usd }),
+    ];
+
+    for field in refused {
+        let body = json!({
+            "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+            "group_by": ["team"],
+            "fields": [
+                { "as_name": "incidents", "field": "incidents.count" },
+                { "as_name": "deploys", "field": "deploys.count" },
+                field.clone()
+            ]
+        });
+
+        let refusal = serde_json::from_value::<Composite>(body);
+
+        let Err(error) = refusal else {
+            panic!("should be refused: {field}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("`spend` is an amount of `money`"),
+            "{field}: {error}"
+        );
+    }
+}

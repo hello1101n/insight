@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, OrderBy, Unit, bound_by, ratio_sql,
+    Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, Money, OrderBy, Unit, bound_by,
+    ratio_sql,
 };
 
 #[derive(Debug)]
@@ -20,6 +21,7 @@ struct Folded {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    money: BTreeMap<String, Money>,
 }
 
 impl Folded {
@@ -35,6 +37,9 @@ impl Folded {
         }
         if let Some(unit) = child.compiled.unit_of(column) {
             self.units.insert(as_name.to_owned(), unit);
+        }
+        if let Some(money) = child.compiled.money_of(column) {
+            self.money.insert(as_name.to_owned(), money.clone());
         }
     }
 }
@@ -88,6 +93,7 @@ impl Composite {
             folded.percents,
             folded.exacts,
             folded.units,
+            folded.money,
         )
     }
 
@@ -170,6 +176,11 @@ impl Composite {
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
+            }
+            if let Some(money) = field.money() {
+                folded
+                    .money
+                    .insert(field.as_name().to_owned(), money.clone());
             }
             folded
                 .parts

@@ -85,6 +85,9 @@ impl Composite {
             if field.unit().is_some() && kind != ColumnKind::Number {
                 return Err(CompositeError::Unit(field.as_name().to_owned()));
             }
+            if field.money().is_some() && kind != ColumnKind::Number {
+                return Err(CompositeError::Money(field.as_name().to_owned()));
+            }
             kinds.push((field.as_name().to_owned(), kind));
         }
 

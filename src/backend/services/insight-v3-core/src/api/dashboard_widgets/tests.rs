@@ -93,6 +93,7 @@ struct Case {
     percents: Option<Value>,
     units: Option<Value>,
     labels: Option<Value>,
+    money: Option<Value>,
 }
 
 fn cases() -> [Case; 5] {
@@ -110,6 +111,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["share"])),
             units: Some(json!({ "review": "h" })),
             labels: Some(json!({ "review": "Review time" })),
+            money: None,
         },
         Case {
             widget: "over-a-table",
@@ -125,7 +127,8 @@ fn cases() -> [Case; 5] {
                         "when": [{ "column": "outcome", "type": "string", "op": "eq", "value": "failure" }]
                     },
                     { "divide": ["failed", "runs"], "type": "float", "as_name": "failure_share", "percent": true },
-                    { "column": "duration_s", "type": "int", "agg": "avg", "as_name": "wait", "unit": "s" }
+                    { "column": "duration_s", "type": "int", "agg": "avg", "as_name": "wait", "unit": "s" },
+                    { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend", "money": { "currency": "USD", "cents": true } }
                 ],
                 "group_by": ["pipeline_name"],
                 "order_by": { "field": "pipeline_name" }
@@ -133,6 +136,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["failure_share"])),
             units: Some(json!({ "wait": "s" })),
             labels: None,
+            money: Some(json!({ "spend": { "currency": "USD", "cents": true } })),
         },
         Case {
             widget: "combined",
@@ -148,6 +152,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["rate"])),
             units: Some(json!({ "minutes": "min" })),
             labels: Some(json!({ "rate": "Minutes per deploy" })),
+            money: None,
         },
         Case {
             widget: "plain-count",
@@ -158,6 +163,7 @@ fn cases() -> [Case; 5] {
             percents: None,
             units: None,
             labels: None,
+            money: None,
         },
         Case {
             widget: "not-compilable",
@@ -168,6 +174,7 @@ fn cases() -> [Case; 5] {
             percents: None,
             units: None,
             labels: None,
+            money: None,
         },
     ]
 }
@@ -209,7 +216,8 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn each_listed_widget_names_the_percent_duration_and_labelled_columns_of_its_metric() -> R {
+async fn each_listed_widget_names_the_percent_duration_labelled_and_money_columns_of_its_metric()
+-> R {
     let harness = Harness::new();
     let cases = cases();
     harness.board_of(&cases).await?;
@@ -233,6 +241,7 @@ async fn each_listed_widget_names_the_percent_duration_and_labelled_columns_of_i
         );
         assert_eq!(widget.get("units"), case.units.as_ref(), "{id}: {widget}");
         assert_eq!(widget.get("labels"), case.labels.as_ref(), "{id}: {widget}");
+        assert_eq!(widget.get("money"), case.money.as_ref(), "{id}: {widget}");
     }
 
     Ok(())

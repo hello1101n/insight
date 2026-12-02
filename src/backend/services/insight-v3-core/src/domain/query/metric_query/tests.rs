@@ -2384,3 +2384,60 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
         Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
     ));
 }
+
+#[test]
+fn a_money_field_carries_its_currency_into_the_compiled_query() {
+    let metric = query(json!({
+        "table": "silver.class_ai_assistant_usage",
+        "fields": [
+            { "column": "tool", "type": "string", "as_name": "tool" },
+            { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend", "money": { "currency": "USD", "cents": true } },
+            { "column": "cost", "type": "float", "agg": "avg", "as_name": "average", "money": { "currency": "EUR" } },
+            { "agg": "count", "type": "int", "as_name": "sessions" }
+        ],
+        "group_by": ["tool"]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    let served = serde_json::to_value(compiled.money())
+        .unwrap_or_else(|error| panic!("money serialises: {error}"));
+    assert_eq!(
+        served,
+        json!({
+            "spend": { "currency": "USD", "cents": true },
+            "average": { "currency": "EUR", "cents": false }
+        })
+    );
+}
+
+#[test]
+fn money_on_text_a_duration_or_a_percent_is_refused() {
+    let usd = json!({ "currency": "USD" });
+    let refused = [
+        json!({ "column": "tool", "type": "string", "as_name": "spend", "money": usd }),
+        json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "spend", "unit": "h", "money": usd }),
+        json!({ "divide": ["cost", "runs"], "type": "float", "as_name": "spend", "percent": true, "money": usd }),
+    ];
+
+    for field in refused {
+        let metric = query(json!({
+            "table": "silver.runs",
+            "fields": [
+                { "column": "cost", "type": "int", "agg": "sum", "as_name": "cost" },
+                { "agg": "count", "type": "int", "as_name": "runs" },
+                field.clone()
+            ]
+        }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::Money(ref name)) if name == "spend"
+            ),
+            "should refuse: {field}"
+        );
+    }
+}

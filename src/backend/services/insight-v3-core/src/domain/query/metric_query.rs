@@ -4,6 +4,7 @@ mod engine;
 mod field;
 mod filter;
 mod label;
+mod money;
 pub(crate) mod over;
 mod people;
 mod runner;
@@ -24,6 +25,7 @@ pub(crate) use engine::TableEngine;
 pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
+pub(crate) use money::Money;
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 
@@ -421,6 +423,7 @@ pub(crate) struct CompiledQuery {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    money: BTreeMap<String, Money>,
     hidden: Vec<String>,
     numbered: bool,
 }
@@ -433,6 +436,7 @@ impl CompiledQuery {
         percents: Vec<String>,
         exacts: Vec<String>,
         units: BTreeMap<String, Unit>,
+        money: BTreeMap<String, Money>,
     ) -> Self {
         Self {
             sql,
@@ -441,6 +445,7 @@ impl CompiledQuery {
             percents,
             exacts,
             units,
+            money,
             hidden: Vec::new(),
             numbered: false,
         }
@@ -468,6 +473,14 @@ impl CompiledQuery {
 
     pub(crate) fn units(&self) -> &BTreeMap<String, Unit> {
         &self.units
+    }
+
+    pub(crate) fn money_of(&self, column: &str) -> Option<&Money> {
+        self.money.get(column)
+    }
+
+    pub(crate) fn money(&self) -> &BTreeMap<String, Money> {
+        &self.money
     }
 
     pub(crate) fn hidden(&self) -> &[String] {
@@ -526,6 +539,8 @@ pub(crate) enum MetricQueryError {
     ClocklessWindow,
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     UnitOnText(String),
+    #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
+    Money(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
     #[error(transparent)]

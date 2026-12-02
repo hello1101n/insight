@@ -8,7 +8,7 @@ use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::{CompiledQuery, FieldLabel, Unit};
+use crate::domain::query::metric_query::{CompiledQuery, FieldLabel, Money, Unit};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct DrawnWidget {
@@ -22,6 +22,8 @@ pub(crate) struct DrawnWidget {
     units: BTreeMap<String, Unit>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     labels: BTreeMap<String, FieldLabel>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    money: BTreeMap<String, Money>,
 }
 
 #[derive(Debug, Default)]
@@ -58,9 +60,15 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
-            let (percents, units) = reading
+            let (percents, units, money) = reading
                 .compiled
-                .map(|compiled| (compiled.percents().to_vec(), compiled.units().clone()))
+                .map(|compiled| {
+                    (
+                        compiled.percents().to_vec(),
+                        compiled.units().clone(),
+                        compiled.money().clone(),
+                    )
+                })
                 .unwrap_or_default();
 
             drawn.push(DrawnWidget {
@@ -71,6 +79,7 @@ impl Surfaces<'_> {
                 percents,
                 units,
                 labels: reading.labels,
+                money,
             });
         }
 
@@ -151,7 +160,7 @@ impl Surfaces<'_> {
                     metric_id = metric.as_str(),
                     error_kind = error.kind(),
                     %error,
-                    "the metric of a listed widget did not compile; the list omits its percents and units"
+                    "the metric of a listed widget did not compile; the list omits its percents, units and money"
                 );
                 None
             }

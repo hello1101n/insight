@@ -2541,3 +2541,127 @@ describe("frontxBoard column names", () => {
     });
   });
 });
+
+describe("frontxBoard money columns", () => {
+  const MONEY: DashboardWidget["money"] = {
+    spend: { currency: "USD", cents: true },
+    average: { currency: "USD", cents: false },
+    refund: { currency: "EUR", cents: false },
+  };
+
+  function moneyCell(body: Widget) {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", body), money: MONEY },
+    ]);
+    return dashboardOf(board).layout.cells[0];
+  }
+
+  function moneyData(body: Widget, answer: MetricResult) {
+    const cell = moneyCell(body);
+    const data = compileTransform(bound(cell).data.transform).evaluate({
+      response: frontxAnswer(answer, body, MONEY),
+    });
+    return { format: cell.widget.value_format, data };
+  }
+
+  const shown = (
+    value: unknown,
+    format: ReturnType<typeof moneyData>["format"]
+  ) => formatValue(value as number, format, "en");
+
+  it.each<[string, number, string]>([
+    ["spend", 1250, "$12.50"],
+    ["spend", 123456, "$1,234.56"],
+    ["average", 1234.56, "$1,234.56"],
+    ["refund", 9.5, "€9.50"],
+  ])("shows a stat of %s %s as %s, every cent kept", (value, stored, text) => {
+    const stat: Widget = { type: "stat", metric: "m", value };
+
+    const { format, data } = moneyData(stat, {
+      columns: [value],
+      rows: [[stored]],
+    });
+
+    expect(shown((data as { value: number }).value, format)).toBe(text);
+  });
+
+  it("draws a chart of cents in whole units of the currency, and keeps its target as given", () => {
+    const line: Widget = {
+      type: "line",
+      metric: "m",
+      x: "team",
+      y: "spend",
+      target: { value: 20 },
+    };
+
+    const { format, data } = moneyData(line, {
+      columns: ["team", "spend"],
+      rows: [
+        ["Atlas", 1250],
+        ["Borealis", null],
+      ],
+    });
+
+    expect(format).toEqual({ value_type: "currency", currency: "USD" });
+    expect(data).toEqual({
+      series: [
+        {
+          name: "Spend",
+          points: [
+            { x: "Atlas", y: 12.5 },
+            { x: "Borealis", y: null },
+          ],
+        },
+      ],
+    });
+    expect(moneyCell(line).widget.render).toMatchObject({
+      reference_lines: [{ value: 20 }],
+    });
+  });
+
+  it("gives a money table column its currency and the exact amount, and leaves the others", () => {
+    const table: Widget = {
+      type: "table",
+      metric: "m",
+      columns: ["team", "spend", "runs"],
+    };
+
+    const { data } = moneyData(table, {
+      columns: ["team", "spend", "runs"],
+      rows: [["Atlas", 123456, 12.345]],
+    });
+
+    expect(moneyCell(table).widget.render).toMatchObject({
+      columns: [
+        { key: "c0", title: "Team" },
+        {
+          key: "c1",
+          title: "Spend",
+          value_format: { value_type: "currency", currency: "USD" },
+        },
+        { key: "c2", title: "Runs" },
+      ],
+    });
+    expect(data).toEqual({ rows: [["Atlas", 1234.56, 12.3]], total_rows: 1 });
+  });
+
+  it("gives no currency to columns of two currencies, and none to a column without money", () => {
+    const funnel: Widget = {
+      type: "funnel",
+      metric: "m",
+      stages: ["average", "refund"],
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "team", y: "runs" };
+
+    expect(moneyCell(funnel).widget).not.toHaveProperty("value_format");
+    expect(moneyCell(bar).widget).not.toHaveProperty("value_format");
+  });
+
+  it("leaves the stored amounts alone for a caller that names no money", () => {
+    const stat: Widget = { type: "stat", metric: "m", value: "spend" };
+
+    expect(
+      frontxAnswer({ columns: ["spend"], rows: [[1250]] }, stat).rows
+    ).toEqual([[1250]]);
+  });
+});

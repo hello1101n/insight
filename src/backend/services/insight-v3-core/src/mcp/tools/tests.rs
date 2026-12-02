@@ -391,6 +391,21 @@ fn put_metric_tells_a_client_how_to_label_a_column() {
 }
 
 #[test]
+fn put_metric_tells_a_client_how_to_declare_money_and_cents() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"money\": {\"currency\": \"USD\"}"),
+        "{description}"
+    );
+    assert!(description.contains("`\"cents\": true`"), "{description}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_combine_metrics() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {

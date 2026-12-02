@@ -7,7 +7,7 @@ use super::filter::FilterBind;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, MetricQuery, MetricQueryError, RECORD_COLUMN,
+    ColumnKind, CompiledQuery, FACT_ALIAS, MetricQuery, MetricQueryError, Money, RECORD_COLUMN,
     RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
@@ -146,6 +146,13 @@ impl MetricQuery {
             .collect()
     }
 
+    fn money(&self) -> BTreeMap<String, Money> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.as_name.clone(), field.money.clone()?)))
+            .collect()
+    }
+
     fn check_grouping(&self, as_names: &HashSet<&str>) -> Result<(), MetricQueryError> {
         for group in &self.group_by {
             if !is_identifier(group) {
@@ -194,6 +201,11 @@ impl MetricQuery {
             };
             if field.unit.is_some() && result_type == FieldType::String {
                 return Err(MetricQueryError::UnitOnText(field.as_name.clone()));
+            }
+            let plain_number =
+                result_type != FieldType::String && field.unit.is_none() && !field.percent;
+            if field.money.is_some() && !plain_number {
+                return Err(MetricQueryError::Money(field.as_name.clone()));
             }
             selection
                 .column_types
@@ -384,6 +396,7 @@ impl MetricQuery {
             percents: self.names_marked(|field| field.percent),
             exacts: self.names_marked(|field| field.exact),
             units: self.units(),
+            money: self.money(),
             hidden,
             numbered,
         })
@@ -679,6 +692,7 @@ impl MetricQuery {
                 .map(|(_, field)| field.as_name.clone())
                 .collect(),
             units: self.record_units(),
+            money: BTreeMap::new(),
             hidden,
             numbered,
         })
@@ -825,6 +839,7 @@ impl MetricQuery {
                 .map(|unit| ("value".to_owned(), unit))
                 .into_iter()
                 .collect(),
+            money: BTreeMap::new(),
             hidden: Vec::new(),
             numbered: false,
         })
