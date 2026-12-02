@@ -25,6 +25,13 @@ fn bounds(window: &Window) -> Bounds {
     }
 }
 
+fn asked(window: &Window) -> AskedRange {
+    match window {
+        Window::Unwindowed => panic!("a resolved range is a requested window"),
+        Window::Requested { asked, .. } => *asked,
+    }
+}
+
 fn cap(token: &str) -> MaximumRange {
     MaximumRange::parse(token).unwrap_or_else(|error| panic!("`{token}` parses: {error}"))
 }
@@ -160,9 +167,32 @@ fn maximum_range_accepts_its_exact_boundary_and_rejects_wider_or_unbounded() {
     let wider = resolve("2026-01-31/2026-03-01", now);
     let unbounded = resolve("inf", now);
 
-    assert!(month.allows(&exact));
-    assert!(!month.allows(&wider));
-    assert!(!month.allows(&unbounded));
+    assert!(month.allows(asked(&exact)));
+    assert!(!month.allows(asked(&wider)));
+    assert!(!month.allows(asked(&unbounded)));
+}
+
+#[test]
+fn a_window_decoded_from_a_cursor_is_capped_by_the_bounds_it_reads() {
+    let year = Bounds::Finite {
+        from: utc(2025, 9, 1, 0),
+        to: utc(2026, 9, 1, 0),
+    };
+    let month = Bounds::Finite {
+        from: utc(2026, 8, 1, 0),
+        to: utc(2026, 9, 1, 0),
+    };
+    let written = serde_json::json!({
+        "Requested": { "bounds": year, "grain": null, "asked": month }
+    });
+
+    let decoded: Window = serde_json::from_value(written)
+        .unwrap_or_else(|error| panic!("the written window decodes: {error}"));
+
+    assert!(
+        !cap("P1M").allows(asked(&decoded)),
+        "should refuse a year that a cursor says a reader asked for as a month"
+    );
 }
 
 #[test]
