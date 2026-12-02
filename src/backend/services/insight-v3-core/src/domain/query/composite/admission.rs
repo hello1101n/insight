@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery, Unit};
 
 use super::{Alias, Composite, CompositeError, Field};
 
@@ -77,15 +77,23 @@ impl Composite {
             };
             kinds.push((key.clone(), kind));
         }
+        let mut units: Vec<(&str, Option<Unit>)> = Vec::with_capacity(self.fields.len());
         for field in &self.fields {
-            let kind = match field {
-                Field::Pick { alias, column, .. } => value_kind(children, &keys, alias, column)?,
-                Field::Ratio { .. } => ColumnKind::Number,
+            let (kind, read_unit) = match field {
+                Field::Pick { alias, column, .. } => value_of(children, &keys, alias, column)?,
+                Field::Ratio { .. } => (ColumnKind::Number, None),
+                Field::Total {
+                    as_name, addends, ..
+                } => (
+                    ColumnKind::Number,
+                    added_unit(as_name, addends, &kinds, &units)?,
+                ),
             };
             if field.unit().is_some() && kind != ColumnKind::Number {
                 return Err(CompositeError::Unit(field.as_name().to_owned()));
             }
             kinds.push((field.as_name().to_owned(), kind));
+            units.push((field.as_name(), field.unit().or(read_unit)));
         }
 
         Ok(Admitted {
@@ -128,12 +136,12 @@ fn keys_differ(child: &Candidate<'_>, keys: &BTreeSet<&str>) -> CompositeError {
     }
 }
 
-fn value_kind(
+fn value_of(
     children: &[Candidate<'_>],
     keys: &BTreeSet<&str>,
     alias: &str,
     column: &str,
-) -> Result<ColumnKind, CompositeError> {
+) -> Result<(ColumnKind, Option<Unit>), CompositeError> {
     let Some(child) = children.iter().find(|child| child.alias.as_str() == alias) else {
         return Err(CompositeError::Unread(alias.to_owned()));
     };
@@ -145,13 +153,56 @@ fn value_kind(
         .collect();
 
     match kind_of(&child.kinds, column) {
-        Some(kind) if values.contains(column) => Ok(kind),
+        Some(kind) if values.contains(column) => Ok((kind, child.query.unit_of(column))),
         Some(_) | None => Err(CompositeError::NotAValue {
             alias: alias.to_owned(),
             column: column.to_owned(),
             values: listed(&values),
         }),
     }
+}
+
+fn added_unit(
+    as_name: &str,
+    addends: &[String],
+    kinds: &[(String, ColumnKind)],
+    units: &[(&str, Option<Unit>)],
+) -> Result<Option<Unit>, CompositeError> {
+    if let Some(name) = addends
+        .iter()
+        .find(|name| kind_of(kinds, name) != Some(ColumnKind::Number))
+    {
+        return Err(CompositeError::NotANumber {
+            as_name: as_name.to_owned(),
+            name: name.clone(),
+        });
+    }
+
+    let unit_of = |name: &str| {
+        units
+            .iter()
+            .find(|(named, _)| *named == name)
+            .and_then(|(_, unit)| *unit)
+    };
+    let Some((first, rest)) = addends.split_first() else {
+        return Ok(None);
+    };
+    let first_unit = unit_of(first);
+    if let Some(other) = rest.iter().find(|name| unit_of(name) != first_unit) {
+        return Err(CompositeError::Units {
+            as_name: as_name.to_owned(),
+            first: first.clone(),
+            first_unit: unit_named(first_unit),
+            other: other.clone(),
+            other_unit: unit_named(unit_of(other)),
+        });
+    }
+
+    Ok(first_unit)
+}
+
+fn unit_named(unit: Option<Unit>) -> String {
+    unit.map_or("no unit", Unit::as_str).to_owned()
 }
 
 fn kind_of(kinds: &[(String, ColumnKind)], column: &str) -> Option<ColumnKind> {

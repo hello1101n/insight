@@ -37,6 +37,27 @@ impl Folded {
             self.units.insert(as_name.to_owned(), unit);
         }
     }
+
+    fn total(&mut self, as_name: &str, addends: &[String]) {
+        let whole = addends
+            .iter()
+            .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
+        let field_type = if whole {
+            FieldType::Int
+        } else {
+            FieldType::Float
+        };
+        self.column_types.insert(as_name.to_owned(), field_type);
+
+        // INVARIANT: admission refuses addends with different units.
+        let unit = addends
+            .first()
+            .and_then(|name| self.units.get(name))
+            .copied();
+        if let Some(unit) = unit {
+            self.units.insert(as_name.to_owned(), unit);
+        }
+    }
 }
 
 impl Composite {
@@ -167,6 +188,13 @@ impl Composite {
 
                     ratio_sql(numerator, denominator, *percent)
                 }
+                Field::Total {
+                    as_name, addends, ..
+                } => {
+                    folded.total(as_name, addends);
+
+                    total_sql(addends)
+                }
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
@@ -188,6 +216,12 @@ fn picked(index: usize, adds_up: bool) -> String {
     } else {
         one
     }
+}
+
+fn total_sql(addends: &[String]) -> String {
+    let terms: Vec<String> = addends.iter().map(|name| format!("`{name}`")).collect();
+
+    format!("({})", terms.join(" + "))
 }
 
 fn slot(index: usize) -> String {
