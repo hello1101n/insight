@@ -70,7 +70,12 @@ impl MetricQuery {
         let Some((&ranked, series)) = groups.split_first() else {
             return Err(MetricQueryError::TopUngrouped);
         };
-        if !self.adds_up(&top.by) {
+        let additive = self.fields.iter().any(|field| {
+            field.as_name == top.by
+                && field.divide.is_none()
+                && field.agg.is_some_and(Agg::additive)
+        });
+        if !additive {
             return Err(MetricQueryError::TopBy(top.by.clone()));
         }
 
@@ -178,7 +183,9 @@ fn folded(field: &Field) -> Result<String, MetricQueryError> {
         Some(Agg::Count | Agg::Sum) => "sum",
         Some(Agg::Min) => "min",
         Some(Agg::Max) => "max",
-        Some(Agg::Avg) | None => return Err(MetricQueryError::TopUnfolded(field.as_name.clone())),
+        Some(Agg::Avg | Agg::CountDistinct | Agg::Percentile(_)) | None => {
+            return Err(MetricQueryError::TopUnfolded(field.as_name.clone()));
+        }
     };
 
     Ok(format!("{function}(`{}`)", field.as_name))

@@ -35,22 +35,38 @@ fn per_repo(extra_fields: &[Value], top: &Value) -> MetricQuery {
 
 #[test]
 fn a_field_that_does_not_fold_is_refused_only_when_the_rest_folds_into_one_group() {
-    let average = json!({ "column": "hours", "type": "float", "agg": "avg", "as_name": "hours" });
+    let unfolding = [
+        json!({ "column": "hours", "type": "float", "agg": "avg", "as_name": "hours" }),
+        json!({
+            "column": "author", "type": "string", "agg": "count_distinct", "as_name": "authors"
+        }),
+        json!({
+            "column": "hours", "type": "float", "agg": "percentile", "p": 0.5,
+            "as_name": "median_hours"
+        }),
+    ];
 
-    let folded = compile(&per_repo(
-        std::slice::from_ref(&average),
-        &json!({ "by": "lines", "n": 3, "other": true }),
-    ));
-    let dropped = compile(&per_repo(
-        &[average],
-        &json!({ "by": "lines", "n": 3, "other": false }),
-    ));
+    for field in unfolding {
+        let name = field["as_name"].as_str().unwrap_or_default().to_owned();
 
-    assert!(
-        matches!(&folded, Err(MetricQueryError::TopUnfolded(name)) if name == "hours"),
-        "an average of the rest is not the sum of their averages: {folded:?}"
-    );
-    assert!(dropped.is_ok(), "{dropped:?}");
+        let folded = compile(&per_repo(
+            std::slice::from_ref(&field),
+            &json!({ "by": "lines", "n": 3, "other": true }),
+        ));
+        let dropped = compile(&per_repo(
+            &[field],
+            &json!({ "by": "lines", "n": 3, "other": false }),
+        ));
+
+        assert!(
+            matches!(&folded, Err(MetricQueryError::TopUnfolded(refused)) if *refused == name),
+            "the rest of `{name}` is not calculated from the values of its groups: {folded:?}"
+        );
+        assert!(
+            dropped.is_ok(),
+            "`{name}` without the rest group: {dropped:?}"
+        );
+    }
 }
 
 #[test]
@@ -72,11 +88,19 @@ fn every_field_that_folds_is_accepted_beside_the_rest_group() {
 
 #[test]
 fn only_a_count_or_a_sum_ranks_the_groups() {
-    for by in ["hours", "repo", "missing"] {
-        let compiled = compile(&per_repo(
-            &[json!({ "column": "hours", "type": "float", "agg": "avg", "as_name": "hours" })],
-            &json!({ "by": by, "n": 3 }),
-        ));
+    let unranking = [
+        json!({ "column": "hours", "type": "float", "agg": "avg", "as_name": "hours" }),
+        json!({
+            "column": "author", "type": "string", "agg": "count_distinct", "as_name": "authors"
+        }),
+        json!({
+            "column": "hours", "type": "float", "agg": "percentile", "p": 0.5,
+            "as_name": "median_hours"
+        }),
+    ];
+
+    for by in ["hours", "authors", "median_hours", "repo", "missing"] {
+        let compiled = compile(&per_repo(&unranking, &json!({ "by": by, "n": 3 })));
 
         assert!(
             matches!(&compiled, Err(MetricQueryError::TopBy(name)) if name == by),

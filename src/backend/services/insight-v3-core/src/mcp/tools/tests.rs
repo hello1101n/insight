@@ -402,7 +402,10 @@ fn put_metric_tells_a_client_how_to_fold_the_groups_after_the_top() {
         description.contains("{\"top\": {\"by\": \"sessions\", \"n\": 10, \"other\": true}}"),
         "{description}"
     );
-    assert!(description.contains("an avg is refused"), "{description}");
+    assert!(
+        description.contains("an avg, a count_distinct or a percentile is refused"),
+        "{description}"
+    );
 }
 
 #[test]

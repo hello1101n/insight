@@ -434,6 +434,13 @@ impl Agg {
         }
     }
 
+    pub(super) fn additive(self) -> bool {
+        match self {
+            Self::Count | Self::Sum => true,
+            Self::CountDistinct | Self::Avg | Self::Min | Self::Max | Self::Percentile(_) => false,
+        }
+    }
+
     pub(super) fn call(self, read: &str, condition: Option<&str>) -> String {
         // WORKAROUND: `quantileExact` gives 0 when no row matches.
         // `OrNull` gives a null in its place, as `avg` does.
