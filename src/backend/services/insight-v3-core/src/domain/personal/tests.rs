@@ -220,6 +220,18 @@ fn each_aggregate_is_its_own_calculation() {
 }
 
 #[test]
+fn a_percentile_is_its_own_calculation() {
+    let metric = per_reviewer(&json!({
+        "field": "comments", "type": "int", "agg": "percentile", "p": 0.5, "as_name": "comments"
+    }));
+
+    assert_eq!(
+        settings("reviewer", "comments").check(&metric, Some(&reviews())),
+        Ok(Calculation::Percentile)
+    );
+}
+
+#[test]
 fn settings_refuse_a_metric_with_a_name_the_service_keeps_for_itself() {
     let declaration = reviews();
 

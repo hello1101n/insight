@@ -59,6 +59,7 @@ pub(crate) enum Calculation {
     Avg,
     Min,
     Max,
+    Percentile,
     Ratio,
     Percent,
 }
@@ -193,6 +194,7 @@ fn calculation(output: Output<'_>) -> Option<Calculation> {
         Agg::Avg => Calculation::Avg,
         Agg::Min => Calculation::Min,
         Agg::Max => Calculation::Max,
+        Agg::Percentile(_) => Calculation::Percentile,
     })
 }
 

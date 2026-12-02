@@ -517,6 +517,8 @@ pub(crate) enum MetricQueryError {
     ClocklessWindow,
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     UnitOnText(String),
+    #[error("`{0}` is not a number, so it has no percentile")]
+    PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
     #[error(transparent)]

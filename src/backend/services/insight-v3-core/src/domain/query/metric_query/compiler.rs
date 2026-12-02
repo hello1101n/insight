@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::clock::{TimeField, add_window_predicates, bucket_expression, clock_expression};
-use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
+use super::field::{Agg, Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
 use super::over::Over;
 use super::people::{People, PersonHandle};
@@ -192,6 +192,10 @@ impl MetricQuery {
                 Some(over) => field.result_type_over(over),
                 None => field.result_type(),
             };
+            let percentile = matches!(field.agg, Some(Agg::Percentile(_)));
+            if percentile && field.read_type(over) == FieldType::String {
+                return Err(MetricQueryError::PercentileOfText(field.as_name.clone()));
+            }
             if field.unit.is_some() && result_type == FieldType::String {
                 return Err(MetricQueryError::UnitOnText(field.as_name.clone()));
             }
@@ -218,7 +222,7 @@ impl MetricQuery {
                     let resolved = shown_person(field, &alias, over, qualifier)?;
                     let condition = field.condition(over, qualifier, &mut selection.binds)?;
 
-                    field.aggregated_if(resolved, condition)
+                    field.aggregated_if(resolved, condition.as_deref())
                 }
                 None => field.expression(over, qualifier, &mut selection.binds)?,
             };

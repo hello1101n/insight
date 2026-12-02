@@ -12,6 +12,7 @@ export type PersonalCalculation =
   | "avg"
   | "min"
   | "max"
+  | "percentile"
   | "ratio"
   | "percent";
 

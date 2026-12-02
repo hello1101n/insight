@@ -1,7 +1,8 @@
 use std::collections::HashSet;
+use std::fmt;
 use std::fmt::Write as _;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::MetricQueryError;
 use super::filter::{Filter, FilterBind};
@@ -76,7 +77,7 @@ pub(super) struct Field {
     #[serde(default)]
     pub(super) column: Option<String>,
     pub(super) r#type: FieldType,
-    #[serde(default)]
+    #[serde(flatten, deserialize_with = "aggregation")]
     pub(super) agg: Option<Agg>,
     pub(super) as_name: String,
     #[serde(default)]
@@ -145,7 +146,7 @@ impl Field {
 
             (Some(Agg::Avg), _) | (Some(Agg::Sum), FieldType::Float) => FieldType::Float,
 
-            (Some(Agg::Min | Agg::Max) | None, declared) => declared,
+            (Some(Agg::Min | Agg::Max | Agg::Percentile(_)) | None, declared) => declared,
         }
     }
 
@@ -189,11 +190,7 @@ impl Field {
         let read = self.read(over, qualifier, binds)?;
         let condition = self.condition(over, qualifier, binds)?;
 
-        Ok(match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
-        })
+        Ok(self.aggregated_if(read, condition.as_deref()))
     }
 
     pub(super) fn read(
@@ -301,11 +298,10 @@ impl Field {
         ))
     }
 
-    pub(super) fn aggregated_if(&self, read: String, condition: Option<String>) -> String {
-        match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
+    pub(super) fn aggregated_if(&self, read: String, condition: Option<&str>) -> String {
+        match self.agg {
+            Some(agg) => agg.call(&read, condition),
+            None => read,
         }
     }
 }
@@ -412,22 +408,21 @@ impl FieldType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Agg {
     Count,
-    #[serde(rename = "count_distinct")]
     CountDistinct,
     Sum,
     Avg,
     Min,
     Max,
+    Percentile(Level),
 }
 
 impl Agg {
     pub(super) fn arithmetic(self) -> bool {
         match self {
-            Self::Sum | Self::Avg => true,
+            Self::Sum | Self::Avg | Self::Percentile(_) => true,
             Self::Count | Self::CountDistinct | Self::Min | Self::Max => false,
         }
     }
@@ -435,20 +430,101 @@ impl Agg {
     pub(super) fn zero_without_rows(self) -> bool {
         match self {
             Self::Count | Self::CountDistinct | Self::Sum => true,
-            Self::Avg | Self::Min | Self::Max => false,
+            Self::Avg | Self::Min | Self::Max | Self::Percentile(_) => false,
         }
     }
 
-    pub(super) fn sql(self) -> &'static str {
-        match self {
-            Self::Count => "count",
-            Self::CountDistinct => "uniqExact",
-            Self::Sum => "sum",
-            Self::Avg => "avg",
-            Self::Min => "min",
-            Self::Max => "max",
+    pub(super) fn call(self, read: &str, condition: Option<&str>) -> String {
+        // WORKAROUND: `quantileExact` gives 0 when no row matches.
+        // `OrNull` gives a null in its place, as `avg` does.
+        let (function, combinator, level) = match self {
+            Self::Count => ("count", "", String::new()),
+            Self::CountDistinct => ("uniqExact", "", String::new()),
+            Self::Sum => ("sum", "", String::new()),
+            Self::Avg => ("avg", "", String::new()),
+            Self::Min => ("min", "", String::new()),
+            Self::Max => ("max", "", String::new()),
+            Self::Percentile(level) => ("quantileExact", "OrNull", format!("({level})")),
+        };
+
+        match condition {
+            Some(condition) => format!("{function}If{combinator}{level}({read}, {condition})"),
+            None => format!("{function}{combinator}{level}({read})"),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Level(f64);
+
+impl fmt::Display for Level {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AggName {
+    Count,
+    #[serde(rename = "count_distinct")]
+    CountDistinct,
+    Sum,
+    Avg,
+    Min,
+    Max,
+    Percentile,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawAggregation {
+    #[serde(default)]
+    agg: Option<AggName>,
+    #[serde(default)]
+    p: Option<f64>,
+}
+
+fn aggregation<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Agg>, D::Error> {
+    let RawAggregation { agg, p } = RawAggregation::deserialize(deserializer)?;
+
+    Ok(match (agg, p) {
+        (None, None) => None,
+        (Some(AggName::Count), None) => Some(Agg::Count),
+        (Some(AggName::CountDistinct), None) => Some(Agg::CountDistinct),
+        (Some(AggName::Sum), None) => Some(Agg::Sum),
+        (Some(AggName::Avg), None) => Some(Agg::Avg),
+        (Some(AggName::Min), None) => Some(Agg::Min),
+        (Some(AggName::Max), None) => Some(Agg::Max),
+        (Some(AggName::Percentile), Some(p)) if p > 0.0 && p < 1.0 => {
+            Some(Agg::Percentile(Level(p)))
+        }
+        (Some(AggName::Percentile), Some(p)) => {
+            return Err(de::Error::custom(format!(
+                "`p` of a percentile must be more than 0 and less than 1, such as 0.85; it is {p}"
+            )));
+        }
+        (Some(AggName::Percentile), None) => {
+            return Err(de::Error::custom(
+                "`agg: percentile` needs `p`, its level: more than 0 and less than 1, such as 0.85",
+            ));
+        }
+        (
+            None
+            | Some(
+                AggName::Count
+                | AggName::CountDistinct
+                | AggName::Sum
+                | AggName::Avg
+                | AggName::Min
+                | AggName::Max,
+            ),
+            Some(_),
+        ) => {
+            return Err(de::Error::custom(
+                "`p` is the level of `agg: percentile`, and no other aggregate takes it",
+            ));
+        }
+    })
 }
 
 pub(crate) fn is_identifier(value: &str) -> bool {

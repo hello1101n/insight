@@ -810,3 +810,47 @@ async fn a_distinct_count_counts_a_person_once_however_many_days_they_were_activ
 
     stand.drop_table().await;
 }
+
+#[tokio::test]
+async fn a_percentile_reads_the_value_at_its_rank_and_nothing_where_no_row_matches() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, hours Int64, state String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    let rows: Vec<String> = (1..=10)
+        .map(|hours| format!("('2026-09-01 10:00:00', {hours}, 'merged')"))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("occurred_at, hours, state", &rows).await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.5,
+              "as_name": "median", "unit": "h" },
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.85,
+              "as_name": "p85", "unit": "h" },
+            { "column": "hours", "type": "int", "agg": "percentile", "p": 0.85,
+              "as_name": "closed_p85",
+              "when": [{ "column": "state", "type": "string", "op": "eq", "value": "closed" }] }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("inf", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(result.rows, vec![vec![json!(6), json!(9), Value::Null]]);
+    assert_eq!(
+        result.units.get("p85"),
+        Some(&crate::domain::query::metric_query::Unit::Hours)
+    );
+
+    stand.drop_table().await;
+}

@@ -2466,3 +2466,110 @@ fn over_a_dataset_a_distinct_count_reads_a_field_of_any_type() {
     assert!(compiled.sql.contains(" AS `reviewers`"), "{}", compiled.sql);
     assert_eq!(compiled.column_types["reviewers"], FieldType::Int);
 }
+
+#[test]
+fn a_percentile_takes_the_value_at_its_level_and_keeps_the_unit() {
+    let metric = query(json!({
+        "table": "silver.pull_requests",
+        "fields": [
+            { "column": "cycle_hours", "type": "float", "agg": "percentile", "p": 0.5,
+              "as_name": "median_cycle", "unit": "h" },
+            { "column": "cycle_hours", "type": "float", "agg": "percentile", "p": 0.85,
+              "as_name": "merged_p85", "unit": "h",
+              "when": [{ "column": "state", "type": "string", "op": "eq", "value": "merged" }] },
+            { "column": "comments", "type": "int", "agg": "percentile", "p": 0.95,
+              "as_name": "comments_p95" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for expected in [
+        "quantileExactOrNull(0.5)(`cycle_hours`) AS `median_cycle`",
+        "quantileExactIfOrNull(0.85)(`cycle_hours`, `state` = ?) AS `merged_p85`",
+        "quantileExactOrNull(0.95)(`comments`) AS `comments_p95`",
+    ] {
+        assert!(
+            compiled.sql.contains(expected),
+            "should select {expected}: {}",
+            compiled.sql
+        );
+    }
+    assert_eq!(compiled.unit_of("median_cycle"), Some(Unit::Hours));
+    assert_eq!(compiled.unit_of("merged_p85"), Some(Unit::Hours));
+    assert_eq!(compiled.column_types["median_cycle"], FieldType::Float);
+    assert_eq!(compiled.column_types["comments_p95"], FieldType::Int);
+    assert!(
+        metric
+            .column_kinds(None, false)
+            .iter()
+            .all(|(_, kind)| *kind == ColumnKind::Number)
+    );
+}
+
+#[test]
+fn a_percentile_level_lies_strictly_between_zero_and_one() {
+    let percentile = |extra: serde_json::Value| {
+        let mut field = json!({ "column": "cycle_hours", "type": "float", "as_name": "p" });
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            field[key] = value.clone();
+        }
+        serde_json::from_value::<MetricQuery>(json!({ "table": "prs", "fields": [field] }))
+    };
+
+    for admitted in [0.01, 0.5, 0.85, 0.999] {
+        assert!(
+            percentile(json!({ "agg": "percentile", "p": admitted })).is_ok(),
+            "should admit: {admitted}"
+        );
+    }
+    for refused in [
+        json!({ "agg": "percentile", "p": 0 }),
+        json!({ "agg": "percentile", "p": 1 }),
+        json!({ "agg": "percentile", "p": 85 }),
+        json!({ "agg": "percentile", "p": -0.5 }),
+        json!({ "agg": "percentile", "p": "0.5" }),
+        json!({ "agg": "percentile" }),
+        json!({ "agg": "avg", "p": 0.5 }),
+        json!({ "p": 0.5 }),
+    ] {
+        assert!(
+            percentile(refused.clone()).is_err(),
+            "should refuse: {refused}"
+        );
+    }
+}
+
+#[test]
+fn a_percentile_of_text_is_refused() {
+    let metric = query(json!({
+        "table": "prs",
+        "fields": [
+            { "column": "state", "type": "string", "agg": "percentile", "p": 0.5, "as_name": "p" }
+        ]
+    }));
+
+    assert!(matches!(
+        metric.compile(&people()),
+        Err(MetricQueryError::PercentileOfText(ref name)) if name == "p"
+    ));
+
+    let declaration = reviews_declaration();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let over_text = query(json!({
+        "dataset": "reviews",
+        "fields": [
+            { "field": "reviewer", "type": "float", "agg": "percentile", "p": 0.5, "as_name": "p" }
+        ]
+    }));
+    assert!(matches!(
+        over_text.compile_over(&people(), &Window::legacy(), over),
+        Err(MetricQueryError::PercentileOfText(ref name)) if name == "p"
+    ));
+}

@@ -26,6 +26,7 @@ export const CALCULATION_LABEL: Record<PersonalCalculation, string> = {
   avg: "Average",
   min: "Minimum",
   max: "Maximum",
+  percentile: "Percentile",
   ratio: "Ratio",
   percent: "Percent",
 };
