@@ -25,7 +25,9 @@ import {
   type DashboardWidget,
   type RunOptions,
 } from "@/api/custom-client";
+import { useWidgetMenu } from "@/hooks/use-widget-menu";
 import { previousOptions, runOptions } from "@/lib/custom/board-range";
+import { dashboardAllows } from "@/lib/custom/dashboard-access";
 import {
   frontxAnswer,
   frontxBoard,
@@ -51,6 +53,7 @@ let shown: Drawn & { id: string; key: string } = {
   file: { types: [], instances: [] },
   runs: new Map(),
   widgets: new Map(),
+  places: new Map(),
 };
 
 const host: DashboardHost = {
@@ -186,6 +189,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     widget: DashboardWidget;
     open: boolean;
   }>();
+  const editable = dashboardAllows(read.access).edit;
+  const widgetMenu = useWidgetMenu(id, read);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);
@@ -220,7 +225,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const details = ({ widgetId }: CellActionTarget): CellAction[] => {
     const widget = board.widgets.get(widgetId);
     // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy.
-    if (!widget || busy.has(widget.id)) return [];
+    if (!isAdmin || !widget || busy.has(widget.id)) return [];
 
     return [
       {
@@ -228,6 +233,16 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         icon: <Table2 />,
         onSelect: () => setDrilldown({ widget, open: true }),
       },
+    ];
+  };
+
+  const more = ({ widgetId }: CellActionTarget): CellAction[] => {
+    const widget = board.widgets.get(widgetId);
+    const place = board.places.get(widgetId);
+    if (!editable || !widget || place === undefined) return [];
+
+    return [
+      widgetMenu.action(widgetId, widget.body.title ?? widget.name, place),
     ];
   };
 
@@ -254,8 +269,13 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         }}
         variables={range ? { range } : {}}
         overlayContainer={document.body}
-        cellActions={isAdmin ? details : undefined}
+        cellActions={
+          isAdmin || editable
+            ? (target) => [...details(target), ...more(target)]
+            : undefined
+        }
       />
+      {widgetMenu.menu}
       {isAdmin && drilldown ? (
         <WidgetDrilldown
           dashboard={id}

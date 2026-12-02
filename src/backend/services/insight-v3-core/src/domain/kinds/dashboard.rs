@@ -1,16 +1,46 @@
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use super::{KindError, Reference};
 use crate::domain::definition::DefinitionKind;
 use crate::domain::query::time_window::{RequestedRange, WindowError};
 
+/// How wide a widget is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WidgetSize {
+    /// A quarter of the row.
+    Small,
+    /// Half of the row.
+    Medium,
+    /// The full row.
+    Large,
+}
+
+impl<'de> Deserialize<'de> for WidgetSize {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let asked = Value::deserialize(deserializer)?;
+
+        match asked.as_str() {
+            Some("small") => Ok(Self::Small),
+            Some("medium") => Ok(Self::Medium),
+            Some("large") => Ok(Self::Large),
+            _ => Err(de::Error::custom(format_args!(
+                "size {asked} is not one of `small`, `medium`, `large`"
+            ))),
+        }
+    }
+}
+
 /// A stored widget, by name.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WidgetItem {
     pub(crate) widget: String,
+    /// `small`, `medium` or `large`; `medium` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<WidgetSize>,
 }
 
 /// A section title, over the widgets that follow it.
@@ -31,12 +61,32 @@ pub(crate) struct TextItem {
 ///
 /// Each variant refuses fields that are not its own, so an item naming two
 /// things at once is a refusal rather than one of them quietly dropped.
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Item {
     Widget(WidgetItem),
     Heading(HeadingItem),
     Text(TextItem),
+}
+
+impl<'de> Deserialize<'de> for Item {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let item = Value::deserialize(deserializer)?;
+
+        let parsed = if item.get("widget").is_some() {
+            WidgetItem::deserialize(&item).map(Self::Widget)
+        } else if item.get("heading").is_some() {
+            HeadingItem::deserialize(&item).map(Self::Heading)
+        } else if item.get("text").is_some() {
+            TextItem::deserialize(&item).map(Self::Text)
+        } else {
+            return Err(de::Error::custom(
+                "an item names one of `widget`, `heading` or `text`",
+            ));
+        };
+
+        parsed.map_err(de::Error::custom)
+    }
 }
 
 impl Item {
@@ -121,6 +171,22 @@ pub(crate) fn check(body: &Value) -> Result<(), KindError> {
             return Err(KindError::Range(WindowError::Range(token.to_string())));
         };
         RequestedRange::parse(token).map_err(KindError::Range)?;
+    }
+
+    sized_items(body).map_err(KindError::Body)
+}
+
+fn sized_items(body: &Value) -> Result<(), serde_json::Error> {
+    let Some(Value::Array(items)) = body.get("items") else {
+        return Ok(());
+    };
+
+    for (place, item) in items.iter().enumerate() {
+        if item.get("size").is_none() {
+            continue;
+        }
+        Item::deserialize(item)
+            .map_err(|error| de::Error::custom(format_args!("items[{place}]: {error}")))?;
     }
 
     Ok(())

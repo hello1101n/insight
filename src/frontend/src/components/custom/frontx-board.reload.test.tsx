@@ -1,8 +1,15 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DashboardRead, DashboardWidget } from "@/api/custom-client";
 import FrontxBoard from "@/components/custom/frontx-board";
+import { dashboardReadQuery } from "@/queries/custom";
 import { wrapper } from "@/test/alerts";
 
 const fx = vi.hoisted(() => ({ roots: 0 }));
@@ -129,4 +136,82 @@ describe("FrontxBoard on the FrontX runtime", () => {
       screen.getByRole("button", { name: "Expand Deploys" })
     ).toBeInTheDocument();
   }, 20_000);
+
+  it("resizes a widget by keyboard from the More button in its cell, and gives the focus back to that button", async () => {
+    const read = readOf(["w1"]);
+    let stored = read.body;
+    const puts: unknown[] = [];
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const sent = JSON.parse(String(init.body)) as {
+            body: DashboardRead["body"];
+          };
+          puts.push(sent);
+          stored = sent.body;
+          return new Response(null, { status: 204 });
+        }
+        const body = url.endsWith("/board-k")
+          ? { name: "Board", body: stored, access: "owner" }
+          : { items: WIDGETS };
+        return new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+    );
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(dashboardReadQuery("board-k").queryKey, read);
+    function Page() {
+      const { data } = useQuery(dashboardReadQuery("board-k"));
+      return data ? (
+        <FrontxBoard id="board-k" read={data} range={undefined} />
+      ) : null;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>
+    );
+    const user = userEvent.setup();
+
+    const more = await screen.findByRole(
+      "button",
+      { name: "More for Deploys" },
+      { timeout: 5000 }
+    );
+    more.focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu", { name: "More for Deploys" });
+    await waitFor(() => expect(menu).toContainElement(focused()));
+    await user.keyboard("{ArrowDown}{ArrowRight}");
+    const full = await screen.findByRole("menuitemradio", {
+      name: "Full width",
+    });
+    while (focused() !== full) await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          name: "Board",
+          body: { title: "Board", items: [{ widget: "w1", size: "large" }] },
+        },
+      ])
+    );
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "More for Deploys" })
+        ).toHaveFocus(),
+      { timeout: 5000 }
+    );
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  }, 20_000);
 });
+
+const focused = () => document.activeElement as HTMLElement | null;

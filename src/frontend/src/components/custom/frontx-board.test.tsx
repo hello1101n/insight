@@ -1,5 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import * as Sentry from "@sentry/react";
+import { toast } from "@gears-frontx/ui-kit";
 import type {
   CellAction,
   CellActionTarget,
@@ -19,8 +26,15 @@ import {
   type DashboardWidget,
 } from "@/api/custom-client";
 import FrontxBoard from "@/components/custom/frontx-board";
+import { dashboardReadQuery } from "@/queries/custom";
 import { queryClient } from "@/query-client";
 import { wrapper } from "@/test/alerts";
+import { toastsOf } from "@/test/toast";
+
+vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
+  toast: { add: vi.fn() },
+}));
 
 const fx = vi.hoisted(() => ({
   hosts: [] as DashboardHost[],
@@ -102,7 +116,7 @@ const READ: DashboardRead = {
   tags: [],
   ownerPersonId: null,
   ownerName: null,
-  access: "owner",
+  access: "viewer",
   visibility: null,
   folders: [],
   carries: false,
@@ -129,6 +143,7 @@ afterEach(() => {
   queryClient.clear();
   role.isAdmin = true;
   vi.mocked(Sentry.captureMessage).mockClear();
+  vi.mocked(toast.add).mockClear();
 });
 
 const runPath = (board: string) => `${dashboardWidgetPath(board, "w1")}/run`;
@@ -516,6 +531,208 @@ describe("FrontxBoard", () => {
       await screen.findByRole("status", { name: "nope" })
     ).toBeInTheDocument();
     expect(screen.queryByTestId("frontx-dashboard")).not.toBeInTheDocument();
+  });
+});
+
+describe("FrontxBoard widget menu", () => {
+  const EDITED: DashboardRead = {
+    ...READ,
+    access: "editor",
+    body: {
+      title: "Board",
+      items: [
+        { heading: "Delivery" },
+        { widget: "w1" },
+        { widget: "w1", size: "large" },
+      ],
+      time_ranges: ["P7D", "P30D"],
+      default_range: "P30D",
+    },
+  };
+
+  function serving(read: DashboardRead, answerPut: () => Response) {
+    let stored = read.body;
+    const puts: unknown[] = [];
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const sent = JSON.parse(String(init.body)) as {
+            body: DashboardRead["body"];
+          };
+          puts.push(sent);
+          const answer = answerPut();
+          if (answer.ok) stored = sent.body;
+          return answer;
+        }
+        if (init?.method === "POST") {
+          return json({ columns: ["bucket", "deploys"], rows: [] });
+        }
+        if (url.endsWith("/widgets")) return json({ items: WIDGETS });
+        return json({
+          name: read.name,
+          body: stored,
+          access: read.access,
+          owner_person_id: null,
+        });
+      }
+    );
+    return puts;
+  }
+
+  async function showPage(id: string, read: DashboardRead) {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(dashboardReadQuery(id).queryKey, read);
+    function Page() {
+      const { data } = useQuery(dashboardReadQuery(id));
+      return data ? <FrontxBoard id={id} read={data} range="P30D" /> : null;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>
+    );
+    await screen.findByTestId("frontx-dashboard");
+    return fx.hosts.at(-1)!;
+  }
+
+  async function chooseSize(action: CellAction, size: string) {
+    const user = userEvent.setup();
+    render(
+      <button type="button" aria-label={action.label} onClick={action.onSelect}>
+        {action.icon}
+      </button>
+    );
+    screen.getByRole("button", { name: action.label }).focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu", { name: action.label });
+    await waitFor(() => expect(menu).toContainElement(focused()));
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Size" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    const choice = await screen.findByRole("menuitemradio", { name: size });
+    while (focused() !== choice) {
+      await user.keyboard("{ArrowDown}");
+    }
+    await user.keyboard("{Enter}");
+  }
+
+  const focused = () => document.activeElement as HTMLElement | null;
+
+  const moreOf = (dashboard: FrontxDashboard, widgetId: string) =>
+    actionsOf(dashboard, widgetId).find((action) =>
+      action.label.startsWith("More")
+    )!;
+
+  it.each([
+    ["owner", false, ["More for Deploys"]],
+    ["editor", false, ["More for Deploys"]],
+    ["ownerless", true, ["Details", "More for Deploys"]],
+    ["viewer", true, ["Details"]],
+    ["viewer", false, []],
+  ] as const)(
+    "gives a widget cell on a board the person reaches as %s, admin %s, the actions %j, and its larger view no More",
+    async (access, admin, labels) => {
+      role.isAdmin = admin;
+      const dashboard = await shownDashboard(
+        await hostOf(`board-menu-${access}-${admin}`, { ...READ, access })
+      );
+      const [cell] = dashboard.layout.cells;
+
+      expect(
+        actionsOf(dashboard, cell.widget.id).map((action) => action.label)
+      ).toEqual(labels);
+      expect(
+        actionsOf(dashboard, cell.larger_view!.id, "larger_view").map(
+          (action) => action.label
+        )
+      ).toEqual(admin ? ["Details"] : []);
+    }
+  );
+
+  it("resizes one widget from its More menu by keyboard, saves only that item's size, and redraws the board in place", async () => {
+    role.isAdmin = false;
+    const puts = serving(EDITED, () => new Response(null, { status: 204 }));
+    const host = await showPage("board-resize", EDITED);
+    const before = await shownDashboard(host);
+    const [, first, second] = before.layout.cells;
+
+    await chooseSize(moreOf(before, first.widget.id), "Small");
+
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          name: "Board",
+          body: {
+            title: "Board",
+            items: [
+              { heading: "Delivery" },
+              { widget: "w1", size: "small" },
+              { widget: "w1", size: "large" },
+            ],
+            time_ranges: ["P7D", "P30D"],
+            default_range: "P30D",
+          },
+        },
+      ])
+    );
+    const after = await shownDashboard(host);
+    expect(after.layout.cells[1]).toMatchObject({
+      size: "small",
+      widget: { id: first.widget.id },
+    });
+    expect(after.layout.cells[2]).toMatchObject({
+      size: "large",
+      widget: { id: second.widget.id },
+    });
+    expect(toast.add).not.toHaveBeenCalled();
+  });
+
+  it("marks the widget's current size in the menu", async () => {
+    role.isAdmin = false;
+    serving(EDITED, () => new Response(null, { status: 204 }));
+    const host = await showPage("board-current", EDITED);
+    const dashboard = await shownDashboard(host);
+    const [, , large] = dashboard.layout.cells;
+    const user = userEvent.setup();
+    const more = moreOf(dashboard, large.widget.id);
+
+    render(
+      <button type="button" aria-label={more.label} onClick={more.onSelect}>
+        {more.icon}
+      </button>
+    );
+    await user.click(screen.getByRole("button", { name: more.label }));
+    await user.click(await screen.findByRole("menuitem", { name: "Size" }));
+
+    expect(
+      await screen.findByRole("menuitemradio", { name: "Full width" })
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Medium" })
+    ).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("puts the size back and says so when the save fails", async () => {
+    role.isAdmin = false;
+    serving(EDITED, () => json({}, 500));
+    const host = await showPage("board-refused", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+
+    await chooseSize(moreOf(before, first.widget.id), "Full width");
+
+    await waitFor(() =>
+      expect(toastsOf(vi.mocked(toast.add), "error")).toEqual([
+        { type: "error", title: "The widget could not be resized." },
+      ])
+    );
+    const after = await shownDashboard(host);
+    expect(after.layout.cells[1]).toMatchObject({ size: "medium" });
   });
 });
 

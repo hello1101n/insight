@@ -8,6 +8,7 @@ import {
 
 import type {
   ChatTurn,
+  Dashboard,
   DashboardAccess,
   DashboardListed,
   DatasetListed,
@@ -449,6 +450,26 @@ export function useStoreDefinition() {
   return useMutation({
     mutationFn: storeDefinition,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["custom"] }),
+  });
+}
+
+export function useStoreDashboardBody(id: string) {
+  const queryClient = useQueryClient();
+  const { queryKey } = dashboardReadQuery(id);
+
+  return useMutation({
+    mutationFn: ({ name, body }: { name: string; body: Dashboard }) =>
+      putDefinition("dashboards", id, name, body),
+    onMutate: async ({ body }) => {
+      await queryClient.cancelQueries({ queryKey });
+      const before = queryClient.getQueryData(queryKey);
+      if (before) queryClient.setQueryData(queryKey, { ...before, body });
+      return { before };
+    },
+    onError: (_error, _sent, context) => {
+      if (context?.before) queryClient.setQueryData(queryKey, context.before);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
 }
 

@@ -21,12 +21,14 @@ import {
   type MetricResult,
   type Target,
   type Widget,
+  type WidgetSize,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
 import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
+import { DEFAULT_SIZE } from "@/lib/custom/widget-size";
 import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
@@ -34,6 +36,7 @@ export interface FrontxBoard {
   file: ServedFile;
   runs: ReadonlyMap<string, { dashboard: string; widget: DashboardWidget }>;
   widgets: ReadonlyMap<string, DashboardWidget>;
+  places: ReadonlyMap<string, number>;
 }
 
 export interface FrontxAnswer extends MetricResult {
@@ -582,7 +585,8 @@ function widgetCell(
   widget: DashboardWidget,
   shape: Drawn,
   key: string,
-  windowed: boolean
+  windowed: boolean,
+  size: WidgetSize
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
   const instance = (role: string): WidgetInstance => ({
@@ -599,10 +603,10 @@ function widgetCell(
   });
 
   if (widget.body.type === "stat") {
-    return { size: "medium", height: "low", widget: instance("cell") };
+    return { size, height: "low", widget: instance("cell") };
   }
   return {
-    size: "medium",
+    size,
     height: "high",
     widget: instance("cell"),
     larger_view: instance("larger"),
@@ -658,12 +662,14 @@ function proseCells(
   ];
 }
 
-// INVARIANT: a cell id comes from its item and the item's repeat count, not its position, so an insert keeps the other cells drawn.
+// INVARIANT: a cell id comes from its item without its size and the item's repeat count, not its position, so an insert or a resize keeps the cells drawn.
 function itemKeys(items: DashboardItem[]): string[] {
   const seen = new Map<string, number>();
 
   return items.map((item) => {
-    const key = JSON.stringify(item);
+    const key = JSON.stringify(
+      "widget" in item ? { widget: item.widget } : item
+    );
     const repeat = seen.get(key) ?? 0;
     seen.set(key, repeat + 1);
     return `${key}/${repeat}`;
@@ -683,6 +689,7 @@ export function frontxBoard(
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
   const drawnWidgets = new Map<string, DashboardWidget>();
+  const places = new Map<string, number>();
 
   const cells = items.flatMap((item, index) => {
     const key = keys[index];
@@ -713,8 +720,10 @@ export function frontxBoard(
       ];
     }
 
-    const cell = widgetCell(id, widget, shape, key, windowed);
+    const size = item.size ?? DEFAULT_SIZE;
+    const cell = widgetCell(id, widget, shape, key, windowed, size);
     drawnWidgets.set(cell.widget.id, widget);
+    places.set(cell.widget.id, index);
     if (cell.larger_view) drawnWidgets.set(cell.larger_view.id, widget);
     return [cell];
   });
@@ -740,6 +749,7 @@ export function frontxBoard(
       ])
     ),
     widgets: drawnWidgets,
+    places,
   };
 }
 
