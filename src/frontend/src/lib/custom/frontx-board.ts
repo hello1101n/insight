@@ -730,6 +730,7 @@ export function frontxBoard(
   };
 }
 
+// INVARIANT: FrontX fails a whole treemap on one value below 0, and a tile of 0 or below has no area.
 function largestRows(result: MetricResult, value: string): unknown[][] {
   const at = result.columns.indexOf(value);
   const size = (row: unknown[]) => {
@@ -738,6 +739,7 @@ function largestRows(result: MetricResult, value: string): unknown[][] {
   };
 
   return result.rows
+    .filter((row) => row[at] == null || size(row) > 0)
     .toSorted((a, b) => size(b) - size(a))
     .slice(0, TREEMAP_ITEMS);
 }

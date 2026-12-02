@@ -1957,6 +1957,37 @@ describe("frontxBoard new types", () => {
     expect(data.items.at(-1)?.value).toBe(10);
   });
 
+  it("leaves out a treemap row of 0 or below, which has no area and makes FrontX fail the whole treemap", () => {
+    const { data } = drawnData(TREEMAP, [], {
+      columns: ["repo", "n"],
+      rows: [
+        ["refund", -563],
+        ["web", 40],
+        ["idle", 0],
+        ["unknown", null],
+        ["api", 12],
+      ],
+    }) as { data: { items: { label: string; value: unknown }[] } };
+
+    expect(data.items.map((item) => [item.label, item.value])).toEqual([
+      ["web", 40],
+      ["api", 12],
+      ["unknown", null],
+    ]);
+  });
+
+  it("draws a treemap whose rows are all 0 or below as one empty tile", () => {
+    expect(
+      drawnData(TREEMAP, [], {
+        columns: ["repo", "n"],
+        rows: [
+          ["refund", -5],
+          ["idle", 0],
+        ],
+      }).data
+    ).toEqual({ items: [{ label: "—", value: null, group: null }] });
+  });
+
   it("names a treemap tile with no name by a dash, and cuts a long name and group", () => {
     const body: Widget = { ...TREEMAP, group: "area" };
     const { data } = drawnData(body, [], {
