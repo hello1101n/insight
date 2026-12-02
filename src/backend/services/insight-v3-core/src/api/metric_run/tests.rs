@@ -348,6 +348,30 @@ async fn a_ranged_run_buckets_its_rows_lists_its_periods_and_says_how_many_had_n
 }
 
 #[tokio::test]
+async fn a_run_whose_metric_can_answer_many_rows_a_period_lists_no_periods() -> R {
+    let (address, server) = clocked_upstream().await;
+    let harness = TestHarness::new(&address).await;
+    let mut limited = clocked_metric();
+    limited["limit"] = json!(10);
+
+    let response = harness
+        .ask(
+            "opened",
+            Some(limited),
+            Some(json!({"range": "2026-09-09/2026-09-12"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = response.json().await;
+    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
+    assert_eq!(answer.get("periods"), None);
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_with_no_body_says_nothing_about_rows_without_a_clock() -> R {
     let (address, server) = clocked_upstream().await;
     let harness = TestHarness::new(&address).await;

@@ -325,7 +325,9 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
-        result.periods = periods_of(&window, now, &result);
+        if composite.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }
@@ -352,7 +354,9 @@ impl<'a> MetricRuns<'a> {
             .counted(metric, &compiled, request.is_ranged(), engine, None)
             .await?;
         result.clock = EffectiveClock::of_table(metric);
-        result.periods = periods_of(&window, now, &result);
+        if metric.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }
@@ -413,7 +417,9 @@ impl<'a> MetricRuns<'a> {
             )
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
-        result.periods = periods_of(&window, now, &result);
+        if metric.answers_one_row_per_bucket() {
+            result.periods = periods_of(&window, now, &result);
+        }
 
         Ok(result)
     }

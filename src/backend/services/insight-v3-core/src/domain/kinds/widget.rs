@@ -304,9 +304,13 @@ impl Widget {
             value_of: ValueOf::LastPeriod,
             ..
         } = self
-            && !clocked
         {
-            return Err(WidgetError::PeriodsWithoutClock(self.metric().to_owned()));
+            if !clocked {
+                return Err(WidgetError::PeriodsWithoutClock(self.metric().to_owned()));
+            }
+            if !metric.answers_one_row_per_bucket() {
+                return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
+            }
         }
 
         let available = metric.column_names(clocked);
@@ -392,6 +396,11 @@ pub(crate) enum WidgetError {
          needs a time source; `{0}` has none"
     )]
     PeriodsWithoutClock(String),
+    #[error(
+        "a stat with `value_of: \"last_period\"` reads one row for each period, so its metric \
+         must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+    )]
+    PeriodsOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
     #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]

@@ -40,4 +40,11 @@ impl Metric {
             Self::Composite(composite) => composite.imposed_limit(),
         }
     }
+
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        match self {
+            Self::Query(query) => query.answers_one_row_per_bucket(),
+            Self::Composite(composite) => composite.answers_one_row_per_bucket(),
+        }
+    }
 }

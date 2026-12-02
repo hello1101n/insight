@@ -269,6 +269,10 @@ impl Composite {
         imposed_limit(self.limit)
     }
 
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        self.group_by.is_empty() && self.limit.is_none()
+    }
+
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {
         let mut names = Vec::with_capacity(self.group_by.len() + self.fields.len() + 1);
         if clocked {
