@@ -1,6 +1,8 @@
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSub,
@@ -9,11 +11,12 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 
-import type { WidgetSize } from "@/api/custom-client";
+import type { DashboardWidget, WidgetSize } from "@/api/custom-client";
+import type { ChartChoice, ChartKind } from "@/lib/custom/chart-types";
 import { WIDGET_SIZES } from "@/lib/custom/widget-size";
 
 export interface WidgetMenuTarget {
-  cell: string;
+  widget: DashboardWidget;
   title: string;
   place: number;
   anchor: HTMLElement;
@@ -24,14 +27,22 @@ export function WidgetMenu({
   target,
   open,
   size,
+  charts,
+  chart,
+  otherBoards,
   onOpenChange,
   onResize,
+  onChart,
 }: {
   target: WidgetMenuTarget;
   open: boolean;
   size: WidgetSize;
+  charts: readonly ChartChoice[];
+  chart: ChartKind | undefined;
+  otherBoards: number | undefined;
   onOpenChange: (open: boolean) => void;
   onResize: (size: WidgetSize) => void;
+  onChart: (choice: ChartChoice) => void;
 }) {
   const { left, top, width, height } = target.at;
 
@@ -50,10 +61,7 @@ export function WidgetMenu({
           />
         }
       />
-      <DropdownMenuContent
-        align="end"
-        finalFocus={{ current: target.anchor }}
-      >
+      <DropdownMenuContent align="end" finalFocus={{ current: target.anchor }}>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Size</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
@@ -74,7 +82,40 @@ export function WidgetMenu({
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {charts.length > 0 ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Chart type</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuGroup>
+                {otherBoards ? (
+                  <DropdownMenuLabel>{alsoOn(otherBoards)}</DropdownMenuLabel>
+                ) : null}
+                <DropdownMenuRadioGroup
+                  value={chart ?? ""}
+                  onValueChange={(next) => {
+                    const picked = charts.find((one) => one.kind === next);
+                    if (picked) onChart(picked);
+                  }}
+                >
+                  {charts.map((choice) => (
+                    <DropdownMenuRadioItem
+                      key={choice.kind}
+                      value={choice.kind}
+                      closeOnClick
+                    >
+                      {choice.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+function alsoOn(boards: number): string {
+  return `Also changes it on ${boards} other ${boards === 1 ? "board" : "boards"}`;
 }

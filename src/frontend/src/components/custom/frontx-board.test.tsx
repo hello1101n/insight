@@ -24,6 +24,7 @@ import {
   dashboardWidgetPath,
   type DashboardRead,
   type DashboardWidget,
+  type Dependents,
 } from "@/api/custom-client";
 import FrontxBoard from "@/components/custom/frontx-board";
 import { dashboardReadQuery } from "@/queries/custom";
@@ -550,24 +551,40 @@ describe("FrontxBoard widget menu", () => {
     },
   };
 
-  function serving(read: DashboardRead, answerPut: () => Response) {
+  function serving(
+    read: DashboardRead,
+    answerPut: () => Response,
+    {
+      widgets = WIDGETS,
+      dependents = { holders: [], hidden: 0 },
+    }: { widgets?: DashboardWidget[]; dependents?: Dependents } = {}
+  ) {
     let stored = read.body;
+    let drawn = widgets;
     const puts: unknown[] = [];
     fetchWithAuth.mockImplementation(
       async (url: string, init?: RequestInit) => {
         if (init?.method === "PUT") {
           const sent = JSON.parse(String(init.body)) as {
-            body: DashboardRead["body"];
+            body: DashboardRead["body"] & DashboardWidget["body"];
           };
           puts.push(sent);
           const answer = answerPut();
-          if (answer.ok) stored = sent.body;
+          if (!answer.ok) return answer;
+          if (url.includes("/widgets/")) {
+            drawn = drawn.map((one) =>
+              url.endsWith(`/${one.id}`) ? { ...one, body: sent.body } : one
+            );
+          } else {
+            stored = sent.body;
+          }
           return answer;
         }
         if (init?.method === "POST") {
           return json({ columns: ["bucket", "deploys"], rows: [] });
         }
-        if (url.endsWith("/widgets")) return json({ items: WIDGETS });
+        if (url.endsWith("/widgets")) return json({ items: drawn });
+        if (url.endsWith("/dependents")) return json(dependents);
         return json({
           name: read.name,
           body: stored,
@@ -600,7 +617,7 @@ describe("FrontxBoard widget menu", () => {
     return fx.hosts.at(-1)!;
   }
 
-  async function chooseSize(action: CellAction, size: string) {
+  async function openSubmenu(action: CellAction, submenu: string) {
     const user = userEvent.setup();
     render(
       <button type="button" aria-label={action.label} onClick={action.onSelect}>
@@ -611,15 +628,34 @@ describe("FrontxBoard widget menu", () => {
     await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu", { name: action.label });
     await waitFor(() => expect(menu).toContainElement(focused()));
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: "Size" })).toHaveFocus();
+    await arrowDownTo(user, "menuitem", submenu);
     await user.keyboard("{ArrowRight}");
-    const choice = await screen.findByRole("menuitemradio", { name: size });
-    while (focused() !== choice) {
-      await user.keyboard("{ArrowDown}");
-    }
+    return user;
+  }
+
+  async function choose(action: CellAction, submenu: string, option: string) {
+    const user = await openSubmenu(action, submenu);
+    await waitFor(() =>
+      expect(focused()).toHaveAttribute("role", "menuitemradio")
+    );
+    await arrowDownTo(user, "menuitemradio", option);
     await user.keyboard("{Enter}");
   }
+
+  async function arrowDownTo(
+    user: ReturnType<typeof userEvent.setup>,
+    role: "menuitem" | "menuitemradio",
+    name: string
+  ) {
+    for (let step = 0; step < 12; step += 1) {
+      if (focused() === screen.getByRole(role, { name })) return;
+      await user.keyboard("{ArrowDown}");
+    }
+    expect(screen.getByRole(role, { name })).toHaveFocus();
+  }
+
+  const chooseSize = (action: CellAction, size: string) =>
+    choose(action, "Size", size);
 
   const focused = () => document.activeElement as HTMLElement | null;
 
@@ -733,6 +769,108 @@ describe("FrontxBoard widget menu", () => {
     );
     const after = await shownDashboard(host);
     expect(after.layout.cells[1]).toMatchObject({ size: "medium" });
+  });
+
+  const PIE =
+    "gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.pie_chart.v1~";
+
+  it("changes a widget's chart type by keyboard from its More menu, saves only the widget's new body, and redraws the board in place", async () => {
+    role.isAdmin = false;
+    const puts = serving(EDITED, () => new Response(null, { status: 204 }));
+    const host = await showPage("board-chart", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+
+    await choose(moreOf(before, first.widget.id), "Chart type", "Pie");
+
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          name: "Deploys",
+          body: { type: "pie", metric: "m", label: "bucket", value: "deploys" },
+        },
+      ])
+    );
+    expect(
+      fetchWithAuth.mock.calls.find(([, init]) => init?.method === "PUT")?.[0]
+    ).toMatch(/\/widgets\/w1$/);
+    await waitFor(async () => {
+      const after = await shownDashboard(host);
+      expect(
+        after.layout.cells
+          .slice(1)
+          .map((cell) => cell.widget.id.startsWith(PIE))
+      ).toEqual([true, true]);
+    });
+    expect(toast.add).not.toHaveBeenCalled();
+  });
+
+  it("offers only the chart types the widget's columns fit, marks its own, and says which other boards the change reaches", async () => {
+    role.isAdmin = false;
+    serving(EDITED, () => new Response(null, { status: 204 }), {
+      dependents: {
+        holders: [
+          { kind: "dashboards", id: "board-reach", name: "Board" },
+          { kind: "dashboards", id: "other", name: "Other" },
+        ],
+        hidden: 1,
+      },
+    });
+    const host = await showPage("board-reach", EDITED);
+    const dashboard = await shownDashboard(host);
+    const [, first] = dashboard.layout.cells;
+
+    await openSubmenu(moreOf(dashboard, first.widget.id), "Chart type");
+
+    expect(
+      await screen.findByText("Also changes it on 2 other boards")
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("menuitemradio").map((item) => item.textContent)
+    ).toEqual(["Line", "Area", "Bar", "Horizontal bar", "Pie", "Table"]);
+    expect(screen.getByRole("menuitemradio", { name: "Line" })).toHaveAttribute(
+      "aria-checked",
+      "true"
+    );
+  });
+
+  it("offers no chart type for a stat", async () => {
+    role.isAdmin = false;
+    const stat: DashboardWidget = {
+      id: "w1",
+      name: "Deploys",
+      body: { type: "stat", metric: "m", value: "deploys" },
+    };
+    serving(EDITED, () => new Response(null, { status: 204 }), {
+      widgets: [stat],
+    });
+    const host = await showPage("board-stat", EDITED);
+    const dashboard = await shownDashboard(host);
+    const [, first] = dashboard.layout.cells;
+
+    await openSubmenu(moreOf(dashboard, first.widget.id), "Size");
+
+    expect(
+      screen.queryByRole("menuitem", { name: "Chart type" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("puts the chart type back and says so when the save fails", async () => {
+    role.isAdmin = false;
+    serving(EDITED, () => json({}, 500));
+    const host = await showPage("board-chart-refused", EDITED);
+    const before = await shownDashboard(host);
+    const [, first] = before.layout.cells;
+
+    await choose(moreOf(before, first.widget.id), "Chart type", "Bar");
+
+    await waitFor(() =>
+      expect(toastsOf(vi.mocked(toast.add), "error")).toEqual([
+        { type: "error", title: "The chart type could not be changed." },
+      ])
+    );
+    const after = await shownDashboard(host);
+    expect(after.layout.cells[1].widget.id).toBe(first.widget.id);
   });
 });
 

@@ -190,7 +190,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     open: boolean;
   }>();
   const editable = dashboardAllows(read.access).edit;
-  const widgetMenu = useWidgetMenu(id, read);
+  const widgetMenu = useWidgetMenu(id, read, range);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);
@@ -241,9 +241,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     const place = board.places.get(widgetId);
     if (!editable || !widget || place === undefined) return [];
 
-    return [
-      widgetMenu.action(widgetId, widget.body.title ?? widget.name, place),
-    ];
+    return [widgetMenu.action(widget, place)];
   };
 
   return (

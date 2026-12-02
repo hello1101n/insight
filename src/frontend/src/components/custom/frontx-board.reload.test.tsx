@@ -153,7 +153,9 @@ describe("FrontxBoard on the FrontX runtime", () => {
         }
         const body = url.endsWith("/board-k")
           ? { name: "Board", body: stored, access: "owner" }
-          : { items: WIDGETS };
+          : url.endsWith("/dependents")
+            ? { holders: [], hidden: 0 }
+            : { items: WIDGETS };
         return new Response(JSON.stringify(body), {
           headers: { "Content-Type": "application/json" },
         });
@@ -188,11 +190,16 @@ describe("FrontxBoard on the FrontX runtime", () => {
     await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu", { name: "More for Deploys" });
     await waitFor(() => expect(menu).toContainElement(focused()));
-    await user.keyboard("{ArrowDown}{ArrowRight}");
-    const full = await screen.findByRole("menuitemradio", {
-      name: "Full width",
-    });
-    while (focused() !== full) await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Size" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(screen.getByRole("menuitemradio", { name: "Small" })).toHaveFocus()
+    );
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Full width" })
+    ).toHaveFocus();
     await user.keyboard("{Enter}");
 
     await waitFor(() =>

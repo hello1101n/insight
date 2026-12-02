@@ -31,6 +31,7 @@ import type {
   OrphanKind,
   OwnedFilter,
   PageRequest,
+  Widget,
 } from "@/api/custom-client";
 import {
   addToFolder,
@@ -470,6 +471,41 @@ export function useStoreDashboardBody(id: string) {
       if (context?.before) queryClient.setQueryData(queryKey, context.before);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
+  });
+}
+
+export function useStoreDashboardWidget(dashboard: string) {
+  const queryClient = useQueryClient();
+  const { queryKey } = dashboardWidgetsQuery(dashboard);
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      name,
+      body,
+    }: {
+      id: string;
+      name: string;
+      body: Widget;
+    }) => putDefinition("widgets", id, name, body),
+    onMutate: async ({ id, body }) => {
+      await queryClient.cancelQueries({ queryKey });
+      const before = queryClient.getQueryData(queryKey);
+      if (before) {
+        queryClient.setQueryData(
+          queryKey,
+          before.map((widget) =>
+            widget.id === id ? { ...widget, body } : widget
+          )
+        );
+      }
+      return { before };
+    },
+    onError: (_error, _sent, context) => {
+      if (context?.before) queryClient.setQueryData(queryKey, context.before);
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: WIDGET_QUERY_PREFIX }),
   });
 }
 
