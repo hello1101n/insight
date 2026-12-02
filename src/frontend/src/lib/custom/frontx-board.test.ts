@@ -10,6 +10,7 @@ import type {
   Widget,
 } from "@/api/custom-client";
 import { groupedNumber } from "@/components/custom/chart-format";
+import { formatMetricValue } from "@/lib/format";
 import {
   frontxAnswer,
   frontxBoard,
@@ -104,6 +105,11 @@ const ALL = Object.values(WIDGETS);
 function dashboardOf(board: ReturnType<typeof frontxBoard>): FrontxDashboard {
   return board.file.instances[0] as unknown as FrontxDashboard;
 }
+
+const partsOf = (duration: string) =>
+  [...duration.matchAll(/(-?[\d,]+) ?([a-z])/g)].map(
+    ([, count, unit]) => `${count}${unit}`
+  );
 
 // FrontX types a cell's data binding as unknown; the board always sets one.
 interface Bound {
@@ -1262,8 +1268,8 @@ describe("frontxBoard table number cells", () => {
     );
   });
 
-  it.each([12.345, 0.0149, 125.5])(
-    "writes the duration table cell %d h from its exact value, as the current table does",
+  it.each([12.345, 0.0149, 125.5, 16_078.517])(
+    "writes the hours table cell %d h in the hours and minutes the current table shows, never in days",
     (value) => {
       const board = frontxBoard("board", read([{ widget: "w" }]), [
         { ...widget("w", TABLE), units: { rate: "h" } },
@@ -1280,9 +1286,9 @@ describe("frontxBoard table number cells", () => {
       );
       const [[shown]] = (data as { rows: GridValue[][] }).rows;
 
-      expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
-        groupedNumber(value, "h")
-      );
+      expect(
+        partsOf(shownTextOf(shown, column, cell.widget.value_format, "en"))
+      ).toEqual(partsOf(groupedNumber(value, "h")));
     }
   );
 });
@@ -1299,22 +1305,38 @@ describe("frontxBoard duration columns", () => {
     const { format, data } = drawnData(
       LEAD,
       [],
-      { columns: ["lead"], rows: [[52]] },
+      { columns: ["lead"], rows: [[200]] },
       undefined,
-      { lead: "h" }
+      { lead: "min" }
     );
 
-    expect({ format, data }).toEqual({
-      format: { value_type: "duration", unit: "h", compound: true },
-      data: { value: 52 },
-    });
-    expect(formatValue(52, format, "en")).toBe("2d 4h");
+    expect({ format, data }).toEqual({ format: MINUTES, data: { value: 200 } });
+    expect(formatValue(200, format, "en")).toBe("3h 20m");
   });
 
+  it.each([52, 0.0149, 12.345, 16_078.517, -52.4])(
+    "writes the hours stat %d h in the hours and minutes of the built-in metrics, never in days",
+    (value) => {
+      const { format, data } = drawnData(
+        LEAD,
+        [],
+        { columns: ["lead"], rows: [[value]] },
+        undefined,
+        { lead: "h" }
+      );
+      const shown = formatValue(
+        (data as { value: number }).value,
+        format,
+        "en"
+      );
+
+      expect(partsOf(shown)).toEqual(
+        partsOf(formatMetricValue(value, "decimal", "h"))
+      );
+    }
+  );
+
   it.each<[number, DurationUnit]>([
-    [52, "h"],
-    [0.0149, "h"],
-    [12.345, "h"],
     [90, "s"],
     [59.6, "s"],
     [0.4, "ms"],

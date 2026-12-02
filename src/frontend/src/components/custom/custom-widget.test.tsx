@@ -173,6 +173,7 @@ vi.mock("recharts", async (importOriginal) => {
 
 import { CustomApiError, type Widget } from "@/api/custom-client";
 import { chartColor } from "@/lib/chart-palette";
+import { formatMetricValue } from "@/lib/format";
 import { wrapper } from "@/test/alerts";
 
 import { CustomWidget } from "./custom-widget";
@@ -1204,7 +1205,7 @@ describe("<CustomWidget> new types", () => {
 });
 
 describe("<CustomWidget> durations", () => {
-  it("writes a duration stat as at most two parts", () => {
+  it("writes an hours stat as the built-in metrics do, never in days", () => {
     render(
       <CustomWidget
         widget={{ type: "stat", metric: "m", value: "lead" }}
@@ -1212,7 +1213,9 @@ describe("<CustomWidget> durations", () => {
       />
     );
 
-    expect(screen.getByText("2d 4h")).toBeInTheDocument();
+    expect(
+      screen.getByText(formatMetricValue(52, "decimal", "h"))
+    ).toBeInTheDocument();
   });
 
   it("writes each duration cell of a table, and leaves the other numbers", () => {

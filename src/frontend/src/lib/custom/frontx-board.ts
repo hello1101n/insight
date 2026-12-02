@@ -27,6 +27,7 @@ import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
+import { HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
   dashboardId: string;
@@ -115,7 +116,10 @@ function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
 
     const unit = units[columns[0]];
     if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
-    return { value_type: "duration", unit, compound: true };
+    // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
+    return unit === HOURS_UNIT
+      ? { value_type: "duration", unit, compound: true, compound_from: unit }
+      : { value_type: "duration", unit, compound: true };
   };
 }
 
