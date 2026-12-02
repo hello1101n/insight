@@ -457,6 +457,14 @@ export function CartesianChart({
   const onSecondary = (index: number) => optionOf(data.series[index]?.name ?? null)?.y_axis === 'secondary';
   const formatSeries = (index: number) => (value: string | number | null) =>
     onSecondary(index) && typeof value === 'number' ? `${formatValue(value, undefined, locale)}${unit}` : format(value);
+  // A label on the plot rounds a plain number to label_decimals; the marks, the tooltip and the data view keep the delivered value.
+  const plainFormat = value_format === undefined || (value_format.value_type === 'number' && value_format.decimals === undefined);
+  const labelSeries = (index: number) => (value: number) => {
+    const digits = render.label_decimals;
+    if (digits === undefined || !(plainFormat || onSecondary(index))) return formatSeries(index)(value);
+    const scale = 10 ** digits;
+    return formatSeries(index)((Math.sign(value) * Math.round(Math.abs(value) * scale)) / scale);
+  };
   // The tooltip names a series by its legend label and shows its value as the chart formats it.
   // A scatter entry is named by its axis: x by the x label, y by its series, which each point carries.
   const labelOf = (name: string, key: unknown, item: unknown) => {
@@ -851,7 +859,7 @@ export function CartesianChart({
     (most, row) =>
       data.series.reduce((longer, series, index) => {
         const value = row[valueKeyOf(index)];
-        return typeOf(series.name) === 'bar' && typeof value === 'number' ? Math.max(longer, formatSeries(index)(value).length) : longer;
+        return typeOf(series.name) === 'bar' && typeof value === 'number' ? Math.max(longer, labelSeries(index)(value).length) : longer;
       }, most),
     0,
   );
@@ -870,7 +878,7 @@ export function CartesianChart({
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
   // Point labels thin out as the value labels do, by the longest one. Without bands the first and the last point stand on
   // the plot's edges, where a label ends at the edge, half its width nearer its neighbour: the step leaves that room too.
-  const longestPoint = rows.reduce((most, row) => data.series.reduce((longer, _, index) => (typeof row[`l${index}`] === 'number' ? Math.max(longer, formatSeries(index)(row[`l${index}`] as number).length) : longer), most), 0);
+  const longestPoint = rows.reduce((most, row) => data.series.reduce((longer, _, index) => (typeof row[`l${index}`] === 'number' ? Math.max(longer, labelSeries(index)(row[`l${index}`] as number).length) : longer), most), 0);
   const onEdges = !horizontal && bands === 0;
   const pointPitch = onEdges ? plotWidth / Math.max(1, rows.length - 1) : slot;
   const pointRoom = horizontal ? VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP : longestPoint * LABEL_CHAR_WIDTH * (onEdges ? 1.5 : 1) + VALUE_LABEL_GAP;
@@ -1086,14 +1094,14 @@ export function CartesianChart({
                           labelled={!compact}
                           text={(row) => {
                             const value = rows[row]?.[`v${index}`];
-                            return typeof value === 'number' ? formatSeries(index)(value) : '';
+                            return typeof value === 'number' ? labelSeries(index)(value) : '';
                           }}
                         />
                       }
                     />
                   ) : null;
                 const points = pointLabels ? (
-                  <LabelList valueAccessor={(entry: { payload?: Row }, row: number) => (row % pointStep === 0 ? entry.payload?.[`l${index}`] : undefined)} content={<PointLabel text={formatSeries(index)} />} />
+                  <LabelList valueAccessor={(entry: { payload?: Row }, row: number) => (row % pointStep === 0 ? entry.payload?.[`l${index}`] : undefined)} content={<PointLabel text={labelSeries(index)} />} />
                 ) : null;
                 // The hover dot marks a delivered point only, never a drawn-only value between a line's points.
                 const activeDot = (dot: { cx?: number; cy?: number; payload?: Row }) =>
@@ -1132,7 +1140,7 @@ export function CartesianChart({
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}
-                            formatter={(value) => (typeof value === 'number' ? formatSeries(index)(value) : '')}
+                            formatter={(value) => (typeof value === 'number' ? labelSeries(index)(value) : '')}
                           />
                         ) : null}
                       </Bar>
