@@ -49,28 +49,6 @@ impl Window {
             Self::Requested { grain, .. } => *grain,
         }
     }
-
-    fn previous(self) -> Result<Self, WindowError> {
-        let Self::Requested {
-            bounds: Bounds::Finite { from, to },
-            grain,
-        } = self
-        else {
-            return Err(WindowError::NoPreviousPeriod);
-        };
-        let length = to.signed_duration_since(from);
-        let earlier = from
-            .checked_sub_signed(length)
-            .ok_or(WindowError::Overflow)?;
-
-        Ok(Self::Requested {
-            bounds: Bounds::Finite {
-                from: earlier,
-                to: from,
-            },
-            grain,
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,6 +104,29 @@ impl RequestedRange {
     pub(crate) fn resolve(&self, now: DateTime<Utc>) -> Result<Window, WindowError> {
         Ok(Window::Requested {
             bounds: self.bounds(now)?,
+            grain: Some(self.grain()),
+        })
+    }
+
+    fn resolve_previous(self, now: DateTime<Utc>) -> Result<Window, WindowError> {
+        let Bounds::Finite { from, to } = self.bounds(now)? else {
+            return Err(WindowError::NoPreviousPeriod);
+        };
+        let earlier = match self {
+            Self::PreviousMonth => from.checked_sub_months(Months::new(1)),
+            Self::PreviousQuarter => from.checked_sub_months(Months::new(3)),
+            Self::PreviousDay
+            | Self::RollingDays { .. }
+            | Self::AllTime
+            | Self::Interval { .. } => from.checked_sub_signed(to.signed_duration_since(from)),
+        }
+        .ok_or(WindowError::Overflow)?;
+
+        Ok(Window::Requested {
+            bounds: Bounds::Finite {
+                from: earlier,
+                to: from,
+            },
             grain: Some(self.grain()),
         })
     }
@@ -251,11 +252,10 @@ impl WindowRequest {
             return Ok(Window::legacy());
         };
 
-        let current = range.resolve(now)?;
         let window = if self.previous {
-            current.previous()?
+            range.resolve_previous(now)?
         } else {
-            current
+            range.resolve(now)?
         };
 
         Ok(if self.bucketed {
@@ -327,8 +327,7 @@ pub(crate) enum WindowError {
     #[error("time range arithmetic overflowed")]
     Overflow,
     #[error(
-        "a previous period moves a bounded range back by its own length; this run names no \
-         range, or the unbounded `inf`"
+        "a previous period needs a bounded range; this run names no range, or the unbounded `inf`"
     )]
     NoPreviousPeriod,
 }
