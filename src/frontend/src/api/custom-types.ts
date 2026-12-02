@@ -49,6 +49,7 @@ export interface StatWidget extends WidgetBase {
   type: "stat";
   value: string;
   label?: string;
+  value_of?: "range" | "last_period";
   compare?: { better?: Better };
 }
 

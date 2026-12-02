@@ -613,14 +613,20 @@ describe("FrontxBoard compared stat", () => {
     body: { title: "Board", items: [{ widget: "w1" }], time_ranges: ["P30D"] },
   };
 
-  function answering(previous: (body: { previous?: boolean }) => Response) {
+  function answering(
+    previous: (body: { previous?: boolean }) => Response,
+    periods = () => json({ columns: ["bucket", "n"], rows: [] }),
+    widget = STAT
+  ) {
     fetchWithAuth.mockImplementation(
       async (_url: string, init?: RequestInit) => {
-        if (init?.method !== "POST") return json({ items: [STAT] });
+        if (init?.method !== "POST") return json({ items: [widget] });
 
         const body = JSON.parse(String(init.body ?? "{}")) as {
+          bucket?: boolean;
           previous?: boolean;
         };
+        if (body.bucket) return periods();
         return body.previous
           ? previous(body)
           : json({ columns: ["n"], rows: [[125]] });
@@ -638,15 +644,18 @@ describe("FrontxBoard compared stat", () => {
       new AbortController().signal
     ) as Promise<{ previous?: unknown }>;
 
-  it("runs the previous period beside the run over a bounded range, and answers both", async () => {
+  const bodies = () => runs().map(([, init]) => JSON.parse(String(init.body)));
+
+  it("runs the previous period and the periods beside the run over a bounded range, and answers the run and the previous period", async () => {
     answering(() => json({ columns: ["n"], rows: [[100]] }));
     const host = await hostOf("board-c1", STAT_READ, "P30D");
 
     const answer = await ask(host, "board-c1", "P30D");
 
-    expect(runs().map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    expect(bodies()).toEqual([
       { bucket: false, range: "P30D" },
       { bucket: false, range: "P30D", previous: true },
+      { range: "P30D", bucket: true },
     ]);
     expect(answer).toMatchObject({
       rows: [[125]],
@@ -654,13 +663,16 @@ describe("FrontxBoard compared stat", () => {
     });
   });
 
-  it("runs no previous period over all time", async () => {
+  it("runs no previous period over all time, and reads the periods over all time", async () => {
     answering(() => json({ columns: ["n"], rows: [[100]] }));
     const host = await hostOf("board-c2", STAT_READ, "inf");
 
     const answer = await ask(host, "board-c2", "inf");
 
-    expect(runs()).toHaveLength(1);
+    expect(bodies()).toEqual([
+      { bucket: false, range: "inf" },
+      { range: "inf", bucket: true },
+    ]);
     expect(answer).not.toHaveProperty("previous");
   });
 
@@ -671,5 +683,52 @@ describe("FrontxBoard compared stat", () => {
     const answer = await ask(host, "board-c3", "P30D");
 
     expect(answer).toMatchObject({ rows: [[125]], previous: null });
+  });
+
+  it("answers the run without a sparkline when the periods run fails", async () => {
+    answering(
+      () => json({ columns: ["n"], rows: [[100]] }),
+      () => json({ detail: "no window" }, 400)
+    );
+    const host = await hostOf("board-c4", STAT_READ, "P30D");
+
+    const answer = await ask(host, "board-c4", "P30D");
+
+    expect(answer).toMatchObject({ rows: [[125]] });
+    expect(answer).not.toHaveProperty("sparkline");
+  });
+
+  const LAST: DashboardWidget = {
+    ...STAT,
+    body: { type: "stat", metric: "m", value: "n", value_of: "last_period" },
+  };
+
+  it("runs only the periods for a stat that shows its last period", async () => {
+    answering(() => json({ columns: ["n"], rows: [[100]] }), undefined, LAST);
+    const host = await hostOf("board-c5", STAT_READ, "P30D");
+
+    await ask(host, "board-c5", "P30D");
+
+    expect(bodies()).toEqual([{ range: "P30D", bucket: true }]);
+  });
+
+  it("hides Details on a stat that shows its last period while the warehouse refuses its periods run as busy", async () => {
+    answering(
+      () => json({ columns: ["n"], rows: [[100]] }),
+      () => json({ detail: "busy" }, 429),
+      LAST
+    );
+    const host = await hostOf("board-c6", STAT_READ, "P30D");
+    const dashboard = await shownDashboard(host);
+    const [cell] = dashboard.layout.cells;
+    expect(heldLabelsOf(dashboard, cell.widget.id)).toEqual(["Details"]);
+
+    await expect(ask(host, "board-c6", "P30D")).rejects.toMatchObject({
+      status: 429,
+    });
+
+    await waitFor(() =>
+      expect(heldLabelsOf(dashboard, cell.widget.id)).toEqual([])
+    );
   });
 });

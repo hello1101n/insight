@@ -4,6 +4,7 @@ import {
   RANGE_PRESETS,
   dailyBuckets,
   isRangeToken,
+  rangeWindow,
   rangeLabel,
   toInterval,
 } from "./time-range";
@@ -74,5 +75,65 @@ describe("dailyBuckets", () => {
     [undefined, false],
   ])("buckets %s by day: %s", (range, daily) => {
     expect(dailyBuckets(range)).toBe(daily);
+  });
+});
+
+describe("rangeWindow", () => {
+  const NOW = Date.parse("2026-11-18T15:30:00Z");
+  const at = (iso: string) => Date.parse(iso);
+
+  it.each<[string, number, ReturnType<typeof rangeWindow>]>([
+    [
+      "PDC",
+      NOW,
+      { from: at("2026-11-17"), to: at("2026-11-18"), grain: "hour" },
+    ],
+    ["P7D", NOW, { from: at("2026-11-11T15:30:00Z"), to: NOW, grain: "day" }],
+    ["P30D", NOW, { from: at("2026-10-19T15:30:00Z"), to: NOW, grain: "day" }],
+    [
+      "PMC",
+      NOW,
+      { from: at("2026-10-01"), to: at("2026-11-01"), grain: "day" },
+    ],
+    [
+      "PMC",
+      at("2026-01-15T09:00:00Z"),
+      { from: at("2025-12-01"), to: at("2026-01-01"), grain: "day" },
+    ],
+    [
+      "PQC",
+      NOW,
+      { from: at("2026-07-01"), to: at("2026-10-01"), grain: "week" },
+    ],
+    [
+      "PQC",
+      at("2026-02-10T09:00:00Z"),
+      { from: at("2025-10-01"), to: at("2026-01-01"), grain: "week" },
+    ],
+    ["P1Y", NOW, { from: at("2025-11-18T15:30:00Z"), to: NOW, grain: "month" }],
+    ["inf", NOW, { to: NOW, grain: "month" }],
+    [
+      "2026-10-01/2026-10-02",
+      NOW,
+      { from: at("2026-10-01"), to: at("2026-10-02"), grain: "hour" },
+    ],
+    [
+      "2026-10-01/2026-10-15",
+      NOW,
+      { from: at("2026-10-01"), to: at("2026-10-15"), grain: "day" },
+    ],
+    [
+      "2026-09-01/2026-11-01",
+      NOW,
+      { from: at("2026-09-01"), to: at("2026-11-01"), grain: "week" },
+    ],
+    [
+      "2026-01-01/2026-07-01",
+      NOW,
+      { from: at("2026-01-01"), to: at("2026-07-01"), grain: "month" },
+    ],
+    ["P14D", NOW, undefined],
+  ])("resolves %s as the service does", (range, now, expected) => {
+    expect(rangeWindow(range, now)).toEqual(expected);
   });
 });
