@@ -326,6 +326,49 @@ describe("frontxBoard", () => {
     expect(plain.widget).not.toHaveProperty("description");
   });
 
+  it("shows a widget's description in the line under its title, cut to what FrontX holds, and keeps All time alone in the badge of a widget without a clock", () => {
+    const caveat = "Merge commits excluded";
+    const described = [
+      widget("line", { ...WIDGETS.line.body, description: caveat }),
+      widget("pie", { ...WIDGETS.pie.body, description: caveat }, null),
+      widget(
+        "stat",
+        { ...WIDGETS.stat.body, description: "x".repeat(161) },
+        null
+      ),
+    ];
+    const ranged = read(
+      [{ widget: "line" }, { widget: "pie" }, { widget: "stat" }],
+      ["P7D"]
+    );
+    const [line, pie, stat] = dashboardOf(
+      frontxBoard("board", ranged, described)
+    ).layout.cells;
+    const [plain] = dashboardOf(
+      frontxBoard("board", read([{ widget: "line" }]), described)
+    ).layout.cells;
+    const [undescribed] = cells([{ widget: "line" }]);
+
+    expect(line.widget.subtitle).toBe(caveat);
+    expect(line.larger_view?.subtitle).toBe(caveat);
+    expect(line.widget).not.toHaveProperty("description");
+    expect(pie.widget).toMatchObject({
+      description: "All time",
+      subtitle: caveat,
+    });
+    expect(pie.larger_view).toMatchObject({
+      description: "All time",
+      subtitle: caveat,
+    });
+    expect(stat.widget).toMatchObject({
+      description: "All time",
+      subtitle: `${"x".repeat(159)}…`,
+    });
+    expect(plain.widget.subtitle).toBe(caveat);
+    expect(plain.widget).not.toHaveProperty("description");
+    expect(undescribed.widget).not.toHaveProperty("subtitle");
+  });
+
   it("gives a widget with a clock on a board with time ranges the window's empty text, and every other widget No data", () => {
     const board = frontxBoard(
       "board",
@@ -695,7 +738,7 @@ describe("frontxBoard", () => {
     expect(line.widget.render).toMatchObject({ drill_down: "host" });
   });
 
-  it("draws every x column on a category axis, as the current chart does, and titles no axis", () => {
+  it("draws every x column on a category axis, as the current chart does, and titles each axis by its column", () => {
     const [line, bar, stacked] = cells([
       { widget: "line" },
       { widget: "bar" },
@@ -703,18 +746,15 @@ describe("frontxBoard", () => {
     ]);
 
     expect(line.widget.render).toMatchObject({
-      x_axis: { type: "category" },
-      y_axis: { type: "value" },
+      x_axis: { type: "category", label: "Month" },
+      y_axis: { type: "value", label: "Deploys" },
     });
     expect(line.widget.render).not.toHaveProperty("drill_down");
-    expect(bar.widget.render).toMatchObject({
-      x_axis: { type: "category" },
-      y_axis: { type: "value" },
-    });
-    for (const cell of [line, bar, stacked]) {
-      const render = cell.widget.render as Record<string, object>;
-      expect(render.x_axis, cell.widget.title).not.toHaveProperty("label");
-      expect(render.y_axis, cell.widget.title).not.toHaveProperty("label");
+    for (const cell of [bar, stacked]) {
+      expect(cell.widget.render, cell.widget.title).toMatchObject({
+        x_axis: { type: "category", label: "Team" },
+        y_axis: { type: "value", label: "Deploys" },
+      });
     }
   });
 
@@ -723,8 +763,8 @@ describe("frontxBoard", () => {
 
     expect(table.widget.render).toEqual({
       columns: [
-        { key: "c0", title: "bucket" },
-        { key: "c1", title: "deploys" },
+        { key: "c0", title: "Month" },
+        { key: "c1", title: "Deploys" },
       ],
       column_widths: "content",
       page_sizes: [500],
@@ -1132,7 +1172,7 @@ describe("frontxBoard data", () => {
     const answer = { columns: ["team", "open"], rows: [["Atlas", 2]] };
 
     expect(drawnData(area, [], answer).data).toEqual({
-      series: [{ name: "open", points: [{ x: "Atlas", y: 2 }] }],
+      series: [{ name: "Open", points: [{ x: "Atlas", y: 2 }] }],
     });
   });
 
@@ -1361,13 +1401,13 @@ describe("frontxBoard percent columns", () => {
       "line",
       { type: "line", metric: "m", x: "bucket", y: "rate" },
       { columns: ["bucket", "rate"], rows: [["2026-10-01", 50]] },
-      { series: [{ name: "rate", points: [{ x: "Oct 1", y: 0.5 }] }] },
+      { series: [{ name: "Rate", points: [{ x: "Oct 1", y: 0.5 }] }] },
     ],
     [
       "bar",
       { type: "bar", metric: "m", x: "team", y: "rate" },
       { columns: ["team", "rate"], rows: [["Atlas", 25]] },
-      { series: [{ name: "rate", points: [{ x: "Atlas", y: 0.25 }] }] },
+      { series: [{ name: "Rate", points: [{ x: "Atlas", y: 0.25 }] }] },
     ],
     [
       "bar with a series column",
@@ -1412,13 +1452,13 @@ describe("frontxBoard percent columns", () => {
 
     expect(cell.widget.render).toMatchObject({
       columns: [
-        { key: "c0", title: "team" },
+        { key: "c0", title: "Team" },
         {
           key: "c1",
-          title: "rate",
+          title: "Rate",
           value_format: { value_type: "percent" },
         },
-        { key: "c2", title: "runs" },
+        { key: "c2", title: "Runs" },
       ],
     });
     expect(drawnData(table, ["rate"], answer)).toEqual({
@@ -1596,7 +1636,7 @@ describe("frontxBoard duration columns", () => {
       "line",
       { type: "line", metric: "m", x: "bucket", y: "wait" },
       { columns: ["bucket", "wait"], rows: [["2026-10-01", 50]] },
-      { series: [{ name: "wait", points: [{ x: "Oct 1", y: 50 }] }] },
+      { series: [{ name: "Wait", points: [{ x: "Oct 1", y: 50 }] }] },
     ],
     [
       "bar with a series column",
@@ -1645,15 +1685,15 @@ describe("frontxBoard duration columns", () => {
 
     expect(cell.widget.render).toMatchObject({
       columns: [
-        { key: "c0", title: "team" },
+        { key: "c0", title: "Team" },
         {
           key: "c1",
-          title: "wait",
+          title: "Wait",
           value_format: { value_type: "duration", unit: "s", compound: true },
         },
         {
           key: "c2",
-          title: "rate",
+          title: "Rate",
           value_format: { value_type: "percent" },
         },
       ],
@@ -1945,8 +1985,13 @@ describe("frontxBoard options", () => {
       unlisted_stack_group: "outcome",
       point_labels: "always",
       label_decimals: 1,
-      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
-      y_axis: { type: "value" },
+      x_axis: {
+        type: "category",
+        tick_labels: "every",
+        tick_angle: "auto",
+        label: "Team",
+      },
+      y_axis: { type: "value", label: "N" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
@@ -1978,8 +2023,13 @@ describe("frontxBoard options", () => {
       legend_position: "bottom",
       unlisted_type: "line",
       reference_lines: [{ value: 2 }],
-      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
-      y_axis: { type: "value" },
+      x_axis: {
+        type: "category",
+        tick_labels: "every",
+        tick_angle: "auto",
+        label: "Team",
+      },
+      y_axis: { type: "value", label: "N" },
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
@@ -2080,6 +2130,8 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(MATRIX, "PQC").widget.render).toEqual({
       show_cell_values: true,
+      x_axis_label: "Week",
+      y_axis_label: "Team",
     });
     expect(drawnData(MATRIX, [], answer, "PQC")).toEqual({
       format: undefined,
@@ -2172,12 +2224,12 @@ describe("frontxBoard new types", () => {
     };
 
     expect(cellOf(CALENDAR, "PQC").widget.render).toMatchObject({
-      series: [{ name: "n", type: "bar" }],
-      x_axis: { type: "category" },
+      series: [{ name: "N", type: "bar" }],
+      x_axis: { type: "category", label: "Week" },
       max_bar_width: 24,
     });
     expect(drawnData(CALENDAR, [], answer, "PQC").data).toEqual({
-      series: [{ name: "n", points: [{ x: "Nov 2", y: 9 }] }],
+      series: [{ name: "N", points: [{ x: "Nov 2", y: 9 }] }],
     });
   });
 
@@ -2189,18 +2241,18 @@ describe("frontxBoard new types", () => {
 
     expect(drawnData(FUNNEL, [], answer).data).toEqual({
       stages: [
-        { label: "opened", value: 100 },
-        { label: "reviewed", value: null },
-        { label: "merged", value: 30 },
+        { label: "Opened", value: 100 },
+        { label: "Reviewed", value: null },
+        { label: "Merged", value: 30 },
       ],
     });
     expect(
       drawnData(FUNNEL, [], { columns: answer.columns, rows: [] }).data
     ).toEqual({
       stages: [
-        { label: "opened", value: null },
-        { label: "reviewed", value: null },
-        { label: "merged", value: null },
+        { label: "Opened", value: null },
+        { label: "Reviewed", value: null },
+        { label: "Merged", value: null },
       ],
     });
   });
@@ -2312,16 +2364,16 @@ describe("frontxBoard new types", () => {
     };
 
     expect(cellOf(body).widget.render).toEqual({
-      series: [{ name: "hours", type: "scatter" }],
-      x_axis: { type: "value", label: "size" },
-      y_axis: { type: "value", label: "hours" },
+      series: [{ name: "Hours", type: "scatter" }],
+      x_axis: { type: "value", label: "Size" },
+      y_axis: { type: "value", label: "Hours" },
       legend_position: "none",
-      size_label: "comments",
+      size_label: "Comments",
     });
     expect(drawnData(body, [], answer).data).toEqual({
       series: [
         {
-          name: "hours",
+          name: "Hours",
           points: [
             { x: 120, y: 5.5, size: 3, label: "pr-1" },
             { x: 40, y: 2, size: 0, label: "7" },
@@ -2337,17 +2389,17 @@ describe("frontxBoard new types", () => {
 
     expect(drawnData(SCATTER, ["size", "hours"], answer)).toEqual({
       format: { value_type: "percent" },
-      data: { series: [{ name: "hours", points: [{ x: 0.4, y: 0.125 }] }] },
+      data: { series: [{ name: "Hours", points: [{ x: 0.4, y: 0.125 }] }] },
     });
     expect(cellOf(SCATTER, undefined, ["size"]).widget.render).toMatchObject({
       x_axis: { value_format: { value_type: "percent" } },
     });
     expect(drawnData(SCATTER, ["hours"], answer)).toEqual({
       format: { value_type: "percent" },
-      data: { series: [{ name: "hours", points: [{ x: 40, y: 0.125 }] }] },
+      data: { series: [{ name: "Hours", points: [{ x: 40, y: 0.125 }] }] },
     });
     expect(cellOf(SCATTER, undefined, ["hours"]).widget.render).toMatchObject({
-      x_axis: { type: "value", label: "size" },
+      x_axis: { type: "value", label: "Size" },
     });
     expect(
       (
@@ -2386,8 +2438,8 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(body).widget.render).toEqual({
       unlisted_type: "scatter",
-      x_axis: { type: "value", label: "size" },
-      y_axis: { type: "value", label: "hours" },
+      x_axis: { type: "value", label: "Size" },
+      y_axis: { type: "value", label: "Hours" },
       legend_position: "bottom",
     });
     expect(drawnData(body, [], answer).data).toEqual({
@@ -2403,5 +2455,334 @@ describe("frontxBoard new types", () => {
         { name: "web", points: [{ x: 120, y: 5.5 }] },
       ],
     });
+  });
+});
+
+describe("frontxBoard column names", () => {
+  const LABELS = { code_sessions: "Code sessions", spend: "Spend (USD)" };
+
+  function labelledCell(body: Widget, range?: string) {
+    const board = frontxBoard(
+      "board",
+      read([{ widget: "w" }], range ? [range] : undefined),
+      [{ ...widget("w", body), labels: LABELS }],
+      range
+    );
+    return dashboardOf(board).layout.cells[0];
+  }
+
+  const renderOf = (body: Widget, range?: string) =>
+    labelledCell(body, range).widget.render as Record<string, unknown>;
+
+  const dataOf = (body: Widget, answer: MetricResult, range?: string) =>
+    compileTransform(bound(labelledCell(body, range)).data.transform).evaluate({
+      response: frontxAnswer(answer, body),
+    });
+
+  it.each<[string | undefined, string]>([
+    [undefined, "Month"],
+    ["PDC", "Hour"],
+    ["P30D", "Day"],
+    ["PQC", "Week"],
+    ["P1Y", "Month"],
+  ])(
+    "titles a table column by its label, else by its as_name, and the bucket by the grain of %s",
+    (range, bucket) => {
+      const table: Widget = {
+        type: "table",
+        metric: "m",
+        columns: ["bucket", "code_sessions", "review_wait__p95"],
+      };
+
+      expect(renderOf(table, range).columns).toEqual([
+        { key: "c0", title: bucket },
+        { key: "c1", title: "Code sessions" },
+        { key: "c2", title: "Review wait p95" },
+      ]);
+    }
+  );
+
+  it("names the axes and the one series of a chart by their labels, in the render and the data alike", () => {
+    const line: Widget = {
+      type: "line",
+      metric: "m",
+      x: "bucket",
+      y: "code_sessions",
+    };
+    const answer = {
+      columns: ["bucket", "code_sessions"],
+      rows: [["2026-10-01", 4]],
+    };
+
+    expect(renderOf(line, "P30D")).toMatchObject({
+      x_axis: { label: "Day" },
+      y_axis: { label: "Code sessions" },
+      series: [{ name: "Code sessions", type: "line" }],
+    });
+    expect(dataOf(line, answer, "P30D")).toEqual({
+      series: [{ name: "Code sessions", points: [{ x: "Oct 1", y: 4 }] }],
+    });
+  });
+
+  it("keeps the values of a series column as the names of its series", () => {
+    const bar: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team_name",
+      y: "spend",
+      series: "code_sessions",
+    };
+    const answer = {
+      columns: ["team_name", "code_sessions", "spend"],
+      rows: [["Atlas", "cli_runs", 3]],
+    };
+
+    expect(renderOf(bar)).toMatchObject({
+      x_axis: { label: "Team name" },
+      y_axis: { label: "Spend (USD)" },
+    });
+    expect(dataOf(bar, answer)).toEqual({
+      series: [{ name: "cli_runs", points: [{ x: "Atlas", y: 3 }] }],
+    });
+  });
+
+  it("names the stages of a funnel, the axes of a heatmap and the parts of a scatter by their labels", () => {
+    const funnel: Widget = {
+      type: "funnel",
+      metric: "m",
+      stages: ["code_sessions", "pull_requests"],
+    };
+    const heatmap: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "team_name",
+      y: "bucket",
+      value: "code_sessions",
+    };
+    const scatter: Widget = {
+      type: "scatter",
+      metric: "m",
+      x: "spend",
+      y: "code_sessions",
+      size: "pull_requests",
+    };
+
+    expect(
+      dataOf(funnel, {
+        columns: ["code_sessions", "pull_requests"],
+        rows: [[9, 4]],
+      })
+    ).toEqual({
+      stages: [
+        { label: "Code sessions", value: 9 },
+        { label: "Pull requests", value: 4 },
+      ],
+    });
+    expect(renderOf(heatmap, "PQC")).toMatchObject({
+      x_axis_label: "Team name",
+      y_axis_label: "Week",
+    });
+    expect(renderOf(scatter)).toMatchObject({
+      series: [{ name: "Code sessions", type: "scatter" }],
+      x_axis: { label: "Spend (USD)" },
+      y_axis: { label: "Code sessions" },
+      size_label: "Pull requests",
+    });
+  });
+});
+
+describe("frontxBoard money columns", () => {
+  const CURRENCIES: DashboardWidget["currencies"] = {
+    spend: "USD",
+    average: "USD",
+    refund: "EUR",
+  };
+
+  function moneyCell(body: Widget) {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", body), currencies: CURRENCIES },
+    ]);
+    return dashboardOf(board).layout.cells[0];
+  }
+
+  function moneyData(body: Widget, answer: MetricResult) {
+    const cell = moneyCell(body);
+    const data = compileTransform(bound(cell).data.transform).evaluate({
+      response: frontxAnswer(answer, body),
+    });
+    return { format: cell.widget.value_format, data };
+  }
+
+  const shown = (
+    value: unknown,
+    format: ReturnType<typeof moneyData>["format"]
+  ) => formatValue(value as number, format, "en");
+
+  it.each<[string, number, string]>([
+    ["spend", 12.5, "$12.50"],
+    ["average", 1234.56, "$1,234.56"],
+    ["refund", 9.5, "€9.50"],
+  ])(
+    "shows a stat of %s %s as %s, every cent kept",
+    (value, answered, text) => {
+      const stat: Widget = { type: "stat", metric: "m", value };
+
+      const { format, data } = moneyData(stat, {
+        columns: [value],
+        rows: [[answered]],
+      });
+
+      expect(shown((data as { value: number }).value, format)).toBe(text);
+    }
+  );
+
+  it("draws a chart of money in the whole units the run answers, beside a target in the same units", () => {
+    const line: Widget = {
+      type: "line",
+      metric: "m",
+      x: "team",
+      y: "spend",
+      target: { value: 20 },
+    };
+
+    const { format, data } = moneyData(line, {
+      columns: ["team", "spend"],
+      rows: [
+        ["Atlas", 12.5],
+        ["Borealis", null],
+      ],
+    });
+
+    expect(format).toEqual({ value_type: "currency", currency: "USD" });
+    expect(data).toEqual({
+      series: [
+        {
+          name: "Spend",
+          points: [
+            { x: "Atlas", y: 12.5 },
+            { x: "Borealis", y: null },
+          ],
+        },
+      ],
+    });
+    expect(moneyCell(line).widget.render).toMatchObject({
+      reference_lines: [{ value: 20 }],
+    });
+  });
+
+  it("gives a money table column its currency and the exact amount, and leaves the others", () => {
+    const table: Widget = {
+      type: "table",
+      metric: "m",
+      columns: ["team", "spend", "runs"],
+    };
+
+    const { data } = moneyData(table, {
+      columns: ["team", "spend", "runs"],
+      rows: [["Atlas", 1234.56, 12.345]],
+    });
+
+    expect(moneyCell(table).widget.render).toMatchObject({
+      columns: [
+        { key: "c0", title: "Team" },
+        {
+          key: "c1",
+          title: "Spend",
+          value_format: { value_type: "currency", currency: "USD" },
+        },
+        { key: "c2", title: "Runs" },
+      ],
+    });
+    expect(data).toEqual({ rows: [["Atlas", 1234.56, 12.3]], total_rows: 1 });
+  });
+
+  it("colours a heatmap of money by the exact amount, every cent kept", () => {
+    const heatmap: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "team",
+      y: "day",
+      value: "spend",
+    };
+
+    const { format, data } = moneyData(heatmap, {
+      columns: ["team", "day", "spend"],
+      rows: [["Atlas", "Mon", 12.34]],
+    });
+
+    expect(format).toEqual({ value_type: "currency", currency: "USD" });
+    expect(data).toEqual({ rows: [{ x: "Atlas", y: "Mon", value: 12.34 }] });
+  });
+
+  it("gives no currency to columns of two currencies, and none to a column without money", () => {
+    const funnel: Widget = {
+      type: "funnel",
+      metric: "m",
+      stages: ["average", "refund"],
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "team", y: "runs" };
+
+    expect(moneyCell(funnel).widget).not.toHaveProperty("value_format");
+    expect(moneyCell(bar).widget).not.toHaveProperty("value_format");
+  });
+});
+
+describe("frontxBoard names and lines it reads from the listed widget", () => {
+  function onlyCell(body: Widget, listed: Partial<DashboardWidget> = {}) {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", body), ...listed },
+    ]);
+    return dashboardOf(board).layout.cells[0];
+  }
+
+  it("names a column called after an object key by its own words, with no format", () => {
+    const line: Widget = {
+      type: "line",
+      metric: "m",
+      x: "constructor",
+      y: "valueOf",
+    };
+
+    const cell = onlyCell(line, { labels: {}, units: {}, currencies: {} });
+
+    expect(cell.widget.render).toMatchObject({
+      x_axis: { label: "Constructor" },
+      y_axis: { label: "ValueOf" },
+    });
+    expect(cell.widget).not.toHaveProperty("value_format");
+  });
+
+  it.each<[string, unknown]>([
+    ["a number", 7],
+    ["a list", ["Merge commits excluded"]],
+    ["an object", { text: "Merge commits excluded" }],
+  ])(
+    "draws no line under the title for a stored description that is %s",
+    (_, description) => {
+      const stat = {
+        type: "stat",
+        metric: "m",
+        value: "runs",
+        description,
+      } as unknown as Widget;
+
+      expect(onlyCell(stat).widget).not.toHaveProperty("subtitle");
+    }
+  );
+
+  it("cuts a long description by character and never inside an emoji", () => {
+    const stat = (description: string): Widget => ({
+      type: "stat",
+      metric: "m",
+      value: "runs",
+      description,
+    });
+
+    expect(onlyCell(stat("😀".repeat(160))).widget.subtitle).toBe(
+      "😀".repeat(160)
+    );
+    expect(onlyCell(stat("😀".repeat(161))).widget.subtitle).toBe(
+      `${"😀".repeat(159)}…`
+    );
   });
 });

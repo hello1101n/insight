@@ -1,19 +1,23 @@
 import { parseISOCalendarDate } from "@/api/period-to-date-range";
 
+export type Grain = "hour" | "day" | "week" | "month";
+
 export interface RangePreset {
   token: string;
   label: string;
   short: string;
+  grain: Grain;
 }
 
+// INVARIANT: each grain mirrors the bucket grain that insight-v3-core picks for the range, in domain/query/time_window.rs.
 export const RANGE_PRESETS: readonly RangePreset[] = [
-  { token: "PDC", label: "Yesterday", short: "Yday" },
-  { token: "P7D", label: "Last 7 days", short: "7d" },
-  { token: "P30D", label: "Last 30 days", short: "30d" },
-  { token: "PMC", label: "Last month", short: "Month" },
-  { token: "PQC", label: "Last quarter", short: "Qtr" },
-  { token: "P1Y", label: "Last 365 days", short: "1y" },
-  { token: "inf", label: "All time", short: "All" },
+  { token: "PDC", label: "Yesterday", short: "Yday", grain: "hour" },
+  { token: "P7D", label: "Last 7 days", short: "7d", grain: "day" },
+  { token: "P30D", label: "Last 30 days", short: "30d", grain: "day" },
+  { token: "PMC", label: "Last month", short: "Month", grain: "day" },
+  { token: "PQC", label: "Last quarter", short: "Qtr", grain: "week" },
+  { token: "P1Y", label: "Last 365 days", short: "1y", grain: "month" },
+  { token: "inf", label: "All time", short: "All", grain: "month" },
 ] as const;
 
 const LABELS = new Map(RANGE_PRESETS.map(({ token, label }) => [token, label]));
@@ -50,18 +54,23 @@ export function toRangeToken({ from, to }: DateInterval): string {
   return `${from}/${to}`;
 }
 
-const DAILY_PRESETS = new Set(["P7D", "P30D", "PMC"]);
-
 const DAY_MS = 86_400_000;
 
 // INVARIANT: this mirrors the bucket grain that insight-v3-core picks for a range, in domain/query/time_window.rs.
-export function dailyBuckets(range: string | undefined): boolean {
-  if (range === undefined) return false;
-  if (DAILY_PRESETS.has(range)) return true;
+export function bucketGrain(range: string): Grain | undefined {
+  const preset = RANGE_PRESETS.find(({ token }) => token === range);
+  if (preset) return preset.grain;
 
   const interval = toInterval(range);
-  if (!interval) return false;
+  if (!interval) return undefined;
 
   const days = (Date.parse(interval.to) - Date.parse(interval.from)) / DAY_MS;
-  return days >= 2 && days <= 31;
+  if (days <= 1) return "hour";
+  if (days <= 31) return "day";
+  if (days <= 92) return "week";
+  return "month";
+}
+
+export function dailyBuckets(range: string | undefined): boolean {
+  return range !== undefined && bucketGrain(range) === "day";
 }

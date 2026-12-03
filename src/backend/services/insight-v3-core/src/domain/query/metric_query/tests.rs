@@ -2485,3 +2485,109 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
         Err(MetricQueryError::UnitOnText(ref name)) if name == "started"
     ));
 }
+
+fn priced_runs() -> MetricQuery {
+    query(json!({
+        "table": "silver.runs",
+        "time": { "column": "finished_at", "type": "datetime" },
+        "fields": [
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend",
+              "money": { "currency": "USD", "cents": true } },
+            { "column": "cost", "type": "float", "agg": "avg", "as_name": "average",
+              "money": { "currency": "EUR" } },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "divide": ["spend", "runs"], "type": "float", "as_name": "spend_per_run" }
+        ],
+        "group_by": ["author"]
+    }))
+}
+
+#[test]
+fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
+    let settings = personal_metric("author", "spend");
+    let board = priced_runs()
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+    let values = priced_runs()
+        .personal_values(
+            &settings,
+            &[person(1)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+    let records = priced_runs()
+        .personal_records(
+            &settings,
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    for (read, compiled, value) in [
+        ("board", &board, "spend"),
+        ("personal value", &values, "value"),
+        ("record", &records, "spend"),
+    ] {
+        let sql = &compiled.sql;
+        assert!(
+            sql.contains("`cost_cents`") && sql.contains(" / 100) AS `spend`"),
+            "{read}: {sql}"
+        );
+        assert!(!sql.contains("/ 100) AS `average`"), "{read}: {sql}");
+        assert_eq!(
+            compiled.column_type(value),
+            Some(FieldType::Float),
+            "{read}"
+        );
+    }
+    assert!(
+        !board.sql.contains("/ 100) AS `spend_per_run`"),
+        "a ratio reads `spend` already in whole units: {}",
+        board.sql
+    );
+    let currencies: BTreeMap<&str, String> = board
+        .currencies()
+        .iter()
+        .map(|(name, currency)| (name.as_str(), String::from(currency.clone())))
+        .collect();
+    assert_eq!(
+        currencies,
+        BTreeMap::from([("average", "EUR".to_owned()), ("spend", "USD".to_owned())])
+    );
+}
+
+#[test]
+fn money_on_text_a_duration_or_a_percent_is_refused() {
+    let usd = json!({ "currency": "USD" });
+    let refused = [
+        json!({ "column": "tool", "type": "string", "as_name": "spend", "money": usd }),
+        json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "spend", "unit": "h", "money": usd }),
+        json!({ "divide": ["cost", "runs"], "type": "float", "as_name": "spend", "percent": true, "money": usd }),
+    ];
+
+    for field in refused {
+        let metric = query(json!({
+            "table": "silver.runs",
+            "fields": [
+                { "column": "cost", "type": "int", "agg": "sum", "as_name": "cost" },
+                { "agg": "count", "type": "int", "as_name": "runs" },
+                field.clone()
+            ]
+        }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::Money(ref name)) if name == "spend"
+            ),
+            "should refuse: {field}"
+        );
+    }
+}

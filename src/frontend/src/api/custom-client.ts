@@ -141,6 +141,9 @@ export async function renameDashboard(id: string, to: string): Promise<void> {
 
 export const DEFINITION_NAME_MAX = 128;
 
+// INVARIANT: the service and the FrontX subtitle schema both hold a widget description to 160 characters.
+export const WIDGET_DESCRIPTION_MAX = 160;
+
 export type OwnedFilter = "me" | "shared";
 
 export type DashboardOrder = "name" | "recent";

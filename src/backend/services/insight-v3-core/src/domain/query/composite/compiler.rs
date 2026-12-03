@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, OrderBy, Unit, bound_by, ratio_sql,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, Money, OrderBy, Output,
+    Unit, bound_by, ratio_sql, whole_units,
 };
 
 #[derive(Debug)]
@@ -20,6 +21,7 @@ struct Folded {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    currencies: BTreeMap<String, Currency>,
 }
 
 impl Folded {
@@ -35,6 +37,9 @@ impl Folded {
         }
         if let Some(unit) = child.compiled.unit_of(column) {
             self.units.insert(as_name.to_owned(), unit);
+        }
+        if let Some(currency) = child.compiled.currencies().get(column) {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
         }
     }
 
@@ -104,6 +109,7 @@ impl Composite {
             folded.percents,
             folded.exacts,
             folded.units,
+            folded.currencies,
         )
     }
 
@@ -153,7 +159,8 @@ impl Composite {
         }
 
         for (index, field) in self.fields.iter().enumerate() {
-            let expression = match field {
+            let mut read_in_cents = false;
+            let mut expression = match field {
                 Field::Pick {
                     as_name,
                     alias,
@@ -163,6 +170,11 @@ impl Composite {
                     let read = children.iter().find(|child| child.alias.as_str() == alias);
                     if let Some(child) = read {
                         folded.carry(child, column, as_name);
+                        read_in_cents = child
+                            .query
+                            .output(column, None)
+                            .and_then(Output::money)
+                            .is_some_and(Money::cents);
                     }
 
                     picked(index, read.is_some_and(|child| child.query.adds_up(column)))
@@ -193,6 +205,18 @@ impl Composite {
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
+            }
+            if let Some(money) = field.money() {
+                folded
+                    .currencies
+                    .insert(field.as_name().to_owned(), money.currency().clone());
+                // INVARIANT: a child column in cents already answers whole units, so a pick of it never divides twice.
+                if money.cents() && !read_in_cents {
+                    folded
+                        .column_types
+                        .insert(field.as_name().to_owned(), FieldType::Float);
+                    expression = whole_units(&expression);
+                }
             }
             folded
                 .parts

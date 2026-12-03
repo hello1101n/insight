@@ -364,6 +364,21 @@ fn put_widget_tells_a_client_every_kind_of_widget() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_describe_a_widget() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"description\": \"Merge commits excluded\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 160 characters"), "{description}");
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_read_a_duration() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
@@ -373,6 +388,54 @@ fn put_metric_tells_a_client_how_to_read_a_duration() {
 
     assert!(description.contains("\"unit\": \"s\""), "{description}");
     assert!(description.contains("ms, s, min, h or d"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_label_a_column() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"label\": \"Code sessions\""),
+        "{description}"
+    );
+    assert!(description.contains("1 to 64 characters"), "{description}");
+}
+
+#[test]
+fn put_metric_tells_a_client_how_to_declare_money_and_cents() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
+        panic!("put_metric is a tool");
+    };
+    let description = put_metric.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"money\": {\"currency\": \"USD\"}"),
+        "{description}"
+    );
+    assert!(description.contains("`\"cents\": true`"), "{description}");
+    assert!(
+        description.contains("1250 cents read as 12.5 in a run, on a board and in an alert"),
+        "{description}"
+    );
+}
+
+#[test]
+fn put_widget_tells_a_client_that_a_target_on_money_is_in_whole_units() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("on money, 15 is 15 whole units of its currency"),
+        "{description}"
+    );
 }
 
 #[test]

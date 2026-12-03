@@ -21,12 +21,13 @@ import {
   type MetricResult,
   type Target,
   type Widget,
+  WIDGET_DESCRIPTION_MAX,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
 import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
-import { dailyBuckets } from "@/lib/custom/time-range";
+import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
 import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
@@ -97,6 +98,13 @@ const isPercent = (format: ValueFormat | undefined) =>
 const isDuration = (format: ValueFormat | undefined) =>
   format?.value_type === "duration";
 
+const isCurrency = (format: ValueFormat | undefined) =>
+  format?.value_type === "currency";
+
+// INVARIANT: a duration and a currency show the exact value, as rounding loses a part of a duration or a cent of an amount.
+const exact = (format: ValueFormat | undefined) =>
+  isDuration(format) || isCurrency(format);
+
 const formatted = (format: ValueFormat | undefined) =>
   format ? { value_format: format } : {};
 
@@ -108,17 +116,58 @@ const EVERY_X_LABEL = {
   tick_angle: "auto",
 } as const;
 
+// SAFETY: a column may be named `constructor` or `toString`, so a lookup by column reads own keys only.
+const own = <T>(record: Partial<Record<string, T>>, key: string) =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
-function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
+function formatOf({
+  percents = [],
+  units = {},
+  currencies = {},
+}: DashboardWidget): FormatOf {
   return (...columns) => {
     if (columns.every((name) => percents.includes(name))) return PERCENT;
 
-    const unit = units[columns[0]];
-    if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
+    const currency = own(currencies, columns[0]);
+    if (currency && columns.every((name) => own(currencies, name) === currency))
+      return { value_type: "currency", currency };
+
+    const unit = own(units, columns[0]);
+    if (!unit || columns.some((name) => own(units, name) !== unit))
+      return undefined;
     // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
     return unit === HOURS_UNIT
       ? { value_type: "duration", unit, compound: true, compound_from: unit }
       : { value_type: "duration", unit, compound: true };
+  };
+}
+
+type NameOf = (column: string) => string;
+
+const BUCKET = "bucket";
+
+const GRAIN_NAMES: Record<Grain, string> = {
+  hour: "Hour",
+  day: "Day",
+  week: "Week",
+  month: "Month",
+};
+
+const readable = (column: string) => {
+  const spaced = column.replace(/_+/g, " ").trim();
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : column;
+};
+
+function nameOf(
+  { labels = {} }: DashboardWidget,
+  grain: Grain | undefined
+): NameOf {
+  return (column) => {
+    const label = own(labels, column);
+    if (label) return label;
+    if (column === BUCKET && grain) return GRAIN_NAMES[grain];
+    return readable(column);
   };
 }
 
@@ -208,6 +257,7 @@ type PointOf = (row: string, xAt: string, yAt: string) => string;
 function chart(
   x: string,
   y: string,
+  name: NameOf,
   format: ValueFormat | undefined,
   render: Record<string, unknown>,
   series: (point: PointOf, value: string) => string
@@ -219,16 +269,17 @@ function chart(
     ...formatted(format),
     type: "cartesian_chart",
     render: {
-      x_axis: EVERY_X_LABEL,
-      y_axis: { type: "value" },
+      x_axis: { ...EVERY_X_LABEL, label: name(x) },
+      y_axis: { type: "value", label: name(y) },
       ...render,
     },
-    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(y))}})`)})`,
+    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(name(y)))}})`)})`,
   };
 }
 
 function oneSeries(
   widget: { x: string; y: string },
+  name: NameOf,
   kind: string,
   format: ValueFormat | undefined,
   render: Record<string, unknown> = {}
@@ -236,14 +287,15 @@ function oneSeries(
   return chart(
     widget.x,
     widget.y,
+    name,
     format,
     {
       ...render,
-      series: [{ name: widget.y, type: kind }],
+      series: [{ name: name(widget.y), type: kind }],
       legend_position: "none",
     },
-    (point, name) =>
-      `[{'name': ${name}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
+    (point, value) =>
+      `[{'name': ${value}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
   );
 }
 
@@ -261,6 +313,7 @@ function seriesTones(colors: Record<string, string>): Record<string, string> {
 
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
+  name: NameOf,
   format: ValueFormat | undefined,
   render: Record<string, unknown> = {}
 ): Drawn {
@@ -269,6 +322,7 @@ function seriesPerValue(
   return chart(
     widget.x,
     widget.y,
+    name,
     format,
     { ...render, legend_position: "bottom" },
     (point) =>
@@ -312,6 +366,12 @@ function previousFigure(
   return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
+// INVARIANT: FrontX and the service count characters by code point, and `length` counts UTF-16 units.
+const shortened = (text: string, most: number) => {
+  const points = Array.from(text);
+  return points.length > most ? `${points.slice(0, most - 1).join("")}…` : text;
+};
+
 const clipped = (text: string, most: number) =>
   `(size(${text}) > ${most} ? ${text}.substring(0, ${most - 1}) + '…' : ${text})`;
 
@@ -322,6 +382,7 @@ function treemapName(value: string, most: number, blank: string): string {
 
 function heatmap(
   widget: Widget & { type: "heatmap" },
+  name: NameOf,
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
@@ -331,19 +392,23 @@ function heatmap(
     "r",
     "v",
     isPercent(format),
-    isDuration(format) ? undefined : rounded
+    exact(format) ? undefined : rounded
   );
 
   if (widget.y !== undefined) {
     return {
       ...formatted(format),
       type: "heatmap",
-      render: values,
+      render: {
+        ...values,
+        x_axis_label: name(widget.x),
+        y_axis_label: name(widget.y),
+      },
       transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
     };
   }
   if (!daily) {
-    return oneSeries({ x: widget.x, y: widget.value }, "bar", format, {
+    return oneSeries({ x: widget.x, y: widget.value }, name, "bar", format, {
       ...BARS,
       value_labels: labels ? "always" : "never",
     });
@@ -359,11 +424,12 @@ function heatmap(
 
 function funnel(
   stages: readonly string[],
+  name: NameOf,
   format: ValueFormat | undefined,
   labels: boolean
 ): Drawn {
-  const stage = (name: string) =>
-    `{'label': ${cel(name.length > FUNNEL_LABEL ? `${name.slice(0, FUNNEL_LABEL - 1)}…` : name)}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(name)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
+  const stage = (read: string) =>
+    `{'label': ${cel(shortened(name(read), FUNNEL_LABEL))}, 'value': size(response.rows) == 0 ? dyn(null) : cel.bind(v, ${column(read)}, ${number("response.rows[0]", "v", isPercent(format))})}`;
 
   return {
     ...formatted(format),
@@ -395,6 +461,7 @@ function treemap(
 // INVARIANT: no chart sets drill_down to true.
 function scatter(
   widget: Widget & { type: "scatter" },
+  name: NameOf,
   format: ValueFormat | undefined,
   xFormat: ValueFormat | undefined
 ): Drawn {
@@ -413,7 +480,7 @@ function scatter(
 
   const series =
     widget.series === undefined
-      ? `[{'name': ${cel(widget.y)}, 'points': ${drawnRows}.map(r, ${point})}]`
+      ? `[{'name': ${cel(name(widget.y))}, 'points': ${drawnRows}.map(r, ${point})}]`
       : `response.distinct[${cel(widget.series)}].map(v, {'name': ${seriesName}, 'points': ${drawnRows}.filter(r, r[g] == v).map(r, ${point})}).filter(t, size(t.points) > 0)`;
   const bindings: [string, string | undefined][] = [
     ["x", widget.x],
@@ -434,40 +501,46 @@ function scatter(
     render: {
       ...(widget.series === undefined
         ? {
-            series: [{ name: widget.y, type: "scatter" }],
+            series: [{ name: name(widget.y), type: "scatter" }],
             legend_position: "none",
           }
         : { unlisted_type: "scatter", legend_position: "bottom" }),
       // INVARIANT: the FrontX scatter tooltip names x by the x axis label, and "x" without one.
-      x_axis: { type: "value", label: widget.x, ...formatted(xFormat) },
-      y_axis: { type: "value", label: widget.y },
-      ...(widget.size === undefined ? {} : { size_label: widget.size }),
+      x_axis: { type: "value", label: name(widget.x), ...formatted(xFormat) },
+      y_axis: { type: "value", label: name(widget.y) },
+      ...(widget.size === undefined ? {} : { size_label: name(widget.size) }),
     },
     transform,
   };
 }
 
-function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
+function drawn(
+  widget: Widget,
+  format: FormatOf,
+  name: NameOf,
+  daily: boolean
+): Drawn | Note {
   switch (widget.type) {
     case "table": {
-      const formats = widget.columns.map((name) => format(name));
-      const cellOf = (name: string, shown: ValueFormat | undefined) => {
-        const at = `r[${column(name)}]`;
-        if (isPercent(shown)) return number("r", column(name), true, rounded);
+      const formats = widget.columns.map((read) => format(read));
+      const cellOf = (read: string, shown: ValueFormat | undefined) => {
+        const at = `r[${column(read)}]`;
+        if (isPercent(shown)) return number("r", column(read), true, rounded);
+        if (isCurrency(shown)) return number("r", column(read));
         return isDuration(shown) ? linked(at) : tableCell(at);
       };
       return {
         type: "grid",
         render: {
-          columns: widget.columns.map((name, index) => ({
+          columns: widget.columns.map((read, index) => ({
             key: `c${index}`,
-            title: name,
+            title: name(read),
             ...formatted(formats[index]),
           })),
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => cellOf(name, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((read, index) => cellOf(read, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":
@@ -479,10 +552,13 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
         ? { point_labels: "always", ...(shown ? {} : ONE_DECIMAL_LABELS) }
         : {};
       if (!widget.series) {
-        return oneSeries(widget, widget.type, shown, { ...lines, ...values });
+        return oneSeries(widget, name, widget.type, shown, {
+          ...lines,
+          ...values,
+        });
       }
       // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
-      return seriesPerValue({ ...widget, series: widget.series }, shown, {
+      return seriesPerValue({ ...widget, series: widget.series }, name, shown, {
         ...lines,
         unlisted_type: widget.type,
         ...(widget.type === "area"
@@ -505,13 +581,20 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
         ...targetLines(widget.target, isPercent(shown) || share),
       };
       if (widget.series) {
-        return seriesPerValue({ ...widget, series: widget.series }, shown, {
-          ...render,
-          unlisted_stack_group: widget.series,
-          ...(labels ? { value_labels: "always", stack_labels: "total" } : {}),
-        });
+        return seriesPerValue(
+          { ...widget, series: widget.series },
+          name,
+          shown,
+          {
+            ...render,
+            unlisted_stack_group: widget.series,
+            ...(labels
+              ? { value_labels: "always", stack_labels: "total" }
+              : {}),
+          }
+        );
       }
-      return oneSeries(widget, "bar", shown, {
+      return oneSeries(widget, name, "bar", shown, {
         ...render,
         value_labels: labels ? "always" : "never",
       });
@@ -519,8 +602,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
     case "stat": {
       const shown = format(widget.value);
       const percent = isPercent(shown);
-      // INVARIANT: the current stat writes a duration from the exact value, and a rounded value can lose a part.
-      const round = !isDuration(shown);
+      const round = !exact(shown);
       const reference = widget.compare
         ? `, 'reference_value': ${previousFigure(widget.value, percent, round)}`
         : "";
@@ -555,17 +637,18 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       };
     }
     case "heatmap":
-      return heatmap(widget, format(widget.value), daily);
+      return heatmap(widget, name, format(widget.value), daily);
     case "funnel":
       return funnel(
         widget.stages,
+        name,
         format(...widget.stages),
         widget.labels !== false
       );
     case "treemap":
       return treemap(widget, format(widget.value));
     case "scatter":
-      return scatter(widget, format(widget.y), format(widget.x));
+      return scatter(widget, name, format(widget.y), format(widget.x));
     default:
       return { note: UNKNOWN };
   }
@@ -596,10 +679,14 @@ function widgetCell(
   windowed: boolean
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
+  const description: unknown = widget.body.description;
   const instance = (role: string): WidgetInstance => ({
     id: dataWidgetId(shape.type, `${dashboard}/${key}/${role}`),
     title,
     ...(windowed && !widget.clock ? { description: "All time" } : {}),
+    ...(typeof description === "string" && description
+      ? { subtitle: shortened(description, WIDGET_DESCRIPTION_MAX) }
+      : {}),
     render: shape.render,
     ...(shape.value_format ? { value_format: shape.value_format } : {}),
     empty_text: windowed && widget.clock ? EMPTY_WINDOW : NO_DATA,
@@ -691,6 +778,8 @@ export function frontxBoard(
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
   const daily = dailyBuckets(range);
+  // INVARIANT: a bucket series on a board with no window runs over all time, as runOptions asks.
+  const grain = bucketGrain(range ?? "inf");
 
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
@@ -713,7 +802,12 @@ export function frontxBoard(
       return [noteCell(id, key, { body: GONE, tone: "destructive" })];
     }
 
-    const shape = drawn(widget.body, formatOf(widget), daily);
+    const shape = drawn(
+      widget.body,
+      formatOf(widget),
+      nameOf(widget, grain),
+      daily
+    );
     if ("note" in shape) {
       return [
         noteCell(

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery, Unit};
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery, Output, Unit};
 
 use super::{Alias, Composite, CompositeError, Field};
 
@@ -97,6 +97,10 @@ impl Composite {
             if field.unit().is_some() && kind != ColumnKind::Number {
                 return Err(CompositeError::Unit(field.as_name().to_owned()));
             }
+            let money_on_text = field.money().is_some() && kind != ColumnKind::Number;
+            if money_on_text || mixes_money(field, children) {
+                return Err(CompositeError::Money(field.as_name().to_owned()));
+            }
             kinds.push((field.as_name().to_owned(), kind));
             // INVARIANT: a `unit` on a field changes the label of the value, not the value.
             units.push((field.as_name().to_owned(), read_unit.or(field.unit())));
@@ -108,6 +112,21 @@ impl Composite {
             units,
         })
     }
+}
+
+fn mixes_money(field: &Field, children: &[Candidate<'_>]) -> bool {
+    let read = match field {
+        Field::Pick { alias, column, .. } => children
+            .iter()
+            .find(|child| child.alias.as_str() == alias)
+            .and_then(|child| child.query.output(column, None)),
+        Field::Ratio { .. } | Field::Total { .. } => None,
+    };
+    let money = field.money().is_some() || read.and_then(Output::money).is_some();
+    let unit = field.unit().is_some() || read.and_then(Output::unit).is_some();
+    let percent = read.is_some_and(Output::percent);
+
+    money && (unit || percent)
 }
 
 fn one_row_per_key(child: &Candidate<'_>, keys: &BTreeSet<&str>) -> Result<(), CompositeError> {

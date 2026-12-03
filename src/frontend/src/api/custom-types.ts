@@ -7,6 +7,7 @@ import type {
 interface WidgetBase {
   metric: string;
   title?: string;
+  description?: string;
   detail?: string;
 }
 
@@ -215,6 +216,8 @@ export interface DashboardWidget {
   clock?: EffectiveClock | null;
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  labels?: Partial<Record<string, string>>;
+  currencies?: Partial<Record<string, string>>;
 }
 
 export type GrantLevel = "viewer" | "editor";

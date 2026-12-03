@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -6,6 +6,7 @@ import {
   Card,
   CardAction,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
   Dialog,
@@ -179,11 +180,64 @@ export interface CellAction {
   /** With an icon the button shows the icon only, as the larger-view button does; without one it shows `label`. */
   icon?: ReactNode;
   onSelect: () => void;
+  /** Receives the button, so the host can place a popup at it and give it the focus back. */
+  buttonRef?: Ref<HTMLButtonElement>;
+  /** Set when the button opens a menu: the button then says so with `aria-haspopup` and `aria-expanded`. */
+  menu?: { open: boolean };
+}
+
+function DescriptionBadge({ text }: { text: string }) {
+  return (
+    <Badge variant="secondary" className={styles.description} title={text}>
+      <span className={styles.descriptionText}>{text}</span>
+    </Badge>
+  );
+}
+
+/**
+ * The line under a cell title, cut to two lines. Only when the text overflows the cut, the line is a button that shows
+ * the full text and cuts it again, so keyboard and touch users can read all of it.
+ */
+function Subtitle({ id, text }: { id: string; text: string }) {
+  const line = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const element = line.current;
+    // The full text never overflows, so the line keeps its button until the viewer cuts it again.
+    if (!element || expanded) return undefined;
+    const observer = new ResizeObserver(() => setOverflows(element.scrollHeight > element.clientHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  const toggle = () => setExpanded((open) => !open);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    toggle();
+  };
+  // A <button> does not take the line clamp in every browser, so the clamped line itself takes the button role.
+  const control = overflows ? { role: 'button', tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  return (
+    <CardDescription ref={line} id={id} className={styles.subtitle} title={text} {...control}>
+      {text}
+    </CardDescription>
+  );
 }
 
 function ActionButtons({ actions }: { actions?: readonly CellAction[] }) {
-  return actions?.map(({ label, icon, onSelect }, index) => (
-    <Button key={index} variant="ghost" size="sm" icon={icon} aria-label={icon ? label : undefined} onClick={() => onSelect()}>
+  return actions?.map(({ label, icon, onSelect, buttonRef, menu }, index) => (
+    <Button
+      key={index}
+      ref={buttonRef}
+      variant="ghost"
+      size="sm"
+      icon={icon}
+      aria-label={icon ? label : undefined}
+      aria-haspopup={menu ? 'menu' : undefined}
+      aria-expanded={menu?.open}
+      onClick={() => onSelect()}
+    >
       {icon ? null : label}
     </Button>
   ));
@@ -193,6 +247,7 @@ export interface LargerView {
   title: string;
   /** The larger-view widget's own line under its title; without it the overlay header shows the title alone. */
   description?: string;
+  subtitle?: string;
   state: CellState;
   content?: ReactNode;
   /** Called when the overlay opens or closes; the root mounts the larger-view widget while it is open. */
@@ -212,6 +267,7 @@ export interface LargerView {
 export function CellFrame({
   title,
   description,
+  subtitle,
   state,
   failure,
   children,
@@ -228,6 +284,7 @@ export function CellFrame({
   title?: string;
   /** A short text in a badge beside the cell's actions, cut with an ellipsis; without it the header shows the title alone. */
   description?: string;
+  subtitle?: string;
   state: CellState;
   /** The kind of the failure in the cannot-be-shown state, which picks its text from `texts.cannotBeShownFor`. */
   failure?: CellFailureKind;
@@ -238,6 +295,7 @@ export function CellFrame({
   actions?: readonly CellAction[];
 }) {
   const focus = useRetryFocus(state, onRetry);
+  const subtitleId = useId();
   if (!frame) {
     return (
       <div ref={focus.wrapper} tabIndex={-1} data-cell-frame="none" className={styles.frameless} aria-busy={state === 'loading' || undefined}>
@@ -247,6 +305,8 @@ export function CellFrame({
       </div>
     );
   }
+  const overlayLine = largerView?.subtitle || largerView?.description;
+  const overlayBadge = largerView?.subtitle ? largerView.description : undefined;
   return (
     <Card
       ref={focus.wrapper}
@@ -254,20 +314,18 @@ export function CellFrame({
       // Named by its title, so focus that lands on the cell during a retry says which cell it is.
       role={title ? 'group' : undefined}
       aria-label={title || undefined}
+      aria-describedby={subtitle ? subtitleId : undefined}
       data-cell-frame="card"
       className={styles.cell}
       aria-busy={state === 'loading' || undefined}
     >
-      {title || description || largerView || actions?.length ? (
+      {title || subtitle || description || largerView || actions?.length ? (
         <CardHeader>
           {title ? <CardTitle>{title}</CardTitle> : null}
+          {subtitle ? <Subtitle id={subtitleId} text={subtitle} /> : null}
           {description || largerView || actions?.length ? (
             <CardAction className={styles.actions}>
-              {description ? (
-                <Badge variant="secondary" className={styles.description} title={description}>
-                  <span className={styles.descriptionText}>{description}</span>
-                </Badge>
-              ) : null}
+              {description ? <DescriptionBadge text={description} /> : null}
               <ActionButtons actions={actions} />
               {largerView ? (
                 <Dialog onOpenChange={(open) => largerView.onOpenChange?.(open)}>
@@ -275,9 +333,10 @@ export function CellFrame({
                   <DialogContent size="lg" container={largerView.container ?? undefined} closeLabel={texts.close} className={styles.overlay} aria-modal="true">
                     <DialogHeader>
                       <DialogTitle>{largerView.title}</DialogTitle>
-                      {largerView.description ? <DialogDescription>{largerView.description}</DialogDescription> : null}
-                      {largerView.actions?.length ? (
+                      {overlayLine ? <DialogDescription>{overlayLine}</DialogDescription> : null}
+                      {overlayBadge || largerView.actions?.length ? (
                         <div className={styles.actions}>
+                          {overlayBadge ? <DescriptionBadge text={overlayBadge} /> : null}
                           <ActionButtons actions={largerView.actions} />
                         </div>
                       ) : null}
