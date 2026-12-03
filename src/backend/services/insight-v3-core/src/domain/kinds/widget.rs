@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use super::{KindError, Reference};
 use crate::domain::datasets::Datasets;
 use crate::domain::definition::{DefinitionId, DefinitionKind, Lookup};
-use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
+use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::MetricQuery;
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
 
 const FEWEST_STAGES: usize = 2;
 const MOST_STAGES: usize = 12;
@@ -64,6 +65,34 @@ enum Tone {
     Neutral,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    X,
+    Y,
+    Label,
+    Group,
+    Series,
+}
+
+impl Role {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Label => "label",
+            Self::Group => "group",
+            Self::Series => "series",
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Widget {
@@ -80,6 +109,12 @@ enum Widget {
         y: String,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
         #[serde(default)]
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
@@ -125,6 +160,12 @@ enum Widget {
         #[serde(default)]
         series: Option<String>,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
@@ -144,6 +185,12 @@ enum Widget {
         label: String,
         value: String,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         detail: Option<String>,
     },
     Heatmap {
@@ -153,11 +200,23 @@ enum Widget {
         y: Option<String>,
         value: String,
         #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
+        #[serde(default)]
         detail: Option<String>,
     },
     Funnel {
         metric: String,
         stages: Vec<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `labels` that is not a flag"
+        )]
+        labels: bool,
         #[serde(default)]
         detail: Option<String>,
     },
@@ -216,21 +275,31 @@ impl Widget {
         }
     }
 
-    fn narrowing_columns<'w>(&'w self, drawn: &'w Metric) -> Vec<&'w str> {
+    fn roles(&self) -> Vec<(Role, &str)> {
         match self {
-            Self::Line { x, .. } | Self::Bar { x, .. } | Self::Area { x, .. } => vec![x.as_str()],
-            Self::Pie { label, .. } => vec![label.as_str()],
-            Self::Table { columns, .. } => columns
-                .iter()
-                .map(String::as_str)
-                .filter(|column| {
-                    *column == BUCKET_COLUMN || drawn.groups().contains(&(*column).to_owned())
-                })
-                .collect(),
-            Self::Heatmap { x, y, .. } => present([Some(x), y.as_ref()]),
-            Self::Treemap { label, group, .. } => present([Some(label), group.as_ref()]),
-            Self::Scatter { label, series, .. } => present([label.as_ref(), series.as_ref()]),
-            Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
+            Self::Line { x, series, .. }
+            | Self::Bar { x, series, .. }
+            | Self::Area { x, series, .. } => {
+                cast([(Role::X, Some(x)), (Role::Series, series.as_ref())])
+            }
+            Self::Heatmap { x, y, .. } => cast([(Role::X, Some(x)), (Role::Y, y.as_ref())]),
+            Self::Pie { label, .. } => vec![(Role::Label, label.as_str())],
+            Self::Treemap { label, group, .. } => {
+                cast([(Role::Label, Some(label)), (Role::Group, group.as_ref())])
+            }
+            Self::Scatter {
+                x,
+                y,
+                label,
+                series,
+                ..
+            } => cast([
+                (Role::X, Some(x)),
+                (Role::Y, Some(y)),
+                (Role::Label, label.as_ref()),
+                (Role::Series, series.as_ref()),
+            ]),
+            Self::Table { .. } | Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
         }
     }
 
@@ -309,15 +378,31 @@ impl Widget {
         Ok(())
     }
 
-    fn check_detail_against(
-        &self,
-        drawn: &Metric,
-        detail: &MetricQuery,
-        clocked: bool,
-    ) -> Result<(), WidgetError> {
+    fn check_kinds(&self, kinds: &[(String, ColumnKind)]) -> Result<(), WidgetError> {
+        let Self::Stat { metric, value, .. } = self else {
+            return Ok(());
+        };
+        let Some((_, kind)) = kinds.iter().find(|(name, _)| name == value) else {
+            return Ok(());
+        };
+
+        let kind = match kind {
+            ColumnKind::Number => return Ok(()),
+            ColumnKind::Text => "text",
+            ColumnKind::Date => "a date",
+        };
+
+        Err(WidgetError::StatNotANumber {
+            column: value.clone(),
+            metric: metric.clone(),
+            kind,
+        })
+    }
+
+    fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
-        for column in self.narrowing_columns(drawn) {
+        for (_, column) in self.roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),
@@ -333,6 +418,13 @@ impl Widget {
 
 fn present<const N: usize>(named: [Option<&String>; N]) -> Vec<&str> {
     named.into_iter().flatten().map(String::as_str).collect()
+}
+
+fn cast<const N: usize>(named: [(Role, Option<&String>); N]) -> Vec<(Role, &str)> {
+    named
+        .into_iter()
+        .filter_map(|(role, column)| Some((role, column?.as_str())))
+        .collect()
 }
 
 fn check_stages(stages: &[String]) -> Result<(), WidgetError> {
@@ -360,7 +452,8 @@ pub(crate) enum WidgetError {
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
-         to stack by and `labels: true` to print each bar's total; a line or an area may add a \
+         to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
+         and `labels: false` turns them off; a line or an area may add a \
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
@@ -381,6 +474,15 @@ pub(crate) enum WidgetError {
         column: String,
         metric: String,
         available: String,
+    },
+    #[error(
+        "a stat draws one number, and `{column}` of metric `{metric}` is {kind}; name a column \
+         that is a number, or draw this column in a table"
+    )]
+    StatNotANumber {
+        column: String,
+        metric: String,
+        kind: &'static str,
     },
     #[error("there is no metric named `{0}`")]
     NoMetric(String),
@@ -409,16 +511,26 @@ pub(crate) async fn check(
         serde_json::from_value(body.clone()).map_err(|error| KindError::Widget(error.into()))?;
 
     let metric = stored_metric(widget.metric(), definitions).await?;
-    let dated = match &metric {
-        Metric::Query(query) => clocked(query, datasets).await,
-        Metric::Composite(combined) => composite::children(combined, definitions, datasets)
-            .await?
-            .dated(),
+    let (dated, kinds) = match &metric {
+        Metric::Query(query) => {
+            let source = source_of(query, datasets).await?;
+            let dated = source.clocked(query);
+            (dated, source.kinds(query, dated))
+        }
+        Metric::Composite(combined) => {
+            let children = composite::children(combined, definitions, datasets).await?;
+            let dated = children.dated();
+            (dated, Some(children.column_kinds(dated)))
+        }
     };
 
     widget
         .check_against(&metric, dated)
         .map_err(KindError::Widget)?;
+
+    if let Some(kinds) = kinds {
+        widget.check_kinds(&kinds).map_err(KindError::Widget)?;
+    }
 
     let Some(named) = widget.detail() else {
         return Ok(());
@@ -428,10 +540,10 @@ pub(crate) async fn check(
             named.to_owned(),
         )));
     };
-    let dated = clocked(&detail, datasets).await;
+    let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
     widget
-        .check_detail_against(&metric, &detail, dated)
+        .check_detail_against(&detail, dated)
         .map_err(KindError::Widget)
 }
 
@@ -448,22 +560,61 @@ async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, 
     Metric::parse(stored).map_err(|error| KindError::Widget(error.into()))
 }
 
-async fn clocked(metric: &MetricQuery, datasets: &dyn Datasets) -> bool {
+#[derive(Debug)]
+enum Source {
+    Table,
+    Dataset(Declaration),
+    UnreadyDataset,
+}
+
+async fn source_of(metric: &MetricQuery, datasets: &dyn Datasets) -> Result<Source, KindError> {
     let Some(named) = metric.dataset() else {
-        return metric.has_clock().unwrap_or(false);
-    };
-    let held = crate::domain::datasets::ready(datasets, named).await;
-    let Ok(Some(ready)) = held else {
-        return false;
+        return Ok(Source::Table);
     };
 
-    effective_clock(metric, &ready.declaration).is_some()
+    let ready = crate::domain::datasets::ready(datasets, named)
+        .await
+        .map_err(KindError::Datasets)?;
+
+    Ok(ready.map_or(Source::UnreadyDataset, |ready| {
+        Source::Dataset(ready.declaration)
+    }))
+}
+
+impl Source {
+    fn clocked(&self, metric: &MetricQuery) -> bool {
+        match self {
+            Self::Table => metric.has_clock().unwrap_or(false),
+            Self::Dataset(declaration) => effective_clock(metric, declaration).is_some(),
+            Self::UnreadyDataset => false,
+        }
+    }
+
+    fn kinds(&self, metric: &MetricQuery, clocked: bool) -> Option<Vec<(String, ColumnKind)>> {
+        match self {
+            Self::Table => Some(metric.column_kinds(None, clocked)),
+            Self::Dataset(declaration) => Some(metric.column_kinds(Some(declaration), clocked)),
+            Self::UnreadyDataset => None,
+        }
+    }
 }
 
 const METRIC_KEYS: [&str; 2] = ["metric", "detail"];
 
 pub(crate) fn drawn_metric(body: &Value) -> Option<&str> {
     body.get("metric")?.as_str()
+}
+
+pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
+    let Ok(widget) = Widget::deserialize(body) else {
+        return Vec::new();
+    };
+
+    widget
+        .roles()
+        .into_iter()
+        .map(|(role, column)| (role, column.to_owned()))
+        .collect()
 }
 
 pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {

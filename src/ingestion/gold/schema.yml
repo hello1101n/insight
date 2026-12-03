@@ -101,6 +101,15 @@ models:
       survives. Materialized so the commit class read and the collapse run
       once per build in their own query budget.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit identifier; one row per tenant, data source and hash"
         tests:
@@ -112,6 +121,15 @@ models:
       one row per commit, path, change type and object id pair. Materialized so
       the file-change class read runs in its own query budget.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit the change is attached to"
         tests:
@@ -134,6 +152,8 @@ models:
           - not_empty
       - name: insight_source_id
         description: "Connector instance of the surviving carrier"
+        tests:
+          - not_null
       - name: project_key
         description: "Project the repository belongs to"
       - name: repo_slug
@@ -170,6 +190,15 @@ models:
       query budget; the commit collapse reads it by tenant, data source and
       hash alongside the sync-time is_default_branch flag.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: commit_hash
         description: "Commit identifier within the repository"
         tests:
@@ -186,6 +215,11 @@ models:
       dedup cannot reach: one row per tenant/source/commit/path. The git
       evidence build subtracts it before deduplicating file changes.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: commit_hash
         description: "The merge-result commit whose copy of the path is suppressed"
         tests:
@@ -203,6 +237,15 @@ models:
       query budget rather than competing for memory with every other git measure
       inside the evidence query.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: event_key
         description: "The silver event's unique key — several events by one person on one request stay distinct"
         tests:
@@ -227,6 +270,11 @@ models:
       so one authored change counts once and the two figures describe the same
       set of commits.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
       - name: commit_hash
         description: "Commit identifier within the source"
         tests:
@@ -978,6 +1026,10 @@ models:
         description: "Tenant isolation field"
         tests:
           - not_null
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: entity_id
         description: >
           Normalized assignee email; '' when the tracker states none for the
@@ -1032,6 +1084,15 @@ models:
       currently-done issues and stays live to build time otherwise. Feeds dev
       time, close/reopen transitions, and per-day in-progress splitting.
     columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: insight_source_id
+        description: "Connector source instance id"
+        tests:
+          - not_null
       - name: issue_id
         description: "Source issue identifier"
         tests:
@@ -1410,6 +1471,8 @@ models:
           - not_null
       - name: insight_source_id
         description: "Connector instance the commits were collected by"
+        tests:
+          - not_null
       - name: commits
         description: "Non-merge commits the instance delivered"
       - name: commits_requiring_file_changes
@@ -1485,6 +1548,14 @@ models:
       stamped by the source at extraction time, not at ClickHouse insert
       time; destination flushes can land rows up to ~1h later.
     columns:
+      - name: insight_tenant_id
+        description: >
+          Tenant the bronze row belongs to, read as the connector stamped it.
+          Nullable because the Bronze column is nullable; the tests report a
+          row without a tenant.
+        tests:
+          - not_null
+          - not_empty
       - name: source_database
         description: >
           Bronze database the row lives in (e.g. bronze_bamboohr). Preferred

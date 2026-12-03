@@ -1,14 +1,10 @@
-use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, TimeDelta, Timelike as _, Utc};
+mod grain;
+
+use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Timelike as _, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) enum Grain {
-    Hour,
-    Day,
-    Week,
-    Month,
-}
+pub(crate) use grain::Grain;
 
 impl Grain {
     // INVARIANT: this matches the bucket expression of the metric compiler in UTC, with a week
@@ -27,17 +23,6 @@ impl Grain {
         };
 
         Ok(start.ok_or(WindowError::Overflow)?.and_utc())
-    }
-
-    fn after(self, start: DateTime<Utc>) -> Result<DateTime<Utc>, WindowError> {
-        let next = match self {
-            Self::Hour => start.checked_add_signed(TimeDelta::hours(1)),
-            Self::Day => start.checked_add_days(Days::new(1)),
-            Self::Week => start.checked_add_days(Days::new(7)),
-            Self::Month => start.checked_add_months(Months::new(1)),
-        };
-
-        next.ok_or(WindowError::Overflow)
     }
 
     fn steps(self, first: DateTime<Utc>, last: DateTime<Utc>) -> i64 {
@@ -173,7 +158,7 @@ impl Window {
         let first = if start == from {
             from
         } else {
-            grain.after(start)?
+            grain.end(start).ok_or(WindowError::Overflow)?
         };
         let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
             .ok_or(WindowError::Overflow)?;
@@ -192,6 +177,25 @@ impl Window {
             buckets,
             asked,
         }))
+    }
+
+    pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
+        let Self::Requested { bounds, grain, .. } = self else {
+            return Some(self);
+        };
+        let (from, to) = match bounds {
+            Bounds::Unbounded => (start, end),
+            Bounds::Finite { from, to } => (from.max(start), to.min(end)),
+        };
+
+        let narrowed = Bounds::Finite { from, to };
+
+        // INVARIANT: the maximum applies to the bounds a narrowed window reads, as for a window that a cursor carries.
+        (from < to).then_some(Self::Requested {
+            bounds: narrowed,
+            grain,
+            asked: AskedRange(narrowed),
+        })
     }
 }
 

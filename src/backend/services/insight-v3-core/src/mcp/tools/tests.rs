@@ -317,7 +317,7 @@ fn every_tool_describes_itself_so_a_client_knows_when_to_reach_for_it() {
 }
 
 #[test]
-fn put_widget_tells_a_client_how_to_stack_a_bar_and_label_its_totals() {
+fn put_widget_tells_a_client_how_to_stack_a_bar_and_turn_off_its_labels() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
         panic!("put_widget is a tool");
@@ -325,7 +325,7 @@ fn put_widget_tells_a_client_how_to_stack_a_bar_and_label_its_totals() {
     let description = put_widget.description.as_deref().unwrap_or_default();
 
     assert!(description.contains("\"series\""), "{description}");
-    assert!(description.contains("\"labels\": true"), "{description}");
+    assert!(description.contains("\"labels\": false"), "{description}");
     assert!(description.contains("\"colors\""), "{description}");
 }
 
@@ -1019,6 +1019,77 @@ async fn arranging_a_board_orders_its_widgets_and_captions_them() {
             .await,
     );
     assert_eq!(read["name"], "Board", "laying a board out keeps its name");
+}
+
+#[tokio::test]
+async fn arranging_a_board_keeps_the_ranges_a_reader_picks_from() {
+    let surfaces = surfaces();
+    let metric = created(
+        &surfaces
+            .put_metric(administrator(), put("Per actor", metric_body()))
+            .await,
+    );
+    let widget = created(
+        &surfaces
+            .put_widget(
+                administrator(),
+                put(
+                    "Actors",
+                    json!({"type": "table", "metric": metric, "columns": ["actor"]}),
+                ),
+            )
+            .await,
+    );
+    let board = created(
+        &surfaces
+            .put_dashboard(
+                administrator(),
+                put(
+                    "Board",
+                    json!({
+                        "title": "Example board",
+                        "items": [{ "widget": widget }],
+                        "time_ranges": ["P7D", "PMC", "PQC"],
+                        "default_range": "PMC"
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    assert_accepted(
+        &surfaces
+            .arrange_dashboard(
+                administrator(),
+                Parameters(ArrangeRequest {
+                    id: board.clone(),
+                    items: vec![
+                        Item::Heading(HeadingItem {
+                            heading: "Per person".to_owned(),
+                        }),
+                        Item::Widget(WidgetItem {
+                            widget: widget.clone(),
+                        }),
+                    ],
+                }),
+            )
+            .await,
+    );
+
+    let read = assert_accepted(
+        &surfaces
+            .get_definition(administrator(), named(DefinitionKind::Dashboard, &board))
+            .await,
+    );
+    assert_eq!(
+        read["body"],
+        json!({
+            "title": "Example board",
+            "items": [{ "heading": "Per person" }, { "widget": widget }],
+            "time_ranges": ["P7D", "PMC", "PQC"],
+            "default_range": "PMC"
+        })
+    );
 }
 
 #[tokio::test]
