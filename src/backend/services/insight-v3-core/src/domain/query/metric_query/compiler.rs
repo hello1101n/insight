@@ -434,7 +434,7 @@ impl MetricQuery {
         for filter in &self.filters {
             let (condition, bound) = filter.predicate(over, qualifier)?;
             where_parts.push(condition);
-            binds.push(bound);
+            binds.extend(bound);
         }
 
         Ok(())

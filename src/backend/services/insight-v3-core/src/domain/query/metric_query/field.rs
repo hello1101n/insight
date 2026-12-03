@@ -223,7 +223,7 @@ impl Field {
         };
 
         let matched = selector.r#type.extract("x", key)?;
-        binds.push(selector.bind(selected)?);
+        binds.push(selector.bind_scalar(selected)?);
 
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an
         // ingested JSON column may be declared `Nullable(String)`.
@@ -250,7 +250,7 @@ impl Field {
         for one in &self.when {
             let (condition, bound) = one.predicate(over, qualifier)?;
             parts.push(condition);
-            binds.push(bound);
+            binds.extend(bound);
         }
 
         Ok(Some(parts.join(" AND ")))
