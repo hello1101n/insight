@@ -279,7 +279,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     const place = board.places.get(widgetId);
     if (!editable || !widget || place === undefined) return [];
 
-    return [widgetMenu.action(widget, place)];
+    return [widgetMenu.action(widget, place, board.key)];
   };
 
   const openMark = ({ widgetId, mark, answer }: MarkPick) => {

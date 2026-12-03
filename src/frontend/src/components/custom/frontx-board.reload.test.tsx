@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   QueryClient,
@@ -6,13 +6,25 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  RENDER_WIDGET_ACTION_ID,
+  type WidgetEntries,
+} from "@gears-frontx/frontx-dashboard-root";
 
 import type { DashboardRead, DashboardWidget } from "@/api/custom-client";
 import FrontxBoard from "@/components/custom/frontx-board";
 import { dashboardReadQuery } from "@/queries/custom";
 import { wrapper } from "@/test/alerts";
+import METRIC_CARD from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/bundles/metric_card/mfe.json";
 
-const fx = vi.hoisted(() => ({ roots: 0, loads: [] as Promise<unknown>[] }));
+const fx = vi.hoisted(() => ({
+  roots: 0,
+  loads: [] as Promise<unknown>[],
+  requests: [] as string[],
+  entries: {} as WidgetEntries,
+  parts: [] as unknown[],
+  gate: Promise.resolve(),
+}));
 
 vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => {
   const real =
@@ -23,9 +35,20 @@ vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => {
     ...real,
     DashboardRoot: class extends real.DashboardRoot {
       constructor(
-        ...options: ConstructorParameters<typeof real.DashboardRoot>
+        options: ConstructorParameters<typeof real.DashboardRoot>[0]
       ) {
-        super(...options);
+        const { host } = options;
+        super({
+          ...options,
+          entries: fx.entries,
+          host: {
+            ...host,
+            request: (request, signal) => {
+              fx.requests.push(request.path);
+              return host.request(request, signal);
+            },
+          },
+        });
         fx.roots += 1;
       }
 
@@ -35,9 +58,70 @@ vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => {
         return loading;
       }
     },
-    loadWidgetParts: vi.fn(async () => []),
+    loadWidgetParts: vi.fn(async () => {
+      await fx.gate;
+      return fx.parts;
+    }),
   };
 });
+
+// INVARIANT: the part registers the stat's widget type as a build does, and the entry below stands in for its widget.
+const METRIC_CARD_PART = {
+  types: METRIC_CARD.schemas,
+  instances: [
+    {
+      id: METRIC_CARD.manifest.id,
+      name: METRIC_CARD.manifest.id,
+      metaData: {
+        name: METRIC_CARD.manifest.id,
+        type: "app",
+        buildInfo: {
+          buildVersion: "0.0.0",
+          buildName: METRIC_CARD.manifest.id,
+        },
+        remoteEntry: { name: "remoteEntry.js", path: "", type: "module" },
+        globalName: METRIC_CARD.manifest.id,
+        publicPath: "/widgets/metric_card/",
+      },
+      shared: [],
+    },
+    ...METRIC_CARD.entries.map((entry) => ({
+      ...entry,
+      exposeAssets: {
+        js: { sync: [], async: [] },
+        css: { sync: [], async: [] },
+      },
+    })),
+  ],
+};
+
+fx.entries = Object.fromEntries(
+  METRIC_CARD.entries.map((entry) => [
+    entry.id,
+    () => {
+      let output: HTMLOutputElement | undefined;
+      return {
+        mount(container, bridge) {
+          output = document.createElement("output");
+          container.append(output);
+          bridge.registerActionHandler(RENDER_WIDGET_ACTION_ID, {
+            handleAction: async (_type, payload) => {
+              const { render, data } = payload as {
+                render: { value_label?: string };
+                data?: { value?: unknown };
+              };
+              if (output)
+                output.textContent = `${render.value_label ?? ""}: ${String(data?.value)}`;
+            },
+          });
+        },
+        unmount() {
+          output?.remove();
+        },
+      };
+    },
+  ])
+);
 
 const fetchWithAuth = vi.hoisted(() => vi.fn());
 vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth }));
@@ -96,7 +180,23 @@ const inFramelessCell = (status: Element) =>
 
 const CANNOT = "This widget couldn't be loaded.";
 
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" },
+  });
+
+const statOutput = (title: string) =>
+  screen
+    .getByRole("group", { name: title })
+    .querySelector("[data-widget-extension]")
+    ?.shadowRoot?.querySelector("output");
+
+const statText = (title: string) => statOutput(title)?.textContent ?? "";
+
 beforeEach(() => {
+  fx.parts = [];
+  fx.gate = Promise.resolve();
+  fx.requests.length = 0;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -154,54 +254,73 @@ describe("FrontxBoard on the FrontX runtime", () => {
     expect(fx.roots).toBe(1);
   }, 20_000);
 
-  it("keeps the frame and title of a stat whose caption follows the range, and draws no board loader, when the range changes", async () => {
-    const stat: DashboardWidget = {
+  it("draws the new value of a stat whose caption follows the range in its own frame, keeps a stat over all time, and draws no board loader, when the range changes", async () => {
+    const lastPeriod: DashboardWidget = {
       id: "s1",
       name: "Deploys",
       body: { type: "stat", metric: "m", value: "n", value_of: "last_period" },
       clock: { field: "day", from: "metric" },
     };
+    const allTime: DashboardWidget = {
+      id: "s2",
+      name: "Repos",
+      body: { type: "stat", metric: "m", value: "n" },
+    };
+    fx.parts = [METRIC_CARD_PART];
     fetchWithAuth.mockImplementation(
-      async (_url: string, init?: RequestInit) =>
-        new Response(
-          JSON.stringify(
-            init?.method === "POST"
-              ? { columns: ["bucket", "n"], rows: [["2026-01-01", 3]] }
-              : { items: [stat] }
-          ),
-          { headers: { "Content-Type": "application/json" } }
-        )
+      async (_url: string, init?: RequestInit) => {
+        if (init?.method !== "POST")
+          return json({ items: [lastPeriod, allTime] });
+        const { range } = JSON.parse(String(init.body ?? "{}")) as {
+          range?: string;
+        };
+        return json({
+          columns: ["bucket", "n"],
+          rows: [["2026-01-01", range === "PQC" ? 5 : 3]],
+          periods: [
+            { start: "2026-01-01", end: "2026-01-02", complete: true, row: 0 },
+          ],
+        });
+      }
     );
     const read: DashboardRead = {
-      ...readOf(["s1"]),
+      ...readOf(["s1", "s2"]),
       body: {
         title: "Board",
-        items: [{ widget: "s1" }],
+        items: [{ widget: "s1" }, { widget: "s2" }],
         time_ranges: ["P30D", "PQC"],
       },
     };
     const view = render(<FrontxBoard id="board-r" read={read} range="P30D" />, {
       wrapper,
     });
-    expect(
-      await screen.findByText(CANNOT, {}, { timeout: 8000 })
-    ).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(statText("Deploys")).toMatch(/: 3$/);
+        expect(statText("Repos")).toMatch(/: 3$/);
+      },
+      { timeout: 8000 }
+    );
     const title = screen.getByText("Deploys");
+    const caption = statText("Deploys").replace(/: 3$/, "");
+    const allTimeOutput = statOutput("Repos");
     const loads = fx.loads.length;
+    fx.requests.length = 0;
     const boardLoaders = watchLoaders(outsideCells);
 
     view.rerender(<FrontxBoard id="board-r" read={read} range="PQC" />);
     await waitFor(() => expect(fx.loads.length).toBeGreaterThan(loads));
-    await act(async () => {
-      await fx.loads.at(-1);
+    await waitFor(() => expect(statText("Deploys")).toMatch(/: 5$/), {
+      timeout: 8000,
     });
-    expect(
-      await screen.findByText(CANNOT, {}, { timeout: 8000 })
-    ).toBeInTheDocument();
     boardLoaders.stop();
 
+    expect(statText("Deploys").replace(/: 5$/, "")).not.toBe(caption);
     expect(boardLoaders.seen).toEqual([]);
     expect(screen.getByText("Deploys")).toBe(title);
+    expect(statOutput("Repos")).toBe(allTimeOutput);
+    expect(statText("Repos")).toMatch(/: 3$/);
+    expect(fx.requests.map((path) => path.split("/").at(-2))).toEqual(["s1"]);
   }, 20_000);
 
   it("never draws a loader in a text item, from the first frame until the widget under it settles", async () => {
@@ -360,29 +479,34 @@ describe("FrontxBoard on the FrontX runtime", () => {
     expect(more).toHaveFocus();
   }, 20_000);
 
-  it("leaves the focus where the viewer moved it when another board opens after a resize", async () => {
-    const stored = new Map([
-      ["board-m", readOf(["w1"])],
-      ["board-n", readOf(["w2"])],
-    ]);
+  function showBoards(boards: Record<string, string[]>, first: string) {
+    const stored = new Map(
+      Object.entries(boards).map(([id, widgets]) => [id, readOf(widgets)])
+    );
+    let widgets = WIDGETS;
+    const puts: string[] = [];
     fetchWithAuth.mockImplementation(
       async (url: string, init?: RequestInit) => {
         const board = [...stored.keys()].find((id) => url.endsWith(`/${id}`));
-        if (init?.method === "PUT" && board) {
-          const sent = JSON.parse(String(init.body)) as {
-            body: DashboardRead["body"];
+        const widget = widgets.find((one) =>
+          url.endsWith(`/widgets/${one.id}`)
+        );
+        if (init?.method === "PUT") {
+          puts.push(url);
+          const { body } = JSON.parse(String(init.body)) as {
+            body: DashboardRead["body"] & DashboardWidget["body"];
           };
-          stored.set(board, { ...stored.get(board)!, body: sent.body });
+          if (board) stored.set(board, { ...stored.get(board)!, body });
+          widgets = widgets.map((one) =>
+            one === widget ? { ...one, body } : one
+          );
           return new Response(null, { status: 204 });
         }
-        const body = board
-          ? stored.get(board)
-          : url.endsWith("/dependents")
-            ? { holders: [], hidden: 0 }
-            : { items: WIDGETS };
-        return new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        });
+        if (board) return json(stored.get(board));
+        if (widget) return json(widget);
+        if (url.endsWith("/dependents"))
+          return json({ holders: [], hidden: 0 });
+        return json({ items: widgets });
       }
     );
     const client = new QueryClient({
@@ -401,40 +525,157 @@ describe("FrontxBoard on the FrontX runtime", () => {
     }
     const view = render(
       <QueryClientProvider client={client}>
-        <Page id="board-m" />
+        <Page id={first} />
       </QueryClientProvider>
     );
-    const user = userEvent.setup();
+    const open = (id: string) =>
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <Page id={id} />
+        </QueryClientProvider>
+      );
+    return { puts, open };
+  }
+
+  async function pickChart(
+    user: ReturnType<typeof userEvent.setup>,
+    chart: string
+  ) {
     const more = await screen.findByRole(
       "button",
       { name: "More for Deploys" },
       { timeout: 5000 }
     );
-    const item = more.closest("[data-fx-grid-item]");
-    const placed = item?.getAttribute("style");
-    await pickFullWidth(user);
-    await waitFor(() => expect(item?.getAttribute("style")).not.toBe(placed), {
-      timeout: 5000,
-    });
-    const elsewhere = document.createElement("button");
-    document.body.append(elsewhere);
-    elsewhere.focus();
-
-    view.rerender(
-      <QueryClientProvider client={client}>
-        <Page id="board-n" />
-      </QueryClientProvider>
+    more.focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu", { name: "More for Deploys" });
+    await waitFor(() => expect(menu).toContainElement(focused()));
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
+    await waitFor(() =>
+      expect(focused()).toHaveAttribute("role", "menuitemradio")
     );
+    await waitFor(() =>
+      expect(screen.getByRole("menuitemradio", { name: chart })).toBeEnabled()
+    );
+    for (let step = 0; step < 12; step += 1) {
+      if (focused() === screen.getByRole("menuitemradio", { name: chart }))
+        break;
+      await user.keyboard("{ArrowDown}");
+    }
+    await user.keyboard("{Enter}");
+  }
 
-    expect(
-      await screen.findByRole(
+  it.each([
+    [
+      "on another control",
+      () => {
+        const elsewhere = document.createElement("button");
+        document.body.append(elsewhere);
+        elsewhere.focus();
+        return elsewhere;
+      },
+    ],
+    [
+      "on the page",
+      () => {
+        focused()?.blur();
+        return document.body;
+      },
+    ],
+  ])(
+    "leaves the focus %s when another board opens after a resize",
+    async (_where, moveFocus) => {
+      const { open } = showBoards(
+        { "board-m": ["w1"], "board-n": ["w2"] },
+        "board-m"
+      );
+      const user = userEvent.setup();
+      const more = await screen.findByRole(
         "button",
-        { name: "More for Lead time" },
+        { name: "More for Deploys" },
         { timeout: 5000 }
-      )
-    ).toBeInTheDocument();
-    expect(elsewhere).toHaveFocus();
-    elsewhere.remove();
+      );
+      const item = more.closest("[data-fx-grid-item]");
+      const placed = item?.getAttribute("style");
+      await pickFullWidth(user);
+      await waitFor(
+        () => expect(item?.getAttribute("style")).not.toBe(placed),
+        { timeout: 5000 }
+      );
+      const left = moveFocus();
+
+      open("board-n");
+
+      expect(
+        await screen.findByRole(
+          "button",
+          { name: "More for Lead time" },
+          { timeout: 5000 }
+        )
+      ).toBeInTheDocument();
+      expect(left).toHaveFocus();
+      if (left !== document.body) left.remove();
+    },
+    20_000
+  );
+
+  it("gives the focus to the new More button when a chart kind of another FrontX type draws the first cell again, and keeps the other cells", async () => {
+    const { puts } = showBoards({ "board-y": ["w1", "w2"] }, "board-y");
+    const user = userEvent.setup();
+    const before = await screen.findByRole(
+      "button",
+      { name: "More for Deploys" },
+      { timeout: 5000 }
+    );
+    const other = screen.getByText("Lead time");
+
+    await pickChart(user, "Pie");
+
+    await waitFor(() =>
+      expect(puts).toEqual([expect.stringMatching(/\/widgets\/w1$/)])
+    );
+    await waitFor(
+      () => {
+        const more = screen.getByRole("button", { name: "More for Deploys" });
+        expect(more).not.toBe(before);
+        expect(more).toHaveFocus();
+      },
+      { timeout: 5000 }
+    );
+    expect(screen.getByText("Lead time")).toBe(other);
+  }, 20_000);
+
+  it("gives the focus to no More button of a board that opens while a chart kind change of the board before still loads", async () => {
+    const { open } = showBoards(
+      { "board-p": ["w1"], "board-q": ["w2"] },
+      "board-p"
+    );
+    const user = userEvent.setup();
+    await screen.findByRole(
+      "button",
+      { name: "More for Deploys" },
+      { timeout: 5000 }
+    );
+    let release: () => void = () => undefined;
+    fx.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await pickChart(user, "Pie");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "More for Deploys" })
+      ).toBeNull()
+    );
+    open("board-q");
+    release();
+
+    const more = await screen.findByRole(
+      "button",
+      { name: "More for Lead time" },
+      { timeout: 5000 }
+    );
+    expect(more).not.toHaveFocus();
   }, 20_000);
 
   it("resizes a widget by keyboard from the More button in its cell, and gives the focus back to that button", async () => {
