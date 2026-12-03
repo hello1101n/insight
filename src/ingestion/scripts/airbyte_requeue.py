@@ -96,10 +96,8 @@ def replication_connections(pods: Iterable[Pod]) -> Iterator[tuple[Pod, UUID]]:
         yield pod, connection
 
 
-def capacity_holder(pods: Iterable[Pod], connection: UUID) -> str | None:
-    if any(holder != connection for _, holder in replication_connections(pods)):
-        return "Another sync"
-    return None
+def has_other_sync(pods: Iterable[Pod], connection: UUID) -> bool:
+    return any(other != connection for _, other in replication_connections(pods))
 
 
 def resend_ready(wait: CapacityWait, active_jobs: Iterable[Pod], now: datetime, threshold: int) -> bool:
@@ -220,7 +218,6 @@ class Requeue:
         except (OSError, ValueError, CapacityConfigurationError):
             return False
 
-        holder = capacity_holder(active, claim.connection)
         metadata = self.store.read()
         if superseded_wait(metadata, claim) is not None:
             return True
@@ -245,7 +242,7 @@ class Requeue:
         if (now - seen.since).total_seconds() < threshold:
             return False
         wait = withdrawal_wait(
-            claim, read_wait(metadata), seen, active, scheduling_reason(condition.message), holder, threshold, now
+            claim, read_wait(metadata), seen, active, scheduling_reason(condition.message), threshold, now
         )
         if wait_expired(wait, self.admission.settings.wait_limit_seconds, now):
             return False
@@ -281,7 +278,6 @@ def withdrawal_wait(
     observation: Unscheduled,
     active_jobs: tuple[Pod, ...],
     reason: str | None,
-    holder: str | None,
     threshold: int,
     now: datetime,
 ) -> CapacityWait:
@@ -308,7 +304,7 @@ def withdrawal_wait(
         probe_delay_seconds=delay,
         next_probe_at=now + timedelta(seconds=delay),
         reason=reason,
-        holder=holder,
+        blocked_by_sync=has_other_sync(active_jobs, claim.connection),
     )
 
 

@@ -43,7 +43,7 @@ struct CapacityWait {
     #[serde(default, deserialize_with = "optional_wait_field")]
     reason: Option<String>,
     #[serde(default, deserialize_with = "optional_wait_field")]
-    holder: Option<String>,
+    blocked_by_sync: Option<bool>,
     #[serde(default, deserialize_with = "optional_wait_field")]
     withdrawn_job: Option<u64>,
     #[serde(default, deserialize_with = "optional_wait_field")]
@@ -296,7 +296,8 @@ fn apply_capacity_wait(
         kind: WaitKind::Placement,
         started_at: capacity.started_at,
         ended_at,
-        holder: capacity.holder.as_deref().map(wait_text),
+        holder: None,
+        blocked_by_sync: capacity.blocked_by_sync.unwrap_or_default(),
         reason: capacity.reason.as_deref().map(wait_text),
         withdrawn_job: capacity
             .withdrawn_job

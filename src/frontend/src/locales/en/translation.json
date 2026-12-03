@@ -921,8 +921,8 @@
         "lock": "Waiting for a lock",
         "lock_holder": "Waiting for a lock held by {{holder}}",
         "placement": "Waiting for cluster capacity",
-        "placement_holder_reason": "Waiting for cluster capacity — {{holder}} is loading ({{reason}})",
-        "placement_holder": "Waiting for cluster capacity — {{holder}} is loading",
+        "placement_blocked_reason": "Waiting for cluster capacity — another sync is active ({{reason}})",
+        "placement_blocked": "Waiting for cluster capacity — another sync is active",
         "placement_reason": "Waiting for cluster capacity ({{reason}})"
       },
       "withdrawn": {

@@ -31,7 +31,7 @@ def recorded_withdrawal(rig: Rig) -> Launch:
     claim = rig.start_claim()
     now = rig.now()
     wait = requeue.withdrawal_wait(
-        claim, None, requeue.Unscheduled("example-pod", now - timedelta(seconds=300)), (), None, None, 300, now
+        claim, None, requeue.Unscheduled("example-pod", now - timedelta(seconds=300)), (), None, 300, now
     )
     rig.api.workflow[CAPACITY_WAIT] = wait.mark_json()
     return claim

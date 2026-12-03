@@ -85,7 +85,7 @@ class CapacityWait(BaseModel):
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     reason: OptionalWaitField[str] = None
-    holder: OptionalWaitField[str] = None
+    blocked_by_sync: OptionalWaitField[StrictBool] = False
     withdrawn_job: OptionalWaitField[PositiveInt] = None
     withdrawal_confirmed: OptionalWaitField[StrictBool] = None
     episode_started_at: OptionalWaitField[AwareDatetime] = None

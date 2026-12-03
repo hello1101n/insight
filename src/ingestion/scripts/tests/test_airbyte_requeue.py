@@ -30,7 +30,7 @@ def test_unschedulable_job_withdraws_and_only_the_resend_completes(
     assert events.index("withdrawal-committed") < events.index("cancel") < events.index("sync")
     assert events.count("cancel") == events.count("sync") == 1
     assert rig.waits[0].reason == REASON[:500]
-    assert rig.waits[0].holder == "Another sync"
+    assert json.loads(rig.waits[0].mark_json())["blocked_by_sync"] is True
     assert "holder" not in events
     assert rig.waits[0].attempt == 2
     assert rig.waits[0].workflow_started_at == STARTED
@@ -210,7 +210,7 @@ def test_resend_confirm_cannot_adopt_the_withdrawn_job_from_stale_history(rig: R
 def test_recovery_checks_a_superseded_claim_and_waits_for_a_persisted_probe(rig: Rig) -> None:
     claim = rig.start_claim()
     now = rig.now()
-    wait = requeue.withdrawal_wait(claim, None, requeue.Unscheduled("example-pod", now), (), None, None, 300, now)
+    wait = requeue.withdrawal_wait(claim, None, requeue.Unscheduled("example-pod", now), (), None, 300, now)
     rig.api.workflow[CAPACITY_WAIT] = wait.mark_json()
     result = trigger.workflow_launch(BASE)
     assert result.job_id == 21
@@ -236,14 +236,14 @@ def test_probe_backoff_is_capped_and_departure_uses_uid(rig: Rig) -> None:
     original = rig.active[0]
     observation = requeue.Unscheduled("example-pod", now)
     claim = rig.start_claim()
-    first = requeue.withdrawal_wait(claim, None, observation, (original,), None, None, 1200, now)
-    second = requeue.withdrawal_wait(claim, first, observation, (original,), None, None, 1200, now)
+    first = requeue.withdrawal_wait(claim, None, observation, (original,), None, 1200, now)
+    second = requeue.withdrawal_wait(claim, first, observation, (original,), None, 1200, now)
     assert second.next_probe_at == now + timedelta(minutes=30)
     assert not requeue.resend_ready(second, [original], now, 1200)
     replacement = original.model_copy(update={"metadata": original.metadata.model_copy(update={"uid": "new-uid"})})
     assert requeue.resend_ready(second, [replacement], now, 1200)
     assert requeue.resend_ready(second, [original], second.next_probe_at, 1200)
-    next_wait = requeue.withdrawal_wait(claim, second, observation, (replacement,), None, None, 1200, now)
+    next_wait = requeue.withdrawal_wait(claim, second, observation, (replacement,), None, 1200, now)
     assert not requeue.resend_ready(next_wait, [replacement], now, 1200)
 
 
@@ -286,13 +286,13 @@ def test_prelaunch_wait_reports_another_sync_without_reading_its_connection(
     assert trigger.workflow_launch(BASE).job_id == 21
     wait = CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT])
     assert wait.reason == REASON[:500]
-    assert wait.holder == ("Another sync" if has_other_sync else None)
+    assert json.loads(wait.mark_json()).get("blocked_by_sync", False) is has_other_sync
     assert "holder" not in rig.api.events
     assert rig.api.events.index("release") < rig.api.events.index("wait-start")
     assert rig.api.events.count("sleep") == 1
 
 
-def test_wait_updates_the_holder_without_resetting_its_start(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wait_clears_the_blocker_without_resetting_its_start(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     rig.api.workflow.clear()
     rig.states.clear()
     first_wait = []
@@ -308,6 +308,6 @@ def test_wait_updates_the_holder_without_resetting_its_start(rig: Rig, monkeypat
     monkeypatch.setattr(trigger.time, "sleep", release)
     assert trigger.workflow_launch(BASE).job_id == 21
     final = CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT])
-    assert first_wait[0].holder == "Another sync"
-    assert final.holder is None
+    assert json.loads(first_wait[0].mark_json())["blocked_by_sync"] is True
+    assert "blocked_by_sync" not in json.loads(final.mark_json())
     assert final.started_at == first_wait[0].started_at

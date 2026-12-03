@@ -5,13 +5,79 @@ use sea_orm::{DatabaseConnection, FromQueryResult, Value};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{StageWait, store::sql};
+use super::{StageWait, WaitKind, store::sql};
 use crate::domain::connector_health::{ConnectorHealth, ConnectorHealthResponse};
 use crate::domain::connector_schedules::resources::Resources;
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+#[schema(discriminator(property_name = "kind", mapping(
+    ("lock" = "#/components/schemas/LockWait"),
+    ("placement" = "#/components/schemas/PlacementWait")
+)))]
+pub(crate) enum RunStageWait {
+    Lock(LockWait),
+    Placement(PlacementWait),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum LockWaitKind {
+    Lock,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LockWait {
+    kind: LockWaitKind,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub holder: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum PlacementWaitKind {
+    Placement,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlacementWait {
+    kind: PlacementWaitKind,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub blocked_by_sync: bool,
+    pub reason: Option<String>,
+    pub withdrawn_job: Option<String>,
+    pub episode_started_at: Option<DateTime<Utc>>,
+}
+
+impl From<StageWait> for RunStageWait {
+    fn from(wait: StageWait) -> Self {
+        match wait.kind {
+            WaitKind::Lock => Self::Lock(LockWait {
+                kind: LockWaitKind::Lock,
+                started_at: wait.started_at,
+                ended_at: wait.ended_at,
+                holder: wait.holder,
+            }),
+            WaitKind::Placement => Self::Placement(PlacementWait {
+                kind: PlacementWaitKind::Placement,
+                started_at: wait.started_at,
+                ended_at: wait.ended_at,
+                blocked_by_sync: wait.blocked_by_sync,
+                reason: wait.reason,
+                withdrawn_job: wait.withdrawn_job,
+                episode_started_at: wait.episode_started_at,
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub(crate) struct RunStage {
-    pub waits: Vec<StageWait>,
+    pub waits: Vec<RunStageWait>,
     pub airbyte_job_id: Option<String>,
     pub stage: String,
     pub attempt: u32,
@@ -153,7 +219,7 @@ fn build(records: &[Record], now: DateTime<Utc>) -> Run {
         }
         stages.push(RunStage {
             status: stage_status(&r.status, &stage_waits, now),
-            waits: stage_waits,
+            waits: stage_waits.into_iter().map(RunStageWait::from).collect(),
             airbyte_job_id: r.airbyte_job_id.clone(),
             stage: r.stage.clone(),
             attempt: r.attempt,
@@ -438,6 +504,10 @@ mod tests {
         let run = build(std::slice::from_ref(&cancelled), now);
         assert_eq!(run.wait_ms, Some(18 * 60 * 1000));
         assert_eq!(run.transform_ms, Some(0));
+        assert_eq!(
+            serde_json::json!(&run.stages[0].waits[0])["holder"],
+            "example"
+        );
 
         cancelled.waits = None;
         cancelled.started_at = Some(now);
@@ -448,16 +518,20 @@ mod tests {
         let to = now - chrono::Duration::seconds(8);
         cancelled.waits = Some(
             serde_json::json!([{
-                "kind": "placement", "started_at": from, "ended_at": to, "holder": null
+                "kind": "placement", "started_at": from, "ended_at": to,
+                "holder": "example-tenant-connection", "blocked_by_sync": true
             }])
             .to_string(),
         );
         let run = build(&[cancelled], now);
         assert_eq!(run.wait_ms, Some(12_000));
-        assert_eq!(
-            run.stages[0].waits[0].kind,
-            super::super::WaitKind::Placement
-        );
+        let payload = serde_json::json!(&run.stages[0].waits[0]);
+        assert_eq!(payload["kind"], "placement");
+        assert!(payload.get("holder").is_none());
+        assert_eq!(payload["blocked_by_sync"], true);
+        let mut invalid = payload;
+        invalid["holder"] = serde_json::json!("example-tenant-connection");
+        assert!(serde_json::from_value::<RunStageWait>(invalid).is_err());
     }
 
     #[test]

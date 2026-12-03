@@ -208,6 +208,7 @@ export function summarizeRun(run: ConnectorRun, asOf: string): RunTiming {
 
     const waitEnd = started ?? finished ?? end;
     const episodeStarted = (stage.waits ?? []).reduce((earliest, wait) => {
+      if (wait.kind !== "placement") return earliest;
       const origin = parseStamp(wait.episode_started_at);
       return origin == null ? earliest : Math.min(earliest, origin);
     }, Infinity);

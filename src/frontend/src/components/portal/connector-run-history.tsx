@@ -165,14 +165,16 @@ function WithdrawnLoads({ stages }: { stages: ConnectorRunStage[] }) {
   return stages.flatMap((stage) => {
     const waits = stage.waits ?? [];
     return waits.map((wait, index) => {
-      if (!wait.withdrawn_job) return null;
+      if (wait.kind !== "placement" || !wait.withdrawn_job) return null;
       const resent =
         (stage.airbyte_job_id && stage.airbyte_job_id !== wait.withdrawn_job) ||
         waits
           .slice(index + 1)
           .some(
             (later) =>
-              later.withdrawn_job && later.withdrawn_job !== wait.withdrawn_job
+              later.kind === "placement" &&
+              later.withdrawn_job &&
+              later.withdrawn_job !== wait.withdrawn_job
           );
       const message = !wait.ended_at
         ? "connectors.runs.withdrawn.waiting"

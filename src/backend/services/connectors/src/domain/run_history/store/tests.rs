@@ -2,7 +2,10 @@ use sea_orm::Database;
 use sea_orm_migration::MigratorTrait;
 
 use super::*;
-use crate::domain::run_history::{WaitKind, history};
+use crate::domain::run_history::{
+    WaitKind,
+    history::{self, LockWait, PlacementWait, RunStageWait},
+};
 use crate::migration::Migrator;
 
 #[tokio::test]
@@ -76,10 +79,11 @@ async fn bronze_retry_closes_a_superseded_capacity_wait() -> anyhow::Result<()> 
         old.finished_at.map(|time| time.timestamp_millis()),
         Some(retry.timestamp_millis())
     );
-    assert_eq!(
-        old.waits[0].ended_at.map(|time| time.timestamp_millis()),
-        Some(retry.timestamp_millis())
-    );
+    assert!(matches!(
+        old.waits[0],
+        RunStageWait::Placement(PlacementWait { ended_at: Some(time), .. })
+            if time.timestamp_millis() == retry.timestamp_millis()
+    ));
     assert_eq!(latest.stages[1].status, "succeeded");
     assert!(unsettled.is_empty());
     Ok(())
@@ -113,6 +117,7 @@ async fn save_bronze_retry(
         started_at: queued,
         ended_at: None,
         holder: None,
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -181,6 +186,7 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
         started_at: queued,
         ended_at: None,
         holder: Some("example-holder".into()),
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -210,12 +216,11 @@ async fn history_keeps_each_attempt_once_after_replay_and_workflow_deletion() ->
     assert_eq!((stages[0].attempt, stages[1].attempt), (1, 2));
     assert_eq!(stages[0].status, "failed");
     assert_eq!(stages[1].status, "cancelled");
-    assert_eq!(
-        stages[0].waits[0]
-            .ended_at
-            .map(|time| time.timestamp_millis()),
-        Some(now.timestamp_millis())
-    );
+    assert!(matches!(
+        stages[0].waits[0],
+        RunStageWait::Lock(LockWait { ended_at: Some(time), .. })
+            if time.timestamp_millis() == now.timestamp_millis()
+    ));
     Ok(())
 }
 
@@ -231,6 +236,7 @@ fn merge_waits_keeps_one_open_wait_until_the_reason_changes() {
         started_at: first,
         ended_at: None,
         holder: None,
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -243,6 +249,7 @@ fn merge_waits_keeps_one_open_wait_until_the_reason_changes() {
         started_at: second,
         ended_at: None,
         holder: None,
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -318,6 +325,7 @@ fn closed_capacity_wait_survives_a_missed_watch_event_and_does_not_merge_with_po
         started_at: at(2),
         ended_at: Some(at(3)),
         holder: None,
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -327,6 +335,7 @@ fn closed_capacity_wait_survives_a_missed_watch_event_and_does_not_merge_with_po
         started_at: at(4),
         ended_at: None,
         holder: None,
+        blocked_by_sync: false,
         reason: None,
         withdrawn_job: None,
         episode_started_at: None,
@@ -413,6 +422,7 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
             started_at: queued,
             ended_at: None,
             holder: None,
+            blocked_by_sync: false,
             reason: None,
             withdrawn_job: None,
             episode_started_at: None,
@@ -431,14 +441,10 @@ async fn bronze_retry_keeps_a_distinct_wait_when_both_executions_use_attempt_one
         assert!(old.waits.is_empty());
         assert_eq!((new.attempt, new.queued_at), (2, retry));
         assert_eq!(new.waits.len(), 1);
-        assert_eq!(
-            (
-                new.waits[0].kind,
-                new.waits[0].started_at,
-                new.waits[0].ended_at
-            ),
-            (WaitKind::Placement, queued, None)
-        );
+        assert!(matches!(
+            new.waits[0],
+            RunStageWait::Placement(PlacementWait { started_at, ended_at: None, .. }) if started_at == queued
+        ));
     }
     Ok(())
 }
@@ -598,6 +604,7 @@ async fn retention_keeps_newest_runs_per_instance_and_cascades_attempts() -> any
                 started_at: at,
                 ended_at: Some(finished),
                 holder: None,
+                blocked_by_sync: false,
                 reason: None,
                 withdrawn_job: None,
                 episode_started_at: None,

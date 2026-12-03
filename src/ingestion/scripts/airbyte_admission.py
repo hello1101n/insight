@@ -210,13 +210,13 @@ def start_wait(
     attempt: int,
     *,
     reason: str | None = None,
-    holder: str | None = None,
+    blocked_by_sync: bool = False,
 ) -> tuple[CapacityWait | None, bool]:
     if metadata.started_at is None:
         return None, False
     existing = capacity_wait(metadata, attempt)
     if existing is not None:
-        wait = existing.model_copy(update={"reason": reason, "holder": holder})
+        wait = existing.model_copy(update={"reason": reason, "blocked_by_sync": blocked_by_sync})
         if wait == existing:
             return existing, False
     else:
@@ -226,7 +226,7 @@ def start_wait(
             attempt=attempt,
             started_at=max(metadata.started_at, datetime.now(UTC)),
             reason=reason,
-            holder=holder,
+            blocked_by_sync=blocked_by_sync,
         )
     store.write_annotations(metadata, {CAPACITY_WAIT: wait.mark_json()})
     return wait, True

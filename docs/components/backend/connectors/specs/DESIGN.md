@@ -504,7 +504,7 @@ If the scheduler cannot place the first replication attempt for the configured i
 The poll step uses its configured outage limit to wait for cancellation confirmation.
 After confirmation, the poll step waits for capacity and uses the existing admission check to send a new job.
 The Workflow annotation records the withdrawn job and the start of the capacity episode.
-It also records the scheduler reason when available. It uses a generic label when another sync holds capacity.
+It records the scheduler reason when available and a flag when another sync is active.
 The default wait limit is six hours from the start of the episode.
 At the limit, the step closes the wait and records `airbyte_capacity_wait_exceeded`.
 The step can stop the load when the observer is down.
@@ -528,7 +528,8 @@ The observer records the largest query memory and preserves the pod memory failu
 The observer deletes old completed runs in batches. The foreign key removes their attempts and waits.
 History reads use the instance index to select the latest run and the latest successful run.
 
-The Connectors page shows the scheduler reason and the holder when it has them.
+The history API returns the flag for a capacity wait and the holder for a writer lock.
+The Connectors page shows the scheduler reason and renders a generic label from the flag.
 The Bronze step shows one line per withdrawn job. The line shows whether the sync waits to send again or has a new job.
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.

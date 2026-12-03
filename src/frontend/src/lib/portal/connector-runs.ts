@@ -180,16 +180,13 @@ export function queueReason(
       holder: wait.holder,
     });
   if (wait.kind === "placement") {
-    const { holder, reason } = wait;
-    if (holder && reason)
-      return i18n.t("connectors.runs.queue_reason.placement_holder_reason", {
-        holder,
+    const { blocked_by_sync, reason } = wait;
+    if (blocked_by_sync && reason)
+      return i18n.t("connectors.runs.queue_reason.placement_blocked_reason", {
         reason,
       });
-    if (holder)
-      return i18n.t("connectors.runs.queue_reason.placement_holder", {
-        holder,
-      });
+    if (blocked_by_sync)
+      return i18n.t("connectors.runs.queue_reason.placement_blocked");
     if (reason)
       return i18n.t("connectors.runs.queue_reason.placement_reason", {
         reason,
@@ -200,9 +197,12 @@ export function queueReason(
 
 export function representedJobs(run: ConnectorRun): string[] {
   return run.stages.flatMap(({ airbyte_job_id, waits }) =>
-    [airbyte_job_id, ...(waits ?? []).map((wait) => wait.withdrawn_job)].filter(
-      (job): job is string => job != null
-    )
+    [
+      airbyte_job_id,
+      ...(waits ?? []).map((wait) =>
+        wait.kind === "placement" ? wait.withdrawn_job : null
+      ),
+    ].filter((job): job is string => job != null)
   );
 }
 

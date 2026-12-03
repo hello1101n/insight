@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 use crate::domain::connector_schedules::resources::PARAMETER;
+use crate::domain::run_history::history::{PlacementWait, RunStageWait};
 
 fn at(hours: i64) -> DateTime<Utc> {
     DateTime::UNIX_EPOCH + chrono::Duration::hours(hours)
@@ -607,7 +608,7 @@ fn an_unconfirmed_withdrawal_keeps_the_airbyte_job_visible() -> Result<()> {
 fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Result<()> {
     let text = "é".repeat(501);
     for (field, invalid) in [
-        ("holder", json!({})),
+        ("blocked_by_sync", json!("true")),
         ("reason", json!(false)),
         ("withdrawn_job", json!(-1)),
         ("withdrawn_job", json!(0)),
@@ -618,7 +619,8 @@ fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Re
     ] {
         let mut wf = workflow(&json!({"phase":"Running", "startedAt":at(1)}))?;
         let mut mark: Value = serde_json::from_str(&bronze_capacity_marker(1, 2, 3, None))?;
-        mark["holder"] = json!(text);
+        mark["holder"] = json!("example-tenant-connection");
+        mark["blocked_by_sync"] = json!(true);
         mark["reason"] = json!(text);
         mark["withdrawn_job"] = json!(19);
         mark["withdrawal_confirmed"] = json!(true);
@@ -633,10 +635,8 @@ fn malformed_capacity_metadata_does_not_discard_the_wait_or_other_fields() -> Re
             .wait
             .context("malformed metadata discarded the wait")?;
         assert_eq!(stage.status, "queued", "{field}");
-        assert_eq!(
-            wait.holder.map(|text| text.chars().count()),
-            (field != "holder").then_some(500)
-        );
+        assert_eq!(wait.holder, None);
+        assert_eq!(wait.blocked_by_sync, field != "blocked_by_sync");
         assert_eq!(
             wait.reason.map(|text| text.chars().count()),
             (field != "reason").then_some(500)
@@ -884,23 +884,19 @@ async fn replay_wait_detail(
     now: DateTime<Utc>,
 ) -> Result<()> {
     let detail = wait.as_object_mut().context("invalid wait fixture")?;
-    for (holder, reason) in [
-        (Some("example-next"), Some("Insufficient CPU")),
-        (None, None),
-    ] {
-        for (field, value) in [("holder", holder), ("reason", reason)] {
-            if let Some(value) = value {
-                detail.insert(field.into(), json!(value));
-            } else {
-                detail.remove(field);
-            }
-        }
+    detail.insert("holder".into(), json!("example-tenant-connection"));
+    for (blocked, reason) in [(true, Some("Insufficient CPU")), (false, None)] {
+        detail.insert("blocked_by_sync".into(), json!(blocked));
+        detail.insert("reason".into(), json!(reason));
         replay.annotate("capacity-wait", json!(detail));
         replay.save(db, stand, now, false).await?;
         let stage = replayed_bronze(db, stand).await?;
         assert_eq!(stage.waits.len(), 1);
-        assert_eq!(stage.waits[0].holder.as_deref(), holder);
-        assert_eq!(stage.waits[0].reason.as_deref(), reason);
+        assert!(matches!(
+            &stage.waits[0],
+            RunStageWait::Placement(PlacementWait { blocked_by_sync, reason: detail, .. })
+                if *blocked_by_sync == blocked && detail.as_deref() == reason
+        ));
     }
     Ok(())
 }
@@ -977,7 +973,10 @@ async fn withdrawal_replaces_a_stale_job_and_keeps_each_resend_in_one_bronze_row
             replay.save(&db, &stand, now, false).await?;
             let queued = replayed_bronze(&db, &stand).await?;
             assert_eq!(queued.status, "queued");
-            assert_eq!(queued.waits[1].withdrawn_job.as_deref(), Some("20"));
+            assert!(matches!(
+                &queued.waits[1],
+                RunStageWait::Placement(PlacementWait { withdrawn_job: Some(job), .. }) if job == "20"
+            ));
             wait["ended_at"] = json!(start + chrono::Duration::minutes(20));
             replay.annotate("capacity-wait", wait);
             replay.launch(3, Some(21), "accepted");
@@ -996,7 +995,13 @@ async fn withdrawal_replaces_a_stale_job_and_keeps_each_resend_in_one_bronze_row
         );
         assert!(stage.reason.is_none());
         assert_eq!(stage.waits.len(), if second_withdrawal { 2 } else { 1 });
-        assert!(stage.waits.iter().all(|wait| wait.ended_at.is_some()));
+        assert!(stage.waits.iter().all(|wait| matches!(
+            wait,
+            RunStageWait::Placement(PlacementWait {
+                ended_at: Some(_),
+                ..
+            })
+        )));
         let runs =
             super::super::history::runs(&db, &stand, "jira", Some("tenant"), Some("example"))
                 .await?;
@@ -1045,8 +1050,10 @@ async fn abandoned_withdrawal_restores_the_original_job_and_removes_its_attribut
             assert_eq!(stage.airbyte_job_id.as_deref(), Some("19"));
             assert_eq!(stage.started_at, Some(at(1)));
             assert_eq!(stage.waits.len(), 1);
-            assert_eq!(stage.waits[0].ended_at, Some(at(2)));
-            assert_eq!(stage.waits[0].withdrawn_job, None);
+            assert!(matches!(
+                stage.waits[0],
+                RunStageWait::Placement(PlacementWait { ended_at: Some(end), withdrawn_job: None, .. }) if end == at(2)
+            ));
             assert_eq!(
                 stage.reason.as_deref(),
                 (status == "failed").then_some("airbyte_job_failed")
@@ -1094,10 +1101,12 @@ async fn withdrawal_wait_closes_at_the_limit_or_when_the_workflow_disappears() -
         let stage = replayed_bronze(&db, &stand).await?;
         assert_eq!(stage.airbyte_job_id, None, "{event}");
         assert_eq!(stage.waits.len(), 1, "{event}");
-        assert_eq!(stage.waits[0].ended_at, Some(at(7)), "{event}");
-        assert_eq!(
-            stage.waits[0].withdrawn_job.as_deref(),
-            Some("19"),
+        assert!(
+            matches!(
+                &stage.waits[0],
+                RunStageWait::Placement(PlacementWait { ended_at: Some(end), withdrawn_job: Some(job), .. })
+                    if *end == at(7) && job == "19"
+            ),
             "{event}"
         );
         if event == "capacity limit" {
@@ -1282,7 +1291,10 @@ async fn history_records_the_next_execution_after_bronze_stops_without_a_launch_
         (1, "failed", Some("stage_failed"))
     );
     assert_eq!(first.waits.len(), 1);
-    assert_eq!(first.waits[0].ended_at, Some(at(3)));
+    assert!(matches!(
+        first.waits[0],
+        RunStageWait::Placement(PlacementWait { ended_at: Some(end), .. }) if end == at(3)
+    ));
     assert_eq!(
         (
             retry.attempt,
@@ -1292,14 +1304,10 @@ async fn history_records_the_next_execution_after_bronze_stops_without_a_launch_
         (2, "wait_warning", None)
     );
     assert_eq!(retry.waits.len(), 1);
-    assert_eq!(
-        (
-            retry.waits[0].kind,
-            retry.waits[0].started_at,
-            retry.waits[0].ended_at
-        ),
-        (WaitKind::Placement, at(5), None)
-    );
+    assert!(matches!(
+        retry.waits[0],
+        RunStageWait::Placement(PlacementWait { started_at, ended_at: None, .. }) if started_at == at(5)
+    ));
     Ok(())
 }
 
@@ -1366,7 +1374,10 @@ async fn history_records_bronze_capacity_time_and_the_actual_pod_request_after_r
     let result = history::runs(&db, &stand, "jira", Some("tenant"), Some("example")).await?;
     let stage = &result[0].stages[0];
     assert_eq!(stage.waits.len(), 1);
-    assert_eq!(stage.waits[0].ended_at, Some(at(8)));
+    assert!(matches!(
+        stage.waits[0],
+        RunStageWait::Placement(PlacementWait { ended_at: Some(end), .. }) if end == at(8)
+    ));
     assert_eq!(result[0].wait_ms, Some(6 * 60 * 60 * 1000));
     assert_eq!(result[0].load_ms, Some(60 * 60 * 1000));
     let recorded = stage.resources.as_ref().context("missing resources")?;

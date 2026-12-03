@@ -43,9 +43,9 @@ from airbyte_launch import (
 )
 from airbyte_requeue import (
     abandon_withdrawal,
-    capacity_holder,
     commit_wait,
     finish_withdrawal,
+    has_other_sync,
     resend_ready,
     scheduling_reason,
     superseded_wait,
@@ -466,10 +466,12 @@ def launch(
                     return save_receipt(store, claim, result)
 
             operation = "Record the Workflow capacity wait"
-            holder = capacity_holder(placement.active_jobs, connection)
+            blocked_by_sync = has_other_sync(placement.active_jobs, connection)
             reason = withdrawal.reason if withdrawal is not None else scheduling_reason(placement.reason)
             try:
-                wait, wait_written = start_wait(store, metadata, attempt, reason=reason, holder=holder)
+                wait, wait_written = start_wait(
+                    store, metadata, attempt, reason=reason, blocked_by_sync=blocked_by_sync
+                )
             except urllib.error.HTTPError as error:
                 if error.code != 409:
                     raise

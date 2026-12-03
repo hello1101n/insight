@@ -1692,24 +1692,20 @@ describe("connector workflow runs", () => {
 
   it.each([
     [
-      "example-main",
+      true,
       "Insufficient memory",
-      "Waiting for cluster capacity — example-main is loading (Insufficient memory)",
+      "Waiting for cluster capacity — another sync is active (Insufficient memory)",
     ],
+    [true, null, "Waiting for cluster capacity — another sync is active"],
     [
-      "example-main",
-      null,
-      "Waiting for cluster capacity — example-main is loading",
-    ],
-    [
-      null,
+      false,
       "<scheduler> no room",
       "Waiting for cluster capacity (<scheduler> no room)",
     ],
-    [null, null, "Waiting for cluster capacity"],
+    [false, null, "Waiting for cluster capacity"],
   ])(
-    "shows the placement detail for holder %s and reason %s",
-    async (holder, reason, detail) => {
+    "shows the placement detail for blocked by sync %s and reason %s",
+    async (blocked_by_sync, reason, detail) => {
       const started_at = stamp(-600);
       await openRun({
         ...run(1),
@@ -1722,7 +1718,7 @@ describe("connector workflow runs", () => {
             attempt: 1,
             status: "queued",
             queued_at: started_at,
-            waits: [{ kind: "placement", started_at, holder, reason }],
+            waits: [{ kind: "placement", started_at, blocked_by_sync, reason }],
           },
         ],
       });
