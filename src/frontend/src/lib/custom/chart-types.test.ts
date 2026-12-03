@@ -210,7 +210,7 @@ describe("chartChoices", () => {
     ).toEqual(["bucket", "team", "id"]);
   });
 
-  it.each<[string, Widget, string, Widget]>([
+  it.each<[string, Widget, ChartKind, Widget]>([
     [
       "a line to a bar, keeping its title, detail and target",
       line,
