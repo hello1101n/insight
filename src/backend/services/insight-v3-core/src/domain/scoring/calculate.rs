@@ -74,7 +74,7 @@ pub(crate) struct FactorScore {
 }
 
 fn default_scoring_version() -> String {
-    super::DEFAULT_SCORING_VERSION.to_owned()
+    super::UNLABELLED_SCORING_VERSION.to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,20 +361,13 @@ fn eligible_ids(
 }
 
 fn is_eligible(config: &ScoringConfig, person: &InputPerson, active: &HashSet<String>) -> bool {
-    let mut count = 0usize;
-    for pillar in &config.pillars {
-        let mut in_pillar = 0usize;
-        for factor in &pillar.factors {
-            if active.contains(&factor.id) && finite(person, &factor.id) {
-                in_pillar += 1;
-                count += 1;
-            }
-        }
-        if in_pillar == 0 {
-            return false;
-        }
-    }
-    count >= usize::try_from(config.min_factors).unwrap_or(usize::MAX)
+    let count = config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .filter(|factor| active.contains(&factor.id) && finite(person, &factor.id))
+        .count();
+    count > 0 && count >= usize::try_from(config.min_factors).unwrap_or(usize::MAX)
 }
 
 fn finite(person: &InputPerson, factor: &str) -> bool {
@@ -493,17 +486,21 @@ fn score_person(
             });
         }
         if weight == 0.0 {
-            return None;
+            continue;
         }
         let level_raw = acc / weight;
         let level = round_i32(level_raw).clamp(0, 100);
-        let unrounded = level_raw * f64::from(pillar.weight) / 100.0;
-        drafts.push((pillar, level, unrounded, shown));
+        drafts.push((pillar, level, level_raw, shown));
     }
-    if counted < usize::try_from(config.min_factors).unwrap_or(usize::MAX) {
+    let present: u32 = drafts.iter().map(|draft| u32::from(draft.0.weight)).sum();
+    if present == 0 || counted < usize::try_from(config.min_factors).unwrap_or(usize::MAX) {
         return None;
     }
-    let unrounded: Vec<f64> = drafts.iter().map(|draft| draft.2).collect();
+    let share = |weight: u16| f64::from(weight) / f64::from(present);
+    let unrounded: Vec<f64> = drafts
+        .iter()
+        .map(|draft| draft.2 * share(draft.0.weight))
+        .collect();
     let total_raw: f64 = unrounded.iter().sum();
     let score = round_i32(total_raw);
     let points = apportion(&unrounded, score);
@@ -515,7 +512,8 @@ fn score_person(
             PillarScore {
                 id: pillar.id.clone(),
                 label: pillar.label.clone(),
-                weight: pillar.weight,
+                weight: u16::try_from(round_i32(share(pillar.weight) * 100.0))
+                    .unwrap_or(pillar.weight),
                 points: points.get(index).copied().unwrap_or(0),
                 level,
                 band_id: band.map(|item| item.id.clone()).unwrap_or_default(),

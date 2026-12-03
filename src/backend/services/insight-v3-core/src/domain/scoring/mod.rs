@@ -23,7 +23,8 @@ const MAX_UNIT: usize = 24;
 const MAX_SCORING_VERSION: usize = 24;
 const MIN_WINSOR_SPAN: u8 = 50;
 
-pub(crate) const DEFAULT_SCORING_VERSION: &str = "1.0";
+pub(crate) const DEFAULT_SCORING_VERSION: &str = "2.0";
+pub(crate) const UNLABELLED_SCORING_VERSION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ConfigError {
@@ -162,7 +163,7 @@ impl ScoringConfig {
     pub(crate) fn label(&self) -> &str {
         self.scoring_version
             .as_deref()
-            .unwrap_or(DEFAULT_SCORING_VERSION)
+            .unwrap_or(UNLABELLED_SCORING_VERSION)
     }
 
     fn normalize(&mut self) -> Result<(), ConfigError> {

@@ -27,7 +27,7 @@ use crate::domain::scoring::calculate::{
 };
 use crate::domain::scoring::{
     ConfigError, DEFAULT_SCORING_VERSION, FactorSource, PresetReadings, ScoringConfig,
-    default_config, referenced_metrics,
+    UNLABELLED_SCORING_VERSION, default_config, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -272,7 +272,7 @@ pub(crate) async fn store_config(
             .as_ref()
             .and_then(|stored| stored.document.get("scoring_version"))
             .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_SCORING_VERSION);
+            .unwrap_or(UNLABELLED_SCORING_VERSION);
         config.scoring_version = Some(kept.to_owned());
     }
     require_shared_factors(state, caller, &config).await?;
@@ -550,7 +550,10 @@ async fn read_scores(
 
 async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
     let Some(version) = document["config_version"].as_u64() else {
-        return Some(default_config());
+        let label = document["report"]["scoring_version"]
+            .as_str()
+            .unwrap_or(UNLABELLED_SCORING_VERSION);
+        return (label == DEFAULT_SCORING_VERSION).then(default_config);
     };
     match state.scoring().config(version).await {
         Ok(Some(stored)) => ScoringConfig::parse(stored.document).ok(),
@@ -1924,6 +1927,59 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("latest run: {error}"))
             .unwrap_or_else(|| panic!("a run is stored"))
+    }
+
+    async fn source_of_an_old_default_run(label: &str) -> Value {
+        let readings = |value: f64| {
+            vec![
+                engineer(MANAGER, value),
+                engineer(REPORT, value + 1.0),
+                engineer(INDIRECT, value + 2.0),
+                engineer(STRANGER, value + 3.0),
+            ]
+        };
+        let state = Arc::new(state().with_preset_scores(PresetReadings {
+            now: readings(2.0),
+            prior: readings(1.0),
+        }));
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let mut old = latest_run(&state).await.document;
+        old["report"]["scoring_version"] = Value::from(label);
+        for person in old["report"]["people"].as_array_mut().into_iter().flatten() {
+            for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
+                for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
+                    if let Some(factor) = factor.as_object_mut() {
+                        factor.remove("source");
+                    }
+                }
+            }
+        }
+        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        detail["person"]["pillars"][0]["factors"][0]["source"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_run_of_the_current_default_takes_its_sources_from_the_default() {
+        let source = source_of_an_old_default_run("2.0").await;
+
+        assert_eq!(
+            source,
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_of_an_older_default_takes_no_sources_from_the_current_default() {
+        let source = source_of_an_old_default_run("1.0").await;
+
+        assert!(source.is_null(), "{source}");
     }
 
     #[tokio::test]

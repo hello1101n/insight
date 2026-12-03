@@ -267,11 +267,11 @@ fn the_default_config_labels_percent_factors_with_a_percent_sign() {
 }
 
 #[test]
-fn the_default_config_is_scoring_version_1_0() {
+fn the_default_config_is_scoring_version_2_0() {
     let config = super::default_config();
 
-    assert_eq!(config.scoring_version.as_deref(), Some("1.0"));
-    assert_eq!(config.label(), "1.0");
+    assert_eq!(config.scoring_version.as_deref(), Some("2.0"));
+    assert_eq!(config.label(), "2.0");
 }
 
 #[test]
@@ -812,4 +812,76 @@ fn a_hidden_person_scored_only_in_the_prior_window_hides_the_change_split() {
     };
     assert!(change.from_you.is_none(), "{change:?}");
     assert!(change.from_team.is_none(), "{change:?}");
+}
+
+fn work_and_review() -> ScoringConfig {
+    let pillar = |id: &str, factor: &str| Pillar {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        weight: 50,
+        factors: vec![Factor {
+            id: factor.to_owned(),
+            label: factor.to_owned(),
+            source: FactorSource::Builtin {
+                metric_key: format!("git.{factor}"),
+            },
+            direction: Direction::HigherIsBetter,
+            weight: 100,
+            unit: None,
+        }],
+    };
+    ScoringConfig {
+        pillars: vec![pillar("work", "merged"), pillar("review", "reviews")],
+        ..one_factor(2, 100)
+    }
+}
+
+#[test]
+fn a_person_with_no_value_in_one_pillar_is_scored_on_the_other_pillars() {
+    let now = vec![
+        person("a", &[("merged", 1.0), ("reviews", 1.0)]),
+        person("b", &[("merged", 2.0), ("reviews", 2.0)]),
+        person("no-reviews", &[("merged", 3.0)]),
+        person("d", &[("merged", 4.0), ("reviews", 4.0)]),
+    ];
+
+    let report = score(&work_and_review(), &now, &[]);
+
+    let Some(scored) = report.people.iter().find(|item| item.id == "no-reviews") else {
+        panic!("the person is in the report");
+    };
+    assert!(scored.scored, "{scored:?}");
+    let pillars: Vec<&str> = scored
+        .pillars
+        .iter()
+        .map(|pillar| pillar.id.as_str())
+        .collect();
+    assert_eq!(pillars, ["work"]);
+    assert_eq!(scored.pillars[0].weight, 100);
+    assert_eq!(Some(scored.pillars[0].points), scored.score);
+    assert_eq!(Some(scored.pillars[0].level), scored.score);
+}
+
+#[test]
+fn a_pillar_without_values_for_anyone_does_not_stop_the_run() {
+    let now = vec![
+        person("a", &[("merged", 1.0)]),
+        person("b", &[("merged", 2.0)]),
+        person("c", &[("merged", 3.0)]),
+        person("d", &[("merged", 4.0)]),
+    ];
+
+    let report = score(&work_and_review(), &now, &[]);
+
+    assert_eq!(report.scored, 4);
+}
+
+#[test]
+fn a_config_without_a_label_still_reads_1_0() {
+    let config = ScoringConfig {
+        scoring_version: None,
+        ..one_factor(2, 100)
+    };
+
+    assert_eq!(config.label(), "1.0");
 }
