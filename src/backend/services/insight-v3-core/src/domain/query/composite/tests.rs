@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::query::metric_query::{
-    CompiledQuery, FieldType, MetricQuery, People, TableEngine, Unit,
+    CompiledQuery, Currency, FieldType, MetricQuery, People, TableEngine, Unit,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -1019,6 +1019,92 @@ fn a_total_of_a_field_that_is_not_a_number_is_refused() {
                 if as_name == "total" && name == "a_latest"
         ),
         "{refusal:?}"
+    );
+}
+
+fn spend_in(currency: &str, cents: bool) -> Value {
+    json!({ "column": "spend", "type": "int", "agg": "sum", "as_name": "spend",
+            "money": { "currency": currency, "cents": cents } })
+}
+
+#[test]
+fn a_total_of_fields_in_different_currencies_is_refused() {
+    let children = [
+        (
+            "a",
+            per_org("activity_a", &[], &[spend_in("USD", false), counted()]),
+        ),
+        ("b", per_org("activity_b", &[], &[spend_in("EUR", false)])),
+    ];
+    let cases = [
+        (json!(["a_spend", "b_spend"]), "b_spend"),
+        (json!(["a_spend", "a_count"]), "a_count"),
+        (json!(["a_count", "a_spend"]), "a_spend"),
+        (json!(["a_spend_named_eur", "b_spend"]), "b_spend"),
+    ];
+
+    for (addends, odd) in cases {
+        let composite = over_both_orgs(json!({
+            "fields": [
+                { "as_name": "a_spend", "field": "a.spend" },
+                { "as_name": "a_spend_named_eur", "field": "a.spend", "money": { "currency": "EUR" } },
+                { "as_name": "a_count", "field": "a.count" },
+                { "as_name": "b_spend", "field": "b.spend" },
+                { "as_name": "total", "add": addends }
+            ]
+        }));
+
+        let refusal = admitted(&composite, &children);
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::Currencies { ref as_name, ref other, .. })
+                    if as_name == "total" && other == odd
+            ),
+            "should refuse {addends} at {odd}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_total_shows_the_currency_its_addends_share_in_whole_units() {
+    let children = [
+        ("a", per_org("activity_a", &[], &[spend_in("USD", true)])),
+        (
+            "b",
+            per_org(
+                "activity_b",
+                &[],
+                &[
+                    json!({ "column": "spend", "type": "int", "agg": "sum", "as_name": "spend_cents" }),
+                ],
+            ),
+        ),
+    ];
+    let composite = over_both_orgs(json!({
+        "fields": [
+            { "as_name": "a_spend", "field": "a.spend" },
+            { "as_name": "b_spend", "field": "b.spend_cents", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "spend", "add": ["a_spend", "b_spend"] }
+        ]
+    }));
+
+    let compiled = compiled(&composite, &children, &Window::legacy());
+
+    assert_eq!(
+        compiled.currencies().get("spend").map(Currency::as_str),
+        Some("USD")
+    );
+    let sql = compiled.sql();
+    assert!(
+        sql.contains(" / 100) AS `b_spend`, (`a_spend` + `b_spend`) AS `spend` FROM ("),
+        "the total adds the whole units of its addends and divides nothing: {sql}"
+    );
+    assert_eq!(
+        sql.matches(" / 100)").count(),
+        2,
+        "the child divides `a.spend` and the composite divides `b_spend`, once each: {sql}"
     );
 }
 

@@ -43,7 +43,13 @@ impl Folded {
         }
     }
 
-    fn total(&mut self, as_name: &str, addends: &[String], unit: Option<Unit>) {
+    fn total(
+        &mut self,
+        as_name: &str,
+        addends: &[String],
+        unit: Option<Unit>,
+        currency: Option<&Currency>,
+    ) {
         let whole = addends
             .iter()
             .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
@@ -56,6 +62,9 @@ impl Folded {
 
         if let Some(unit) = unit {
             self.units.insert(as_name.to_owned(), unit);
+        }
+        if let Some(currency) = currency {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
         }
     }
 }
@@ -198,7 +207,12 @@ impl Composite {
                 Field::Total {
                     as_name, addends, ..
                 } => {
-                    folded.total(as_name, addends, admitted.held_unit(as_name));
+                    folded.total(
+                        as_name,
+                        addends,
+                        admitted.held_unit(as_name),
+                        admitted.held_currency(as_name),
+                    );
 
                     total_sql(addends)
                 }

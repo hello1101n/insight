@@ -29,6 +29,12 @@ pub(crate) fn whole_units(cents: &str) -> String {
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Currency(String);
 
+impl Currency {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Error)]
 #[error("a `currency` is an ISO 4217 code of three capital letters, such as USD")]
 pub(crate) struct CurrencyError;
