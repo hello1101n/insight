@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::field::{Agg, Field, ratio_sql};
+use super::agg::Agg;
+use super::field::{Field, ratio_sql};
 use super::filter::FilterBind;
 use super::over::Over;
 use super::{Bound, ColumnKind, MetricQuery, MetricQueryError, bound_by, column_kind};

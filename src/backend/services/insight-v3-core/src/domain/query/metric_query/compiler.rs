@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use super::agg::Agg;
 use super::clock::{
     TimeField, add_window_predicates, bucket_expression, clock_expression, fill_clause,
 };
-use super::field::{Agg, Field, FieldType, OrderBy, Unit, is_identifier};
+use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
 use super::over::Over;
 use super::people::{People, PersonHandle};
@@ -18,13 +19,15 @@ use crate::domain::kinds::dataset::read::Form;
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::personal::{PersonalSettings, SettingsError};
 use crate::domain::query::metric_query::TableEngine;
-use crate::domain::query::time_window::{Grain, Window};
+use crate::domain::query::time_window::{Grid, Window};
 
 const DEFAULT_LIMIT: u32 = 1000;
 const MAX_LIMIT: u32 = 10000;
 const PERSON_COLUMN: &str = "__person_id";
 const ROWS_COLUMN: &str = "__rows";
 const SEEN_COLUMN: &str = "__seen";
+const SERIES_COLUMN: &str = "__series";
+const RESERVED_PREFIX: &str = "__";
 
 impl super::MetricQuery {
     pub(crate) fn imposed_limit(&self) -> Option<u32> {
@@ -188,9 +191,7 @@ impl MetricQuery {
         };
 
         for (index, field) in self.fields.iter().enumerate() {
-            if !is_identifier(&field.as_name) {
-                return Err(MetricQueryError::Identifier(field.as_name.clone()));
-            }
+            check_name(&field.as_name)?;
             let result_type = match over {
                 Some(over) => field.result_type_over(over),
                 None => field.result_type(),
@@ -222,7 +223,12 @@ impl MetricQuery {
                     }
                     let alias =
                         join_person(field, index, handle, over, qualifier, &mut selection.joins)?;
-                    let resolved = shown_person(field, &alias, over, qualifier)?;
+                    let resolved = match field.agg {
+                        Some(Agg::CountDistinct) => {
+                            distinct_person(field, &alias, handle, over, qualifier)?
+                        }
+                        _ => shown_person(field, &alias, over, qualifier)?,
+                    };
                     let condition = field.condition(over, qualifier, &mut selection.binds)?;
 
                     field.aggregated_if(resolved, condition.as_deref())
@@ -328,9 +334,10 @@ impl MetricQuery {
 
         let (hidden, numbered) =
             self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
-        let fill = bucket
-            .filter(|_| self.fields.iter().any(|field| field.agg.is_some()))
-            .map(|(grain, _)| grain);
+        let grid = self.grid(window, bucket.is_some())?;
+        let cut = grid.map(Grid::window);
+        let window = cut.as_ref().unwrap_or(window);
+        let fill = grid.filter(|grid| grid.buckets > 0);
         if fill.is_some() {
             parts.push(format!("count() AS `{ROWS_COLUMN}`"));
         }
@@ -369,8 +376,8 @@ impl MetricQuery {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
-        if let Some(grain) = fill {
-            sql = self.filled(&sql, grain, window, &groups, &mut binds);
+        if let Some(grid) = fill {
+            sql = self.filled(&sql, grid, bound, &groups, &mut binds)?;
         }
         sql.insert_str(0, &prelude);
 
@@ -415,34 +422,48 @@ impl MetricQuery {
         groups
     }
 
+    fn grid(&self, window: &Window, bucketed: bool) -> Result<Option<Grid>, MetricQueryError> {
+        let aggregates = self.fields.iter().any(|field| field.agg.is_some());
+        if !bucketed || !aggregates {
+            return Ok(None);
+        }
+
+        Ok(window.grid()?)
+    }
+
     fn filled(
         &self,
         grouped: &str,
-        grain: Grain,
-        window: &Window,
+        grid: Grid,
+        bound: Bound,
         groups: &[String],
         binds: &mut Vec<FilterBind>,
-    ) -> String {
-        // INVARIANT: the bucket sorts last, so ClickHouse fills the buckets of each series separately.
-        let mut sorting: Vec<String> = groups
+    ) -> Result<String, MetricQueryError> {
+        let series: Vec<&str> = groups
             .iter()
+            .map(String::as_str)
             .filter(|group| *group != BUCKET_COLUMN)
-            .map(|group| format!("`{group}`"))
             .collect();
+        let kept = series_kept(grid, bound, self.limit)?;
+        let whole = whole_series(grouped, &series, kept);
+
+        // INVARIANT: the bucket sorts last and the runner sets `use_with_fill_by_sorting_prefix`,
+        // so ClickHouse fills the buckets of each series separately.
+        let mut sorting: Vec<String> = series.iter().map(|group| format!("`{group}`")).collect();
         sorting.push(format!("`{BUCKET_COLUMN}`"));
-        let fill = fill_clause(window, grain, binds);
+        let fill = fill_clause(grid, binds);
 
         let mut shown = vec![format!("`{BUCKET_COLUMN}`")];
         shown.extend(self.fields.iter().map(filled_column));
 
         // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
         // series column. The filter on `__seen` removes these rows.
-        format!(
+        Ok(format!(
             "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}` \
-             FROM ({grouped} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
+             FROM ({whole} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
             shown.join(", "),
             sorting.join(", ")
-        )
+        ))
     }
 
     fn distinguished(
@@ -672,9 +693,7 @@ impl MetricQuery {
         }
 
         for (index, field) in self.record_fields() {
-            if !is_identifier(&field.as_name) {
-                return Err(MetricQueryError::Identifier(field.as_name.clone()));
-            }
+            check_name(&field.as_name)?;
 
             let (expression, read_type) = match handle_of(field, over) {
                 Some(handle) => {
@@ -787,37 +806,13 @@ impl MetricQuery {
         let qualifier = Some(FACT_ALIAS);
         let window = window.clone().unbucketed();
         let alias = person_alias(personal.person);
-
-        let mut joins = String::new();
-        join_person(
-            &self.fields[personal.person],
-            personal.person,
-            personal.handle,
-            over,
-            qualifier,
-            &mut joins,
-        )?;
-
-        let mut inner = Vec::with_capacity(self.fields.len() + 1);
-        inner.push(match spread {
-            Spread::PerPerson => format!("`{alias}`.`person_id` AS `{PERSON_COLUMN}`"),
-            Spread::Together => format!("count() AS `{ROWS_COLUMN}`"),
-        });
-        let mut binds = Vec::new();
-        let mut selected = HashSet::new();
-        for index in self.needed_for(personal.value)? {
-            let field = &self.fields[index];
-            if !is_identifier(&field.as_name) {
-                return Err(MetricQueryError::Identifier(field.as_name.clone()));
-            }
-
-            let expression = match field.ratio(&selected)? {
-                Some(ratio) => ratio,
-                None => field.expression(over, qualifier, &mut binds)?,
-            };
-            selected.insert(field.as_name.as_str());
-            inner.push(format!("{expression} AS `{}`", field.as_name));
-        }
+        let Selection {
+            parts: inner,
+            joins,
+            handles,
+            mut binds,
+            ..
+        } = self.valued_selection(personal, spread, over, qualifier)?;
 
         let time = self.time_expression(&window, over, qualifier, &HashSet::new())?;
         let mut where_parts = Vec::with_capacity(self.filters.len() + 3);
@@ -856,7 +851,7 @@ impl MetricQuery {
         };
         let sql = format!(
             "{}SELECT {outer} FROM ({counted})",
-            people.prelude(&[personal.handle])?
+            people.prelude(&handles)?
         );
 
         let mut column_types = HashMap::from([(
@@ -884,6 +879,63 @@ impl MetricQuery {
             hidden: Vec::new(),
             numbered: false,
         })
+    }
+
+    fn valued_selection(
+        &self,
+        personal: Personal,
+        spread: Spread,
+        over: Option<Over<'_>>,
+        qualifier: Option<&str>,
+    ) -> Result<Selection<'_>, MetricQueryError> {
+        let mut selection = Selection {
+            parts: Vec::with_capacity(self.fields.len() + 1),
+            as_names: HashSet::new(),
+            column_types: HashMap::new(),
+            joins: String::new(),
+            handles: vec![personal.handle],
+            binds: Vec::new(),
+        };
+        let alias = join_person(
+            &self.fields[personal.person],
+            personal.person,
+            personal.handle,
+            over,
+            qualifier,
+            &mut selection.joins,
+        )?;
+        selection.parts.push(match spread {
+            Spread::PerPerson => format!("`{alias}`.`person_id` AS `{PERSON_COLUMN}`"),
+            Spread::Together => format!("count() AS `{ROWS_COLUMN}`"),
+        });
+
+        for index in self.needed_for(personal.value)? {
+            let field = &self.fields[index];
+            check_name(&field.as_name)?;
+
+            let distinct = handle_of(field, over).filter(|_| field.agg == Some(Agg::CountDistinct));
+            let expression = match (field.ratio(&selection.as_names)?, distinct) {
+                (Some(ratio), _) => ratio,
+                (None, Some(handle)) => {
+                    if !selection.handles.contains(&handle) {
+                        selection.handles.push(handle);
+                    }
+                    let joined =
+                        join_person(field, index, handle, over, qualifier, &mut selection.joins)?;
+                    let condition = field.condition(over, qualifier, &mut selection.binds)?;
+                    let person = distinct_person(field, &joined, handle, over, qualifier)?;
+
+                    field.aggregated_if(person, condition.as_deref())
+                }
+                (None, None) => field.expression(over, qualifier, &mut selection.binds)?,
+            };
+            selection.as_names.insert(field.as_name.as_str());
+            selection
+                .parts
+                .push(format!("{expression} AS `{}`", field.as_name));
+        }
+
+        Ok(selection)
     }
 
     fn personal(
@@ -1070,6 +1122,72 @@ fn shown_person(
     Ok(format!(
         "coalesce(nullIf(`{alias}`.`display_name`, ''), {shown})"
     ))
+}
+
+// WORKAROUND: an unmatched LEFT JOIN gives '' in `person_id`, so the raw handle counts in its
+// place.
+fn distinct_person(
+    field: &Field,
+    alias: &str,
+    handle: PersonHandle,
+    over: Option<Over<'_>>,
+    qualifier: Option<&str>,
+) -> Result<String, MetricQueryError> {
+    let raw = person_read(field, over, qualifier, Form::Raw)?;
+
+    Ok(format!(
+        "coalesce(nullIf(`{alias}`.`person_id`, ''), {})",
+        handle.key(&raw)
+    ))
+}
+
+fn check_name(as_name: &str) -> Result<(), MetricQueryError> {
+    if !is_identifier(as_name) {
+        return Err(MetricQueryError::Identifier(as_name.to_owned()));
+    }
+    if as_name.starts_with(RESERVED_PREFIX) {
+        return Err(MetricQueryError::ReservedName(as_name.to_owned()));
+    }
+
+    Ok(())
+}
+
+// INVARIANT: series rank by their key columns in name order, so a composite keeps only series
+// that every metric it combines kept as well.
+pub(crate) fn whole_series(rows: &str, series: &[&str], kept: u32) -> String {
+    if series.is_empty() {
+        return rows.to_owned();
+    }
+    let mut keys = series.to_vec();
+    keys.sort_unstable();
+    let ranking: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
+
+    format!(
+        "SELECT * EXCEPT (`{SERIES_COLUMN}`) FROM (SELECT *, dense_rank() OVER (ORDER BY {}) AS \
+         `{SERIES_COLUMN}` FROM ({rows})) WHERE `{SERIES_COLUMN}` <= {kept}",
+        ranking.join(", ")
+    )
+}
+
+// INVARIANT: the kept series fill at most the row cap of the run, so its `LIMIT` never cuts a
+// bucket from a series.
+pub(crate) fn series_kept(
+    grid: Grid,
+    bound: Bound,
+    limit: Option<u32>,
+) -> Result<u32, MetricQueryError> {
+    let cap = match bound {
+        Bound::Whole => limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
+        Bound::Paged | Bound::Subquery => limit.unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
+    };
+    if grid.buckets > cap {
+        return Err(MetricQueryError::BucketsPastLimit {
+            buckets: grid.buckets,
+            limit: cap,
+        });
+    }
+
+    Ok(cap.checked_div(grid.buckets).unwrap_or(0))
 }
 
 fn identified(

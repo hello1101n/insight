@@ -1,3 +1,4 @@
+mod agg;
 mod clock;
 mod compiler;
 mod engine;
@@ -19,9 +20,10 @@ use crate::domain::kinds::dataset::declaration::{
 use crate::domain::personal::SettingsError;
 use crate::domain::query::time_window::MaximumRange;
 
-pub(crate) use compiler::{Bound, bound_by, imposed_limit};
+pub(crate) use agg::Agg;
+pub(crate) use compiler::{Bound, bound_by, imposed_limit, series_kept, whole_series};
 pub(crate) use engine::TableEngine;
-pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
+pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
@@ -486,6 +488,11 @@ impl CompiledQuery {
 pub(crate) enum MetricQueryError {
     #[error("`{0}` must be 1-128 characters of letters, digits or underscore")]
     Identifier(String),
+    #[error(
+        "`{0}` starts with `__`, which this service keeps for the names it writes itself; \
+         give that field another `as_name`"
+    )]
+    ReservedName(String),
     #[error("`{0}` must name a json key of 1-128 characters between its dots")]
     JsonKey(String),
     #[error("`{0}` must name one of this query's as_name values")]
@@ -529,6 +536,11 @@ pub(crate) enum MetricQueryError {
     PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
+    #[error(
+        "this window holds {buckets} buckets, and a bucketed run answers each bucket of a series \
+         within its limit of {limit} rows; ask for a shorter range or raise `limit`"
+    )]
+    BucketsPastLimit { buckets: u32, limit: u32 },
     #[error(transparent)]
     Window(#[from] WindowError),
     #[error(transparent)]

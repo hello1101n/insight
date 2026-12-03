@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::query::metric_query::{
-    CompiledQuery, FieldType, MetricQuery, People, TableEngine, Unit,
+    CompiledQuery, FieldType, MetricQuery, MetricQueryError, People, TableEngine, Unit,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -66,6 +66,15 @@ fn compiled(
     children: &[(&str, MetricQuery)],
     window: &Window,
 ) -> CompiledQuery {
+    compile(composite, children, window)
+        .unwrap_or_else(|error| panic!("the composite compiles: {error}"))
+}
+
+fn compile(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+    window: &Window,
+) -> Result<CompiledQuery, CompositeError> {
     let people = People::new("identity");
     let paired: Vec<(&Alias, &MetricQuery)> = composite
         .combine()
@@ -109,7 +118,7 @@ fn compiled(
         })
         .collect();
 
-    composite.compile(&admitted, &stacked, window.grain().is_some())
+    composite.compile(&admitted, &stacked, window)
 }
 
 fn subquery_sql(child: &MetricQuery, window: &Window) -> String {
@@ -189,14 +198,49 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     assert_eq!(
         compiled.sql(),
         format!(
-            "SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
+            "SELECT * EXCEPT (`__series`) FROM (SELECT *, dense_rank() OVER (ORDER BY `team`) \
+             AS `__series` FROM (SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
              coalesce(any(`__c1`), 0) AS `deploys`, \
              (`incidents` / nullIf(`deploys`, 0)) AS `incidents_per_deploy` \
              FROM (SELECT `bucket`, `team`, NULL AS `__c0`, `count` AS `__c1` FROM ({deploys_sql}) \
              UNION ALL SELECT `bucket`, `team`, `count` AS `__c0`, NULL AS `__c1` \
              FROM ({incidents_sql})) \
-             GROUP BY `bucket`, `team` ORDER BY `incidents_per_deploy` DESC LIMIT 50"
-        )
+             GROUP BY `bucket`, `team`)) WHERE `__series` <= 7 \
+             ORDER BY `incidents_per_deploy` DESC LIMIT 50"
+        ),
+        "7 day buckets in a limit of 50 rows keep 7 whole teams"
+    );
+}
+
+#[test]
+fn a_windowed_composite_with_more_buckets_than_its_limit_is_refused() {
+    let incidents = per_team("incidents", &[counted()], &[]);
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let limited = composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "incidents", "field": "incidents.count" },
+            { "as_name": "deploys", "field": "deploys.count" }
+        ],
+        "limit": 5
+    }));
+
+    let refusal = compile(
+        &limited,
+        &[("incidents", incidents), ("deploys", deploys)],
+        &last_week(true),
+    );
+
+    assert!(
+        matches!(
+            refusal,
+            Err(CompositeError::Window(MetricQueryError::BucketsPastLimit {
+                buckets: 7,
+                limit: 5
+            }))
+        ),
+        "{refusal:?}"
     );
 }
 

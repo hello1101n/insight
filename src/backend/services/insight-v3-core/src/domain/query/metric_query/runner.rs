@@ -188,7 +188,11 @@ impl MetricRunner {
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        let mut query = self.client.query(sql);
+        // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
+        let mut query = self
+            .client
+            .query(sql)
+            .with_setting("use_with_fill_by_sorting_prefix", "1");
         for bind in binds {
             query = bind.bind_onto(query);
         }
