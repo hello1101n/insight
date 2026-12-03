@@ -208,7 +208,11 @@ impl Composite {
     }
 
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
-        self.group_by.is_empty() && self.limit.is_none()
+        self.group_by.is_empty() && !self.names_a_limit()
+    }
+
+    pub(crate) fn names_a_limit(&self) -> bool {
+        self.limit.is_some()
     }
 
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {

@@ -201,6 +201,29 @@ describe("<CustomWidget>", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3);
   });
 
+  it("renders a table with sparkline and progress columns as its plain rows", () => {
+    render(
+      <CustomWidget
+        widget={{
+          type: "table",
+          metric: "m",
+          columns: [
+            "day",
+            { column: "lines", show: "sparkline" },
+            { column: "lines", show: "progress", of: 100 },
+          ],
+        }}
+        result={result}
+      />
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: "lines" })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("says the widget type is unknown for a type it does not draw", () => {
     render(
       <CustomWidget

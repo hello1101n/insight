@@ -56,6 +56,13 @@ impl Metric {
             Self::Composite(composite) => composite.answers_one_row_per_bucket(),
         }
     }
+
+    pub(crate) fn names_a_limit(&self) -> bool {
+        match self {
+            Self::Query(query) => query.names_a_limit(),
+            Self::Composite(composite) => composite.names_a_limit(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -11,9 +11,14 @@ interface WidgetBase {
   detail?: string;
 }
 
+export type TableColumn =
+  | string
+  | { column: string; show: "sparkline" }
+  | { column: string; show: "progress"; of: string | number };
+
 export interface TableWidget extends WidgetBase {
   type: "table";
-  columns: string[];
+  columns: TableColumn[];
 }
 
 export interface Target {
@@ -219,6 +224,7 @@ export interface DashboardWidget {
   units?: Partial<Record<string, DurationUnit>>;
   labels?: Partial<Record<string, string>>;
   currencies?: Partial<Record<string, string>>;
+  groups?: string[];
 }
 
 export type GrantLevel = "viewer" | "editor";

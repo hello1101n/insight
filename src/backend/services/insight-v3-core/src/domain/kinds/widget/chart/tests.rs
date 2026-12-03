@@ -141,12 +141,12 @@ fn each_column_of_a_list_of_y_columns_is_a_number() {
 
     assert!(matches!(
         drawn.check_kinds(&kinds_of(&activity())),
-        Err(WidgetError::ValueNotNumber { ref column, ref metric })
+        Err(WidgetError::NotANumber { ref column, ref metric })
             if column == "last_author" && metric == "activity"
     ));
     assert!(matches!(
         by_bucket.check_kinds(&kinds_of(&activity())),
-        Err(WidgetError::ValueNotNumber { ref column, .. }) if column == "bucket"
+        Err(WidgetError::NotANumber { ref column, .. }) if column == "bucket"
     ));
 }
 
@@ -286,7 +286,7 @@ async fn a_widget_is_put_only_when_each_column_of_its_list_of_y_columns_is_a_num
     assert!(
         matches!(
             text,
-            Err(KindError::Widget(WidgetError::ValueNotNumber { ref column, .. }))
+            Err(KindError::Widget(WidgetError::NotANumber { ref column, .. }))
                 if column == "last_author"
         ),
         "got {text:?}"

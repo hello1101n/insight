@@ -68,7 +68,7 @@ impl Chart<'_> {
                 .iter()
                 .any(|(name, kind)| name == column && *kind == ColumnKind::Number);
             if !number {
-                return Err(WidgetError::ValueNotNumber {
+                return Err(WidgetError::NotANumber {
                     column: column.clone(),
                     metric: metric.to_owned(),
                 });
