@@ -905,3 +905,33 @@ fn a_disabled_nightly_job_skips_the_pattern_check() {
 
     assert!(config.validate().is_ok());
 }
+
+#[test]
+fn the_nightly_job_keeps_its_redis_with_alerts_off() {
+    let mut config = valid_config();
+    config.alerts.enabled = false;
+    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("a nightly Redis without alerts is valid: {error}"));
+
+    assert_eq!(
+        validated.scoring_nightly().redis_url,
+        "redis://redis.example.test:6379"
+    );
+}
+
+#[test]
+fn the_nightly_redis_url_is_redacted_from_debug_output() {
+    let mut config = valid_config();
+    config.scoring_nightly.redis_url = "redis://:nightly-secret@redis.example.test:6379".to_owned();
+
+    assert!(!format!("{config:?}").contains("nightly-secret"));
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("the config is valid: {error}"));
+
+    assert!(!format!("{validated:?}").contains("nightly-secret"));
+}

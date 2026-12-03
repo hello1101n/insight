@@ -187,10 +187,11 @@ impl DestinationProvider {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub(crate) struct ScoringNightlyConfig {
     pub(crate) enabled: bool,
+    pub(crate) redis_url: String,
     pub(crate) pattern: String,
     pub(crate) lock_secs: u64,
     pub(crate) attempts: u32,
@@ -201,11 +202,25 @@ impl Default for ScoringNightlyConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            redis_url: String::new(),
             pattern: "0 3 * * *".to_owned(),
             lock_secs: 1800,
             attempts: 3,
             backoff_secs: 600,
         }
+    }
+}
+
+impl fmt::Debug for ScoringNightlyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScoringNightlyConfig")
+            .field("enabled", &self.enabled)
+            .field("redis_url", &"<redacted>")
+            .field("pattern", &self.pattern)
+            .field("lock_secs", &self.lock_secs)
+            .field("attempts", &self.attempts)
+            .field("backoff_secs", &self.backoff_secs)
+            .finish()
     }
 }
 
