@@ -2515,6 +2515,26 @@ fn runs_per_repo_body() -> serde_json::Value {
 }
 
 #[test]
+fn a_bucketed_run_of_one_series_asks_for_no_cut() {
+    let mut body = runs_per_repo_body();
+    body["fields"] = json!([{ "agg": "count", "type": "int", "as_name": "runs" }]);
+    body.as_object_mut().map(|object| object.remove("group_by"));
+
+    let compiled = compiled(
+        &query(body),
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    assert!(
+        !compiled.sql.contains("__cut"),
+        "a run with no series has no cut column to read: {}",
+        compiled.sql
+    );
+}
+
+#[test]
 fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
     let compiled = compiled(
         &runs_per_repo(),

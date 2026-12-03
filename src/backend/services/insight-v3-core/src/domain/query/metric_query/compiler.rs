@@ -471,6 +471,8 @@ impl MetricQuery {
     ) -> Result<String, MetricQueryError> {
         let series = self.fill_series(groups)?;
         let (scored, ranking) = self.scored_series(rows, &series, bound);
+        // INVARIANT: only `whole_series` with a ranking computes the cut column.
+        let shows_cut = bound == Bound::Whole && !ranking.is_empty();
         let whole = whole_series(&scored, &ranking, kept);
 
         // INVARIANT: the bucket sorts last and the runner sets `use_with_fill_by_sorting_prefix`,
@@ -481,7 +483,7 @@ impl MetricQuery {
 
         let mut shown = vec![format!("`{BUCKET_COLUMN}`")];
         shown.extend(self.fields.iter().map(filled_column));
-        if bound == Bound::Whole {
+        if shows_cut {
             shown.push(format!("`{CUT_COLUMN}`"));
         }
 
