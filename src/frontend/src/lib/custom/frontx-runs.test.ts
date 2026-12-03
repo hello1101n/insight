@@ -411,3 +411,26 @@ describe("a ratio stat card", () => {
     ).toMatchObject({ value: 0.1, reference_value: 0.5 });
   });
 });
+
+describe("a chart answer", () => {
+  it("puts the folded group of the metric's top last, as the listed widget names it", () => {
+    const widget: DashboardWidget = {
+      id: "w",
+      name: "w name",
+      body: { type: "bar", metric: "m", x: "kind", y: "n", series: "repo" },
+      top: { by: "n", other: "All other repos" },
+    };
+    const drawn: MetricResult = {
+      columns: ["kind", "repo", "n"],
+      rows: [
+        ["fix", "All other repos", 4],
+        ["fix", "api", 9],
+      ],
+    };
+
+    expect(cellAnswer(widget, { drawn }).distinct.repo).toEqual([
+      "api",
+      "All other repos",
+    ]);
+  });
+});

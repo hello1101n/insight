@@ -19,6 +19,7 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
+  type MetricTop,
   type Target,
   type Widget,
   type WidgetSize,
@@ -30,6 +31,7 @@ import {
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
+import { columnName, own } from "@/lib/custom/column-name";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
@@ -49,6 +51,8 @@ export interface FrontxAnswer extends MetricResult {
   distinct: Record<string, unknown[]>;
   seriesGrid: unknown[][];
   shownRows: unknown[][];
+  xOrder: unknown[];
+  yOrder: unknown[];
   previous?: FrontxAnswer | null;
   sparkline?: (number | null)[];
 }
@@ -132,10 +136,6 @@ const EVERY_X_LABEL = {
   tick_angle: "auto",
 } as const;
 
-// SAFETY: a column may be named `constructor` or `toString`, so a lookup by column reads own keys only.
-const own = <T>(record: Partial<Record<string, T>>, key: string) =>
-  Object.hasOwn(record, key) ? record[key] : undefined;
-
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
 function formatOf({
   percents = [],
@@ -152,33 +152,22 @@ function formatOf({
     const unit = own(units, columns[0]);
     if (!unit || columns.some((name) => own(units, name) !== unit))
       return undefined;
-    // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
-    return unit === HOURS_UNIT
-      ? { value_type: "duration", unit, compound: true, compound_from: unit }
-      : { value_type: "duration", unit, compound: true };
+    // INVARIANT: a duration of any unit shows its two largest parts and never days, as the built-in metrics count hours. durationText in duration.ts writes the same text.
+    return {
+      value_type: "duration",
+      unit,
+      compound: true,
+      compound_max: HOURS_UNIT,
+    };
   };
 }
 
 type NameOf = (column: string) => string;
 
-const BUCKET = "bucket";
-
-// INVARIANT: the bucket title names no grain. FrontX reads a title only when it loads the board, so a title that changes with the range reloads every cell.
-const BUCKET_TITLE = "Date";
-
-const readable = (column: string) => {
-  const spaced = column.replace(/_+/g, " ").trim();
-  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : column;
-};
-
-function nameOf({ labels = {} }: DashboardWidget): NameOf {
-  return (column) => {
-    const label = own(labels, column);
-    if (label) return label;
-    if (column === BUCKET) return BUCKET_TITLE;
-    return readable(column);
-  };
-}
+const nameOf =
+  ({ labels }: DashboardWidget): NameOf =>
+  (column) =>
+    columnName(column, labels);
 
 const DATE = cel(String.raw`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`);
 
@@ -397,6 +386,7 @@ function heatmap(
 ): Drawn {
   const labels = widget.labels !== false;
   const values = labels ? { show_cell_values: true } : {};
+  const scale = isDuration(format) ? { color_scale: "quantile" } : {};
   const value = number(
     "r",
     "v",
@@ -404,30 +394,32 @@ function heatmap(
     exact(format) ? undefined : rounded
   );
 
+  // INVARIANT: a tile with no value has no row, so it is no button: markPoint in mark-point.ts drops the same rows.
   if (widget.y !== undefined) {
     return {
       ...formatted(format),
       type: "heatmap",
       render: {
         ...values,
+        ...scale,
         x_axis_label: name(widget.x),
         y_axis_label: name(widget.y),
       },
-      transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
+      transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, r[v] != null).map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}}), 'x_order': response.xOrder.map(o, ${shortDate("o")}), 'y_order': response.yOrder}))`)})`,
     };
   }
   if (!daily) {
     return oneSeries({ x: widget.x, y: widget.value }, name, "bar", format, {
       ...BARS,
-      value_labels: labels ? "always" : "never",
+      value_labels: labels ? "always" : "auto",
     });
   }
 
   return {
     ...formatted(format),
     type: "heatmap",
-    render: { mode: "calendar", ...values },
-    transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, ${isDate("r[x]")}).map(r, {'x': r[x].substring(0, 10), 'value': ${value}})}))`,
+    render: { mode: "calendar", ...values, ...scale },
+    transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, ${isDate("r[x]")} && r[v] != null).map(r, {'x': r[x].substring(0, 10), 'value': ${value}})}))`,
   };
 }
 
@@ -579,16 +571,28 @@ function drawn(
     case "bar": {
       const shown = format(widget.y);
       const share = widget.series !== undefined && widget.stack === "percent";
-      const labels = widget.labels !== false;
+      // INVARIANT: labels false writes values only where every bar has room for one, so a chart dense on its default range still writes them on a short range.
+      const values = widget.labels === false ? "auto" : "always";
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
-      const width = labels && isDuration(shown) ? {} : BARS;
+      const width = isDuration(shown) ? {} : BARS;
+      const across = widget.horizontal
+        ? {
+            orientation: "horizontal",
+            x_axis: {
+              ...EVERY_X_LABEL,
+              label: name(widget.x),
+              tick_labels: "all",
+            },
+          }
+        : {};
       const render = {
         ...width,
-        ...(labels && !shown ? ONE_DECIMAL_LABELS : {}),
+        ...(shown ? {} : ONE_DECIMAL_LABELS),
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
-        ...(widget.horizontal ? { orientation: "horizontal" } : {}),
+        ...across,
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
+        value_labels: values,
       };
       if (widget.series) {
         return seriesPerValue(
@@ -598,16 +602,11 @@ function drawn(
           {
             ...render,
             unlisted_stack_group: widget.series,
-            ...(labels
-              ? { value_labels: "always", stack_labels: "total" }
-              : {}),
+            stack_labels: "total",
           }
         );
       }
-      return oneSeries(widget, name, "bar", shown, {
-        ...render,
-        value_labels: labels ? "always" : "never",
-      });
+      return oneSeries(widget, name, "bar", shown, render);
     }
     case "stat": {
       const shown = format(widget.value);
@@ -692,7 +691,8 @@ function widgetCell(
   shape: Drawn,
   key: string,
   windowed: boolean,
-  size: WidgetSize
+  size: WidgetSize,
+  tall: boolean
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
   const description: unknown = widget.body.description;
@@ -713,7 +713,7 @@ function widgetCell(
   });
 
   if (widget.body.type === "stat") {
-    return { size, height: "low", widget: instance("cell") };
+    return { size, height: tall ? "high" : "low", widget: instance("cell") };
   }
   return {
     size,
@@ -772,6 +772,35 @@ function proseCells(
   ];
 }
 
+// INVARIANT: the stat cards of one run share a height, and a card with a sparkline needs a high cell to draw it under its number and caption.
+function tallStats(
+  items: DashboardItem[],
+  byId: ReadonlyMap<string, DashboardWidget>
+): Set<number> {
+  const tall = new Set<number>();
+  let run: number[] = [];
+  let sparkline = false;
+  const close = () => {
+    if (sparkline) for (const index of run) tall.add(index);
+    run = [];
+    sparkline = false;
+  };
+
+  items.forEach((item, index) => {
+    const widget = "widget" in item ? byId.get(item.widget) : undefined;
+    if (widget?.body.type !== "stat") {
+      close();
+      return;
+    }
+    run.push(index);
+    // INVARIANT: cellRuns in board-range.ts reads the periods of a sparkline for every stat with a clock.
+    sparkline ||= Boolean(widget.clock);
+  });
+  close();
+
+  return tall;
+}
+
 // INVARIANT: a cell id comes from its item without its size and the item's repeat count, not its position, so an insert or a resize keeps the cells drawn.
 function itemKeys(items: DashboardItem[]): string[] {
   const seen = new Map<string, number>();
@@ -800,6 +829,7 @@ export function frontxBoard(
 
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
+  const tall = tallStats(items, byId);
   const drawnWidgets = new Map<string, DashboardWidget>();
   const places = new Map<string, number>();
 
@@ -838,13 +868,15 @@ export function frontxBoard(
       ];
     }
 
+    // INVARIANT: a widget whose drilldown has no records of its own takes no click on a mark.
     const cell = widgetCell(
       id,
       widget,
-      pickable(shape),
+      widget.records === false ? shape : pickable(shape),
       key,
       windowed,
-      widgetSize(item.size)
+      widgetSize(item.size),
+      tall.has(index)
     );
     drawnWidgets.set(cell.widget.id, widget);
     places.set(cell.widget.id, index);
@@ -908,11 +940,13 @@ const tableValue = (value: unknown) => {
 
 export function frontxAnswer(
   answer: MetricResult,
-  widget: Widget
+  widget: Widget,
+  top?: MetricTop
 ): FrontxAnswer {
+  const scalars = answer.rows.map((row) => row.map(scalar));
   const result = {
     ...answer,
-    rows: answer.rows.map((row) => row.map(scalar)),
+    rows: orderedRows(scalars, answer.columns, widget, top?.other),
   };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])
@@ -921,8 +955,11 @@ export function frontxAnswer(
   const distinct = Object.fromEntries(
     result.columns.map((name, index) => [
       name,
-      [...new Set(result.rows.map((row) => row[index]))].sort((a, b) =>
-        label(a).localeCompare(label(b), "en", { numeric: true })
+      otherLast(
+        [...new Set(result.rows.map((row) => row[index]))].sort((a, b) =>
+          label(a).localeCompare(label(b), "en", { numeric: true })
+        ),
+        top?.other
       ),
     ])
   );
@@ -936,7 +973,94 @@ export function frontxAnswer(
       widget.type === "treemap"
         ? largestRows(result, widget.value)
         : result.rows.slice(0, TABLE_ROWS).map((row) => row.map(tableValue)),
+    ...heatmapOrder(result, widget, top),
   };
+}
+
+// INVARIANT: this is the DATE rule of the CEL transforms, so the rows sorted as dates are the rows a chart reads as dates.
+const DATE_TEXT = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/;
+
+const timeColumnOf = (widget: Widget) =>
+  widget.type === "line" ||
+  widget.type === "area" ||
+  widget.type === "bar" ||
+  widget.type === "heatmap"
+    ? widget.x
+    : undefined;
+
+function datedAt(rows: unknown[][], at: number): boolean {
+  const xs = rows.map((row) => row[at]).filter((x) => x != null);
+  return (
+    xs.length > 0 && xs.every((x) => typeof x === "string" && DATE_TEXT.test(x))
+  );
+}
+
+const earlier = (a: unknown, b: unknown) => {
+  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  return String(a) < String(b) ? -1 : Number(String(a) > String(b));
+};
+
+const otherLast = <T>(values: T[], other: string | undefined) =>
+  other === undefined
+    ? values
+    : [
+        ...values.filter((value) => value !== other),
+        ...values.filter((value) => value === other),
+      ];
+
+// INVARIANT: a chart draws its x in row order, and a metric's own order_by can sort its rows by value. So a time x goes in calendar order, and the folded group of a top otherwise goes last.
+function orderedRows(
+  rows: unknown[][],
+  columns: string[],
+  widget: Widget,
+  other: string | undefined
+): unknown[][] {
+  const time = timeColumnOf(widget);
+  const xAt = time === undefined ? -1 : columns.indexOf(time);
+  if (xAt >= 0 && datedAt(rows, xAt)) {
+    return rows.toSorted((a, b) => earlier(a[xAt], b[xAt]));
+  }
+  if (other === undefined) return rows;
+
+  const folded = (row: unknown[]) => row.includes(other);
+  return [
+    ...rows.filter((row) => !folded(row)),
+    ...rows.filter((row) => folded(row)),
+  ];
+}
+
+// INVARIANT: a heatmap draws its days in calendar order, also a day whose tiles hold no value, and its rows by the rank of the metric's top: the larger total of top.by first, then the name, as the warehouse ranks them.
+function heatmapOrder(
+  result: MetricResult,
+  widget: Widget,
+  top: MetricTop | undefined
+): Pick<FrontxAnswer, "xOrder" | "yOrder"> {
+  if (widget.type !== "heatmap" || widget.y === undefined)
+    return { xOrder: [], yOrder: [] };
+
+  const xAt = result.columns.indexOf(widget.x);
+  const xOrder =
+    xAt >= 0 && datedAt(result.rows, xAt)
+      ? [...new Set(result.rows.map((row) => row[xAt]))]
+      : [];
+
+  const yAt = result.columns.indexOf(widget.y);
+  const byAt = top ? result.columns.indexOf(top.by) : -1;
+  if (yAt < 0 || byAt < 0) return { xOrder, yOrder: [] };
+
+  const totals = new Map<unknown, number>();
+  for (const row of result.rows) {
+    const amount = Number(row[byAt]);
+    totals.set(
+      row[yAt],
+      (totals.get(row[yAt]) ?? 0) + (Number.isFinite(amount) ? amount : 0)
+    );
+  }
+  const ranked = [...totals]
+    .toSorted(([a, aTotal], [b, bTotal]) => bTotal - aTotal || earlier(a, b))
+    .map(([value]) => value);
+
+  return { xOrder, yOrder: otherLast(ranked, top?.other) };
 }
 
 // WORKAROUND: a FrontX category axis orders its categories as the series first deliver them, and CEL has no sum,

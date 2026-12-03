@@ -23,7 +23,8 @@ export function cellAnswer(
   results: CellResults
 ): FrontxAnswer {
   const { body } = widget;
-  const answer = (result: MetricResult) => frontxAnswer(result, body);
+  const answer = (result: MetricResult) =>
+    frontxAnswer(result, body, widget.top);
   if (body.type !== "stat") return answer(results.drawn);
 
   if (readsLastPeriod(widget)) {

@@ -221,6 +221,13 @@ export interface DashboardWidget {
   units?: Partial<Record<string, DurationUnit>>;
   labels?: Partial<Record<string, string>>;
   currencies?: Partial<Record<string, string>>;
+  records?: boolean;
+  top?: MetricTop;
+}
+
+export interface MetricTop {
+  by: string;
+  other?: string;
 }
 
 export type GrantLevel = "viewer" | "editor";
@@ -378,6 +385,7 @@ export interface DrilldownColumn extends MetricEvidenceColumn {
   percent: boolean;
   unit?: DurationUnit | null;
   exact: boolean;
+  currency?: string;
 }
 
 export type DrilldownRow = Pick<MetricEvidenceRow, "values"> & {
