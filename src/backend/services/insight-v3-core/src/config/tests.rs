@@ -345,8 +345,10 @@ fn a_second_redis_password_or_an_unusable_url_is_refused() {
 
         let refusal = config.validate().err();
         let refused_as_expected = match expected {
-            "credentials twice" => matches!(refusal, Some(ConfigError::AlertRedisCredentialsTwice)),
-            _ => matches!(refusal, Some(ConfigError::AlertRedisUrl)),
+            "credentials twice" => {
+                matches!(refusal, Some(ConfigError::RedisCredentialsTwice("alerts")))
+            }
+            _ => matches!(refusal, Some(ConfigError::RedisUrl("alerts"))),
         };
         assert!(
             refused_as_expected,
@@ -965,20 +967,34 @@ fn a_nightly_redis_password_kept_apart_reaches_the_client_whatever_it_contains()
 
 #[test]
 fn a_nightly_redis_url_that_cannot_carry_the_password_is_refused() {
-    for url in ["redis://:embedded@redis.example.test:6379", "not a url"] {
-        let mut config = valid_config();
-        config.scoring_nightly.redis_url = url.to_owned();
-        config.scoring_nightly.redis_password = Some(SecretString::from("apart"));
+    let mut twice = valid_config();
+    twice.scoring_nightly.redis_url = "redis://:embedded@redis.example.test:6379".to_owned();
+    twice.scoring_nightly.redis_password = Some(SecretString::from("apart"));
 
-        let Err(error) = config.validate() else {
-            panic!("{url:?} with a separate password should be refused");
-        };
+    let refusal = twice.validate().err();
+    assert!(
+        matches!(
+            refusal,
+            Some(ConfigError::RedisCredentialsTwice("scoring_nightly"))
+        ),
+        "{refusal:?}"
+    );
 
-        assert!(
-            error.to_string().contains("scoring_nightly.redis_url"),
-            "{error}"
-        );
-    }
+    let mut unusable = valid_config();
+    unusable.scoring_nightly.redis_url = "not a url".to_owned();
+    unusable.scoring_nightly.redis_password = Some(SecretString::from("apart"));
+
+    let Err(error) = unusable.validate() else {
+        panic!("a nightly Redis URL without a host should be refused");
+    };
+    assert!(
+        matches!(error, ConfigError::RedisUrl("scoring_nightly")),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("scoring_nightly.redis_url"),
+        "{error}"
+    );
 }
 
 #[test]

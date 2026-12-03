@@ -830,19 +830,11 @@ fn validate_scoring_nightly(
             nightly.redis_url.clone_from(&alerts.redis_url);
         }
     } else {
-        nightly.redis_url =
-            redis_url_with_password(&nightly.redis_url, nightly.redis_password.take()).map_err(
-                |error| match error {
-                    ConfigError::AlertRedisCredentialsTwice => ConfigError::ScoringNightly(
-                        "scoring_nightly.redis_url already carries credentials; set them there or in redis_password, not both"
-                            .to_owned(),
-                    ),
-                    _ => ConfigError::ScoringNightly(
-                        "scoring_nightly.redis_url must be a URL with a host to carry redis_password"
-                            .to_owned(),
-                    ),
-                },
-            )?;
+        nightly.redis_url = redis_url_with_password(
+            "scoring_nightly",
+            &nightly.redis_url,
+            nightly.redis_password.take(),
+        )?;
     }
 
     if !nightly.enabled {
@@ -875,7 +867,8 @@ fn validate_alerts(mut alerts: AlertsConfig) -> Result<AlertsConfig, ConfigError
     }
 
     require_non_empty("alerts.redis_url", &alerts.redis_url)?;
-    alerts.redis_url = redis_url_with_password(&alerts.redis_url, alerts.redis_password.take())?;
+    alerts.redis_url =
+        redis_url_with_password("alerts", &alerts.redis_url, alerts.redis_password.take())?;
     if alerts.min_interval_secs == 0 || alerts.min_interval_secs > alerts.max_interval_secs {
         return Err(ConfigError::AlertIntervals);
     }
@@ -908,6 +901,7 @@ fn validate_alerts(mut alerts: AlertsConfig) -> Result<AlertsConfig, ConfigError
 }
 
 fn redis_url_with_password(
+    setting: &'static str,
     url: &str,
     password: Option<SecretString>,
 ) -> Result<String, ConfigError> {
@@ -915,16 +909,16 @@ fn redis_url_with_password(
         return Ok(url.to_owned());
     };
 
-    let mut parsed = url::Url::parse(url).map_err(|_| ConfigError::AlertRedisUrl)?;
+    let mut parsed = url::Url::parse(url).map_err(|_| ConfigError::RedisUrl(setting))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(ConfigError::AlertRedisCredentialsTwice);
+        return Err(ConfigError::RedisCredentialsTwice(setting));
     }
     // WORKAROUND: `set_password` encodes every reserved byte but `%` (the
     // WHATWG userinfo set keeps it), while the client decodes every `%XX`.
     let escaped = password.expose_secret().replace('%', "%25");
     parsed
         .set_password(Some(&escaped))
-        .map_err(|()| ConfigError::AlertRedisUrl)?;
+        .map_err(|()| ConfigError::RedisUrl(setting))?;
 
     Ok(parsed.into())
 }
@@ -998,13 +992,13 @@ pub(crate) enum ConfigError {
     )]
     AlertDestinationName(String),
     #[error(
-        "gears.insight-v3-core.config.alerts.redis_url must be a URL with a host to carry redis_password"
+        "gears.insight-v3-core.config.{0}.redis_url must be a URL with a host to carry redis_password"
     )]
-    AlertRedisUrl,
+    RedisUrl(&'static str),
     #[error(
-        "gears.insight-v3-core.config.alerts.redis_url already carries credentials; set them there or in redis_password, not both"
+        "gears.insight-v3-core.config.{0}.redis_url already carries credentials; set them there or in redis_password, not both"
     )]
-    AlertRedisCredentialsTwice,
+    RedisCredentialsTwice(&'static str),
     #[error(
         "gears.insight-v3-core.config.alerts.destinations.{name}.{field} is missing or not usable"
     )]
