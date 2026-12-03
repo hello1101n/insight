@@ -408,6 +408,10 @@ impl<'a> Output<'a> {
         self.field.percent
     }
 
+    pub(crate) fn unit(self) -> Option<Unit> {
+        self.field.unit
+    }
+
     pub(crate) fn money(self) -> Option<&'a Money> {
         self.field.money.as_ref()
     }

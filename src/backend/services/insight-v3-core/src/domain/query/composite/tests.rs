@@ -640,6 +640,50 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
 }
 
 #[test]
+fn a_composite_field_refuses_money_beside_a_unit_or_a_percent_it_reads() {
+    let incidents = || {
+        per_team(
+            "incidents",
+            &[
+                counted(),
+                json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD" } }),
+                json!({ "column": "down_s", "type": "int", "agg": "sum", "as_name": "down", "unit": "s" }),
+                json!({ "column": "opened", "type": "string", "agg": "max", "as_name": "latest" }),
+                json!({ "divide": ["count", "count"], "type": "float", "as_name": "share", "percent": true }),
+            ],
+            &[],
+        )
+    };
+    let usd = json!({ "currency": "USD" });
+    let refused = [
+        json!({ "as_name": "spend", "field": "incidents.cost", "unit": "h" }),
+        json!({ "as_name": "spend", "field": "incidents.down", "money": usd }),
+        json!({ "as_name": "spend", "field": "incidents.share", "money": usd }),
+        json!({ "as_name": "spend", "field": "incidents.latest", "money": usd }),
+    ];
+
+    for field in refused {
+        let composite = composite(json!({
+            "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+            "group_by": ["team"],
+            "fields": [{ "as_name": "deploys", "field": "deploys.count" }, field.clone()]
+        }));
+        let children = [
+            ("incidents", incidents()),
+            ("deploys", per_team("deploys", &[counted()], &[])),
+        ];
+
+        let refusal = admission(&composite, &children);
+
+        assert!(
+            matches!(refusal, Err(CompositeError::Money(ref name)) if name == "spend"),
+            "should refuse: {field}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn a_composite_field_refuses_money_beside_a_unit_or_a_percent() {
     let usd = json!({ "currency": "USD" });
     let refused = [
