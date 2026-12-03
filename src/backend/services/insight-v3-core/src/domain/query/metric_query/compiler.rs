@@ -27,6 +27,8 @@ const PERSON_COLUMN: &str = "__person_id";
 pub(super) const ROWS_COLUMN: &str = "__rows";
 const SEEN_COLUMN: &str = "__seen";
 const SERIES_COLUMN: &str = "__series";
+const SCORE_COLUMN: &str = "__score";
+pub(super) const CUT_COLUMN: &str = "__cut";
 const RESERVED_PREFIX: &str = "__";
 
 impl super::MetricQuery {
@@ -392,8 +394,8 @@ impl MetricQuery {
         if let Some(top) = &self.top {
             sql = self.ranked(top, &sql, bucketed, fill.is_some(), over, &mut binds)?;
         }
-        if let Some((grid, kept)) = fill {
-            sql = self.filled(&sql, grid, kept, &self.fill_series(&groups)?, &mut binds);
+        if let Some(filling) = fill {
+            sql = self.filled(&sql, filling, bound, &groups, &mut binds)?;
         }
         if self.top.is_some() {
             self.top_bounded(&mut sql, fill.is_some(), bucketed, bound)?;
@@ -462,30 +464,67 @@ impl MetricQuery {
     fn filled(
         &self,
         rows: &str,
-        grid: Grid,
-        kept: u32,
-        series: &[String],
+        (grid, kept): (Grid, u32),
+        bound: Bound,
+        groups: &[String],
         binds: &mut Vec<FilterBind>,
-    ) -> String {
-        let whole = whole_series(rows, series, kept);
+    ) -> Result<String, MetricQueryError> {
+        let series = self.fill_series(groups)?;
+        let (scored, ranking) = self.scored_series(rows, &series, bound);
+        let whole = whole_series(&scored, &ranking, kept);
 
         // INVARIANT: the bucket sorts last and the runner sets `use_with_fill_by_sorting_prefix`,
         // so ClickHouse fills the buckets of each series separately.
-        let mut sorting = series.to_vec();
+        let mut sorting = series;
         sorting.push(format!("`{BUCKET_COLUMN}`"));
         let fill = fill_clause(grid, binds);
 
         let mut shown = vec![format!("`{BUCKET_COLUMN}`")];
         shown.extend(self.fields.iter().map(filled_column));
+        if bound == Bound::Whole {
+            shown.push(format!("`{CUT_COLUMN}`"));
+        }
 
         // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
         // series column. The filter on `__seen` removes these rows.
-        format!(
+        Ok(format!(
             "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}` \
              FROM ({whole} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
             shown.join(", "),
             sorting.join(", ")
-        )
+        ))
+    }
+
+    // INVARIANT: a child of a composite ranks its series by their keys, as the composite does.
+    fn scored_series(&self, rows: &str, series: &[String], bound: Bound) -> (String, Vec<String>) {
+        let unscored = (rows.to_owned(), series.to_vec());
+        if self.top.is_some() || series.is_empty() || matches!(bound, Bound::Subquery { .. }) {
+            return unscored;
+        }
+        let Some(order) = &self.order_by else {
+            return unscored;
+        };
+        let Some(measure) = self.fields.iter().find(|field| {
+            field.as_name == order.field && (field.agg.is_some() || field.divide.is_some())
+        }) else {
+            return unscored;
+        };
+
+        let total = measure.divide.is_none() && measure.agg.is_some_and(Agg::additive);
+        let score = match (total, order.descending()) {
+            (true, _) => "sum",
+            (false, true) => "max",
+            (false, false) => "min",
+        };
+        let scored = format!(
+            "SELECT *, {score}(`{}`) OVER (PARTITION BY {}) AS `{SCORE_COLUMN}` FROM ({rows})",
+            measure.as_name,
+            series.join(", ")
+        );
+        let mut ranking = vec![format!("`{SCORE_COLUMN}` {}", order.direction.sql())];
+        ranking.extend(series.iter().cloned());
+
+        (scored, ranking)
     }
 
     fn distinguished(
@@ -1176,8 +1215,8 @@ fn check_name(as_name: &str) -> Result<(), MetricQueryError> {
     Ok(())
 }
 
-// INVARIANT: series rank by their key columns in name order, so a composite keeps only series
-// that every metric it combines kept as well.
+// INVARIANT: a composite and the metrics it combines rank series by their key columns in name
+// order, so a composite keeps only series that every metric it combines kept as well.
 pub(crate) fn series_by_name(names: &[&str]) -> Vec<String> {
     let mut keys: Vec<&str> = names
         .iter()
@@ -1195,8 +1234,9 @@ pub(crate) fn whole_series(rows: &str, ranking: &[String], kept: u32) -> String 
     }
 
     format!(
-        "SELECT * EXCEPT (`{SERIES_COLUMN}`) FROM (SELECT *, dense_rank() OVER (ORDER BY {}) AS \
-         `{SERIES_COLUMN}` FROM ({rows})) WHERE `{SERIES_COLUMN}` <= {kept}",
+        "SELECT * EXCEPT (`{SERIES_COLUMN}`) FROM (SELECT *, max(`{SERIES_COLUMN}`) OVER () > \
+         {kept} AS `{CUT_COLUMN}` FROM (SELECT *, dense_rank() OVER (ORDER BY {}) AS \
+         `{SERIES_COLUMN}` FROM ({rows}))) WHERE `{SERIES_COLUMN}` <= {kept}",
         ranking.join(", ")
     )
 }

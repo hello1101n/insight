@@ -1127,7 +1127,7 @@ async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() 
 }
 
 #[tokio::test]
-async fn an_ordered_and_limited_run_answers_whole_series_and_drops_the_rest() {
+async fn an_ordered_and_limited_run_answers_the_whole_series_that_rank_first_and_says_so() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",
     )
@@ -1142,6 +1142,7 @@ async fn an_ordered_and_limited_run_answers_whole_series_and_drops_the_rest() {
                 "('2026-09-01 10:00:00', 'a')",
                 "('2026-09-02 10:00:00', 'b')",
                 "('2026-09-03 10:00:00', 'c')",
+                "('2026-09-03 11:00:00', 'c')",
             ],
         )
         .await;
@@ -1167,19 +1168,21 @@ async fn an_ordered_and_limited_run_answers_whole_series_and_drops_the_rest() {
     let leading: Vec<Value> = answered.iter().take(2).map(|row| row[2].clone()).collect();
     answered.sort_by_key(ToString::to_string);
 
-    assert_eq!(leading, vec![json!(1), json!(1)], "{answered:?}");
+    assert_eq!(leading, vec![json!(2), json!(1)], "{answered:?}");
     assert_eq!(
         answered,
         vec![
             json!(["2026-09-01 00:00:00", "a", 1]),
-            json!(["2026-09-01 00:00:00", "b", 0]),
+            json!(["2026-09-01 00:00:00", "c", 0]),
             json!(["2026-09-02 00:00:00", "a", 0]),
-            json!(["2026-09-02 00:00:00", "b", 1]),
+            json!(["2026-09-02 00:00:00", "c", 0]),
             json!(["2026-09-03 00:00:00", "a", 0]),
-            json!(["2026-09-03 00:00:00", "b", 0]),
+            json!(["2026-09-03 00:00:00", "c", 2]),
         ],
-        "3 buckets in a limit of 6 rows keep the first 2 series whole"
+        "3 buckets in a limit of 6 rows keep the 2 series with the most runs; a tie goes to the \
+         name that sorts first"
     );
+    assert!(result.reached_limit, "the run dropped the series b");
 
     stand.drop_table().await;
 }

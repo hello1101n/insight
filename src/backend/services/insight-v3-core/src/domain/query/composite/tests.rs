@@ -217,14 +217,15 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     assert_eq!(
         compiled.sql(),
         format!(
-            "SELECT * EXCEPT (`__series`) FROM (SELECT *, dense_rank() OVER (ORDER BY `team`) \
+            "SELECT * EXCEPT (`__series`) FROM (SELECT *, max(`__series`) OVER () > 6 AS `__cut` \
+             FROM (SELECT *, dense_rank() OVER (ORDER BY `team`) \
              AS `__series` FROM (SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
              coalesce(any(`__c1`), 0) AS `deploys`, \
              (`incidents` / nullIf(`deploys`, 0)) AS `incidents_per_deploy` \
              FROM (SELECT `bucket`, `team`, NULL AS `__c0`, `count` AS `__c1` FROM ({deploys_sql}) \
              UNION ALL SELECT `bucket`, `team`, `count` AS `__c0`, NULL AS `__c1` \
              FROM ({incidents_sql})) \
-             GROUP BY `bucket`, `team`)) WHERE `__series` <= 6 \
+             GROUP BY `bucket`, `team`))) WHERE `__series` <= 6 \
              ORDER BY `incidents_per_deploy` DESC LIMIT 50"
         ),
         "7 whole days and the part of the first day make 8 rows a team, so a limit of 50 rows \
@@ -266,6 +267,25 @@ fn a_windowed_composite_with_more_buckets_than_its_limit_answers_only_the_bucket
             .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket`, `team` LIMIT 5"),
         "{}",
         compiled.sql()
+    );
+}
+
+#[test]
+fn a_windowed_child_ranks_its_series_by_their_keys_whatever_its_order() {
+    let ordered = query(json!({
+        "table": "deploys",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "team", "type": "string", "as_name": "team" }, counted()],
+        "group_by": ["team"],
+        "order_by": { "field": "count", "direction": "desc" }
+    }));
+
+    let sql = subquery_sql(&ordered, &last_week(true), Some(50));
+
+    assert!(
+        sql.contains("dense_rank() OVER (ORDER BY `team`) AS `__series`")
+            && !sql.contains("__score"),
+        "a composite keeps the first teams by name, so its child keeps them too: {sql}"
     );
 }
 

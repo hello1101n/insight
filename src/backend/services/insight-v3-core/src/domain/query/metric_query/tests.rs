@@ -2495,7 +2495,11 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
 }
 
 fn runs_per_repo() -> MetricQuery {
-    query(json!({
+    query(runs_per_repo_body())
+}
+
+fn runs_per_repo_body() -> serde_json::Value {
+    json!({
         "table": "silver.ci_runs",
         "time": { "column": "started_at" },
         "fields": [
@@ -2507,7 +2511,7 @@ fn runs_per_repo() -> MetricQuery {
             { "divide": ["total_minutes", "runs"], "type": "float", "as_name": "per_run" }
         ],
         "group_by": ["repo"]
-    }))
+    })
 }
 
 #[test]
@@ -2526,7 +2530,7 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
              if(`__rows` = 0, 0, `total_minutes`) AS `total_minutes`, \
              if(`__rows` = 0, NULL, `mean`) AS `mean`, \
              if(`__rows` = 0, NULL, `longest`) AS `longest`, \
-             if(`__rows` = 0, NULL, `per_run`) AS `per_run` \
+             if(`__rows` = 0, NULL, `per_run`) AS `per_run`, `__cut` \
              FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT "
         ),
         "{}",
@@ -2542,6 +2546,7 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
     assert!(
         compiled.sql.contains(
             "FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT * EXCEPT (`__series`) \
+             FROM (SELECT *, max(`__series`) OVER () > 142 AS `__cut` \
              FROM (SELECT *, dense_rank() OVER (ORDER BY `repo`) AS `__series` FROM (SELECT "
         ),
         "{}",
@@ -2549,7 +2554,7 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
     );
     assert!(
         compiled.sql.ends_with(&format!(
-            "GROUP BY `bucket`, `repo`)) WHERE `__series` <= 142 ORDER BY `repo`, `bucket` \
+            "GROUP BY `bucket`, `repo`))) WHERE `__series` <= 142 ORDER BY `repo`, `bucket` \
              WITH FILL FROM {day} TO {day} + INTERVAL 1 DAY STEP INTERVAL 1 DAY)) \
              WHERE `__seen` > 0 ORDER BY `bucket`, `repo` LIMIT 1000"
         )),
@@ -3050,35 +3055,75 @@ fn a_window_with_more_buckets_than_the_limit_answers_only_the_buckets_that_hold_
 }
 
 #[test]
-fn an_ordered_and_limited_run_keeps_whole_series_within_its_limit() {
-    let metric = query(json!({
-        "table": "silver.ci_runs",
-        "time": { "column": "started_at" },
-        "fields": [
-            { "column": "repo", "type": "string", "as_name": "repo" },
-            { "agg": "count", "type": "int", "as_name": "runs" }
-        ],
-        "group_by": ["repo"],
-        "order_by": { "field": "runs", "direction": "desc" },
-        "limit": 100
-    }));
+fn an_ordered_and_limited_run_keeps_the_whole_series_that_rank_first_by_its_order() {
+    let cases = [
+        (
+            json!({ "field": "runs", "direction": "desc" }),
+            Some("sum(`runs`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` DESC, `repo`",
+            "a count ranks by its total, most first",
+        ),
+        (
+            json!({ "field": "total_minutes" }),
+            Some("sum(`total_minutes`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` ASC, `repo`",
+            "a sum ranks by its total, least first",
+        ),
+        (
+            json!({ "field": "mean", "direction": "desc" }),
+            Some("max(`mean`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` DESC, `repo`",
+            "an average ranks by its highest bucket",
+        ),
+        (
+            json!({ "field": "per_run" }),
+            Some("min(`per_run`) OVER (PARTITION BY `repo`) AS `__score`"),
+            "ORDER BY `__score` ASC, `repo`",
+            "a divide ranks by its lowest bucket when ascending",
+        ),
+        (
+            json!({ "field": "repo", "direction": "desc" }),
+            None,
+            "ORDER BY `repo`) AS `__series`",
+            "an order by a key ranks by the keys",
+        ),
+        (
+            json!(null),
+            None,
+            "ORDER BY `repo`) AS `__series`",
+            "no order ranks by the keys",
+        ),
+    ];
 
-    let sql = compiled(
-        &metric,
-        "2026-09-01/2026-09-08",
-        true,
-        TableEngine::MergeTree,
-    )
-    .sql;
+    for (order, score, ranking, case) in cases {
+        let mut body = runs_per_repo_body();
+        body["order_by"] = order;
+        body["limit"] = json!(100);
 
-    assert!(
-        sql.contains("WHERE `__series` <= 14 ORDER BY `repo`, `bucket` WITH FILL FROM "),
-        "7 buckets in a limit of 100 rows keep 14 whole series: {sql}"
-    );
-    assert!(
-        sql.ends_with("WHERE `__seen` > 0 ORDER BY `runs` DESC LIMIT 100"),
-        "{sql}"
-    );
+        let sql = compiled(
+            &query(body),
+            "2026-09-01/2026-09-08",
+            true,
+            TableEngine::MergeTree,
+        )
+        .sql;
+
+        match score {
+            Some(score) => assert!(sql.contains(score), "{case}: {sql}"),
+            None => assert!(!sql.contains("__score"), "{case}: {sql}"),
+        }
+        assert!(
+            sql.contains(&format!("dense_rank() OVER ({ranking}")),
+            "{case}: {sql}"
+        );
+        assert!(
+            sql.contains(
+                "max(`__series`) OVER () > 14 AS `__cut` FROM (SELECT *, dense_rank() OVER ("
+            ) && sql.contains("WHERE `__series` <= 14 ORDER BY `repo`, `bucket` WITH FILL FROM "),
+            "{case}: 7 buckets in a limit of 100 rows keep 14 whole series and say whether more \
+             series ranked: {sql}"
+        );
+    }
 }
 
 #[test]
