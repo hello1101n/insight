@@ -7,7 +7,7 @@ use crate::domain::definition::DefinitionKind;
 use crate::domain::query::time_window::{RequestedRange, WindowError};
 
 /// How wide a widget is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum WidgetSize {
     /// A quarter of the row.
@@ -18,27 +18,12 @@ pub(crate) enum WidgetSize {
     Large,
 }
 
-impl<'de> Deserialize<'de> for WidgetSize {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let asked = Value::deserialize(deserializer)?;
-
-        match asked.as_str() {
-            Some("small") => Ok(Self::Small),
-            Some("medium") => Ok(Self::Medium),
-            Some("large") => Ok(Self::Large),
-            _ => Err(de::Error::custom(format_args!(
-                "size {asked} is not one of `small`, `medium`, `large`"
-            ))),
-        }
-    }
-}
-
 /// A stored widget, by name.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WidgetItem {
     pub(crate) widget: String,
-    /// `small`, `medium` or `large`; `medium` when absent.
+    /// `medium` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) size: Option<WidgetSize>,
 }

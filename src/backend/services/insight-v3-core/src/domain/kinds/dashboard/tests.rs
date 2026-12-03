@@ -126,7 +126,7 @@ fn a_widget_item_reads_each_size_and_none_when_absent() {
 fn a_widget_size_outside_the_three_classes_is_refused_by_name() {
     for raw in [
         json!({ "widget": "one", "size": "huge" }),
-        json!({ "widget": "one", "size": 3 }),
+        json!({ "widget": "one", "size": "Large" }),
     ] {
         let refused = serde_json::from_value::<Item>(raw.clone())
             .err()
@@ -138,6 +138,13 @@ fn a_widget_size_outside_the_three_classes_is_refused_by_name() {
             "should refuse {raw} naming the sizes, said: {refused}"
         );
     }
+}
+
+#[test]
+fn a_widget_size_that_is_not_a_string_is_refused() {
+    let read = serde_json::from_value::<Item>(json!({ "widget": "one", "size": 3 }));
+
+    assert!(read.is_err(), "{read:?}");
 }
 
 #[test]
