@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from test_umbrella_alerts_contract import GITOPS, TENANT, config_secret, refused, rendered, umbrella  # noqa: F401
 
 PREFIX = "APP__gears__insight_v3_core__config__"
@@ -53,3 +55,23 @@ def test_a_principal_registered_for_another_tenant_refuses_to_render(umbrella: P
     other = {f"{PRINCIPAL}.public_keys[0]": "pem", f"{PRINCIPAL}.tenants[0]": "00000000-0000-4000-8000-000000000000"}
 
     assert TENANT in refused(umbrella, **KEY_SECRET, **other)
+
+
+def authenticator_registry(docs: list[dict]) -> dict:
+    (config,) = [
+        doc for doc in docs if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].endswith("authenticator-gears-config")
+    ]
+    host = yaml.safe_load(config["data"]["authenticator.yaml"])
+    return host["gears"]["authenticator"]["config"]["service_tokens"]["services"]
+
+
+def test_a_principal_without_tenants_gets_the_install_tenant(umbrella: Path) -> None:
+    docs = rendered(umbrella, **KEY_SECRET, **{f"{PRINCIPAL}.public_keys[0]": "pem"})
+
+    assert authenticator_registry(docs)["insight-v3"]["tenants"] == [TENANT]
+
+
+def test_a_principal_keeps_the_tenants_it_names(umbrella: Path) -> None:
+    docs = rendered(umbrella, **SERVICE_KEY)
+
+    assert authenticator_registry(docs)["insight-v3"]["tenants"] == [TENANT]
