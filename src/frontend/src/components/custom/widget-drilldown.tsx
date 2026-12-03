@@ -257,8 +257,10 @@ function Rows({
   const [sort, setSort] = useState<DrilldownSort | null>(null);
 
   const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
-  const clock = widget.detail ? listed?.detail_clock : listed?.clock;
-  const windowed = options && Boolean(clock);
+  const clocked = widget.detail
+    ? listed?.detail_windowed === true
+    : Boolean(listed?.clock);
+  const windowed = options && clocked;
   const pages = useInfiniteQuery({
     ...drilldownPagesQuery(dashboard, widgetId, {
       ...(windowed ? options : {}),

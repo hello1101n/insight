@@ -168,7 +168,7 @@ describe("<WidgetDrilldown>", () => {
     [
       "its detail metric",
       { detail: "d" },
-      { clock: CLOCK, detail_clock: CLOCK },
+      { clock: CLOCK, detail_windowed: true },
       true,
     ],
   ])("windows the rows by the clock of %s", async (_metric, detail, clocks, windowed) => {
