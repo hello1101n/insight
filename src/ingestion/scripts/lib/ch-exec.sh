@@ -131,6 +131,13 @@ ch_scalar() {
   printf '%s' "${value}"
 }
 
+# The rows of a SELECT, as the query's FORMAT spells them. Fails when the
+# query did not run: a caller that acts on each row must not read a failed
+# query as no rows.
+ch_rows() {
+  printf '%s' "$1" | _ch_http_query
+}
+
 # 0 when the table stands, 1 when the server answered that it does not.
 # SAFETY: exits, never returns, on an unanswered probe — every caller is
 # `ch_table_exists ... || return 0`, and `||` would read any failure as absent.
@@ -182,18 +189,3 @@ ch_column_type() {
   printf '%s' "${type}" | tr -d '\n'
 }
 
-# The name of a relation's tenant column: `tenant_id` while only that old name
-# stands (a release before the tenant cutover), `insight_tenant_id` otherwise.
-# The deploy needs no lookup, as the pre-upgrade tenant_migration renamed every
-# table in scope; the upgrade sims read a base release's shape with it.
-# Fails when the lookup did not run.
-ch_tenant_column() {
-  local old new
-  new="$(ch_column_type "$1" "$2" insight_tenant_id)" || return 1
-  old="$(ch_column_type "$1" "$2" tenant_id)" || return 1
-  if [[ -z "${new}" && -n "${old}" ]]; then
-    printf 'tenant_id'
-  else
-    printf 'insight_tenant_id'
-  fi
-}
