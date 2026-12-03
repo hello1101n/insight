@@ -1,4 +1,15 @@
-{{ config(materialized='table', schema='staging', tags=['youtrack', 'staging', 'silver:class_task_links'], engine=insight_engine('ReplacingMergeTree', '_version'), order_by=['unique_key'], settings={'allow_nullable_key': 1}) }}
+{{ config(
+    materialized='table',
+    schema='staging',
+    tags=['youtrack', 'staging', 'silver:class_task_links'],
+    engine=insight_engine('ReplacingMergeTree', '_version'),
+    order_by=['unique_key'],
+    settings={'allow_nullable_key': 1},
+    query_settings=instance_query_settings({
+        'max_bytes_before_external_group_by': 300000000,
+        'max_bytes_before_external_sort': 300000000,
+    }),
+) }}
 
 WITH observations AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, id_readable, observed_at,
@@ -25,29 +36,33 @@ WITH observations AS (
     ARRAY JOIN versions AS version, arrayEnumerate(versions) AS n,
         arrayPushBack(arrayPopFront(arrayMap(x -> toNullable(x.1), versions)), NULL) AS next_observed_at
 ), presence AS (
-    SELECT insight_tenant_id, insight_source_id, issue_id, id_readable, collected_at, n, observed_at, next_observed_at,
-        (entry.1, entry.2) AS link,
+    SELECT insight_tenant_id, insight_source_id, issue_id, n, (entry.1, entry.2) AS link,
+        any(id_readable) AS id_readable,
+        any(collected_at) AS collected_at,
+        any(observed_at) AS observed_at,
+        any(next_observed_at) AS next_observed_at,
         argMax(entry.3, position) AS readable,
         max(position) AS last_position
     FROM numbered
     ARRAY JOIN links AS entry, arrayEnumerate(links) AS position
-    GROUP BY insight_tenant_id, insight_source_id, issue_id, id_readable, collected_at, n, observed_at, next_observed_at, link
-), islands AS (
-    SELECT *,
-        n - row_number() OVER link_order AS island,
-        argMax(readable, (n, last_position)) OVER link_all AS target_readable
-    FROM presence
-    WINDOW link_order AS (PARTITION BY insight_tenant_id, insight_source_id, issue_id, link ORDER BY n),
-        link_all AS (PARTITION BY insight_tenant_id, insight_source_id, issue_id, link)
-), spans AS (
+    GROUP BY insight_tenant_id, insight_source_id, issue_id, n, link
+), runs AS (
     SELECT insight_tenant_id, insight_source_id, issue_id, link,
         any(id_readable) AS id_readable,
         any(collected_at) AS collected_at,
-        any(target_readable) AS target_readable,
-        min(observed_at) AS valid_from,
-        argMax(tuple(next_observed_at), n).1 AS valid_to
-    FROM islands
-    GROUP BY insight_tenant_id, insight_source_id, issue_id, link, island
+        argMax(readable, (n, last_position)) AS target_readable,
+        arraySort(x -> x.1, groupArray((n, observed_at, next_observed_at))) AS present,
+        arrayMap(d -> d != 1, arrayDifference(arrayMap(x -> x.1, present))) AS is_start,
+        arrayPushBack(arrayPopFront(is_start), true) AS is_end
+    FROM presence
+    GROUP BY insight_tenant_id, insight_source_id, issue_id, link
+), spans AS (
+    SELECT insight_tenant_id, insight_source_id, issue_id, link, id_readable, collected_at, target_readable,
+        span_start.2 AS valid_from,
+        span_end.3 AS valid_to
+    FROM runs
+    ARRAY JOIN arrayFilter((x, keep) -> keep, present, is_start) AS span_start,
+        arrayFilter((x, keep) -> keep, present, is_end) AS span_end
 )
 SELECT assumeNotNull(concat(ifNull(insight_tenant_id, ''), '-', insight_source_id, '-youtrack-', issue_id, '-', link.1, '-',
                             link.2, '-', toString(valid_from))) AS unique_key,
