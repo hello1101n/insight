@@ -12,7 +12,7 @@ import {
   type PickedMark,
   type WidgetInstance,
 } from '../contract';
-import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
+import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, sendsRequest, type Binding, type BindingResult, type VariableValues } from './binding';
 import { withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
 import { effectiveTraits, escapeControls, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome } from './register';
@@ -99,6 +99,13 @@ export interface DashboardRootOptions {
    * so the product can report the failure. It changes nothing the viewer sees; a hook that throws gets a console line.
    */
   onFailure?: (failure: CellFailureReport) => void;
+  /**
+   * Keeps a shown dashboard on screen across a `reload()`. Its cells keep their frames until the new file loads; a cell
+   * whose widget the new file serves unchanged keeps running and keeps its drawn widget, a changed widget runs again in
+   * its frame, a removed one leaves and a new one enters. Off by default: a reload shows the dashboard-level loader and
+   * runs every cell again.
+   */
+  keepWhileReloading?: boolean;
 }
 
 const MOUNT_TIMEOUT_MS = 30_000;
@@ -134,6 +141,7 @@ export class DashboardRoot {
   readonly registry?: MfeRegistry;
   readonly host: DashboardHost;
   readonly origin: string;
+  readonly keepWhileReloading: boolean;
   private readonly bundleIds: Set<string>;
   private readonly containers = new Map<string, HTMLElement>();
   private readonly mountWaiters = new Map<string, Set<(error?: unknown) => void>>();
@@ -156,11 +164,14 @@ export class DashboardRoot {
   /** The host answer each generated extension of a chart whose drill_down is host last drew, so a pick hands it over. */
   private readonly answers = new Map<string, unknown>();
   private readonly onFailure?: (failure: CellFailureReport) => void;
+  /** The number of cells and larger views each dashboard id runs now: a kept dashboard with any keeps its extensions at a reload. */
+  private readonly liveRuns = new Map<string, number>();
 
-  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure }: DashboardRootOptions) {
+  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure, keepWhileReloading = false }: DashboardRootOptions) {
     this.host = host;
     this.origin = origin;
     this.onFailure = onFailure;
+    this.keepWhileReloading = keepWhileReloading;
     this.types = new GtsPlugin({ isolated: true });
     this.bundleIds = registerBundle(this.types);
     try {
@@ -215,14 +226,22 @@ export class DashboardRoot {
   /**
    * Reads the served file again on the next load, so an edited dashboard shows its new content and a new dashboard id
    * loads, with no page reload. It drops every load and releases the generated extensions of every dashboard; a shown
-   * `<Dashboard>` loads its dashboard again. The root keeps its registry, so no widget bundle loads again.
+   * `<Dashboard>` loads its dashboard again. The root keeps its registry, so no widget bundle loads again. Under
+   * `keepWhileReloading`, a dashboard that still runs cells keeps its extensions: its cells stay drawn, and the next
+   * release of that dashboard id unregisters them.
    */
   reload(): void {
     this.reloads += 1;
     this.file = undefined;
     this.loads.clear();
     for (const listener of [...this.reloadListeners]) listener();
-    for (const dashboardId of [...this.extensions.keys()]) void this.release(dashboardId);
+    for (const dashboardId of [...this.extensions.keys()]) if (!(this.keepWhileReloading && this.liveRuns.has(dashboardId))) void this.release(dashboardId);
+  }
+
+  private countRun(dashboardId: string, step: 1 | -1): void {
+    const count = (this.liveRuns.get(dashboardId) ?? 0) + step;
+    if (count > 0) this.liveRuns.set(dashboardId, count);
+    else this.liveRuns.delete(dashboardId);
   }
 
   /** Calls `listener` on each `reload`; returns the call that stops it. */
@@ -391,7 +410,8 @@ export class DashboardRoot {
       }
     };
     const binding = this.bindingOf(widget, failure);
-    update({ state: !failure && binding && formOf(binding) !== 'static' ? 'loading' : 'shown' });
+    update({ state: sendsRequest(binding) ? 'loading' : 'shown' });
+    this.countRun(dashboardId, 1);
 
     const run = async () => {
       if (!registry) return fail('registration', 'the widgets domain was rejected at start');
@@ -488,6 +508,7 @@ export class DashboardRoot {
 
     return {
       leave: () => {
+        if (live) this.countRun(dashboardId, -1);
         live = false;
         if (!registry || !extensionId) return;
         this.renderFallbacks.delete(extensionId);
@@ -498,7 +519,7 @@ export class DashboardRoot {
         current = next;
         // A cell with no request, or one that failed before its extension was ready, has nothing to re-run; a cell
         // whose binding has not started yet starts it with `current`.
-        if (!live || ended || !binding || formOf(binding) === 'static' || latest === undefined) return;
+        if (!live || ended || !sendsRequest(binding) || latest === undefined) return;
         latest = start(next);
         update({ state: 'loading' });
         if (deliver) void deliver(latest.data, latest.run);
