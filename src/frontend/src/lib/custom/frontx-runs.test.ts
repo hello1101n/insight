@@ -302,6 +302,12 @@ describe("a stat card over its last period", () => {
     expect(card(LAST, "P7D", { drawn: QUIET_WEEK })).toEqual({});
   });
 
+  it("reads periods without one_row_per_period as one row a period, since an older service lists periods only for such runs", () => {
+    expect(
+      card(LAST, "P7D", { drawn: { ...WEEK, one_row_per_period: undefined } })
+    ).toEqual({ value: 16, reference_value: 8, sparkline: WEEK_LINE });
+  });
+
   it("fails, rather than shows the empty state, when the run answers rows without their periods", () => {
     expect(() =>
       cellAnswer(LAST, { drawn: { ...WEEK, periods: undefined } })
@@ -485,6 +491,16 @@ describe("a table with sparkline columns", () => {
 
   it("keeps each row's value over the range when the bucket run fails", () => {
     expect(grid({ drawn: DRAWN, periods: null }).rows).toEqual([
+      ["Atlas", 9, null, null],
+      ["Borealis", 4, null, null],
+      ["Cobalt", 1, null, null],
+    ]);
+  });
+
+  it("draws no trend in any row when the bucket run reached its row limit, since any row can lack buckets", () => {
+    expect(
+      grid({ drawn: DRAWN, periods: { ...BUCKETS, reached_limit: true } }).rows
+    ).toEqual([
       ["Atlas", 9, null, null],
       ["Borealis", 4, null, null],
       ["Cobalt", 1, null, null],

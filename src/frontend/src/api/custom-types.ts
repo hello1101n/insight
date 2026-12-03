@@ -361,6 +361,7 @@ export interface MetricResult {
   units?: Partial<Record<string, DurationUnit>>;
   periods?: RunPeriod[];
   one_row_per_period?: boolean;
+  reached_limit?: boolean;
 }
 
 export type DrilldownSort = MetricEvidenceSort;

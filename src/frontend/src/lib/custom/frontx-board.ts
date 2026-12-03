@@ -296,7 +296,6 @@ type Render = Record<string, unknown> & {
 const PREVIOUS = "Previous period";
 
 // INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
-// It writes no point labels, so the values a widget writes stay on the current period.
 const PREVIOUS_SERIES = {
   name: PREVIOUS,
   type: "line",
@@ -597,6 +596,11 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
   const columns: Record<string, unknown>[] = [];
   const cells: string[] = [];
   let trend = 0;
+  const progressed = widget.columns.flatMap((entry) =>
+    typeof entry !== "string" && entry.show === "progress" ? [entry.column] : []
+  );
+  const shared = (read: string) =>
+    progressed.filter((column) => column === read).length > 1;
 
   for (const [index, entry] of widget.columns.entries()) {
     const key = `c${index}`;
@@ -619,9 +623,13 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
       cells.push(`r[size(response.columns) + ${trend}]`);
       trend += 1;
     } else {
+      const target =
+        typeof entry.of === "number" ? String(entry.of) : name(entry.of);
       columns.push({
         key,
-        title: name(entry.column),
+        title: shared(entry.column)
+          ? `${name(entry.column)} of ${target}`
+          : name(entry.column),
         kind: "progress",
         above_one: "full",
         width: PROGRESS_WIDTH,

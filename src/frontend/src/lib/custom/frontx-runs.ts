@@ -1,6 +1,7 @@
 import type {
   DashboardWidget,
   MetricResult,
+  RunPeriod,
   StatWidget,
 } from "@/api/custom-client";
 import {
@@ -101,16 +102,14 @@ const numberOf = (value: unknown): number | null => {
   return Number.isFinite(read) ? read : null;
 };
 
-const periodRows = ({
-  rows,
+// INVARIANT: a service without `one_row_per_period` lists periods only for a run that answers one row per period.
+const periodsOfRows = ({
   periods,
   one_row_per_period,
-}: MetricResult): (unknown[] | null)[] | undefined =>
-  periods && one_row_per_period
-    ? periods.map(({ row }) => (row === null ? null : rows[row]))
-    : undefined;
+}: MetricResult): RunPeriod[] | undefined =>
+  one_row_per_period === false ? undefined : periods;
 
-// INVARIANT: the n-th period of the range lines up with the n-th period before it.
+// INVARIANT: the n-th period of the range lines up with the n-th period before it, and only two complete periods cover equal spans.
 function previousRows(
   drawn: MetricResult,
   previous: MetricResult,
@@ -118,31 +117,34 @@ function previousRows(
 ): unknown[][] | undefined {
   const xAt = drawn.columns.indexOf(chart.x);
   const yAt = previous.columns.indexOf(chart.y);
-  const before = periodRows(previous);
-  const current = periodRows(drawn);
+  const before = periodsOfRows(previous);
+  const current = periodsOfRows(drawn);
   if (!before || !current) return undefined;
 
   const placeOf = new Map(
-    current.flatMap((row, place) => (row ? [[row, place]] : []))
+    current.flatMap((period, place) =>
+      period.row === null ? [] : [[period.row, place]]
+    )
   );
 
-  return drawn.rows.map((row) => {
-    const place = placeOf.get(row);
-    return [
-      row[xAt],
-      place === undefined ? null : numberOf(before[place]?.[yAt]),
-    ];
+  return drawn.rows.map((row, index) => {
+    const place = placeOf.get(index);
+    const earlier = place === undefined ? undefined : before[place];
+    const compared =
+      place !== undefined && current[place].complete && earlier?.complete;
+    const value =
+      compared && earlier.row !== null
+        ? numberOf(previous.rows[earlier.row][yAt])
+        : null;
+    return [row[xAt], value];
   });
 }
 
-function completePeriods({
-  columns,
-  rows,
-  periods,
-  one_row_per_period,
-}: MetricResult): unknown[][] | undefined {
+function completePeriods(result: MetricResult): unknown[][] | undefined {
+  const { columns, rows } = result;
+  const periods = periodsOfRows(result);
   if (rows.length === 0) return [];
-  if (!periods || !one_row_per_period) return undefined;
+  if (!periods) return undefined;
 
   const blank = columns.map(() => null);
   return periods
@@ -177,7 +179,8 @@ function trendsByRow(
   const trends = new Map<string, Trend[]>();
   const bucketAt = series?.columns.indexOf(BUCKET) ?? -1;
   const key = series && keyOf(series.columns, widget.groups ?? []);
-  if (!series?.periods || bucketAt < 0 || !key) return trends;
+  if (!series?.periods || series.reached_limit || bucketAt < 0 || !key)
+    return trends;
 
   const shown = series.periods
     .filter((period) => period.complete)

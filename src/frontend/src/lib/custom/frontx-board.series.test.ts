@@ -247,6 +247,74 @@ describe("a chart compared with the period before", () => {
     });
   });
 
+  it("draws no point of the period before at a partial first or last week, as a quarter drawn by week has", () => {
+    const WEEK_MS = 7 * 86_400_000;
+    const quarter = (first: string, base: number): MetricResult => {
+      const starts = Array.from(
+        { length: 14 },
+        (_, index) => Date.parse(first) + index * WEEK_MS
+      );
+      const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
+      return {
+        columns: ["bucket", "commits"],
+        rows: starts.map((start, index) => [dayOf(start), base + index]),
+        periods: starts.map((start, index) => ({
+          start: `${dayOf(start)}T00:00:00Z`,
+          end: `${dayOf(start + WEEK_MS)}T00:00:00Z`,
+          complete: index > 0 && index < starts.length - 1,
+          row: index,
+        })),
+        one_row_per_period: true,
+      };
+    };
+
+    const points = drawn(listed(compared("line")), {
+      drawn: quarter("2026-09-28", 10),
+      previous: quarter("2026-06-29", 20),
+    }).series[1].points;
+
+    expect(points.map(({ y }) => y)).toEqual([
+      null,
+      ...Array.from({ length: 12 }, (_, index) => 21 + index),
+      null,
+    ]);
+  });
+
+  it.each<[string, MetricResult, MetricResult]>([
+    [
+      "the last period of the range has not ended",
+      {
+        ...WITH_A_GAP,
+        periods: [
+          day("2026-11-01", 0),
+          day("2026-11-02", null),
+          { ...day("2026-11-03", 1), complete: false },
+        ],
+      },
+      BEFORE,
+    ],
+    [
+      "the last period before the range is partial",
+      WITH_A_GAP,
+      {
+        ...BEFORE,
+        periods: [
+          day("2026-10-02", 0),
+          day("2026-10-03", 1),
+          { ...day("2026-10-04", 2), complete: false },
+        ],
+      },
+    ],
+  ])("draws no point of the period before where %s", (_, range, before) => {
+    expect(
+      drawn(listed(compared("line")), { drawn: range, previous: before })
+        .series[1].points
+    ).toEqual([
+      { x: "Nov 1", y: 5 },
+      { x: "Nov 3", y: null },
+    ]);
+  });
+
   it("draws the range alone when the run of the period before fails", () => {
     expect(
       drawn(listed(compared("bar")), { drawn: WITH_A_GAP, previous: null })

@@ -2862,8 +2862,17 @@ describe("a table with progress columns", () => {
   });
 
   it("titles a progress column by its value, with no number format and room for its bar", () => {
+    const [alone] = dashboardOf(
+      frontxBoard("board", read([{ widget: "w" }]), [
+        widget("w", {
+          ...body,
+          columns: ["team", { column: "used", show: "progress", of: "bought" }],
+        }),
+      ])
+    ).layout.cells;
+
     expect(
-      (cell.widget.render as { columns: unknown[] }).columns.slice(1)
+      (alone.widget.render as { columns: unknown[] }).columns.slice(1)
     ).toEqual([
       {
         key: "c1",
@@ -2872,9 +2881,23 @@ describe("a table with progress columns", () => {
         above_one: "full",
         width: 160,
       },
+    ]);
+  });
+
+  it("names the target of each progress column that reads the same value as another", () => {
+    expect(
+      (cell.widget.render as { columns: unknown[] }).columns.slice(1)
+    ).toEqual([
+      {
+        key: "c1",
+        title: "Used of Bought",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
       {
         key: "c2",
-        title: "Used",
+        title: "Used of 100",
         kind: "progress",
         above_one: "full",
         width: 160,
