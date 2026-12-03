@@ -641,3 +641,54 @@ async fn a_run_answer_names_the_unit_of_each_duration_beside_its_percents() -> R
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn a_run_says_when_its_rows_reached_the_limit_the_service_imposed() -> R {
+    const IMPOSED_ROWS: usize = 1000;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let upstream = Router::new().route(
+        "/",
+        post(|| async {
+            let data: Vec<serde_json::Value> = (0..IMPOSED_ROWS)
+                .map(|day| json!({"day": format!("day-{day}"), "lines": "1"}))
+                .collect();
+
+            Json(json!({
+                "meta": [{"name": "day", "type": "String"}, {"name": "lines", "type": "UInt64"}],
+                "data": data
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let harness = TestHarness::new(&format!("http://{address}")).await;
+    let metric = |limit: serde_json::Value| {
+        json!({
+            "dataset": "commits",
+            "fields": [
+                { "field": "day", "type": "string", "as_name": "day" },
+                { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+            ],
+            "group_by": ["day"],
+            "filters": [],
+            "limit": limit
+        })
+    };
+
+    for (name, limit, reached) in [
+        ("imposed", json!(null), Some(json!(true))),
+        ("chosen", json!(IMPOSED_ROWS), None),
+    ] {
+        let response = harness.run(name, Some(metric(limit))).await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        assert_eq!(
+            response.json().await.get("reached_limit").cloned(),
+            reached,
+            "{name}"
+        );
+    }
+
+    server.abort();
+    Ok(())
+}

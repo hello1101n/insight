@@ -1,12 +1,16 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use super::WidgetError;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
-use crate::domain::query::metric_query::ColumnKind;
+use crate::domain::query::metric_query::{ColumnKind, FieldLabel};
 
 const FEWEST_VALUES: usize = 2;
 // INVARIANT: the FrontX palette holds 8 colours, and a ninth series takes the colour of the first.
 const MOST_VALUES: usize = 8;
+// INVARIANT: this is PREVIOUS in frontx-board.ts, the name of the dashed series of a compared chart.
+const PREVIOUS_SERIES: &str = "Previous period";
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
@@ -54,6 +58,29 @@ impl Chart<'_> {
         Ok(())
     }
 
+    pub(super) fn check_names(
+        &self,
+        labels: &BTreeMap<String, FieldLabel>,
+    ) -> Result<(), WidgetError> {
+        let mut names: Vec<String> = self
+            .y
+            .columns()
+            .into_iter()
+            .map(|column| shown_name(column, labels))
+            .collect();
+        if self.compare {
+            names.push(PREVIOUS_SERIES.to_owned());
+        }
+
+        for (index, name) in names.iter().enumerate() {
+            if names[..index].contains(name) {
+                return Err(WidgetError::RepeatedSeriesName(name.clone()));
+            }
+        }
+
+        Ok(())
+    }
+
     pub(super) fn check_kinds(
         &self,
         kinds: &[(String, ColumnKind)],
@@ -76,6 +103,24 @@ impl Chart<'_> {
         }
 
         Ok(())
+    }
+}
+
+// INVARIANT: this is nameOf in frontx-board.ts, which names each series of a chart.
+fn shown_name(column: &str, labels: &BTreeMap<String, FieldLabel>) -> String {
+    if let Some(label) = labels.get(column) {
+        return label.as_str().to_owned();
+    }
+
+    let spaced = column
+        .split('_')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut letters = spaced.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => column.to_owned(),
     }
 }
 

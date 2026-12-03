@@ -270,7 +270,8 @@ impl MetricQuery {
     }
 
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
-        self.group_by.is_empty() && !self.names_a_limit() && self.groups_its_rows()
+        let splits = self.group_by.iter().any(|group| group != BUCKET_COLUMN);
+        !splits && !self.names_a_limit() && self.groups_its_rows()
     }
 
     pub(crate) fn adds_up(&self, column: &str) -> bool {

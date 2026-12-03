@@ -332,6 +332,7 @@ impl<'a> MetricRuns<'a> {
             &result,
             composite.answers_one_row_per_bucket(),
         );
+        result.reached_limit = reached(composite.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -359,6 +360,7 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of_table(metric);
         result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
+        result.reached_limit = reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -420,6 +422,7 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
         result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
+        result.reached_limit = reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -574,6 +577,12 @@ fn periods_of(
         periods,
         one_row_per_period,
     })
+}
+
+fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {
+    imposed_limit
+        .and_then(|limit| usize::try_from(limit).ok())
+        .is_some_and(|limit| result.rows.len() >= limit)
 }
 
 fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {

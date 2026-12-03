@@ -57,6 +57,13 @@ impl Metric {
         }
     }
 
+    pub(crate) fn aggregates(&self, column: &str) -> bool {
+        match self {
+            Self::Query(query) => query.aggregates(column),
+            Self::Composite(composite) => !composite.groups().iter().any(|key| key == column),
+        }
+    }
+
     pub(crate) fn names_a_limit(&self) -> bool {
         match self {
             Self::Query(query) => query.names_a_limit(),

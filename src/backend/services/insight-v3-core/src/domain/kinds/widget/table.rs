@@ -42,7 +42,14 @@ impl TableColumn {
     }
 
     fn draws_a_sparkline(&self) -> bool {
-        matches!(self, Self::Shown(Shown::Sparkline { .. }))
+        self.sparkline().is_some()
+    }
+
+    fn sparkline(&self) -> Option<&str> {
+        match self {
+            Self::Shown(Shown::Sparkline { column }) => Some(column),
+            Self::Plain(_) | Self::Shown(Shown::Progress { .. }) => None,
+        }
     }
 }
 
@@ -100,6 +107,16 @@ pub(super) fn check_against(
     }
     if metric.names_a_limit() {
         return Err(WidgetError::SparklineOfLimitedRows(named.to_owned()));
+    }
+    if let Some(column) = columns
+        .iter()
+        .filter_map(TableColumn::sparkline)
+        .find(|column| !metric.aggregates(column))
+    {
+        return Err(WidgetError::SparklineNotAggregated {
+            column: column.to_owned(),
+            metric: named.to_owned(),
+        });
     }
 
     Ok(())

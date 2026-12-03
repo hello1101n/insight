@@ -484,6 +484,9 @@ impl Widget {
         if let Self::Table { columns, .. } = self {
             table::check_against(columns, self.metric(), metric, clocked)?;
         }
+        if let Some(chart) = self.chart() {
+            chart.check_names(&metric.labels())?;
+        }
 
         Ok(())
     }
@@ -580,7 +583,8 @@ pub(crate) enum WidgetError {
     PeriodsWithoutClock(String),
     #[error(
         "a stat with `value_of: \"last_period\"` reads one row for each period, so its metric \
-         must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+         must aggregate its fields with no `group_by` other than `bucket` and no `limit`; `{0}` \
+         does not"
     )]
     PeriodsOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
@@ -606,9 +610,15 @@ pub(crate) enum WidgetError {
     CompareSplit,
     #[error(
         "a chart with `compare` matches each period to the period before by one row each, so its \
-         metric must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+         metric must aggregate its fields with no `group_by` other than `bucket` and no `limit`; \
+         `{0}` does not"
     )]
     CompareOfManyRows(String),
+    #[error(
+        "the legend names each series of a chart once, and `{0}` names two; give one `y` column \
+         another `label` in its metric"
+    )]
+    RepeatedSeriesName(String),
     #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]
     CalendarNotByBucket(String),
     #[error("a funnel draws 2 to 12 stages; this one names {0}")]
@@ -625,6 +635,11 @@ pub(crate) enum WidgetError {
          metric names no `limit`; `{0}` does"
     )]
     SparklineOfLimitedRows(String),
+    #[error(
+        "a sparkline draws one value of each row for each bucket, so its column is an aggregated \
+         field of a metric that groups its rows; `{column}` of metric `{metric}` is not"
+    )]
+    SparklineNotAggregated { column: String, metric: String },
     #[error(
         "a table with a sparkline draws one row for all the buckets of its range, so `bucket` \
          is not one of its columns"

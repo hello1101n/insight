@@ -802,7 +802,8 @@ async fn stored_team_metrics() -> crate::store::definitions::memory::MemoryDefin
         { "column": "team", "type": "string", "as_name": "team" },
         { "agg": "count", "type": "int", "as_name": "commits" },
         { "column": "seats_used", "type": "int", "agg": "max", "as_name": "seats_used" },
-        { "column": "seats_bought", "type": "int", "agg": "max", "as_name": "seats_bought" }
+        { "column": "seats_bought", "type": "int", "agg": "max", "as_name": "seats_bought" },
+        { "column": "author", "type": "string", "agg": "max", "as_name": "last_author" }
     ]);
     let metrics = [
         (
@@ -816,6 +817,31 @@ async fn stored_team_metrics() -> crate::store::definitions::memory::MemoryDefin
         (
             "per_team_top",
             json!({ "table": "events", "time": { "column": "occurred_at" }, "fields": fields, "group_by": ["team"], "limit": 10 }),
+        ),
+        (
+            "commit_lines",
+            json!({
+                "table": "events",
+                "time": { "column": "occurred_at" },
+                "fields": [
+                    { "column": "sha", "type": "string", "as_name": "sha" },
+                    { "column": "lines", "type": "int", "as_name": "lines" }
+                ]
+            }),
+        ),
+        (
+            "per_tier",
+            json!({
+                "table": "events",
+                "time": { "column": "occurred_at" },
+                "fields": [
+                    { "column": "tier", "type": "int", "as_name": "tier" },
+                    { "agg": "count", "type": "int", "as_name": "commits" },
+                    { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" },
+                    { "as_name": "lines_per_commit", "type": "float", "divide": ["lines", "commits"] }
+                ],
+                "group_by": ["tier"]
+            }),
         ),
     ];
 
@@ -840,6 +866,7 @@ enum Verdict {
     BesideBucket,
     NoClock,
     Limited,
+    NotAggregated,
 }
 
 fn verdict_of(checked: &Result<(), KindError>) -> Option<Verdict> {
@@ -852,6 +879,9 @@ fn verdict_of(checked: &Result<(), KindError>) -> Option<Verdict> {
         Err(KindError::Widget(WidgetError::SparklineBesideBucket)) => Verdict::BesideBucket,
         Err(KindError::Widget(WidgetError::SparklineWithoutClock(_))) => Verdict::NoClock,
         Err(KindError::Widget(WidgetError::SparklineOfLimitedRows(_))) => Verdict::Limited,
+        Err(KindError::Widget(WidgetError::SparklineNotAggregated { .. })) => {
+            Verdict::NotAggregated
+        }
         Err(_) => return None,
     })
 }
@@ -895,7 +925,7 @@ async fn a_table_draws_a_number_column_as_a_sparkline_or_a_progress_bar_only_whe
         ),
         (
             "per_team",
-            json!([{ "column": "team", "show": "sparkline" }]),
+            json!([{ "column": "last_author", "show": "sparkline" }]),
             Verdict::NotANumber,
         ),
         (
@@ -939,6 +969,46 @@ async fn a_table_draws_a_number_column_as_a_sparkline_or_a_progress_bar_only_whe
             Verdict::NoClock,
         ),
         ("per_team_top", json!(["team", sparkline]), Verdict::Limited),
+    ];
+
+    for (metric, columns, expected) in cases {
+        let body = json!({ "type": "table", "metric": metric, "columns": columns });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(verdict_of(&checked), Some(expected), "{body}: {checked:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_sparkline_draws_an_aggregated_field_of_a_metric_that_groups_its_rows() {
+    let store = stored_team_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let cases = [
+        (
+            "per_team",
+            json!([{ "column": "team", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "commit_lines",
+            json!(["sha", { "column": "lines", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "per_tier",
+            json!([{ "column": "tier", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "per_tier",
+            json!([
+                "tier",
+                { "column": "commits", "show": "sparkline" },
+                { "column": "lines_per_commit", "show": "sparkline" }
+            ]),
+            Verdict::Accepted,
+        ),
     ];
 
     for (metric, columns, expected) in cases {

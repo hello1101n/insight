@@ -36,6 +36,8 @@ pub(crate) struct RunResult {
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
     #[serde(flatten)]
     pub(crate) periods: Option<RunPeriods>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) reached_limit: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,6 +195,7 @@ impl MetricRunner {
             undated: None,
             clock: None,
             periods: None,
+            reached_limit: false,
         })
     }
 

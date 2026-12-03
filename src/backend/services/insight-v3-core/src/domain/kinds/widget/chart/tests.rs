@@ -224,6 +224,97 @@ fn a_chart_compares_only_a_metric_with_one_row_per_period() {
 }
 
 #[test]
+fn a_chart_compares_a_metric_grouped_by_the_bucket_alone() {
+    let by_bucket = parsed(json!({
+        "dataset": "events",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "commits" }],
+        "group_by": ["bucket"],
+        "filters": []
+    }));
+    let compared = widget(json!({
+        "type": "line", "metric": "commits_per_bucket", "x": "bucket", "y": "commits",
+        "compare": true
+    }));
+
+    assert!(compared.check_against(&by_bucket, CLOCKED).is_ok());
+}
+
+#[test]
+fn the_legend_of_a_chart_names_each_series_once() {
+    let labelled = |labels: serde_json::Value| {
+        parsed(json!({
+            "dataset": "events",
+            "fields": [
+                { "agg": "count", "type": "int", "as_name": "commits", "label": labels["commits"] },
+                { "field": "reviews", "type": "int", "agg": "sum", "as_name": "reviews",
+                  "label": labels["reviews"] },
+                { "field": "lines", "type": "int", "agg": "sum", "as_name": "Commits" }
+            ],
+            "filters": []
+        }))
+    };
+    let unlabelled = json!({ "commits": null, "reviews": null });
+    let cases = [
+        (
+            json!(["commits", "reviews"]),
+            false,
+            unlabelled.clone(),
+            None,
+        ),
+        (
+            json!(["commits", "Commits"]),
+            false,
+            unlabelled.clone(),
+            Some("Commits"),
+        ),
+        (
+            json!(["commits", "reviews"]),
+            false,
+            json!({ "commits": null, "reviews": "Commits" }),
+            Some("Commits"),
+        ),
+        (
+            json!(["commits", "reviews"]),
+            false,
+            json!({ "commits": "Done", "reviews": "Done" }),
+            Some("Done"),
+        ),
+        (json!("commits"), true, unlabelled, None),
+        (
+            json!("commits"),
+            true,
+            json!({ "commits": "Previous period", "reviews": null }),
+            Some("Previous period"),
+        ),
+        (
+            json!("commits"),
+            false,
+            json!({ "commits": "Previous period", "reviews": null }),
+            None,
+        ),
+    ];
+
+    for (y, compare, labels, repeated) in cases {
+        let drawn = widget(json!({
+            "type": "line", "metric": "activity", "x": "bucket", "y": y, "compare": compare
+        }));
+
+        let checked = drawn.check_against(&labelled(labels.clone()), CLOCKED);
+
+        match repeated {
+            None => assert!(
+                checked.is_ok(),
+                "should accept {y} with {labels}: {checked:?}"
+            ),
+            Some(name) => assert!(
+                matches!(checked, Err(WidgetError::RepeatedSeriesName(ref named)) if named == name),
+                "should refuse {y} with {labels}: {checked:?}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn compare_on_a_chart_is_a_flag_only() {
     for (compare, accepted) in [
         (json!(true), true),
