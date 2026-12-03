@@ -654,6 +654,7 @@ async fn a_description_is_one_line_of_1_to_160_characters() {
         (Some(json!("   ")), false),
         (Some(json!("a".repeat(161))), false),
         (Some(json!("First line\nsecond line")), false),
+        (Some(json!("First line\u{2028}second line")), false),
         (Some(json!(7)), false),
     ];
 

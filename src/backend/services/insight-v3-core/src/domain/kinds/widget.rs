@@ -14,7 +14,7 @@ use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::MetricQuery;
-use description::MAX_DESCRIPTION_CHARS;
+use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
 
 const FEWEST_STAGES: usize = 2;
 const MOST_STAGES: usize = 12;
@@ -407,6 +407,10 @@ pub(crate) enum WidgetError {
     },
 }
 
+pub(crate) fn stored(body: &Value) -> Value {
+    description::trimmed(body.clone())
+}
+
 pub(crate) async fn check(
     body: &Value,
     definitions: &dyn Lookup,
@@ -414,7 +418,7 @@ pub(crate) async fn check(
 ) -> Result<(), KindError> {
     let widget: Widget =
         serde_json::from_value(body.clone()).map_err(|error| KindError::Widget(error.into()))?;
-    description::check(body).map_err(KindError::Widget)?;
+    WidgetDescription::of(body).map_err(KindError::Widget)?;
 
     let metric = stored_metric(widget.metric(), definitions).await?;
     let dated = match &metric {

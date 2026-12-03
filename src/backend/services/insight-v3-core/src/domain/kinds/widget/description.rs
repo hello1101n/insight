@@ -1,22 +1,33 @@
 use serde_json::Value;
 
 use super::WidgetError;
+use crate::domain::one_line::one_line;
 
 pub(super) const MAX_DESCRIPTION_CHARS: usize = 160;
 
-pub(super) fn check(body: &Value) -> Result<(), WidgetError> {
-    let Some(given) = body.get("description").filter(|given| !given.is_null()) else {
-        return Ok(());
-    };
-    let fits = given.as_str().map(str::trim).is_some_and(|text| {
-        !text.is_empty()
-            && text.chars().count() <= MAX_DESCRIPTION_CHARS
-            && !text.chars().any(char::is_control)
-    });
+#[derive(Debug)]
+pub(super) struct WidgetDescription(String);
 
-    if fits {
-        Ok(())
-    } else {
-        Err(WidgetError::Description)
+impl WidgetDescription {
+    pub(super) fn of(body: &Value) -> Result<Option<Self>, WidgetError> {
+        let Some(given) = body.get("description").filter(|given| !given.is_null()) else {
+            return Ok(None);
+        };
+
+        given
+            .as_str()
+            .and_then(|text| one_line(text, MAX_DESCRIPTION_CHARS))
+            .map(|text| Some(Self(text.to_owned())))
+            .ok_or(WidgetError::Description)
     }
+}
+
+pub(super) fn trimmed(mut body: Value) -> Value {
+    if let Ok(Some(WidgetDescription(text))) = WidgetDescription::of(&body)
+        && let Some(given) = body.get_mut("description")
+    {
+        *given = Value::String(text);
+    }
+
+    body
 }
