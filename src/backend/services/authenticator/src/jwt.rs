@@ -195,7 +195,7 @@ impl KeyStore {
     }
 
     #[cfg(test)]
-    fn verify(&self, token: &str, audience: &str) -> anyhow::Result<GatewayClaims> {
+    pub(crate) fn verify(&self, token: &str, audience: &str) -> anyhow::Result<GatewayClaims> {
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_audience(&[audience]);
         validation.validate_exp = true;
