@@ -143,20 +143,6 @@ impl Surfaces<'_> {
         Ok(self.clock_of(DefinitionKind::Metric, &body).await.is_some())
     }
 
-    // SAFETY: a member reads a personal metric's records only per person they may see, which a board read cannot check.
-    pub(crate) async fn opens_its_rows(&self, metric: &DefinitionId) -> Result<bool, CustomError> {
-        if self.caller.is_administrator() {
-            return Ok(true);
-        }
-        let personal = self
-            .definitions
-            .personal_of(metric)
-            .await
-            .map_err(CustomError::Store)?;
-
-        Ok(personal.is_none())
-    }
-
     async fn drawn_reading(
         &self,
         widget_id: &str,

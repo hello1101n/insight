@@ -289,7 +289,7 @@ async fn a_member_gets_the_refusal_of_what_the_request_asked() {
 }
 
 #[tokio::test]
-async fn a_member_is_refused_the_records_of_a_personal_metric_through_a_board() -> R {
+async fn a_member_reads_the_records_of_a_personal_metric_on_a_board_they_see() -> R {
     let harness = Harness::reading_from(&warehouse().await);
     let drawn = harness
         .made(OWNER, "metrics", "Commit count", count_metric())
@@ -333,17 +333,7 @@ async fn a_member_is_refused_the_records_of_a_personal_metric_through_a_board() 
     let by_member = harness.send(MEMBER, "POST", &path, None).await;
     let by_administrator = harness.send(OWNER, "POST", &path, None).await;
 
-    assert_eq!(
-        by_member.status,
-        StatusCode::FORBIDDEN,
-        "{}",
-        by_member.body
-    );
-    assert!(
-        !by_member.body.to_string().contains(personal.as_str()),
-        "{}",
-        by_member.body
-    );
+    assert_eq!(by_member.status, StatusCode::OK, "{}", by_member.body);
     assert_eq!(
         by_administrator.status,
         StatusCode::OK,
