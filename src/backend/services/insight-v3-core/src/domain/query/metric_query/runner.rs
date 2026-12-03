@@ -80,7 +80,7 @@ impl MetricRunner {
         let (database, table) = self.people.persons();
         let counted = self
             .client
-            .query(COUNT_PERSON)
+            .system_query(COUNT_PERSON)
             .bind(Identifier(database))
             .bind(Identifier(table))
             .bind(person.to_string())
@@ -123,7 +123,7 @@ impl MetricRunner {
         let database = database.unwrap_or_default();
         let rows = self
             .client
-            .query(READ_UUID)
+            .system_query(READ_UUID)
             .bind(database)
             .bind(database)
             .bind(table)
@@ -191,7 +191,7 @@ impl MetricRunner {
         // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
         let mut query = self
             .client
-            .query(sql)
+            .system_query(sql)
             .with_setting("use_with_fill_by_sorting_prefix", "1");
         for bind in binds {
             query = bind.bind_onto(query);
