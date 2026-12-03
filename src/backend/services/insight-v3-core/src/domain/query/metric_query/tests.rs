@@ -2385,31 +2385,80 @@ fn over_a_dataset_a_unit_follows_the_declared_type_of_the_field() {
     ));
 }
 
-#[test]
-fn a_money_field_carries_its_currency_into_the_compiled_query() {
-    let metric = query(json!({
-        "table": "silver.class_ai_assistant_usage",
+fn priced_runs() -> MetricQuery {
+    query(json!({
+        "table": "silver.runs",
+        "time": { "column": "finished_at", "type": "datetime" },
         "fields": [
-            { "column": "tool", "type": "string", "as_name": "tool" },
-            { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend", "money": { "currency": "USD", "cents": true } },
-            { "column": "cost", "type": "float", "agg": "avg", "as_name": "average", "money": { "currency": "EUR" } },
-            { "agg": "count", "type": "int", "as_name": "sessions" }
+            { "column": "author_email", "type": "string", "as_name": "author", "person": "email" },
+            { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend",
+              "money": { "currency": "USD", "cents": true } },
+            { "column": "cost", "type": "float", "agg": "avg", "as_name": "average",
+              "money": { "currency": "EUR" } },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "divide": ["spend", "runs"], "type": "float", "as_name": "spend_per_run" }
         ],
-        "group_by": ["tool"]
-    }));
+        "group_by": ["author"]
+    }))
+}
 
-    let compiled = metric
+#[test]
+fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
+    let settings = personal_metric("author", "spend");
+    let board = priced_runs()
         .compile(&people())
         .unwrap_or_else(|error| panic!("compiles: {error}"));
+    let values = priced_runs()
+        .personal_values(
+            &settings,
+            &[person(1)],
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+    let records = priced_runs()
+        .personal_records(
+            &settings,
+            person(1),
+            &september_week(),
+            &people(),
+            TableEngine::Other,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
 
-    let served = serde_json::to_value(compiled.money())
-        .unwrap_or_else(|error| panic!("money serialises: {error}"));
+    for (read, compiled, value) in [
+        ("board", &board, "spend"),
+        ("personal value", &values, "value"),
+        ("record", &records, "spend"),
+    ] {
+        let sql = &compiled.sql;
+        assert!(
+            sql.contains("`cost_cents`") && sql.contains(" / 100) AS `spend`"),
+            "{read}: {sql}"
+        );
+        assert!(!sql.contains("/ 100) AS `average`"), "{read}: {sql}");
+        assert_eq!(
+            compiled.column_type(value),
+            Some(FieldType::Float),
+            "{read}"
+        );
+    }
+    assert!(
+        !board.sql.contains("/ 100) AS `spend_per_run`"),
+        "a ratio reads `spend` already in whole units: {}",
+        board.sql
+    );
+    let currencies: BTreeMap<&str, String> = board
+        .currencies()
+        .iter()
+        .map(|(name, currency)| (name.as_str(), String::from(currency.clone())))
+        .collect();
     assert_eq!(
-        served,
-        json!({
-            "spend": { "currency": "USD", "cents": true },
-            "average": { "currency": "EUR", "cents": false }
-        })
+        currencies,
+        BTreeMap::from([("average", "EUR".to_owned()), ("spend", "USD".to_owned())])
     );
 }
 

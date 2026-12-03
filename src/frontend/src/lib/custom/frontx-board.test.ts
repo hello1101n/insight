@@ -2586,15 +2586,15 @@ describe("frontxBoard column names", () => {
 });
 
 describe("frontxBoard money columns", () => {
-  const MONEY: DashboardWidget["money"] = {
-    spend: { currency: "USD", cents: true },
-    average: { currency: "USD", cents: false },
-    refund: { currency: "EUR", cents: false },
+  const CURRENCIES: DashboardWidget["currencies"] = {
+    spend: "USD",
+    average: "USD",
+    refund: "EUR",
   };
 
   function moneyCell(body: Widget) {
     const board = frontxBoard("board", read([{ widget: "w" }]), [
-      { ...widget("w", body), money: MONEY },
+      { ...widget("w", body), currencies: CURRENCIES },
     ]);
     return dashboardOf(board).layout.cells[0];
   }
@@ -2602,7 +2602,7 @@ describe("frontxBoard money columns", () => {
   function moneyData(body: Widget, answer: MetricResult) {
     const cell = moneyCell(body);
     const data = compileTransform(bound(cell).data.transform).evaluate({
-      response: frontxAnswer(answer, body, MONEY),
+      response: frontxAnswer(answer, body),
     });
     return { format: cell.widget.value_format, data };
   }
@@ -2613,22 +2613,21 @@ describe("frontxBoard money columns", () => {
   ) => formatValue(value as number, format, "en");
 
   it.each<[string, number, string]>([
-    ["spend", 1250, "$12.50"],
-    ["spend", 123456, "$1,234.56"],
+    ["spend", 12.5, "$12.50"],
     ["average", 1234.56, "$1,234.56"],
     ["refund", 9.5, "€9.50"],
-  ])("shows a stat of %s %s as %s, every cent kept", (value, stored, text) => {
+  ])("shows a stat of %s %s as %s, every cent kept", (value, answered, text) => {
     const stat: Widget = { type: "stat", metric: "m", value };
 
     const { format, data } = moneyData(stat, {
       columns: [value],
-      rows: [[stored]],
+      rows: [[answered]],
     });
 
     expect(shown((data as { value: number }).value, format)).toBe(text);
   });
 
-  it("draws a chart of cents in whole units of the currency, and keeps its target as given", () => {
+  it("draws a chart of money in the whole units the run answers, beside a target in the same units", () => {
     const line: Widget = {
       type: "line",
       metric: "m",
@@ -2640,7 +2639,7 @@ describe("frontxBoard money columns", () => {
     const { format, data } = moneyData(line, {
       columns: ["team", "spend"],
       rows: [
-        ["Atlas", 1250],
+        ["Atlas", 12.5],
         ["Borealis", null],
       ],
     });
@@ -2671,7 +2670,7 @@ describe("frontxBoard money columns", () => {
 
     const { data } = moneyData(table, {
       columns: ["team", "spend", "runs"],
-      rows: [["Atlas", 123456, 12.345]],
+      rows: [["Atlas", 1234.56, 12.345]],
     });
 
     expect(moneyCell(table).widget.render).toMatchObject({
@@ -2698,13 +2697,5 @@ describe("frontxBoard money columns", () => {
 
     expect(moneyCell(funnel).widget).not.toHaveProperty("value_format");
     expect(moneyCell(bar).widget).not.toHaveProperty("value_format");
-  });
-
-  it("leaves the stored amounts alone for a caller that names no money", () => {
-    const stat: Widget = { type: "stat", metric: "m", value: "spend" };
-
-    expect(
-      frontxAnswer({ columns: ["spend"], rows: [[1250]] }, stat).rows
-    ).toEqual([[1250]]);
   });
 });

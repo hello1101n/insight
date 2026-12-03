@@ -119,10 +119,15 @@ fn a_money_field_is_a_currency_code_with_cents_or_not_and_nothing_else() {
     ];
 
     for money in kept {
-        let body = plain(&json!({
-            "column": "cost", "type": "float", "agg": "sum", "as_name": "spend", "money": money
-        }));
-        assert!(Metric::parse(body.clone()).is_ok(), "should keep: {body}");
+        let bodies = [
+            plain(&json!({
+                "column": "cost", "type": "float", "agg": "sum", "as_name": "spend", "money": money
+            })),
+            combined(&json!({ "as_name": "spend", "field": "code.spend", "money": money })),
+        ];
+        for body in bodies {
+            assert!(Metric::parse(body.clone()).is_ok(), "should keep: {body}");
+        }
     }
     for money in refused {
         let bodies = [

@@ -418,6 +418,24 @@ fn put_metric_tells_a_client_how_to_declare_money_and_cents() {
         "{description}"
     );
     assert!(description.contains("`\"cents\": true`"), "{description}");
+    assert!(
+        description.contains("1250 cents read as 12.5 in a run, on a board and in an alert"),
+        "{description}"
+    );
+}
+
+#[test]
+fn put_widget_tells_a_client_that_a_target_on_money_is_in_whole_units() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("on money, 15 is 15 whole units of its currency"),
+        "{description}"
+    );
 }
 
 #[test]

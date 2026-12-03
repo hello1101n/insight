@@ -25,7 +25,7 @@ pub(crate) use engine::TableEngine;
 pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
-pub(crate) use money::Money;
+pub(crate) use money::{Currency, Money, whole_units};
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 
@@ -380,7 +380,7 @@ pub(crate) struct Output<'a> {
     declaration: Option<&'a Declaration>,
 }
 
-impl Output<'_> {
+impl<'a> Output<'a> {
     pub(crate) fn carries_a_person(self) -> bool {
         match self.declaration {
             Some(declaration) => self
@@ -407,6 +407,10 @@ impl Output<'_> {
     pub(crate) fn percent(self) -> bool {
         self.field.percent
     }
+
+    pub(crate) fn money(self) -> Option<&'a Money> {
+        self.field.money.as_ref()
+    }
 }
 
 #[derive(Debug)]
@@ -423,7 +427,7 @@ pub(crate) struct CompiledQuery {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
-    money: BTreeMap<String, Money>,
+    currencies: BTreeMap<String, Currency>,
     hidden: Vec<String>,
     numbered: bool,
 }
@@ -436,7 +440,7 @@ impl CompiledQuery {
         percents: Vec<String>,
         exacts: Vec<String>,
         units: BTreeMap<String, Unit>,
-        money: BTreeMap<String, Money>,
+        currencies: BTreeMap<String, Currency>,
     ) -> Self {
         Self {
             sql,
@@ -445,7 +449,7 @@ impl CompiledQuery {
             percents,
             exacts,
             units,
-            money,
+            currencies,
             hidden: Vec::new(),
             numbered: false,
         }
@@ -475,12 +479,8 @@ impl CompiledQuery {
         &self.units
     }
 
-    pub(crate) fn money_of(&self, column: &str) -> Option<&Money> {
-        self.money.get(column)
-    }
-
-    pub(crate) fn money(&self) -> &BTreeMap<String, Money> {
-        &self.money
+    pub(crate) fn currencies(&self) -> &BTreeMap<String, Currency> {
+        &self.currencies
     }
 
     pub(crate) fn hidden(&self) -> &[String] {

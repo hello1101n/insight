@@ -93,7 +93,7 @@ struct Case {
     percents: Option<Value>,
     units: Option<Value>,
     labels: Option<Value>,
-    money: Option<Value>,
+    currencies: Option<Value>,
 }
 
 fn cases() -> [Case; 5] {
@@ -111,7 +111,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["share"])),
             units: Some(json!({ "review": "h" })),
             labels: Some(json!({ "review": "Review time" })),
-            money: None,
+            currencies: None,
         },
         Case {
             widget: "over-a-table",
@@ -136,7 +136,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["failure_share"])),
             units: Some(json!({ "wait": "s" })),
             labels: None,
-            money: Some(json!({ "spend": { "currency": "USD", "cents": true } })),
+            currencies: Some(json!({ "spend": "USD" })),
         },
         Case {
             widget: "combined",
@@ -152,7 +152,7 @@ fn cases() -> [Case; 5] {
             percents: Some(json!(["rate"])),
             units: Some(json!({ "minutes": "min" })),
             labels: Some(json!({ "rate": "Minutes per deploy" })),
-            money: None,
+            currencies: None,
         },
         Case {
             widget: "plain-count",
@@ -163,7 +163,7 @@ fn cases() -> [Case; 5] {
             percents: None,
             units: None,
             labels: None,
-            money: None,
+            currencies: None,
         },
         Case {
             widget: "not-compilable",
@@ -174,7 +174,7 @@ fn cases() -> [Case; 5] {
             percents: None,
             units: None,
             labels: None,
-            money: None,
+            currencies: None,
         },
     ]
 }
@@ -216,7 +216,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn each_listed_widget_names_the_percent_duration_labelled_and_money_columns_of_its_metric()
+async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_columns_of_its_metric()
 -> R {
     let harness = Harness::new();
     let cases = cases();
@@ -241,7 +241,11 @@ async fn each_listed_widget_names_the_percent_duration_labelled_and_money_column
         );
         assert_eq!(widget.get("units"), case.units.as_ref(), "{id}: {widget}");
         assert_eq!(widget.get("labels"), case.labels.as_ref(), "{id}: {widget}");
-        assert_eq!(widget.get("money"), case.money.as_ref(), "{id}: {widget}");
+        assert_eq!(
+            widget.get("currencies"),
+            case.currencies.as_ref(),
+            "{id}: {widget}"
+        );
     }
 
     Ok(())

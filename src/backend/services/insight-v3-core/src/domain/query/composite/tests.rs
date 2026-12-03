@@ -61,13 +61,11 @@ fn last_week(bucketed: bool) -> Window {
     }
 }
 
-fn compiled(
-    composite: &Composite,
-    children: &[(&str, MetricQuery)],
-    window: &Window,
-) -> CompiledQuery {
-    let people = People::new("identity");
-    let paired: Vec<(&Alias, &MetricQuery)> = composite
+fn paired<'a>(
+    composite: &'a Composite,
+    children: &'a [(&str, MetricQuery)],
+) -> Vec<(&'a Alias, &'a MetricQuery)> {
+    composite
         .combine()
         .iter()
         .map(|combined| {
@@ -79,19 +77,34 @@ fn compiled(
             };
             (&combined.alias, child)
         })
-        .collect();
+        .collect()
+}
 
-    let candidates: Vec<Candidate<'_>> = paired
-        .iter()
-        .map(|&(alias, child)| Candidate {
+fn admission(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+) -> Result<Admitted, CompositeError> {
+    let candidates: Vec<Candidate<'_>> = paired(composite, children)
+        .into_iter()
+        .map(|(alias, child)| Candidate {
             alias,
             query: child,
             kinds: child.column_kinds(None, false),
             dated: EffectiveClock::of_table(child).is_some(),
         })
         .collect();
-    let admitted = composite
-        .admit(&candidates)
+
+    composite.admit(&candidates)
+}
+
+fn compiled(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+    window: &Window,
+) -> CompiledQuery {
+    let people = People::new("identity");
+    let paired = paired(composite, children);
+    let admitted = admission(composite, children)
         .unwrap_or_else(|error| panic!("the children are admitted: {error}"));
 
     let stacked: Vec<Stacked<'_>> = paired
@@ -569,13 +582,14 @@ fn a_composite_field_that_is_not_a_number_cannot_carry_a_unit() {
 }
 
 #[test]
-fn a_composite_field_keeps_the_money_of_the_column_it_reads_unless_it_names_its_own() {
-    let usd_cents = json!({ "currency": "USD", "cents": true });
+fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_whole_units() {
     let incidents = per_team(
         "incidents",
         &[
             counted(),
-            json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost", "money": usd_cents }),
+            json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD", "cents": true } }),
+            json!({ "column": "fine", "type": "int", "agg": "sum", "as_name": "fine_cents" }),
         ],
         &[],
     );
@@ -586,8 +600,10 @@ fn a_composite_field_keeps_the_money_of_the_column_it_reads_unless_it_names_its_
         "fields": [
             { "as_name": "cost", "field": "incidents.cost" },
             { "as_name": "cost_eur", "field": "incidents.cost", "money": { "currency": "EUR" } },
+            { "as_name": "cost_twice", "field": "incidents.cost", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "fine", "field": "incidents.fine_cents", "money": { "currency": "USD", "cents": true } },
             { "as_name": "deploys", "field": "deploys.count" },
-            { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"], "money": { "currency": "USD", "cents": true } }
+            { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"], "money": { "currency": "USD" } }
         ]
     }));
 
@@ -597,16 +613,30 @@ fn a_composite_field_keeps_the_money_of_the_column_it_reads_unless_it_names_its_
         &Window::legacy(),
     );
 
-    let served = serde_json::to_value(compiled.money())
-        .unwrap_or_else(|error| panic!("money serialises: {error}"));
+    let currencies: BTreeMap<&str, String> = compiled
+        .currencies()
+        .iter()
+        .map(|(name, currency)| (name.as_str(), String::from(currency.clone())))
+        .collect();
     assert_eq!(
-        served,
-        json!({
-            "cost": usd_cents,
-            "cost_eur": { "currency": "EUR", "cents": false },
-            "cost_per_deploy": usd_cents
-        })
+        currencies,
+        BTreeMap::from([
+            ("cost", "USD".to_owned()),
+            ("cost_eur", "EUR".to_owned()),
+            ("cost_twice", "USD".to_owned()),
+            ("fine", "USD".to_owned()),
+            ("cost_per_deploy", "USD".to_owned()),
+        ])
     );
+    let sql = compiled.sql();
+    assert_eq!(
+        sql.matches(" / 100)").count(),
+        2,
+        "the child divides `cost` once and the composite divides only `fine`: {sql}"
+    );
+    assert!(sql.contains("(sum(`cost`) / 100) AS `cost`"), "{sql}");
+    assert!(sql.contains(" / 100) AS `fine`"), "{sql}");
+    assert_eq!(compiled.column_type("fine"), Some(FieldType::Float));
 }
 
 #[test]

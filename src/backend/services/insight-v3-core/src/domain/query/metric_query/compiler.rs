@@ -4,10 +4,11 @@ use std::fmt::Write as _;
 use super::clock::{TimeField, add_window_predicates, bucket_expression, clock_expression};
 use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
+use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, MetricQuery, MetricQueryError, Money, RECORD_COLUMN,
+    ColumnKind, CompiledQuery, FACT_ALIAS, MetricQuery, MetricQueryError, RECORD_COLUMN,
     RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
@@ -146,10 +147,13 @@ impl MetricQuery {
             .collect()
     }
 
-    fn money(&self) -> BTreeMap<String, Money> {
+    fn currencies(&self) -> BTreeMap<String, Currency> {
         self.fields
             .iter()
-            .filter_map(|field| Some((field.as_name.clone(), field.money.clone()?)))
+            .filter_map(|field| {
+                let money = field.money.as_ref()?;
+                Some((field.as_name.clone(), money.currency().clone()))
+            })
             .collect()
     }
 
@@ -213,9 +217,11 @@ impl MetricQuery {
 
             if let Some(ratio) = field.ratio(&selection.as_names)? {
                 selection.as_names.insert(field.as_name.as_str());
-                selection
-                    .parts
-                    .push(format!("{ratio} AS `{}`", field.as_name));
+                selection.parts.push(format!(
+                    "{} AS `{}`",
+                    field.in_whole_units(ratio),
+                    field.as_name
+                ));
                 continue;
             }
             selection.as_names.insert(field.as_name.as_str());
@@ -234,9 +240,11 @@ impl MetricQuery {
                 }
                 None => field.expression(over, qualifier, &mut selection.binds)?,
             };
-            selection
-                .parts
-                .push(format!("{expression} AS `{}`", field.as_name));
+            selection.parts.push(format!(
+                "{} AS `{}`",
+                field.in_whole_units(expression),
+                field.as_name
+            ));
         }
 
         Ok(selection)
@@ -396,7 +404,7 @@ impl MetricQuery {
             percents: self.names_marked(|field| field.percent),
             exacts: self.names_marked(|field| field.exact),
             units: self.units(),
-            money: self.money(),
+            currencies: self.currencies(),
             hidden,
             numbered,
         })
@@ -650,8 +658,8 @@ impl MetricQuery {
                     )
                 }
                 None => (
-                    field.read(over, qualifier, &mut binds)?,
-                    field.read_type(over),
+                    field.in_whole_units(field.read(over, qualifier, &mut binds)?),
+                    field.shown_type(field.read_type(over)),
                 ),
             };
             parts.push(format!("{expression} AS `{}`", field.as_name));
@@ -692,7 +700,7 @@ impl MetricQuery {
                 .map(|(_, field)| field.as_name.clone())
                 .collect(),
             units: self.record_units(),
-            money: BTreeMap::new(),
+            currencies: BTreeMap::new(),
             hidden,
             numbered,
         })
@@ -773,6 +781,7 @@ impl MetricQuery {
                 Some(ratio) => ratio,
                 None => field.expression(over, qualifier, &mut binds)?,
             };
+            let expression = field.in_whole_units(expression);
             selected.insert(field.as_name.as_str());
             inner.push(format!("{expression} AS `{}`", field.as_name));
         }
@@ -839,7 +848,7 @@ impl MetricQuery {
                 .map(|unit| ("value".to_owned(), unit))
                 .into_iter()
                 .collect(),
-            money: BTreeMap::new(),
+            currencies: BTreeMap::new(),
             hidden: Vec::new(),
             numbered: false,
         })

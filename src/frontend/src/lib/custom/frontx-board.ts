@@ -19,7 +19,6 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
-  type Money,
   type Target,
   type Widget,
 } from "@/api/custom-client";
@@ -124,13 +123,13 @@ const EVERY_X_LABEL = {
 function formatOf({
   percents = [],
   units = {},
-  money = {},
+  currencies = {},
 }: DashboardWidget): FormatOf {
   return (...columns) => {
     if (columns.every((name) => percents.includes(name))) return PERCENT;
 
-    const currency = money[columns[0]]?.currency;
-    if (currency && columns.every((name) => money[name]?.currency === currency))
+    const currency = currencies[columns[0]];
+    if (currency && columns.every((name) => currencies[name] === currency))
       return { value_type: "currency", currency };
 
     const unit = units[columns[0]];
@@ -899,27 +898,13 @@ const tableValue = (value: unknown) => {
   return text === null ? value : { text, value };
 };
 
-// INVARIANT: a cents column holds hundredths of its currency, and a FrontX currency format reads whole units.
-function wholeUnits(
-  columns: string[],
-  money: Partial<Record<string, Money>>
-): (value: unknown, at: number) => unknown {
-  const cents = columns.map((name) => money[name]?.cents === true);
-  return (value, at) =>
-    cents[at] && typeof value === "number" ? value / 100 : value;
-}
-
 export function frontxAnswer(
   answer: MetricResult,
-  widget: Widget,
-  money: Partial<Record<string, Money>> = {}
+  widget: Widget
 ): FrontxAnswer {
-  const whole = wholeUnits(answer.columns, money);
   const result = {
     ...answer,
-    rows: answer.rows.map((row) =>
-      row.map((value, at) => whole(scalar(value), at))
-    ),
+    rows: answer.rows.map((row) => row.map(scalar)),
   };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])

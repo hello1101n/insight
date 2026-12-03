@@ -3,12 +3,26 @@ use thiserror::Error;
 
 const CURRENCY_CODE_CHARS: usize = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Money {
     currency: Currency,
     #[serde(default)]
     cents: bool,
+}
+
+impl Money {
+    pub(crate) fn currency(&self) -> &Currency {
+        &self.currency
+    }
+
+    pub(crate) fn cents(&self) -> bool {
+        self.cents
+    }
+}
+
+pub(crate) fn whole_units(cents: &str) -> String {
+    format!("({cents} / 100)")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
