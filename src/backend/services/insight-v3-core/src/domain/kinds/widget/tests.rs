@@ -277,11 +277,7 @@ fn a_detail_that_carries_the_column_a_bar_stands_for_is_accepted() {
         "x": "day", "y": "total_lines"
     }));
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
+    assert!(drawn.check_detail_against(&detail(), CLOCKLESS).is_ok());
 }
 
 #[test]
@@ -292,24 +288,44 @@ fn a_detail_without_the_column_a_bar_stands_for_is_refused() {
     }));
 
     assert!(matches!(
-        drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
+        drawn.check_detail_against(&detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { ref column, ref detail, .. })
             if column == "author" && detail == "line_events"
     ));
 }
 
-#[test]
-fn a_stat_stands_for_no_group_so_any_detail_narrows_it() {
-    let drawn = widget(json!({
-        "type": "stat", "metric": "lines_per_day", "detail": "line_events",
-        "value": "total_lines"
-    }));
+fn bare_detail() -> MetricQuery {
+    serde_json::from_value(json!({
+        "dataset": "events",
+        "fields": [{ "field": "lines", "type": "int", "as_name": "lines" }]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"))
+}
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
+fn drilled(mut body: serde_json::Value) -> serde_json::Value {
+    body["metric"] = json!("lines_per_day");
+    body["detail"] = json!("line_events");
+    body
+}
+
+#[test]
+fn a_widget_that_a_click_does_not_narrow_takes_any_detail() {
+    let cases = [
+        json!({ "type": "stat", "value": "total_lines" }),
+        json!({ "type": "table", "columns": ["day", "total_lines"] }),
+        json!({ "type": "funnel", "stages": ["day", "total_lines"] }),
+    ];
+
+    for body in cases {
+        let body = drilled(body);
+
+        assert!(
+            widget(body.clone())
+                .check_detail_against(&bare_detail(), CLOCKLESS)
+                .is_ok(),
+            "should accept: {body}"
+        );
+    }
 }
 
 #[test]
@@ -319,13 +335,9 @@ fn a_chart_over_time_needs_a_detail_a_window_can_bucket() {
         "x": "bucket", "y": "total_lines"
     }));
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKED)
-            .is_ok()
-    );
+    assert!(drawn.check_detail_against(&detail(), CLOCKED).is_ok());
     assert!(matches!(
-        drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
+        drawn.check_detail_against(&detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { .. })
     ));
 }
@@ -356,30 +368,6 @@ fn renaming_a_metric_follows_it_into_the_detail() {
 
     assert_eq!(after["detail"], "new");
     assert_eq!(after["metric"], "m");
-}
-
-#[test]
-fn a_table_narrows_its_detail_by_the_groups_it_draws_and_not_by_its_sums() {
-    let drawn = widget(json!({
-        "type": "table", "metric": "lines_per_day", "detail": "line_events",
-        "columns": ["day", "total_lines"]
-    }));
-
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
-
-    let elsewhere = widget(json!({
-        "type": "table", "metric": "lines_per_day", "detail": "line_events",
-        "columns": ["author", "total_lines"]
-    }));
-    assert!(
-        elsewhere
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
 }
 
 #[test]
@@ -577,64 +565,39 @@ fn a_funnel_names_each_stage_once() {
 }
 
 #[test]
-fn a_new_kind_narrows_its_detail_by_the_columns_it_stands_for() {
-    let cases = [
-        (
-            json!({ "type": "heatmap", "x": "day", "y": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "treemap", "label": "day", "group": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "treemap", "label": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "scatter", "x": "total_lines", "y": "total_lines", "label": "author" }),
-            "author",
-        ),
-        (
-            json!({ "type": "scatter", "x": "total_lines", "y": "total_lines", "series": "author" }),
-            "author",
-        ),
+fn a_detail_must_hold_every_column_that_a_click_narrows_by() {
+    let cases: &[fn(&str) -> serde_json::Value] = &[
+        |column| json!({ "type": "line", "x": column, "y": "total_lines" }),
+        |column| json!({ "type": "line", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "bar", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "area", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "heatmap", "x": column, "y": "day", "value": "total_lines" }),
+        |column| json!({ "type": "heatmap", "x": "day", "y": column, "value": "total_lines" }),
+        |column| json!({ "type": "pie", "label": column, "value": "total_lines" }),
+        |column| json!({ "type": "treemap", "label": column, "value": "total_lines" }),
+        |column| json!({ "type": "treemap", "label": "day", "group": column, "value": "total_lines" }),
+        |column| json!({ "type": "scatter", "x": column, "y": "day" }),
+        |column| json!({ "type": "scatter", "x": "day", "y": column }),
+        |column| json!({ "type": "scatter", "x": "day", "y": "day", "label": column }),
+        |column| json!({ "type": "scatter", "x": "day", "y": "day", "series": column }),
     ];
 
-    for (mut body, column) in cases {
-        body["metric"] = json!("lines_per_day");
-        body["detail"] = json!("line_events");
-        let drawn: Widget = serde_json::from_value(body.clone())
-            .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+    for case in cases {
+        let lacking = drilled(case("author"));
+        let holding = drilled(case("day"));
 
         assert!(
             matches!(
-                drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
-                Err(WidgetError::DetailLacksColumn { column: ref lacking, .. }) if lacking == column
+                widget(lacking.clone()).check_detail_against(&detail(), CLOCKLESS),
+                Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "author"
             ),
-            "should narrow by {column}: {body}"
+            "should refuse: {lacking}"
         );
-    }
-}
-
-#[test]
-fn a_funnel_and_a_scatter_of_sums_stand_for_no_group_so_any_detail_narrows_them() {
-    let cases = [
-        json!({ "type": "funnel", "stages": ["day", "total_lines"] }),
-        json!({ "type": "scatter", "x": "author", "y": "author", "size": "author" }),
-    ];
-
-    for mut body in cases {
-        body["metric"] = json!("lines_per_day");
-        body["detail"] = json!("line_events");
-        let drawn: Widget = serde_json::from_value(body.clone())
-            .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
-
         assert!(
-            drawn
-                .check_detail_against(&metric(), &detail(), CLOCKLESS)
+            widget(holding.clone())
+                .check_detail_against(&detail(), CLOCKLESS)
                 .is_ok(),
-            "should accept: {body}"
+            "should accept: {holding}"
         );
     }
 }

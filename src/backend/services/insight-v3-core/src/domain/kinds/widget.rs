@@ -275,24 +275,6 @@ impl Widget {
         }
     }
 
-    fn narrowing_columns<'w>(&'w self, drawn: &'w Metric) -> Vec<&'w str> {
-        match self {
-            Self::Line { x, .. } | Self::Bar { x, .. } | Self::Area { x, .. } => vec![x.as_str()],
-            Self::Pie { label, .. } => vec![label.as_str()],
-            Self::Table { columns, .. } => columns
-                .iter()
-                .map(String::as_str)
-                .filter(|column| {
-                    *column == BUCKET_COLUMN || drawn.groups().contains(&(*column).to_owned())
-                })
-                .collect(),
-            Self::Heatmap { x, y, .. } => present([Some(x), y.as_ref()]),
-            Self::Treemap { label, group, .. } => present([Some(label), group.as_ref()]),
-            Self::Scatter { label, series, .. } => present([label.as_ref(), series.as_ref()]),
-            Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
-        }
-    }
-
     fn roles(&self) -> Vec<(Role, &str)> {
         match self {
             Self::Line { x, series, .. }
@@ -417,15 +399,10 @@ impl Widget {
         })
     }
 
-    fn check_detail_against(
-        &self,
-        drawn: &Metric,
-        detail: &MetricQuery,
-        clocked: bool,
-    ) -> Result<(), WidgetError> {
+    fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
-        for column in self.narrowing_columns(drawn) {
+        for (_, column) in self.roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),
@@ -566,7 +543,7 @@ pub(crate) async fn check(
     let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
     widget
-        .check_detail_against(&metric, &detail, dated)
+        .check_detail_against(&detail, dated)
         .map_err(KindError::Widget)
 }
 
