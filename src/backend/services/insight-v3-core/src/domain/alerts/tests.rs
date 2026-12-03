@@ -19,6 +19,7 @@ fn result(columns: &[&str], rows: &[&[serde_json::Value]]) -> RunResult {
         undated: None,
         clock: None,
         periods: None,
+        reached_limit: false,
     }
 }
 

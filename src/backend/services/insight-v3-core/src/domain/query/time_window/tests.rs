@@ -492,3 +492,86 @@ fn the_browser_reads_the_grain_the_service_buckets_each_range_by() {
         assert_eq!(grain_name(grain_for_days(days)), read.grain, "{days} days");
     }
 }
+
+#[test]
+fn a_grid_starts_at_the_first_bucket_its_window_holds_whole() {
+    let now = utc(2026, 9, 10, 15);
+    let cases = [
+        ("PDC", utc(2026, 9, 9, 0), 24, 24),
+        ("P7D", utc(2026, 9, 4, 0), 7, 8),
+        ("P30D", utc(2026, 8, 12, 0), 30, 31),
+        ("PMC", utc(2026, 8, 1, 0), 31, 31),
+        ("PQC", utc(2026, 4, 6, 0), 13, 14),
+        ("P1Y", utc(2025, 10, 1, 0), 12, 13),
+    ];
+
+    for (token, from, buckets, rows_per_series) in cases {
+        let resolved = resolve(token, now);
+        let grid = resolved
+            .grid()
+            .unwrap_or_else(|error| panic!("`{token}` has a grid: {error}"))
+            .unwrap_or_else(|| panic!("`{token}` is bounded and bucketed"));
+
+        assert_eq!(grid.from, from, "{token} starts at its first whole bucket");
+        assert_eq!(grid.buckets, buckets, "{token}");
+        assert_eq!(
+            grid.rows_per_series, rows_per_series,
+            "{token} counts a first bucket that the range holds only in part"
+        );
+    }
+}
+
+#[test]
+fn only_a_bounded_bucketed_window_has_a_grid() {
+    let now = utc(2026, 9, 10, 15);
+
+    for window in [
+        resolve("inf", now),
+        resolve("P7D", now).unbucketed(),
+        Window::legacy(),
+    ] {
+        assert_eq!(window.grid(), Ok(None), "{window:?}");
+    }
+}
+
+#[test]
+fn a_filled_answer_gives_each_period_of_its_window_its_own_row() {
+    let now = utc(2026, 9, 10, 15);
+
+    for token in ["PDC", "P7D", "P30D", "PMC", "PQC", "P1Y"] {
+        let window = resolve(token, now);
+        let Some(grid) = window
+            .grid()
+            .unwrap_or_else(|error| panic!("`{token}` has a grid: {error}"))
+        else {
+            panic!("`{token}` is bounded and bucketed");
+        };
+        let partial = grid.rows_per_series > grid.buckets;
+        let mut start = if partial {
+            grid.grain.back(grid.from, 1)
+        } else {
+            Some(grid.from)
+        };
+        let mut buckets = Vec::new();
+        while let Some(at) = start.filter(|at| *at < grid.to) {
+            buckets.push(Some(at));
+            start = grid.grain.end(at);
+        }
+
+        let periods = window
+            .periods(now, &buckets)
+            .unwrap_or_else(|| panic!("`{token}` lists its periods"));
+
+        assert_eq!(
+            u32::try_from(buckets.len()).ok(),
+            Some(grid.rows_per_series),
+            "{token}"
+        );
+        let rows: Vec<Option<usize>> = periods.iter().map(|period| period.row).collect();
+        assert_eq!(
+            rows,
+            (0..buckets.len()).map(Some).collect::<Vec<_>>(),
+            "{token}: each row of a filled answer starts its own period"
+        );
+    }
+}

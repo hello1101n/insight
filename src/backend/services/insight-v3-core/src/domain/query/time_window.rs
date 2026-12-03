@@ -38,6 +38,15 @@ const PRESETS: [(&str, RequestedRange); 7] = [
     ("inf", RequestedRange::AllTime),
 ];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Grid {
+    pub(crate) from: DateTime<Utc>,
+    pub(crate) to: DateTime<Utc>,
+    pub(crate) grain: Grain,
+    pub(crate) buckets: u32,
+    pub(crate) rows_per_series: u32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Bounds {
     Unbounded,
@@ -118,6 +127,42 @@ impl Window {
             Self::Unwindowed => None,
             Self::Requested { grain, .. } => *grain,
         }
+    }
+
+    pub(crate) fn grid(&self) -> Result<Option<Grid>, WindowError> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, to },
+            grain: Some(grain),
+            ..
+        } = *self
+        else {
+            return Ok(None);
+        };
+
+        let start = grain.start_of(from).ok_or(WindowError::Overflow)?;
+        let partial = start != from;
+        let first = if partial {
+            grain.end(start).ok_or(WindowError::Overflow)?
+        } else {
+            from
+        };
+        let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
+            .ok_or(WindowError::Overflow)?;
+        let last = grain.start_of(last_instant).ok_or(WindowError::Overflow)?;
+        let buckets = if last < first {
+            0
+        } else {
+            u32::try_from(grain.steps(first, last).saturating_add(1))
+                .map_err(|_| WindowError::Overflow)?
+        };
+
+        Ok(Some(Grid {
+            from: first,
+            to,
+            grain,
+            buckets,
+            rows_per_series: buckets.saturating_add(u32::from(partial)),
+        }))
     }
 
     pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {

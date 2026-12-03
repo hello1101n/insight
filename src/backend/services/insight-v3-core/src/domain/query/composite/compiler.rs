@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
-use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
+use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, OrderBy, Unit, bound_by,
-    ratio_sql, whole_units,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy,
+    Unit, bound_by, ratio_sql, series_by_name, series_kept, whole_series, whole_units,
 };
+use crate::domain::query::time_window::Window;
 
 #[derive(Debug)]
 pub(crate) struct Stacked<'a> {
@@ -77,9 +78,9 @@ impl Composite {
         &self,
         admitted: &Admitted,
         children: &[Stacked<'_>],
-        windowed: bool,
-    ) -> CompiledQuery {
-        let bucketed = windowed && admitted.dated();
+        window: &Window,
+    ) -> Result<CompiledQuery, CompositeError> {
+        let bucketed = window.grain().is_some() && admitted.dated();
         let mut keys: Vec<String> = Vec::with_capacity(self.group_by.len() + 1);
         if bucketed {
             keys.push(BUCKET_COLUMN.to_owned());
@@ -101,6 +102,17 @@ impl Composite {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
+        let grid = if bucketed {
+            window.grid().map_err(MetricQueryError::from)?
+        } else {
+            None
+        };
+        let grid = grid.filter(|grid| grid.buckets > 0);
+        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.limit));
+        if let Some(kept) = kept {
+            let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
+            sql = whole_series(&sql, &series_by_name(&series), kept);
+        }
 
         bound_by(
             &mut sql,
@@ -111,7 +123,7 @@ impl Composite {
             &[],
         );
 
-        CompiledQuery::composed(
+        Ok(CompiledQuery::composed(
             sql,
             binds,
             folded.column_types,
@@ -119,7 +131,8 @@ impl Composite {
             folded.exacts,
             folded.units,
             folded.currencies,
-        )
+            grid.is_some() && kept.is_none(),
+        ))
     }
 
     fn ordering(&self, bucketed: bool) -> Option<&OrderBy> {
