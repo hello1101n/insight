@@ -795,3 +795,157 @@ async fn a_description_is_one_line_of_1_to_160_characters() {
         }
     }
 }
+
+async fn stored_team_metrics() -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = crate::store::definitions::memory::MemoryDefinitions::new();
+    let fields = json!([
+        { "column": "team", "type": "string", "as_name": "team" },
+        { "agg": "count", "type": "int", "as_name": "commits" },
+        { "column": "seats_used", "type": "int", "agg": "max", "as_name": "seats_used" },
+        { "column": "seats_bought", "type": "int", "agg": "max", "as_name": "seats_bought" }
+    ]);
+    let metrics = [
+        (
+            "per_team",
+            json!({ "table": "events", "time": { "column": "occurred_at" }, "fields": fields, "group_by": ["team"] }),
+        ),
+        (
+            "per_team_untimed",
+            json!({ "table": "events", "fields": fields, "group_by": ["team"] }),
+        ),
+        (
+            "per_team_top",
+            json!({ "table": "events", "time": { "column": "occurred_at" }, "fields": fields, "group_by": ["team"], "limit": 10 }),
+        ),
+    ];
+
+    for (named, body) in metrics {
+        let name =
+            DefinitionId::parse(named).unwrap_or_else(|error| panic!("the name parses: {error}"));
+        store
+            .seed(DefinitionKind::Metric, &name, &body)
+            .await
+            .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    }
+    store
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Accepted,
+    Shape,
+    NotANumber,
+    Unknown,
+    Maximum,
+    BesideBucket,
+    NoClock,
+    Limited,
+}
+
+fn verdict_of(checked: &Result<(), KindError>) -> Option<Verdict> {
+    Some(match checked {
+        Ok(()) => Verdict::Accepted,
+        Err(KindError::Widget(WidgetError::Shape(_))) => Verdict::Shape,
+        Err(KindError::Widget(WidgetError::NotANumber { .. })) => Verdict::NotANumber,
+        Err(KindError::Widget(WidgetError::UnknownColumn { .. })) => Verdict::Unknown,
+        Err(KindError::Widget(WidgetError::ProgressMaximum)) => Verdict::Maximum,
+        Err(KindError::Widget(WidgetError::SparklineBesideBucket)) => Verdict::BesideBucket,
+        Err(KindError::Widget(WidgetError::SparklineWithoutClock(_))) => Verdict::NoClock,
+        Err(KindError::Widget(WidgetError::SparklineOfLimitedRows(_))) => Verdict::Limited,
+        Err(_) => return None,
+    })
+}
+
+#[tokio::test]
+async fn a_table_draws_a_number_column_as_a_sparkline_or_a_progress_bar_only_where_it_can() {
+    let store = stored_team_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let sparkline = json!({ "column": "commits", "show": "sparkline" });
+    let cases = [
+        (
+            "per_team",
+            json!([
+                "team",
+                "commits",
+                sparkline,
+                { "column": "seats_used", "show": "progress", "of": "seats_bought" },
+                { "column": "commits", "show": "progress", "of": 100 }
+            ]),
+            Verdict::Accepted,
+        ),
+        (
+            "per_team_untimed",
+            json!(["team", { "column": "seats_used", "show": "progress", "of": "seats_bought" }]),
+            Verdict::Accepted,
+        ),
+        (
+            "per_team",
+            json!(["team", { "column": "commits", "show": "badge" }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "sparkline", "of": 3 }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress" }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "team", "show": "sparkline" }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "team", "show": "progress", "of": 10 }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats_used", "show": "progress", "of": "team" }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats_used", "show": "progress", "of": "seats" }]),
+            Verdict::Unknown,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats", "show": "sparkline" }]),
+            Verdict::Unknown,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress", "of": 0 }]),
+            Verdict::Maximum,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress", "of": -5 }]),
+            Verdict::Maximum,
+        ),
+        (
+            "per_team",
+            json!(["bucket", "team", sparkline]),
+            Verdict::BesideBucket,
+        ),
+        (
+            "per_team_untimed",
+            json!(["team", sparkline]),
+            Verdict::NoClock,
+        ),
+        ("per_team_top", json!(["team", sparkline]), Verdict::Limited),
+    ];
+
+    for (metric, columns, expected) in cases {
+        let body = json!({ "type": "table", "metric": metric, "columns": columns });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(verdict_of(&checked), Some(expected), "{body}: {checked:?}");
+    }
+}

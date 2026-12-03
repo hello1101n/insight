@@ -19,6 +19,7 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
+  type TableWidget,
   type Target,
   type Widget,
   WIDGET_DESCRIPTION_MAX,
@@ -52,6 +53,10 @@ export interface FrontxAnswer extends MetricResult {
 
 // INVARIANT: FrontX grid data holds at most 500 rows, and a longer list fails the cell.
 const TABLE_ROWS = 500;
+
+// INVARIANT: a sparkline or a progress bar has no width of its own, so its column sets the least width of the cell.
+const SPARKLINE_WIDTH = 120;
+const PROGRESS_WIDTH = 160;
 
 // INVARIANT: FrontX treemap data holds 1 to 60 items, labels of 1 to 80 characters and groups of 1 to 40.
 const TREEMAP_ITEMS = 60;
@@ -520,6 +525,65 @@ function scatter(
   };
 }
 
+// INVARIANT: FrontX fails a progress cell outside 0 to 1, so the bar stops at 0 and at its target.
+const share = (value: string, target: string) =>
+  `cel.bind(n, double(${value}) / ${target}, dyn(n < 0.0 ? 0.0 : (n > 1.0 ? 1.0 : n)))`;
+
+function progress(value: string, of: string | number): string {
+  if (typeof of === "number")
+    return `(${value} == null ? dyn(null) : ${share(value, `double(${cel(of)})`)})`;
+
+  const target = `r[${column(of)}]`;
+  return `(${value} == null || ${target} == null || double(${target}) <= 0.0 ? dyn(null) : ${share(value, `double(${target})`)})`;
+}
+
+function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
+  const columns: Record<string, unknown>[] = [];
+  const cells: string[] = [];
+  let trend = 0;
+
+  for (const [index, entry] of widget.columns.entries()) {
+    const key = `c${index}`;
+    if (typeof entry === "string") {
+      const shown = format(entry);
+      const at = `r[${column(entry)}]`;
+      columns.push({ key, title: name(entry), ...formatted(shown) });
+      if (isPercent(shown))
+        cells.push(number("r", column(entry), true, rounded));
+      else if (isCurrency(shown)) cells.push(number("r", column(entry)));
+      else cells.push(isDuration(shown) ? linked(at) : tableCell(at));
+    } else if (entry.show === "sparkline") {
+      columns.push({
+        key,
+        title: name(entry.column),
+        kind: "sparkline",
+        width: SPARKLINE_WIDTH,
+        ...formatted(format(entry.column)),
+      });
+      cells.push(`r[size(response.columns) + ${trend}]`);
+      trend += 1;
+    } else {
+      columns.push({
+        key,
+        title: name(entry.column),
+        kind: "progress",
+        width: PROGRESS_WIDTH,
+      });
+      cells.push(progress(`r[${column(entry.column)}]`, entry.of));
+    }
+  }
+
+  return {
+    type: "grid",
+    render: {
+      columns,
+      column_widths: "content",
+      page_sizes: [TABLE_ROWS],
+    },
+    transform: `{'rows': response.shownRows.map(r, [${cells.join(", ")}]), 'total_rows': size(response.rows)}`,
+  };
+}
+
 function drawn(
   widget: Widget,
   format: FormatOf,
@@ -528,28 +592,8 @@ function drawn(
   period?: Grain
 ): Drawn | Note {
   switch (widget.type) {
-    case "table": {
-      const formats = widget.columns.map((read) => format(read));
-      const cellOf = (read: string, shown: ValueFormat | undefined) => {
-        const at = `r[${column(read)}]`;
-        if (isPercent(shown)) return number("r", column(read), true, rounded);
-        if (isCurrency(shown)) return number("r", column(read));
-        return isDuration(shown) ? linked(at) : tableCell(at);
-      };
-      return {
-        type: "grid",
-        render: {
-          columns: widget.columns.map((read, index) => ({
-            key: `c${index}`,
-            title: name(read),
-            ...formatted(formats[index]),
-          })),
-          column_widths: "content",
-          page_sizes: [TABLE_ROWS],
-        },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((read, index) => cellOf(read, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
-      };
-    }
+    case "table":
+      return table(widget, format, name);
     case "line":
     case "area": {
       const shown = format(widget.y);

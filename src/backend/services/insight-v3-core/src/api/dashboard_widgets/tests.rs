@@ -96,9 +96,10 @@ struct Case {
     units: Option<Value>,
     labels: Option<Value>,
     currencies: Option<Value>,
+    groups: Option<Value>,
 }
 
-fn cases() -> [Case; 5] {
+fn cases() -> [Case; 6] {
     [
         Case {
             widget: "over-a-dataset",
@@ -114,6 +115,7 @@ fn cases() -> [Case; 5] {
             units: Some(json!({ "review": "h" })),
             labels: Some(json!({ "review": "Review time" })),
             currencies: None,
+            groups: None,
         },
         Case {
             widget: "over-a-table",
@@ -139,6 +141,7 @@ fn cases() -> [Case; 5] {
             units: Some(json!({ "wait": "s" })),
             labels: None,
             currencies: Some(json!({ "spend": "USD" })),
+            groups: Some(json!(["pipeline_name"])),
         },
         Case {
             widget: "combined",
@@ -155,6 +158,7 @@ fn cases() -> [Case; 5] {
             units: Some(json!({ "minutes": "min" })),
             labels: Some(json!({ "rate": "Minutes per deploy" })),
             currencies: None,
+            groups: Some(json!(["team"])),
         },
         Case {
             widget: "plain-count",
@@ -166,6 +170,7 @@ fn cases() -> [Case; 5] {
             units: None,
             labels: None,
             currencies: None,
+            groups: None,
         },
         Case {
             widget: "not-compilable",
@@ -177,6 +182,20 @@ fn cases() -> [Case; 5] {
             units: None,
             labels: None,
             currencies: None,
+            groups: None,
+        },
+        Case {
+            widget: "per-bucket-and-team",
+            metric: json!({
+                "dataset": "commits",
+                "fields": [{ "field": "day", "type": "string", "as_name": "team" }, { "agg": "count", "type": "int", "as_name": "total" }],
+                "group_by": ["bucket", "team"]
+            }),
+            percents: None,
+            units: None,
+            labels: None,
+            currencies: None,
+            groups: Some(json!(["team"])),
         },
     ]
 }
@@ -218,7 +237,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_columns_of_its_metric()
+async fn each_listed_widget_names_the_percent_duration_labelled_currency_and_group_columns_of_its_metric()
 -> R {
     let harness = Harness::new();
     let cases = cases();
@@ -248,6 +267,7 @@ async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_col
             case.currencies.as_ref(),
             "{id}: {widget}"
         );
+        assert_eq!(widget.get("groups"), case.groups.as_ref(), "{id}: {widget}");
     }
 
     Ok(())

@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::{CustomError, Surfaces, not_found};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
+use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric::Metric;
@@ -25,6 +26,8 @@ pub(crate) struct DrawnWidget {
     labels: BTreeMap<String, FieldLabel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     currencies: BTreeMap<String, Currency>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -32,6 +35,7 @@ struct DrawnReading {
     clock: Option<EffectiveClock>,
     compiled: Option<CompiledQuery>,
     labels: BTreeMap<String, FieldLabel>,
+    groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +91,7 @@ impl Surfaces<'_> {
                 units,
                 labels: reading.labels,
                 currencies,
+                groups: reading.groups,
             });
         }
 
@@ -177,14 +182,25 @@ impl Surfaces<'_> {
                 None
             }
         };
-        let labels = Metric::parse(body)
-            .map(|parsed| parsed.labels())
+        let parsed = Metric::parse(body).ok();
+        let labels = parsed.as_ref().map(Metric::labels).unwrap_or_default();
+        let groups = parsed
+            .as_ref()
+            .map(|metric| {
+                metric
+                    .groups()
+                    .iter()
+                    .filter(|group| *group != BUCKET_COLUMN)
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
 
         Ok(DrawnReading {
             clock,
             compiled,
             labels,
+            groups,
         })
     }
 }

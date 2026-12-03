@@ -1,6 +1,6 @@
 import type { DashboardWidget, RunOptions, Widget } from "@/api/custom-client";
 
-import { drawsBucket } from "./draws-bucket";
+import { drawsBucket, sparklineColumns } from "./draws-bucket";
 import { isRangeToken, toInterval } from "./time-range";
 
 export function selectedRange(
@@ -59,8 +59,10 @@ export function cellRuns(
   widget: DashboardWidget,
   options: RunOptions | undefined
 ): CellRuns {
+  const byPeriod =
+    widget.body.type === "stat" || sparklineColumns(widget.body).length > 0;
   const periods =
-    widget.body.type === "stat" && widget.clock
+    byPeriod && widget.clock
       ? { range: options?.range ?? ALL_TIME, bucket: true }
       : undefined;
   if (readsLastPeriod(widget)) return { drawn: periods };

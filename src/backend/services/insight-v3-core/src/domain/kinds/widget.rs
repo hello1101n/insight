@@ -1,4 +1,5 @@
 mod description;
+mod table;
 
 use std::collections::BTreeMap;
 
@@ -14,8 +15,9 @@ use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::MetricQuery;
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
+use table::TableColumn;
 
 const FEWEST_STAGES: usize = 2;
 const MOST_STAGES: usize = 12;
@@ -110,7 +112,7 @@ enum Widget {
     Table {
         metric: String,
         #[serde(default)]
-        columns: Vec<String>,
+        columns: Vec<TableColumn>,
         #[serde(default)]
         detail: Option<String>,
     },
@@ -294,7 +296,7 @@ impl Widget {
             Self::Pie { label, .. } => vec![label.as_str()],
             Self::Table { columns, .. } => columns
                 .iter()
-                .map(String::as_str)
+                .filter_map(TableColumn::plain)
                 .filter(|column| {
                     *column == BUCKET_COLUMN || drawn.groups().contains(&(*column).to_owned())
                 })
@@ -336,7 +338,7 @@ impl Widget {
 
     fn columns(&self) -> Vec<&str> {
         match self {
-            Self::Table { columns, .. } => columns.iter().map(String::as_str).collect(),
+            Self::Table { columns, .. } => columns.iter().flat_map(TableColumn::names).collect(),
             Self::Line { x, y, series, .. }
             | Self::Bar { x, y, series, .. }
             | Self::Area { x, y, series, .. } => present([Some(x), Some(y), series.as_ref()]),
@@ -384,6 +386,9 @@ impl Widget {
         if let Self::Funnel { stages, .. } = self {
             check_stages(stages)?;
         }
+        if let Self::Table { columns, .. } = self {
+            table::check_shape(columns)?;
+        }
 
         Ok(())
     }
@@ -418,8 +423,19 @@ impl Widget {
                 });
             }
         }
+        if let Self::Table { columns, .. } = self {
+            table::check_against(columns, self.metric(), metric, clocked)?;
+        }
 
         Ok(())
+    }
+
+    fn check_kinds(&self, kinds: &[(String, ColumnKind)]) -> Result<(), WidgetError> {
+        let Self::Table { columns, .. } = self else {
+            return Ok(());
+        };
+
+        table::check_kinds(columns, self.metric(), kinds)
     }
 
     fn check_detail_against(
@@ -478,6 +494,8 @@ pub(crate) enum WidgetError {
          `heatmap`, `funnel`, `treemap` or `scatter`, and the columns that type draws: columns \
          for a table, x and y for a line, bar, area or scatter, value for a stat, label and \
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
+         table column is a column name, {{\"column\": <name>, \"show\": \"sparkline\"}} or \
+         {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
          to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
@@ -511,6 +529,28 @@ pub(crate) enum WidgetError {
     FunnelStages(usize),
     #[error("`{0}` is a stage of this funnel twice; each stage is one column, named once")]
     RepeatedStage(String),
+    #[error(
+        "a sparkline draws its column bucket by bucket, so the metric needs a time source; \
+         `{0}` has none"
+    )]
+    SparklineWithoutClock(String),
+    #[error(
+        "a sparkline reads every bucket of each row, and a `limit` cuts those rows, so its \
+         metric names no `limit`; `{0}` does"
+    )]
+    SparklineOfLimitedRows(String),
+    #[error(
+        "a table with a sparkline draws one row for all the buckets of its range, so `bucket` \
+         is not one of its columns"
+    )]
+    SparklineBesideBucket,
+    #[error("a progress column draws its value against an `of` above 0")]
+    ProgressMaximum,
+    #[error(
+        "`{column}` of metric `{metric}` is not a number, so a sparkline or a progress column \
+         cannot draw it"
+    )]
+    NotANumber { column: String, metric: String },
     #[error("`{column}` is not a column of metric `{metric}`; its columns are: {available}")]
     UnknownColumn {
         column: String,
@@ -549,15 +589,21 @@ pub(crate) async fn check(
     WidgetDescription::of(body).map_err(KindError::Widget)?;
 
     let metric = stored_metric(widget.metric(), definitions).await?;
-    let dated = match &metric {
-        Metric::Query(query) => clocked(query, datasets).await,
-        Metric::Composite(combined) => composite::children(combined, definitions, datasets)
-            .await?
-            .dated(),
+    let produced = match &metric {
+        Metric::Query(query) => produced_by(query, datasets).await,
+        Metric::Composite(combined) => {
+            let children = composite::children(combined, definitions, datasets).await?;
+            let dated = children.dated();
+            Produced {
+                dated,
+                kinds: children.column_kinds(dated),
+            }
+        }
     };
 
     widget
-        .check_against(&metric, dated)
+        .check_against(&metric, produced.dated)
+        .and_then(|()| widget.check_kinds(&produced.kinds))
         .map_err(KindError::Widget)?;
 
     let Some(named) = widget.detail() else {
@@ -568,7 +614,7 @@ pub(crate) async fn check(
             named.to_owned(),
         )));
     };
-    let dated = clocked(&detail, datasets).await;
+    let dated = produced_by(&detail, datasets).await.dated;
 
     widget
         .check_detail_against(&metric, &detail, dated)
@@ -588,16 +634,30 @@ async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, 
     Metric::parse(stored).map_err(|error| KindError::Widget(error.into()))
 }
 
-async fn clocked(metric: &MetricQuery, datasets: &dyn Datasets) -> bool {
+#[derive(Debug)]
+struct Produced {
+    dated: bool,
+    kinds: Vec<(String, ColumnKind)>,
+}
+
+async fn produced_by(metric: &MetricQuery, datasets: &dyn Datasets) -> Produced {
+    let undeclared = |dated| Produced {
+        dated,
+        kinds: metric.column_kinds(None, dated),
+    };
     let Some(named) = metric.dataset() else {
-        return metric.has_clock().unwrap_or(false);
+        return undeclared(metric.has_clock().unwrap_or(false));
     };
     let held = crate::domain::datasets::ready(datasets, named).await;
     let Ok(Some(ready)) = held else {
-        return false;
+        return undeclared(false);
     };
 
-    effective_clock(metric, &ready.declaration).is_some()
+    let dated = effective_clock(metric, &ready.declaration).is_some();
+    Produced {
+        dated,
+        kinds: metric.column_kinds(Some(&ready.declaration), dated),
+    }
 }
 
 const METRIC_KEYS: [&str; 2] = ["metric", "detail"];
