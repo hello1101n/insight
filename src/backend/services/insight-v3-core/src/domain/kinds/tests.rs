@@ -356,25 +356,21 @@ async fn a_stat_is_saved_only_over_a_column_that_is_a_number() {
     }
 }
 
-#[tokio::test]
-async fn a_stat_over_a_ready_dataset_is_judged_by_the_declared_type() {
-    let datasets = datasets();
-    let name = crate::domain::definition::DefinitionId::parse("pull_requests")
+async fn ready_dataset(
+    datasets: &crate::store::datasets::memory::MemoryDatasets,
+    named: &str,
+    declaration: &serde_json::Value,
+) {
+    let name = crate::domain::definition::DefinitionId::parse(named)
         .unwrap_or_else(|error| panic!("the name parses: {error}"));
-    let declaration = json!({
-        "title": "Pull requests",
-        "fields": [
-            { "name": "author", "path": "author", "type": "string" },
-            { "name": "lines", "path": "lines", "type": "int" }
-        ]
-    });
     let attempt = datasets
-        .take_create(&name, &declaration)
+        .take_create(&name, declaration)
         .await
         .unwrap_or_else(|error| panic!("the dataset is declarable: {error}"))
         .attempt();
+
     for written in [
-        crate::domain::datasets::Finish::Provisioned("ds_pull_requests_1".to_owned()),
+        crate::domain::datasets::Finish::Provisioned(format!("ds_{named}_1")),
         crate::domain::datasets::Finish::Ready,
     ] {
         datasets
@@ -382,6 +378,19 @@ async fn a_stat_over_a_ready_dataset_is_judged_by_the_declared_type() {
             .await
             .unwrap_or_else(|error| panic!("the dataset becomes ready: {error}"));
     }
+}
+
+#[tokio::test]
+async fn a_stat_over_a_ready_dataset_is_judged_by_the_declared_type() {
+    let datasets = datasets();
+    let declaration = json!({
+        "title": "Pull requests",
+        "fields": [
+            { "name": "author", "path": "author", "type": "string" },
+            { "name": "lines", "path": "lines", "type": "int" }
+        ]
+    });
+    ready_dataset(&datasets, "pull_requests", &declaration).await;
 
     let store = seeded(&[(
         "pull_request_sizes",
@@ -401,6 +410,33 @@ async fn a_stat_over_a_ready_dataset_is_judged_by_the_declared_type() {
 
         assert_stat_judged("pull_request_sizes", value, refused_as, &outcome);
     }
+}
+
+#[tokio::test]
+async fn a_widget_is_refused_while_its_dataset_cannot_be_read() {
+    let datasets = datasets();
+    ready_dataset(
+        &datasets,
+        "pull_requests",
+        &json!({ "fields": "not a list" }),
+    )
+    .await;
+    let store = seeded(&[(
+        "authors",
+        json!({
+            "dataset": "pull_requests",
+            "fields": [{ "field": "author", "type": "string", "as_name": "author" }]
+        }),
+    )])
+    .await;
+    let body = json!({ "type": "stat", "metric": "authors", "value": "author" });
+
+    let outcome = checked_widget(&body, &store, &datasets).await;
+
+    assert!(
+        matches!(outcome, Err(KindError::Datasets(_))),
+        "got {outcome:?}"
+    );
 }
 
 #[tokio::test]

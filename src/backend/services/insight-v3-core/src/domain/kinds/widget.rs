@@ -441,7 +441,7 @@ pub(crate) async fn check(
     let metric = stored_metric(widget.metric(), definitions).await?;
     let (dated, kinds) = match &metric {
         Metric::Query(query) => {
-            let source = source_of(query, datasets).await;
+            let source = source_of(query, datasets).await?;
             let dated = source.clocked(query);
             (dated, source.kinds(query, dated))
         }
@@ -468,7 +468,7 @@ pub(crate) async fn check(
             named.to_owned(),
         )));
     };
-    let dated = source_of(&detail, datasets).await.clocked(&detail);
+    let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
     widget
         .check_detail_against(&metric, &detail, dated)
@@ -495,15 +495,18 @@ enum Source {
     UnreadyDataset,
 }
 
-async fn source_of(metric: &MetricQuery, datasets: &dyn Datasets) -> Source {
+async fn source_of(metric: &MetricQuery, datasets: &dyn Datasets) -> Result<Source, KindError> {
     let Some(named) = metric.dataset() else {
-        return Source::Table;
+        return Ok(Source::Table);
     };
 
-    match crate::domain::datasets::ready(datasets, named).await {
-        Ok(Some(ready)) => Source::Dataset(ready.declaration),
-        Ok(None) | Err(_) => Source::UnreadyDataset,
-    }
+    let ready = crate::domain::datasets::ready(datasets, named)
+        .await
+        .map_err(KindError::Datasets)?;
+
+    Ok(ready.map_or(Source::UnreadyDataset, |ready| {
+        Source::Dataset(ready.declaration)
+    }))
 }
 
 impl Source {
