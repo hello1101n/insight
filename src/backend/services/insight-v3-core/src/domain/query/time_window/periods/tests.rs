@@ -175,9 +175,11 @@ fn completeness(token: &str, now: &str) -> Vec<(DateTime<Utc>, bool)> {
         .collect()
 }
 
+type Completeness = &'static [(&'static str, bool)];
+
 #[test]
 fn a_day_is_complete_only_once_it_has_ended_though_the_range_runs_past_it() {
-    let cases: [(&str, &str, &[(&str, bool)]); 3] = [
+    let cases: [(&str, &str, Completeness); 3] = [
         (
             "2026-11-15/2026-11-20",
             PINNED_NOW,
