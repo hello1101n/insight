@@ -30,7 +30,8 @@ def test_unschedulable_job_withdraws_and_only_the_resend_completes(
     assert events.index("withdrawal-committed") < events.index("cancel") < events.index("sync")
     assert events.count("cancel") == events.count("sync") == 1
     assert rig.waits[0].reason == REASON[:500]
-    assert rig.waits[0].holder == "example-main"
+    assert rig.waits[0].holder == "Another sync"
+    assert "holder" not in events
     assert rig.waits[0].attempt == 2
     assert rig.waits[0].workflow_started_at == STARTED
     assert rig.waits[0].withdrawn_job == FIRST_JOB
@@ -116,6 +117,42 @@ def test_cancel_conflict_preserves_the_original_success(rig: Rig, monkeypatch: p
     assert poll.main() == 0
     assert "sync" not in rig.api.events
     assert rig.evidence_jobs == [FIRST_JOB]
+
+
+@pytest.mark.parametrize(("unreadable_seconds", "resends"), [(240, True), (200, False)])
+def test_cancel_confirmation_uses_the_poll_outage_window(
+    rig: Rig, unreadable_seconds: int, resends: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATUS_UNREADABLE_THRESHOLD_SECONDS", str(unreadable_seconds))
+    rig.status_after_cancel = "running"
+    cancelled_at: float | None = None
+
+    def confirm_later(seconds: float) -> None:
+        nonlocal cancelled_at
+        if "cancel" in rig.api.events and cancelled_at is None:
+            cancelled_at = rig.seconds
+        rig.sleep(seconds)
+        if cancelled_at is not None and rig.seconds - cancelled_at >= 210:
+            rig.states[FIRST_JOB] = "cancelled"
+
+    def reject_expired_tokens(url: str, token: str, body: bytes | None = None, *, timeout: float = 30) -> bytes:
+        if rig.seconds - float(token) >= 180:
+            raise http_error(401)
+        return rig.airbyte(url, token, body, timeout=timeout)
+
+    def fresh_token() -> str:
+        return str(rig.seconds)
+
+    monkeypatch.setattr(poll, "oauth_token", fresh_token)
+    monkeypatch.setattr(trigger, "oauth_token", fresh_token)
+    monkeypatch.setattr(requeue, "request", reject_expired_tokens)
+    monkeypatch.setattr(requeue.time, "sleep", confirm_later)
+    assert poll.main() == (0 if resends else trigger.UNREADABLE)
+    assert rig.api.events.count("cancel") == 1
+    assert ("sync" in rig.api.events) is resends
+    if not resends:
+        assert cancelled_at is not None
+        assert rig.seconds - cancelled_at == unreadable_seconds
 
 
 @pytest.mark.parametrize("outage", ["pods", "job", "readback", "cancel"])
@@ -229,13 +266,12 @@ def test_legacy_waits_and_malformed_optional_members_keep_the_original_deadline(
     assert wait.deadline(60) == rig.now() + timedelta(seconds=60)
 
 
-@pytest.mark.parametrize("lookup_succeeds", [True, False])
-def test_prelaunch_wait_records_scheduler_and_holder_without_holding_the_lease(
-    rig: Rig, lookup_succeeds: bool, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("has_other_sync", [True, False])
+def test_prelaunch_wait_reports_another_sync_without_reading_its_connection(
+    rig: Rig, has_other_sync: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig.api.workflow.clear()
     rig.states.clear()
-    rig.fail_holder = not lookup_succeeds
     newest = pod(17, scheduled=True, connection=OTHER_NEW, uid="example-new", born=STARTED + timedelta(seconds=1))
     own = pod(16, scheduled=True, uid="example-own", born=STARTED - timedelta(seconds=1))
     oldest = pod(18, scheduled=True, connection=OTHER, deleting=True, uid="example-holder")
@@ -245,13 +281,14 @@ def test_prelaunch_wait_records_scheduler_and_holder_without_holding_the_lease(
         sleeping(seconds)
         rig.pods.clear()
 
-    rig.active = [newest, oldest, own]
+    rig.active = [newest, oldest, own] if has_other_sync else [own]
     monkeypatch.setattr(trigger.time, "sleep", release)
     assert trigger.workflow_launch(BASE).job_id == 21
     wait = CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT])
     assert wait.reason == REASON[:500]
-    assert wait.holder == ("example-main" if lookup_succeeds else None)
-    assert rig.api.events.index("release") < rig.api.events.index("holder") < rig.api.events.index("wait-start")
+    assert wait.holder == ("Another sync" if has_other_sync else None)
+    assert "holder" not in rig.api.events
+    assert rig.api.events.index("release") < rig.api.events.index("wait-start")
     assert rig.api.events.count("sleep") == 1
 
 
@@ -264,13 +301,13 @@ def test_wait_updates_the_holder_without_resetting_its_start(rig: Rig, monkeypat
         rig.sleep(seconds)
         if not first_wait:
             first_wait.append(CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT]))
-            rig.active = [pod(17, scheduled=True, connection=OTHER_NEW, uid="example-new")]
+            rig.active = []
         else:
             rig.pods.clear()
 
     monkeypatch.setattr(trigger.time, "sleep", release)
     assert trigger.workflow_launch(BASE).job_id == 21
     final = CapacityWait.model_validate_json(rig.api.workflow[CAPACITY_WAIT])
-    assert first_wait[0].holder == "example-main"
-    assert final.holder == "example-next"
+    assert first_wait[0].holder == "Another sync"
+    assert final.holder is None
     assert final.started_at == first_wait[0].started_at

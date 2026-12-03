@@ -501,9 +501,10 @@ The check subtracts requests from visible, scheduled DaemonSet and mirror pods t
 If matching nodes exist and none can hold the estimate, the step records `airbyte_pod_too_large` and fails before submission.
 If no node matches the selector, the step waits for capacity.
 If the scheduler cannot place the first replication attempt for the configured interval, the poll step cancels the Airbyte job.
-The poll step waits for capacity and uses the existing admission check to send a new job.
+The poll step uses its configured outage limit to wait for cancellation confirmation.
+After confirmation, the poll step waits for capacity and uses the existing admission check to send a new job.
 The Workflow annotation records the withdrawn job and the start of the capacity episode.
-It also records the scheduler reason and the name of the connection that holds capacity, when available.
+It also records the scheduler reason when available. It uses a generic label when another sync holds capacity.
 The default wait limit is six hours from the start of the episode.
 At the limit, the step closes the wait and records `airbyte_capacity_wait_exceeded`.
 The step can stop the load when the observer is down.

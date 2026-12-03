@@ -43,10 +43,9 @@ from airbyte_launch import (
 )
 from airbyte_requeue import (
     abandon_withdrawal,
+    capacity_holder,
     commit_wait,
     finish_withdrawal,
-    holder_connection,
-    holder_name,
     resend_ready,
     scheduling_reason,
     superseded_wait,
@@ -317,13 +316,12 @@ def launch(
     read_deadline = (
         time.monotonic() + workflow_read_seconds if workflow_read_seconds and workflow_read_seconds > 0 else None
     )
-    outage = CheckOutage(workflow_read_seconds or unreadable_window)
+    outage_seconds = workflow_read_seconds or unreadable_window
+    outage = CheckOutage(outage_seconds)
     capacity = None
     conflicts = 0
     initial_read = True
     confirmed_withdrawal = None
-    holder_id = None
-    holder = None
     while conflicts < WRITE_ATTEMPTS:
         started = time.monotonic()
         claim_written = False
@@ -345,7 +343,7 @@ def launch(
                     capacity = Admission(store)
                 if not withdrawal.withdrawal_confirmed:
                     operation = "Confirm the Airbyte job withdrawal"
-                    if not finish_withdrawal(capacity, url, oauth_token(), prior, withdrawal, jobs, unreadable_window):
+                    if not finish_withdrawal(capacity, url, oauth_token, prior, withdrawal, jobs, outage_seconds):
                         if abandon_withdrawal(store, metadata, withdrawal, prior.attempt):
                             return prior
                         conflicts += 1
@@ -468,10 +466,7 @@ def launch(
                     return save_receipt(store, claim, result)
 
             operation = "Record the Workflow capacity wait"
-            current_holder = holder_connection(placement.active_jobs, connection)
-            if current_holder != holder_id:
-                holder = holder_name(url, token, current_holder) if current_holder is not None else None
-                holder_id = current_holder
+            holder = capacity_holder(placement.active_jobs, connection)
             reason = withdrawal.reason if withdrawal is not None else scheduling_reason(placement.reason)
             try:
                 wait, wait_written = start_wait(store, metadata, attempt, reason=reason, holder=holder)

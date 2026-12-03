@@ -124,7 +124,7 @@ request gets 401.
 6. The timeline shows Bronze, Silver, Identity, and Gold. It distinguishes two wait reasons.
    These are a writer lock and cluster capacity.
    The timeline counts capacity waits before and between Airbyte submissions as queued time.
-   The page shows the scheduler reason and the connection that holds capacity when these details are available.
+   The page shows the scheduler reason when available. It uses a generic label when another sync holds capacity.
    The capacity warning starts when the episode exceeds three hours. The episode includes all withdrawals for that execution.
    For a writer lock, the warning starts after three hours of waiting.
 7. Before Gold succeeds, the service stops a workflow after more than six hours of waiting for a writer lock.

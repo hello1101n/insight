@@ -94,7 +94,6 @@ class Rig:
     lose_cancel_reply: bool = False
     lose_send_reply: bool = False
     release_holder: bool = True
-    fail_holder: bool = False
     fail_job_reads: int = 0
     fail_pod_reads: int = 0
     fail_readback: bool = False
@@ -239,20 +238,12 @@ class Rig:
             ).encode()
         if path == "/api/v1/connections/sync":
             return self.send()
-        names = {OTHER: "example-main", OTHER_NEW: "example-next"}
-        connections = {str(connection): connection for connection in names}
-        connection = connections.get(json.loads(body or b"{}").get("connectionId"))
-        if path == "/api/v1/connections/get" and connection is not None:
-            assert not self.api.lease.get("holderIdentity")
-            assert timeout <= 5
+        if path == "/api/v1/connections/get" and json.loads(body or b"{}").get("connectionId") in {
+            str(OTHER),
+            str(OTHER_NEW),
+        }:
             self.api.events.append("holder")
-            if self.fail_holder:
-                raise TimeoutError
-            return (
-                requeue.ConnectionName(connectionId=connection, name=names[connection])
-                .model_dump_json(by_alias=True)
-                .encode()
-            )
+            raise AssertionError("A capacity wait must not read another sync's connection name")
         return self.api.airbyte(url, token, body)
 
     def cancel(self, job: int) -> bytes:

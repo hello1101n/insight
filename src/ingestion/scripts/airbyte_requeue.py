@@ -29,7 +29,6 @@ from pod_capacity import Condition, Pod
 from pydantic import Field, JsonValue, NonNegativeInt
 
 MAX_PROBE_DELAY_SECONDS = 1800
-MAX_CANCEL_CONFIRMATION_SECONDS = 120
 MAX_REASON_CHARS = 500
 TERMINAL_JOBS = {"succeeded", "failed", "cancelled"}
 
@@ -80,11 +79,6 @@ class JobState(Response):
         return len(self.attempts) == 1 and self.attempts[0].attempt.id == 0 and not self.attempts[0].attempt.started()
 
 
-class ConnectionName(Response):
-    id: UUID = Field(alias="connectionId")
-    name: str
-
-
 def scheduling_reason(message: str | None) -> str | None:
     return message[:MAX_REASON_CHARS] if message else None
 
@@ -102,25 +96,10 @@ def replication_connections(pods: Iterable[Pod]) -> Iterator[tuple[Pod, UUID]]:
         yield pod, connection
 
 
-def holder_connection(pods: Iterable[Pod], connection: UUID) -> UUID | None:
-    oldest = None
-    for pod, holder in replication_connections(pods):
-        if holder == connection:
-            continue
-        order = pod.metadata.created_at or datetime.max.replace(tzinfo=UTC), pod.metadata.name
-        if oldest is None or order < oldest[0]:
-            oldest = (order, holder)
-    return oldest[1] if oldest is not None else None
-
-
-def holder_name(url: str, token: str, connection: UUID) -> str | None:
-    body = json.dumps({"connectionId": str(connection)}).encode()
-    try:
-        response = request(f"{url}/api/v1/connections/get", token, body, timeout=CLAIM_WRITE_TIMEOUT_SECONDS)
-        holder = parse_response(ConnectionName, response)
-    except (OSError, ValueError):
-        return None
-    return holder.name if holder.id == connection and holder.name else None
+def capacity_holder(pods: Iterable[Pod], connection: UUID) -> str | None:
+    if any(holder != connection for _, holder in replication_connections(pods)):
+        return "Another sync"
+    return None
 
 
 def resend_ready(wait: CapacityWait, active_jobs: Iterable[Pod], now: datetime, threshold: int) -> bool:
@@ -241,8 +220,7 @@ class Requeue:
         except (OSError, ValueError, CapacityConfigurationError):
             return False
 
-        holder_id = holder_connection(active, claim.connection)
-        holder = holder_name(url, token, holder_id) if holder_id is not None else None
+        holder = capacity_holder(active, claim.connection)
         metadata = self.store.read()
         if superseded_wait(metadata, claim) is not None:
             return True
@@ -346,15 +324,22 @@ class CancelGuard(Enum):
 
 
 def finish_withdrawal(
-    admission: Admission, url: str, token: str, claim: Launch, wait: CapacityWait, jobs: JobHistory, retry_seconds: int
+    admission: Admission,
+    url: str,
+    oauth_token: Callable[[], str],
+    claim: Launch,
+    wait: CapacityWait,
+    jobs: JobHistory,
+    retry_seconds: int,
 ) -> bool:
     log = insight_logging.configure("airbyte-sync")
-    deadline = time.monotonic() + min(retry_seconds, MAX_CANCEL_CONFIRMATION_SECONDS)
+    deadline = time.monotonic() + retry_seconds
     cancel_sent = False
     await_terminal = False
     cancel_error: urllib.error.HTTPError | None = None
     while True:
         try:
+            token = oauth_token()
             state = read_job(url, token, claim)
             status = state.job.status
             if status == "cancelled":
