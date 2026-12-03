@@ -38,6 +38,13 @@ ingest:
   tokenSecret: insight-v3-core-token
   tokenKey: token
 
+# Secret with the private key of the `insight-v3` service principal, mounted
+# at /keys/insight-v3.key.pem. Empty mounts nothing; the config Secret must
+# then leave `service_token_endpoint` unset, or the pod does not start.
+serviceKey:
+  secret: ""
+  key: key.pem
+
 # Pre-created Secret carrying these gears-rust leaf overrides:
 #   APP__gears__insight_v3_core__config__clickhouse_url
 #   APP__gears__insight_v3_core__config__clickhouse_database
