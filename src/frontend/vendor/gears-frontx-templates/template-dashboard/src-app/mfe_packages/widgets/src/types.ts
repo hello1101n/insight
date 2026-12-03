@@ -125,6 +125,8 @@ export interface GridColumn {
    * a number from 0 to 1 as a bar with its percent; `sparkline` a list of numbers or nulls as a small line.
    */
   kind?: 'text' | 'badge' | 'progress' | 'sparkline';
+  /** A progress column only: `full` draws a value above 1 as a full bar with its own percent; `fail` (the default) fails the grid's check. */
+  above_one?: 'fail' | 'full';
   /** A badge column only: the tone of each value; a value with no tone draws neutral. */
   tones?: Tones;
 }
