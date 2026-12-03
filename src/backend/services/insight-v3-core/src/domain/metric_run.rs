@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 
 use super::datasets::{self, Datasets};
@@ -9,7 +11,8 @@ use super::query::composite::{Composite, CompositeError};
 use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
 use super::query::metric_query::{
-    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
+    ColumnKind, CompiledQuery, FieldLabel, MetricQuery, MetricQueryError, MetricRunner, People,
+    RunResult,
 };
 use super::query::time_window::{Period, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
@@ -21,6 +24,7 @@ use crate::domain::query::metric_query::TableEngine;
 pub(crate) struct Prepared {
     pub(crate) compiled: CompiledQuery,
     pub(crate) kinds: Vec<(String, ColumnKind)>,
+    pub(crate) labels: BTreeMap<String, FieldLabel>,
     pub(crate) own_order: Option<(String, bool)>,
     pub(crate) source: Source,
     pub(crate) body: serde_json::Value,
@@ -263,6 +267,7 @@ impl<'a> MetricRuns<'a> {
 
             return Ok(Prepared {
                 kinds: metric.column_kinds(None, bucketed),
+                labels: metric.labels(),
                 compiled,
                 own_order,
                 source: Source::Table {
@@ -290,6 +295,7 @@ impl<'a> MetricRuns<'a> {
 
         Ok(Prepared {
             kinds: metric.column_kinds(Some(&declaration), bucketed),
+            labels: metric.labels(),
             compiled,
             own_order,
             source: Source::Dataset { table },

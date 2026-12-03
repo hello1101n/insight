@@ -56,6 +56,19 @@ impl TryFrom<Value> for Rest {
     }
 }
 
+impl Top {
+    pub(super) fn by(&self) -> &str {
+        &self.by
+    }
+
+    pub(super) fn folded_label(&self) -> Option<&str> {
+        match &self.other {
+            Rest::Dropped => None,
+            Rest::Folded(label) => Some(label),
+        }
+    }
+}
+
 impl MetricQuery {
     fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
         let groups: Vec<&str> = self

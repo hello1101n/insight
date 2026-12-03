@@ -26,6 +26,16 @@ pub(crate) struct DrawnWidget {
     labels: BTreeMap<String, FieldLabel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     currencies: BTreeMap<String, Currency>,
+    records: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top: Option<Top>,
+}
+
+#[derive(Debug, Serialize)]
+struct Top {
+    by: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -33,6 +43,8 @@ struct DrawnReading {
     clock: Option<EffectiveClock>,
     compiled: Option<CompiledQuery>,
     labels: BTreeMap<String, FieldLabel>,
+    combines: bool,
+    top: Option<Top>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +80,16 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
-            let detail_windowed = self.detail_windowed(&stored.body).await?;
+            let detail = self.detail_of(&stored.body).await?;
+            // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
+            let detail_windowed = match &detail {
+                Some(body) => self.clock_of(DefinitionKind::Metric, body).await.is_some(),
+                None => false,
+            };
+            // INVARIANT: the drilldown reads the detail metric when the widget names one, and a composite metric has no records.
+            let records = detail
+                .as_ref()
+                .map_or(!reading.combines, |body| !Metric::combines(body));
             let (percents, units, currencies) = reading
                 .compiled
                 .map(|compiled| {
@@ -90,6 +111,8 @@ impl Surfaces<'_> {
                 units,
                 labels: reading.labels,
                 currencies,
+                records,
+                top: reading.top,
             });
         }
 
@@ -145,23 +168,17 @@ impl Surfaces<'_> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
     }
 
-    // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
-    async fn detail_windowed(&self, widget: &Value) -> Result<bool, CustomError> {
+    async fn detail_of(&self, widget: &Value) -> Result<Option<Value>, CustomError> {
         let Some(detail) =
             kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
         else {
-            return Ok(false);
-        };
-        let Some(body) = self
-            .definitions
-            .get(DefinitionKind::Metric, &detail)
-            .await
-            .map_err(CustomError::Store)?
-        else {
-            return Ok(false);
+            return Ok(None);
         };
 
-        Ok(self.clock_of(DefinitionKind::Metric, &body).await.is_some())
+        self.definitions
+            .get(DefinitionKind::Metric, &detail)
+            .await
+            .map_err(CustomError::Store)
     }
 
     async fn drawn_reading(
@@ -199,14 +216,23 @@ impl Surfaces<'_> {
                 None
             }
         };
-        let labels = Metric::parse(body)
-            .map(|parsed| parsed.labels())
-            .unwrap_or_default();
+        let combines = Metric::combines(&body);
+        let parsed = Metric::parse(body).ok();
+        let labels = parsed.as_ref().map(Metric::labels).unwrap_or_default();
+        let top = parsed
+            .as_ref()
+            .and_then(Metric::ranking)
+            .map(|ranking| Top {
+                by: ranking.by.to_owned(),
+                other: ranking.other.map(str::to_owned),
+            });
 
         Ok(DrawnReading {
             clock,
             compiled,
             labels,
+            combines,
+            top,
         })
     }
 }

@@ -318,3 +318,100 @@ async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_t
 
     Ok(())
 }
+
+impl Harness {
+    async fn ranked_metrics(&self) -> R {
+        let ranked = |other: Value| {
+            json!({
+                "table": "merges",
+                "fields": [
+                    { "column": "repo", "type": "string", "as_name": "repo" },
+                    { "agg": "count", "type": "int", "as_name": "merged" }
+                ],
+                "group_by": ["repo"],
+                "top": { "by": "merged", "n": 5, "other": other }
+            })
+        };
+        self.stored(
+            DefinitionKind::Metric,
+            "folded",
+            &ranked(json!("All other repos")),
+        )
+        .await?;
+        self.stored(DefinitionKind::Metric, "dropped", &ranked(json!(false)))
+            .await?;
+        self.stored(
+            DefinitionKind::Metric,
+            "combined",
+            &json!({
+                "combine": { "a": "folded", "b": "dropped" },
+                "group_by": ["repo"],
+                "fields": [{ "as_name": "merged", "field": "a.merged" }]
+            }),
+        )
+        .await
+    }
+
+    async fn board_drawing(&self, widgets: &[(&str, &str, Option<&str>)]) -> R {
+        for (widget, metric, detail) in widgets {
+            let mut body = json!({ "type": "table", "metric": metric, "columns": [] });
+            if let Some(detail) = detail {
+                body["detail"] = json!(detail);
+            }
+            self.stored(DefinitionKind::Widget, widget, &body).await?;
+        }
+        let items: Vec<Value> = widgets
+            .iter()
+            .map(|(widget, ..)| json!({ "widget": widget }))
+            .collect();
+
+        self.stored(
+            DefinitionKind::Dashboard,
+            BOARD,
+            &json!({ "title": "Board", "items": items }),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn each_listed_widget_says_whether_its_drilldown_has_records_and_how_its_metric_ranks() -> R {
+    let harness = Harness::new();
+    harness.ranked_metrics().await?;
+    let folded = json!({ "by": "merged", "other": "All other repos" });
+    let dropped = json!({ "by": "merged" });
+    let cases = [
+        (("folded-widget", "folded", None), true, folded),
+        (("dropped-widget", "dropped", None), true, dropped.clone()),
+        (("combined-widget", "combined", None), false, Value::Null),
+        (
+            ("combined-with-detail", "combined", Some("dropped")),
+            true,
+            Value::Null,
+        ),
+        (
+            ("detail-combined", "dropped", Some("combined")),
+            false,
+            dropped,
+        ),
+    ];
+    let widgets: Vec<_> = cases.iter().map(|(widget, ..)| *widget).collect();
+    harness.board_drawing(&widgets).await?;
+
+    let (status, listed) = harness.listed().await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let drawn = listed["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(drawn.len(), cases.len(), "every widget is listed: {listed}");
+    for (((widget, ..), records, top), drawn) in cases.iter().zip(&drawn) {
+        assert_eq!(drawn["id"], json!(widget), "{drawn}");
+        assert_eq!(drawn["records"], json!(records), "{widget}: {drawn}");
+        assert_eq!(
+            drawn.get("top").cloned().unwrap_or(Value::Null),
+            *top,
+            "{widget}: {drawn}"
+        );
+    }
+
+    Ok(())
+}

@@ -114,6 +114,12 @@ pub(crate) struct MetricQuery {
     top: Option<Box<Top>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ranking<'a> {
+    pub(crate) by: &'a str,
+    pub(crate) other: Option<&'a str>,
+}
+
 impl MetricQuery {
     pub(crate) fn dataset(&self) -> Option<&str> {
         self.dataset.as_deref()
@@ -187,6 +193,13 @@ impl MetricQuery {
         }
 
         named
+    }
+
+    pub(crate) fn ranking(&self) -> Option<Ranking<'_>> {
+        self.top.as_deref().map(|top| Ranking {
+            by: top.by(),
+            other: top.folded_label(),
+        })
     }
 
     pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
