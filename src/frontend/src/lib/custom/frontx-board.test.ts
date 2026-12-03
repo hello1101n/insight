@@ -10,6 +10,7 @@ import type {
   Widget,
 } from "@/api/custom-client";
 import { groupedNumber } from "@/components/custom/chart-format";
+import { formatMetricValue, formatTableDate } from "@/lib/format";
 import {
   frontxAnswer,
   frontxBoard,
@@ -20,8 +21,11 @@ import {
 import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
 // WORKAROUND: the FrontX widgets write a number with this module, and the package does not export it.
 import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
-// WORKAROUND: the FrontX grid writes a cell with this module, and the package does not export it.
-import { shownTextOf } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
+// WORKAROUND: the FrontX grid writes and sorts a cell with this module, and the package does not export it.
+import {
+  shownTextOf,
+  sortRows,
+} from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/grid/gridModel";
 
 const CLOCK = { field: "day", from: "metric" } as const;
 
@@ -104,6 +108,13 @@ const ALL = Object.values(WIDGETS);
 function dashboardOf(board: ReturnType<typeof frontxBoard>): FrontxDashboard {
   return board.file.instances[0] as unknown as FrontxDashboard;
 }
+
+type GridCell = Parameters<typeof shownTextOf>[0];
+
+const partsOf = (duration: string) =>
+  [...duration.matchAll(/(-?[\d,]+) ?([a-z])/g)].map(
+    ([, count, unit]) => `${count}${unit}`
+  );
 
 // FrontX types a cell's data binding as unknown; the board always sets one.
 interface Bound {
@@ -794,6 +805,30 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("writes a table date cell as the current table does, and sorts it by its date", () => {
+    const table: Widget = { type: "table", metric: "m", columns: ["day"] };
+    const days = [
+      "2026-10-02 00:00:00.000",
+      "2026-09-15 14:30:00",
+      "2026-08-01",
+    ];
+    const { data } = drawnData(table, [], {
+      columns: ["day"],
+      rows: days.map((day) => [day]),
+    });
+    const cells = (data as { rows: GridCell[][] }).rows.map(([cell]) => cell);
+    const textOf = (cell: GridCell) =>
+      shownTextOf(cell, { key: "c0" }, undefined, "en");
+    const ascending = sortRows(cells, (cell) => cell, "asc", "en");
+
+    expect(cells.map(textOf)).toEqual(days.map(formatTableDate));
+    expect(ascending.map(textOf)).toEqual([
+      "1 Aug 2026",
+      "15 Sep 2026, 14:30",
+      "2 Oct 2026",
+    ]);
+  });
+
   it("gives every series each x in row order, so the dates of a series that starts later stay in place", () => {
     const stacked: Widget = {
       type: "bar",
@@ -944,6 +979,31 @@ describe("frontxBoard data", () => {
     });
   });
 
+  it("names a pie slice whose label is null with a dash, as a series with no name", () => {
+    const pie: Widget = {
+      type: "pie",
+      metric: "m",
+      label: "state",
+      value: "n",
+    };
+    const answer = {
+      columns: ["state", "n"],
+      rows: [
+        ["open", 3],
+        [null, 2],
+        [2024, 1],
+      ],
+    };
+
+    expect(drawnData(pie, [], answer).data).toEqual({
+      slices: [
+        { label: "open", value: 3 },
+        { label: "—", value: 2 },
+        { label: 2024, value: 1 },
+      ],
+    });
+  });
+
   it("writes a true or false value as its text, as the current chart and table do, since FrontX takes text and numbers only", () => {
     const answer = {
       columns: ["automated", "n"],
@@ -1025,6 +1085,25 @@ describe("frontxBoard x values", () => {
         "Dec 31, 2026",
         "Jan 1, 2027",
       ]);
+    }
+  );
+
+  it.each<[string, Widget]>([
+    ["line over buckets", LINE],
+    ["bar", BAR],
+    ["bar with a series column", STACKED],
+  ])(
+    "writes the month and year for monthly buckets of a %s, and keeps the day for other dates",
+    (kind, body) => {
+      expect(
+        xs(body, ["2023-04-01", "2023-05-01 00:00:00", "team", null]),
+        kind
+      ).toEqual(["Apr 2023", "May 2023", "team", null]);
+      expect(xs(body, ["2023-05-01", "2023-05-08"]), kind).toEqual([
+        "May 1",
+        "May 8",
+      ]);
+      expect(xs(body, ["2023-05-01"]), kind).toEqual(["May 1"]);
     }
   );
 
@@ -1173,7 +1252,7 @@ describe("frontxBoard percent columns", () => {
   });
 });
 
-describe("frontxBoard percent table cells", () => {
+describe("frontxBoard table number cells", () => {
   type GridColumn = Parameters<typeof shownTextOf>[1];
   type GridValue = Parameters<typeof shownTextOf>[0];
   const TABLE: Widget = { type: "table", metric: "m", columns: ["rate"] };
@@ -1197,6 +1276,50 @@ describe("frontxBoard percent table cells", () => {
       groupedNumber(value, "%")
     );
   });
+
+  it.each([
+    4321.789, 4321, 10, 9.876, 1.2249, 0.5, 0, -2.25, -3.14159, 1234567.25,
+    123456789012,
+  ])("writes the number table cell %d as the current table does", (value) => {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      widget("w", TABLE),
+    ]);
+    const [cell] = dashboardOf(board).layout.cells;
+    const [column] = (cell.widget.render as { columns: GridColumn[] }).columns;
+    const { data } = drawnData(TABLE, [], {
+      columns: ["rate"],
+      rows: [[value]],
+    });
+    const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+    expect(shownTextOf(shown, column, cell.widget.value_format, "en")).toBe(
+      groupedNumber(value)
+    );
+  });
+
+  it.each([12.345, 0.0149, 125.5, 16_078.517])(
+    "writes the hours table cell %d h in the hours and minutes the current table shows, never in days",
+    (value) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        { ...widget("w", TABLE), units: { rate: "h" } },
+      ]);
+      const [cell] = dashboardOf(board).layout.cells;
+      const [column] = (cell.widget.render as { columns: GridColumn[] })
+        .columns;
+      const { data } = drawnData(
+        TABLE,
+        [],
+        { columns: ["rate"], rows: [[value]] },
+        undefined,
+        { rate: "h" }
+      );
+      const [[shown]] = (data as { rows: GridValue[][] }).rows;
+
+      expect(
+        partsOf(shownTextOf(shown, column, cell.widget.value_format, "en"))
+      ).toEqual(partsOf(groupedNumber(value, "h")));
+    }
+  );
 });
 
 describe("frontxBoard duration columns", () => {
@@ -1211,22 +1334,38 @@ describe("frontxBoard duration columns", () => {
     const { format, data } = drawnData(
       LEAD,
       [],
-      { columns: ["lead"], rows: [[52]] },
+      { columns: ["lead"], rows: [[200]] },
       undefined,
-      { lead: "h" }
+      { lead: "min" }
     );
 
-    expect({ format, data }).toEqual({
-      format: { value_type: "duration", unit: "h", compound: true },
-      data: { value: 52 },
-    });
-    expect(formatValue(52, format, "en")).toBe("2d 4h");
+    expect({ format, data }).toEqual({ format: MINUTES, data: { value: 200 } });
+    expect(formatValue(200, format, "en")).toBe("3h 20m");
   });
 
+  it.each([52, 0.0149, 12.345, 16_078.517, -52.4])(
+    "writes the hours stat %d h in the hours and minutes of the built-in metrics, never in days",
+    (value) => {
+      const { format, data } = drawnData(
+        LEAD,
+        [],
+        { columns: ["lead"], rows: [[value]] },
+        undefined,
+        { lead: "h" }
+      );
+      const shown = formatValue(
+        (data as { value: number }).value,
+        format,
+        "en"
+      );
+
+      expect(partsOf(shown)).toEqual(
+        partsOf(formatMetricValue(value, "decimal", "h"))
+      );
+    }
+  );
+
   it.each<[number, DurationUnit]>([
-    [52, "h"],
-    [0.0149, "h"],
-    [12.345, "h"],
     [90, "s"],
     [59.6, "s"],
     [0.4, "ms"],
@@ -1401,6 +1540,37 @@ describe("frontxBoard options", () => {
     expect(renderOf(plain)).not.toHaveProperty("series_tones");
   });
 
+  it("names a blank series value and its colour with a dash, and leaves out a colour FrontX cannot name, so the bar still draws", () => {
+    const long = "x".repeat(65);
+    const toned: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "team",
+      y: "n",
+      series: "outcome",
+      colors: { "": "neutral", ok: "success", [long]: "danger" },
+    };
+    const answer = {
+      columns: ["team", "outcome", "n"],
+      rows: [
+        ["Atlas", "", 2],
+        ["Atlas", "ok", 3],
+      ],
+    };
+    const names = (
+      drawnData(toned, [], answer).data as { series: { name: string }[] }
+    ).series.map((series) => series.name);
+
+    expect(renderOf(toned)).toMatchObject({
+      series_tones: { "—": "neutral", ok: "success" },
+    });
+    expect(Object.keys(renderOf(toned).series_tones as object)).toEqual([
+      "—",
+      "ok",
+    ]);
+    expect(names).toEqual(["—", "ok"]);
+  });
+
   const STAT: Widget = { type: "stat", metric: "m", value: "n", label: "runs" };
   const now = { columns: ["n"], rows: [[125]] };
 
@@ -1470,6 +1640,24 @@ describe("frontxBoard options", () => {
       [],
       frontxAnswer({ columns: ["n"], rows: [] }, STAT),
       null,
+    ],
+    [
+      "no reference when the previous value is 0, since no change from it can be computed",
+      [],
+      frontxAnswer({ columns: ["n"], rows: [[0]] }, STAT),
+      null,
+    ],
+    [
+      "no reference when the previous value rounds to 0",
+      [],
+      frontxAnswer({ columns: ["n"], rows: [[0.004]] }, STAT),
+      null,
+    ],
+    [
+      "a previous 0 on a percent column, since the change is in points",
+      ["n"],
+      frontxAnswer({ columns: ["n"], rows: [[0]] }, STAT),
+      0,
     ],
   ])("gives a compared stat %s", (_, percents, previous, reference) => {
     const data = compared({ ...STAT, compare: {} }, percents, previous) as {
@@ -1717,6 +1905,23 @@ describe("frontxBoard new types", () => {
     });
   });
 
+  it("writes the month and year on the x of a matrix heatmap over monthly buckets", () => {
+    const answer = {
+      columns: ["bucket", "team", "n"],
+      rows: [
+        ["2026-10-01", "Atlas", 4],
+        ["2026-11-01", "Atlas", 2],
+      ],
+    };
+
+    expect(drawnData(MATRIX, [], answer, "PQC").data).toEqual({
+      rows: [
+        { x: "Oct 2026", y: "Atlas", value: 4 },
+        { x: "Nov 2026", y: "Atlas", value: 2 },
+      ],
+    });
+  });
+
   it("draws a calendar heatmap over daily buckets with one tile per dated row, as a fraction on a percent column", () => {
     const answer = {
       columns: ["bucket", "n"],
@@ -1741,6 +1946,36 @@ describe("frontxBoard new types", () => {
       },
     });
   });
+
+  it.each([11.9166, 1484.2667, 0.12345, -3.14159, 40])(
+    "writes the heatmap value %d as the current heatmap table does",
+    (value) => {
+      const calendar = drawnData(
+        CALENDAR,
+        [],
+        { columns: ["bucket", "n"], rows: [["2026-11-03", value]] },
+        "P30D"
+      );
+      const matrix = drawnData(
+        MATRIX,
+        [],
+        {
+          columns: ["bucket", "team", "n"],
+          rows: [["2026-11-03", "Atlas", value]],
+        },
+        "PQC"
+      );
+      const shown = ({ data, format }: typeof calendar) =>
+        formatValue(
+          (data as { rows: { value: number }[] }).rows[0].value,
+          format,
+          "en"
+        );
+
+      expect(shown(calendar)).toBe(groupedNumber(value));
+      expect(shown(matrix)).toBe(groupedNumber(value));
+    }
+  );
 
   it("draws a calendar heatmap over wider buckets as bars over time", () => {
     const answer = {
@@ -1819,6 +2054,37 @@ describe("frontxBoard new types", () => {
     });
     expect(data.items[1]).toEqual({ label: "repo-68", value: 68, group: null });
     expect(data.items.at(-1)?.value).toBe(10);
+  });
+
+  it("leaves out a treemap row of 0 or below, which has no area and makes FrontX fail the whole treemap", () => {
+    const { data } = drawnData(TREEMAP, [], {
+      columns: ["repo", "n"],
+      rows: [
+        ["refund", -563],
+        ["web", 40],
+        ["idle", 0],
+        ["unknown", null],
+        ["api", 12],
+      ],
+    }) as { data: { items: { label: string; value: unknown }[] } };
+
+    expect(data.items.map((item) => [item.label, item.value])).toEqual([
+      ["web", 40],
+      ["api", 12],
+      ["unknown", null],
+    ]);
+  });
+
+  it("draws a treemap whose rows are all 0 or below as one empty tile", () => {
+    expect(
+      drawnData(TREEMAP, [], {
+        columns: ["repo", "n"],
+        rows: [
+          ["refund", -5],
+          ["idle", 0],
+        ],
+      }).data
+    ).toEqual({ items: [{ label: "—", value: null, group: null }] });
   });
 
   it("names a treemap tile with no name by a dash, and cuts a long name and group", () => {

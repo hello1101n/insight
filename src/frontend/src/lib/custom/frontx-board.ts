@@ -27,6 +27,7 @@ import { runOptions } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { dailyBuckets } from "@/lib/custom/time-range";
+import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
 export interface FrontxBoard {
   dashboardId: string;
@@ -53,6 +54,9 @@ const TREEMAP_GROUP = 40;
 
 // INVARIANT: a FrontX funnel stage label holds 1 to 80 characters.
 const FUNNEL_LABEL = 80;
+
+// INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
+const TONE_NAME = 64;
 
 const NO_NAME = "—";
 
@@ -112,7 +116,10 @@ function formatOf({ percents = [], units = {} }: DashboardWidget): FormatOf {
 
     const unit = units[columns[0]];
     if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
-    return { value_type: "duration", unit, compound: true };
+    // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
+    return unit === HOURS_UNIT
+      ? { value_type: "duration", unit, compound: true, compound_from: unit }
+      : { value_type: "duration", unit, compound: true };
   };
 }
 
@@ -128,15 +135,30 @@ const LINK = cel(String.raw`^https?://\S+$`);
 const linked = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${LINK}) ? dyn({'text': ${value}, 'href': ${value}}) : dyn(${value}))`;
 
+// WORKAROUND: the FrontX grid writes up to three decimals, and the current table rounds a plain number as `rounded` does.
+const tableCell = (value: string) =>
+  `(type(${value}) == double || type(${value}) == int ? dyn(${rounded(`double(${value})`)}) : ${linked(value)})`;
+
 const isDate = (value: string) =>
   `(type(${value}) == string && ${value}.matches(${DATE}))`;
 
-const spansYears = `cel.bind(ys, response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x].substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
+const datedX = `response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x])`;
 
-// WORKAROUND: a FrontX category axis writes a date as it arrives, and the current chart writes `Nov 3`.
-// INVARIANT: the transform binds `w` to whether the x column spans more than one year.
-const shortDate = (value: string) =>
-  `(${isDate(value)} ? dyn(${MONTHS}[int(${value}.substring(5, 7)) - 1] + ' ' + string(int(${value}.substring(8, 10))) + (w ? ', ' + ${value}.substring(0, 4) : '')) : ${value})`;
+const spansYears = `cel.bind(ys, ${datedX}.map(d, d.substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
+
+const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01'))`;
+
+// INVARIANT: `w` tells whether the x dates span more than one year, and `m` whether two or more fall each on a first of the month.
+const dated = (body: string) =>
+  `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, ${body}))`;
+
+// WORKAROUND: a FrontX category axis writes a date as it arrives, and the current chart writes `Nov 3`. A monthly bucket shows as `Nov 2026`.
+const shortDate = (value: string) => {
+  const month = `${MONTHS}[int(${value}.substring(5, 7)) - 1] + ' '`;
+  const year = `${value}.substring(0, 4)`;
+  const day = `string(int(${value}.substring(8, 10))) + (w ? ', ' + ${year} : '')`;
+  return `(${isDate(value)} ? dyn(${month} + (m ? ${year} : ${day})) : ${value})`;
+};
 
 function dataWidgetId(type: string, key: string): string {
   return `${DATA_WIDGET_TYPE_ID}frontx.dashboard.widget.${type}.v1~${uuidv5(key, NAMESPACE)}`;
@@ -203,7 +225,7 @@ function chart(
       y_axis: { type: "value" },
       ...render,
     },
-    transform: `cel.bind(x, ${column(x)}, cel.bind(w, ${spansYears}, cel.bind(y, ${column(y)}, {'series': ${series(point, cel(y))}})))`,
+    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(y))}})`)})`,
   };
 }
 
@@ -230,7 +252,16 @@ function oneSeries(
 }
 
 // INVARIANT: the transform binds `v` to one distinct value of the series column.
-const seriesName = `(v == null ? ${cel(NO_NAME)} : string(v))`;
+const seriesName = `(v == null || string(v) == '' ? ${cel(NO_NAME)} : string(v))`;
+
+// INVARIANT: a blank series value draws as the dash, so its tone goes by the dash too.
+function seriesTones(colors: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(colors)
+      .map(([name, tone]) => [name === "" ? NO_NAME : name, tone])
+      .filter(([name]) => [...name].length <= TONE_NAME)
+  );
+}
 
 function seriesPerValue(
   widget: Widget & { x: string; y: string; series: string },
@@ -267,6 +298,7 @@ function targetLines(
 }
 
 // INVARIANT: the host adds `previous` only to the answer of a compared stat over a bounded range.
+// INVARIANT: a change from 0 has no percent, so a stat that is not a percent gets no reference of 0, as the current stat shows no change.
 function previousFigure(
   value: string,
   percent: boolean,
@@ -279,8 +311,11 @@ function previousFigure(
     percent,
     round ? rounded : undefined
   );
+  const comparable = percent
+    ? figure
+    : `cel.bind(f, ${figure}, type(f) == double && f == 0.0 ? dyn(null) : f)`;
 
-  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${figure}))`;
+  return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
 const clipped = (text: string, most: number) =>
@@ -296,14 +331,19 @@ function heatmap(
   format: ValueFormat | undefined,
   daily: boolean
 ): Drawn {
-  const value = number("r", "v", isPercent(format));
+  const value = number(
+    "r",
+    "v",
+    isPercent(format),
+    isDuration(format) ? undefined : rounded
+  );
 
   if (widget.y !== undefined) {
     return {
       ...formatted(format),
       type: "heatmap",
       render: {},
-      transform: `cel.bind(x, ${column(widget.x)}, cel.bind(w, ${spansYears}, cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))))`,
+      transform: `cel.bind(x, ${column(widget.x)}, ${dated(`cel.bind(y, ${column(widget.y)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.map(r, {'x': ${shortDate("r[x]")}, 'y': r[y], 'value': ${value}})}))`)})`,
     };
   }
   if (!daily) {
@@ -414,6 +454,11 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
   switch (widget.type) {
     case "table": {
       const formats = widget.columns.map((name) => format(name));
+      const cellOf = (name: string, shown: ValueFormat | undefined) => {
+        const at = `r[${column(name)}]`;
+        if (isPercent(shown)) return number("r", column(name), true, rounded);
+        return isDuration(shown) ? linked(at) : tableCell(at);
+      };
       return {
         type: "grid",
         render: {
@@ -425,7 +470,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           column_widths: "content",
           page_sizes: [TABLE_ROWS],
         },
-        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => (isPercent(formats[index]) ? number("r", column(name), true, rounded) : linked(`r[${column(name)}]`))).join(", ")}]), 'total_rows': size(response.rows)}`,
+        transform: `{'rows': response.shownRows.map(r, [${widget.columns.map((name, index) => cellOf(name, formats[index])).join(", ")}]), 'total_rows': size(response.rows)}`,
       };
     }
     case "line":
@@ -451,7 +496,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
       const round = widget.labels && !shown ? tenths : undefined;
       const render = {
         ...width,
-        ...(widget.colors ? { series_tones: widget.colors } : {}),
+        ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
         ...(widget.horizontal ? { orientation: "horizontal" } : {}),
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
@@ -512,7 +557,7 @@ function drawn(widget: Widget, format: FormatOf, daily: boolean): Drawn | Note {
           radius: ["80%"],
           legend_position: "right",
         },
-        transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': r[l], 'value': ${number("r", "v", isPercent(shown))}})}))`,
+        transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': (r[l] == null ? dyn(${cel(NO_NAME)}) : dyn(r[l])), 'value': ${number("r", "v", isPercent(shown))}})}))`,
       };
     }
     case "heatmap":
@@ -698,6 +743,7 @@ export function frontxBoard(
   };
 }
 
+// INVARIANT: FrontX fails a whole treemap on one value below 0, and a tile of 0 or below has no area.
 function largestRows(result: MetricResult, value: string): unknown[][] {
   const at = result.columns.indexOf(value);
   const size = (row: unknown[]) => {
@@ -706,6 +752,7 @@ function largestRows(result: MetricResult, value: string): unknown[][] {
   };
 
   return result.rows
+    .filter((row) => row[at] == null || size(row) > 0)
     .toSorted((a, b) => size(b) - size(a))
     .slice(0, TREEMAP_ITEMS);
 }
@@ -718,6 +765,12 @@ const scalar = (value: unknown) =>
   value === null || typeof value === "string" || typeof value === "number"
     ? value
     : String(value);
+
+// INVARIANT: a FrontX grid sorts a cell by its value, so a date cell keeps the warehouse text, which sorts as its date.
+const tableValue = (value: unknown) => {
+  const text = formatTableDate(value);
+  return text === null ? value : { text, value };
+};
 
 export function frontxAnswer(
   answer: MetricResult,
@@ -748,7 +801,7 @@ export function frontxAnswer(
     shownRows:
       widget.type === "treemap"
         ? largestRows(result, widget.value)
-        : result.rows.slice(0, TABLE_ROWS),
+        : result.rows.slice(0, TABLE_ROWS).map((row) => row.map(tableValue)),
   };
 }
 
