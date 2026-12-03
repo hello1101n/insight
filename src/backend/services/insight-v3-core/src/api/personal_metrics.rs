@@ -355,7 +355,7 @@ fn listed_json(listed: &Listed, names: &HashMap<PersonId, String>) -> Value {
         })
     });
 
-    json!({
+    let mut shown = json!({
         "id": personal_metric.id,
         "label": personal_metric.name,
         "unit": personal_metric.settings.unit,
@@ -364,7 +364,12 @@ fn listed_json(listed: &Listed, names: &HashMap<PersonId, String>) -> Value {
         "description": personal_metric.settings.description,
         "calculation": listed.calculation,
         "shared_by": shared_by,
-    })
+    });
+    if let Some(level) = listed.level {
+        shown["p"] = json!(level);
+    }
+
+    shown
 }
 
 fn invalid(field: &str, detail: String) -> CanonicalError {

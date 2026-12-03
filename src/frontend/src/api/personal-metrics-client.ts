@@ -30,6 +30,7 @@ export interface PersonalMetric {
   direction: PersonalDirection;
   description: string | null;
   calculation: PersonalCalculation;
+  p?: number;
   shared_by: PersonalSharedBy | null;
 }
 

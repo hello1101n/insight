@@ -177,6 +177,6 @@ impl Children {
             });
         }
 
-        Ok(composite.compile(&self.admitted, &stacked, window.grain().is_some()))
+        composite.compile(&self.admitted, &stacked, window)
     }
 }

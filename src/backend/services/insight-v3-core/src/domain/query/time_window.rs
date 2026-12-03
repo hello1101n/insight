@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, TimeDelta, Timelike as _, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -8,6 +8,71 @@ pub(crate) enum Grain {
     Day,
     Week,
     Month,
+}
+
+impl Grain {
+    // INVARIANT: this matches the bucket expression of the metric compiler in UTC, with a week
+    // that starts on Monday.
+    fn start_of(self, instant: DateTime<Utc>) -> Result<DateTime<Utc>, WindowError> {
+        let date = instant.date_naive();
+        let start = match self {
+            Self::Hour => date.and_hms_opt(instant.hour(), 0, 0),
+            Self::Day => date.and_hms_opt(0, 0, 0),
+            Self::Week => date
+                .checked_sub_days(Days::new(u64::from(date.weekday().num_days_from_monday())))
+                .and_then(|monday| monday.and_hms_opt(0, 0, 0)),
+            Self::Month => date
+                .with_day(1)
+                .and_then(|first| first.and_hms_opt(0, 0, 0)),
+        };
+
+        Ok(start.ok_or(WindowError::Overflow)?.and_utc())
+    }
+
+    fn after(self, start: DateTime<Utc>) -> Result<DateTime<Utc>, WindowError> {
+        let next = match self {
+            Self::Hour => start.checked_add_signed(TimeDelta::hours(1)),
+            Self::Day => start.checked_add_days(Days::new(1)),
+            Self::Week => start.checked_add_days(Days::new(7)),
+            Self::Month => start.checked_add_months(Months::new(1)),
+        };
+
+        next.ok_or(WindowError::Overflow)
+    }
+
+    fn steps(self, first: DateTime<Utc>, last: DateTime<Utc>) -> i64 {
+        match self {
+            Self::Hour => (last - first).num_hours(),
+            Self::Day => (last - first).num_days(),
+            Self::Week => (last - first).num_days() / 7,
+            Self::Month => {
+                let months = |instant: DateTime<Utc>| {
+                    i64::from(instant.year()) * 12 + i64::from(instant.month0())
+                };
+                months(last) - months(first)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Grid {
+    pub(crate) from: DateTime<Utc>,
+    pub(crate) to: DateTime<Utc>,
+    pub(crate) grain: Grain,
+    pub(crate) buckets: u32,
+}
+
+impl Grid {
+    pub(crate) fn window(self) -> Window {
+        Window::Requested {
+            bounds: Bounds::Finite {
+                from: self.from,
+                to: self.to,
+            },
+            grain: Some(self.grain),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -48,6 +113,39 @@ impl Window {
             Self::Unwindowed => None,
             Self::Requested { grain, .. } => *grain,
         }
+    }
+
+    pub(crate) fn grid(&self) -> Result<Option<Grid>, WindowError> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, to },
+            grain: Some(grain),
+        } = *self
+        else {
+            return Ok(None);
+        };
+
+        let start = grain.start_of(from)?;
+        let first = if start == from {
+            from
+        } else {
+            grain.after(start)?
+        };
+        let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
+            .ok_or(WindowError::Overflow)?;
+        let last = grain.start_of(last_instant)?;
+        let buckets = if last < first {
+            0
+        } else {
+            u32::try_from(grain.steps(first, last).saturating_add(1))
+                .map_err(|_| WindowError::Overflow)?
+        };
+
+        Ok(Some(Grid {
+            from: first,
+            to,
+            grain,
+            buckets,
+        }))
     }
 
     fn previous(self) -> Result<Self, WindowError> {

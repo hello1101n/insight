@@ -367,6 +367,8 @@ pub(crate) enum CompositeError {
         alias: String,
         source: MetricQueryError,
     },
+    #[error(transparent)]
+    Window(#[from] MetricQueryError),
     #[error(
         "a composite metric has no records of its own to show; drill into one of the metrics \
          it combines instead"
