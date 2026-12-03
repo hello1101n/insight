@@ -17,6 +17,8 @@ export interface CartesianSeriesOption {
   line_style?: 'solid' | 'dashed';
   /** A line or area only: a mark with its value on the lowest and/or highest delivered point; on ties, the first point in axis order. */
   mark_extremes?: 'min' | 'max' | 'both';
+  /** A line, or an area outside a stack group, only: whether this series writes its point labels, in place of the chart's point_labels. */
+  point_labels?: 'always' | 'never';
 }
 
 /** A line across the plot at a value: on a value axis a number, on a category x axis a category. */
