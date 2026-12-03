@@ -189,7 +189,11 @@ function failureTexts(admin: boolean): FrameTexts["cannotBeShownFor"] {
 let root: DashboardRoot | undefined;
 
 const appRoot = () =>
-  (root ??= new DashboardRoot({ host, onFailure: reportFailure }));
+  (root ??= new DashboardRoot({
+    host,
+    onFailure: reportFailure,
+    keepWhileReloading: true,
+  }));
 
 function subscribeTheme(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);

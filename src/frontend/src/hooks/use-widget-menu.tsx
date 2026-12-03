@@ -52,7 +52,7 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
   const savedPlace = useRef<number>(undefined);
   const drawnButtons = useRef(new Map<number, HTMLElement>());
 
-  // INVARIANT: a failed save puts the board back, which draws its cells again, so the button drawn now gives the focus to the next one.
+  // INVARIANT: a failed save puts the board back. A cell it draws again gets a new More button, and the button drawn now gives it the focus.
   const failed = (error: unknown, fallback: string) => {
     const place = savedPlace.current;
     const from =
@@ -96,7 +96,9 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
     const pending = refocus.current;
     if (pending?.place !== place || pending.from === button) return;
     refocus.current = undefined;
-    button.focus();
+    // INVARIANT: the board keeps a cell whose widget stays the same, so a refocus can wait past a change. Only focus that fell out moves.
+    const active = button.ownerDocument.activeElement;
+    if (active === null || active === button.ownerDocument.body) button.focus();
   };
 
   const action = (drawn: DashboardWidget, place: number): CellAction => {
@@ -135,7 +137,7 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
   const { target } = shown;
   const size = sizeAt(read, target.place);
   const chart = chartKind(target.widget.body);
-  // INVARIANT: the board reloads its cells after a change, so the new More button at this place takes the focus.
+  // INVARIANT: a change that draws the cell again gives it a new More button at this place, and that button takes the focus.
   const keepFocus = () => {
     savedPlace.current = target.place;
     refocus.current = { place: target.place, from: target.anchor };
