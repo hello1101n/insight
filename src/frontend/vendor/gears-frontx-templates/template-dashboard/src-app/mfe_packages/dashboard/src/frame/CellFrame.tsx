@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useReducer, useRef, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ExpandIcon } from 'lucide-react';
 import {
   Badge,
@@ -190,6 +190,37 @@ function DescriptionBadge({ text }: { text: string }) {
   );
 }
 
+/**
+ * The line under a cell title, cut to two lines. Only when the text overflows the cut, the line is a button that shows
+ * the full text and cuts it again, so keyboard and touch users can read all of it.
+ */
+function Subtitle({ id, text }: { id: string; text: string }) {
+  const line = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const element = line.current;
+    // The full text never overflows, so the line keeps its button until the viewer cuts it again.
+    if (!element || expanded) return undefined;
+    const observer = new ResizeObserver(() => setOverflows(element.scrollHeight > element.clientHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  const toggle = () => setExpanded((open) => !open);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    toggle();
+  };
+  // A <button> does not take the line clamp in every browser, so the clamped line itself takes the button role.
+  const control = overflows ? { role: 'button', tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
+  return (
+    <CardDescription ref={line} id={id} className={styles.subtitle} title={text} {...control}>
+      {text}
+    </CardDescription>
+  );
+}
+
 function ActionButtons({ actions }: { actions?: readonly CellAction[] }) {
   return actions?.map(({ label, icon, onSelect }, index) => (
     <Button key={index} variant="ghost" size="sm" icon={icon} aria-label={icon ? label : undefined} onClick={() => onSelect()}>
@@ -277,11 +308,7 @@ export function CellFrame({
       {title || subtitle || description || largerView || actions?.length ? (
         <CardHeader>
           {title ? <CardTitle>{title}</CardTitle> : null}
-          {subtitle ? (
-            <CardDescription id={subtitleId} className={styles.subtitle} title={subtitle}>
-              {subtitle}
-            </CardDescription>
-          ) : null}
+          {subtitle ? <Subtitle id={subtitleId} text={subtitle} /> : null}
           {description || largerView || actions?.length ? (
             <CardAction className={styles.actions}>
               {description ? <DescriptionBadge text={description} /> : null}

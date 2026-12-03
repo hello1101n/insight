@@ -42,6 +42,21 @@
   line-clamp: 2;
 }
 
+/* Set only on a subtitle that overflows its two lines: the line is then a button that shows the full text. */
+.subtitle[role='button'] {
+  cursor: pointer;
+}
+
+.subtitle[role='button']:focus-visible {
+  outline: var(--border-width-focus) solid var(--ring);
+  outline-offset: 2px;
+}
+
+.subtitle[aria-expanded='true'] {
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
 .body {
   display: flex;
   flex: 1;
