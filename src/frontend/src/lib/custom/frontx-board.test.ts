@@ -2616,16 +2616,19 @@ describe("frontxBoard money columns", () => {
     ["spend", 12.5, "$12.50"],
     ["average", 1234.56, "$1,234.56"],
     ["refund", 9.5, "€9.50"],
-  ])("shows a stat of %s %s as %s, every cent kept", (value, answered, text) => {
-    const stat: Widget = { type: "stat", metric: "m", value };
+  ])(
+    "shows a stat of %s %s as %s, every cent kept",
+    (value, answered, text) => {
+      const stat: Widget = { type: "stat", metric: "m", value };
 
-    const { format, data } = moneyData(stat, {
-      columns: [value],
-      rows: [[answered]],
-    });
+      const { format, data } = moneyData(stat, {
+        columns: [value],
+        rows: [[answered]],
+      });
 
-    expect(shown((data as { value: number }).value, format)).toBe(text);
-  });
+      expect(shown((data as { value: number }).value, format)).toBe(text);
+    }
+  );
 
   it("draws a chart of money in the whole units the run answers, beside a target in the same units", () => {
     const line: Widget = {
@@ -2697,5 +2700,65 @@ describe("frontxBoard money columns", () => {
 
     expect(moneyCell(funnel).widget).not.toHaveProperty("value_format");
     expect(moneyCell(bar).widget).not.toHaveProperty("value_format");
+  });
+});
+
+describe("frontxBoard names and lines it reads from the listed widget", () => {
+  function onlyCell(body: Widget, listed: Partial<DashboardWidget> = {}) {
+    const board = frontxBoard("board", read([{ widget: "w" }]), [
+      { ...widget("w", body), ...listed },
+    ]);
+    return dashboardOf(board).layout.cells[0];
+  }
+
+  it("names a column called after an object key by its own words, with no format", () => {
+    const line: Widget = {
+      type: "line",
+      metric: "m",
+      x: "constructor",
+      y: "valueOf",
+    };
+
+    const cell = onlyCell(line, { labels: {}, units: {}, currencies: {} });
+
+    expect(cell.widget.render).toMatchObject({
+      x_axis: { label: "Constructor" },
+      y_axis: { label: "ValueOf" },
+    });
+    expect(cell.widget).not.toHaveProperty("value_format");
+  });
+
+  it.each<[string, unknown]>([
+    ["a number", 7],
+    ["a list", ["Merge commits excluded"]],
+    ["an object", { text: "Merge commits excluded" }],
+  ])(
+    "draws no line under the title for a stored description that is %s",
+    (_, description) => {
+      const stat = {
+        type: "stat",
+        metric: "m",
+        value: "runs",
+        description,
+      } as unknown as Widget;
+
+      expect(onlyCell(stat).widget).not.toHaveProperty("subtitle");
+    }
+  );
+
+  it("cuts a long description by character and never inside an emoji", () => {
+    const stat = (description: string): Widget => ({
+      type: "stat",
+      metric: "m",
+      value: "runs",
+      description,
+    });
+
+    expect(onlyCell(stat("😀".repeat(160))).widget.subtitle).toBe(
+      "😀".repeat(160)
+    );
+    expect(onlyCell(stat("😀".repeat(161))).widget.subtitle).toBe(
+      `${"😀".repeat(159)}…`
+    );
   });
 });

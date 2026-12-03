@@ -21,6 +21,7 @@ import {
   type MetricResult,
   type Target,
   type Widget,
+  WIDGET_DESCRIPTION_MAX,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
 import { runOptions } from "@/lib/custom/board-range";
@@ -57,9 +58,6 @@ const FUNNEL_LABEL = 80;
 
 // INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
 const TONE_NAME = 64;
-
-// INVARIANT: a FrontX widget description holds 1 to 160 characters.
-const WIDGET_DESCRIPTION = 160;
 
 const NO_NAME = "—";
 
@@ -119,6 +117,10 @@ const EVERY_X_LABEL = {
   tick_angle: "auto",
 } as const;
 
+// SAFETY: a column may be named `constructor` or `toString`, so a lookup by column reads own keys only.
+const own = <T>(record: Partial<Record<string, T>>, key: string) =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
 function formatOf({
   percents = [],
@@ -128,12 +130,13 @@ function formatOf({
   return (...columns) => {
     if (columns.every((name) => percents.includes(name))) return PERCENT;
 
-    const currency = currencies[columns[0]];
-    if (currency && columns.every((name) => currencies[name] === currency))
+    const currency = own(currencies, columns[0]);
+    if (currency && columns.every((name) => own(currencies, name) === currency))
       return { value_type: "currency", currency };
 
-    const unit = units[columns[0]];
-    if (!unit || columns.some((name) => units[name] !== unit)) return undefined;
+    const unit = own(units, columns[0]);
+    if (!unit || columns.some((name) => own(units, name) !== unit))
+      return undefined;
     // INVARIANT: an Insight duration in hours shows hours and minutes and never days, as the built-in metrics do.
     return unit === HOURS_UNIT
       ? { value_type: "duration", unit, compound: true, compound_from: unit }
@@ -162,7 +165,7 @@ function nameOf(
   grain: Grain | undefined
 ): NameOf {
   return (column) => {
-    const label = labels[column];
+    const label = own(labels, column);
     if (label) return label;
     if (column === BUCKET && grain) return GRAIN_NAMES[grain];
     return readable(column);
@@ -369,8 +372,11 @@ function previousFigure(
   return `(!has(${previous}) || ${previous} == null || size(${previous}.rows) == 0 ? dyn(null) : cel.bind(p, int(${previous}.at[${cel(value)}]), ${comparable}))`;
 }
 
-const shortened = (text: string, most: number) =>
-  text.length > most ? `${text.slice(0, most - 1)}…` : text;
+// INVARIANT: FrontX and the service count characters by code point, and `length` counts UTF-16 units.
+const shortened = (text: string, most: number) => {
+  const points = Array.from(text);
+  return points.length > most ? `${points.slice(0, most - 1).join("")}…` : text;
+};
 
 const clipped = (text: string, most: number) =>
   `(size(${text}) > ${most} ? ${text}.substring(0, ${most - 1}) + '…' : ${text})`;
@@ -693,13 +699,13 @@ function widgetCell(
   windowed: boolean
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
-  const { description } = widget.body;
+  const description: unknown = widget.body.description;
   const instance = (role: string): WidgetInstance => ({
     id: dataWidgetId(shape.type, `${dashboard}/${key}/${role}`),
     title,
     ...(windowed && !widget.clock ? { description: "All time" } : {}),
-    ...(description
-      ? { subtitle: shortened(description, WIDGET_DESCRIPTION) }
+    ...(typeof description === "string" && description
+      ? { subtitle: shortened(description, WIDGET_DESCRIPTION_MAX) }
       : {}),
     render: shape.render,
     ...(shape.value_format ? { value_format: shape.value_format } : {}),
