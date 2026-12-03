@@ -2843,7 +2843,7 @@ describe("a table with progress columns", () => {
   ).layout.cells;
   type Grid = Parameters<typeof checkGrid>;
 
-  it("draws each value as its share of its target, from 0 up to the target", () => {
+  it("draws each value as its share of its target, from 0 up and above the target too", () => {
     const data = compileTransform(bound(cell).data.transform).evaluate({
       response: frontxAnswer(answer, body),
     }) as Grid[1];
@@ -2853,7 +2853,7 @@ describe("a table with progress columns", () => {
     ).toBeNull();
     expect(data.rows).toEqual([
       ["Atlas", 0.84, 0.42],
-      ["Borealis", 1, 0.6],
+      ["Borealis", 1.2, 0.6],
       ["Cobalt", 0, 0],
       ["Dune", null, 0.05],
       ["Ember", null, null],
@@ -2865,8 +2865,20 @@ describe("a table with progress columns", () => {
     expect(
       (cell.widget.render as { columns: unknown[] }).columns.slice(1)
     ).toEqual([
-      { key: "c1", title: "Used", kind: "progress", width: 160 },
-      { key: "c2", title: "Used", kind: "progress", width: 160 },
+      {
+        key: "c1",
+        title: "Used",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
+      {
+        key: "c2",
+        title: "Used",
+        kind: "progress",
+        above_one: "full",
+        width: 160,
+      },
     ]);
   });
 });

@@ -581,9 +581,9 @@ function scatter(
   };
 }
 
-// INVARIANT: FrontX fails a progress cell outside 0 to 1, so the bar stops at 0 and at its target.
+// INVARIANT: FrontX fails a progress cell below 0, so the bar stops at 0.
 const share = (value: string, target: string) =>
-  `cel.bind(n, double(${value}) / ${target}, dyn(n < 0.0 ? 0.0 : (n > 1.0 ? 1.0 : n)))`;
+  `cel.bind(n, double(${value}) / ${target}, dyn(n < 0.0 ? 0.0 : n))`;
 
 function progress(value: string, of: string | number): string {
   if (typeof of === "number")
@@ -623,6 +623,7 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
         key,
         title: name(entry.column),
         kind: "progress",
+        above_one: "full",
         width: PROGRESS_WIDTH,
       });
       cells.push(progress(`r[${column(entry.column)}]`, entry.of));
