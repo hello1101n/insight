@@ -108,6 +108,7 @@ impl Composite {
             if money_on_text || mixes_money(field, children) {
                 return Err(CompositeError::Money(field.as_name().to_owned()));
             }
+            money_fits(field, read_currency.as_ref(), &currencies)?;
             kinds.push((field.as_name().to_owned(), kind));
             // INVARIANT: a `unit` on a field changes the label of the value, not the value.
             units.push((field.as_name().to_owned(), read_unit.or(field.unit())));
@@ -137,6 +138,33 @@ fn mixes_money(field: &Field, children: &[Candidate<'_>]) -> bool {
     let percent = read.is_some_and(Output::percent);
 
     money && (unit || percent)
+}
+
+fn money_fits(
+    field: &Field,
+    read_currency: Option<&Currency>,
+    currencies: &[(String, Option<Currency>)],
+) -> Result<(), CompositeError> {
+    let Some(money) = field.money() else {
+        return Ok(());
+    };
+    let fitted = match field {
+        Field::Pick { .. } | Field::Total { .. } => money.fits_over(read_currency),
+        Field::Ratio {
+            numerator,
+            denominator,
+            ..
+        } => money.fits_over(
+            [numerator, denominator]
+                .into_iter()
+                .filter_map(|name| currency_held(currencies, name)),
+        ),
+    };
+
+    fitted.map_err(|conflict| CompositeError::MoneyConflict {
+        as_name: field.as_name().to_owned(),
+        conflict,
+    })
 }
 
 fn one_row_per_key(child: &Candidate<'_>, keys: &BTreeSet<&str>) -> Result<(), CompositeError> {

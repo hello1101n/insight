@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use super::clock::{TimeField, add_window_predicates, bucket_expression, clock_expression};
 use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
-use super::money::Currency;
+use super::money::{Currency, Money};
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
@@ -162,6 +162,28 @@ impl MetricQuery {
             .collect()
     }
 
+    fn money_over_parts(&self, field: &Field) -> Result<(), MetricQueryError> {
+        let (Some(money), Some((numerator, denominator))) = (&field.money, field.divided()?) else {
+            return Ok(());
+        };
+        let read = [numerator, denominator]
+            .into_iter()
+            .filter_map(|name| self.currency_of(name));
+
+        money
+            .fits_over(read)
+            .map_err(|conflict| MetricQueryError::MoneyConflict {
+                as_name: field.as_name.clone(),
+                conflict,
+            })
+    }
+
+    fn currency_of(&self, as_name: &str) -> Option<&Currency> {
+        let field = self.fields.iter().find(|field| field.as_name == as_name)?;
+
+        field.money.as_ref().map(Money::currency)
+    }
+
     fn check_grouping(&self, as_names: &HashSet<&str>) -> Result<(), MetricQueryError> {
         for group in &self.group_by {
             if !is_identifier(group) {
@@ -221,6 +243,7 @@ impl MetricQuery {
                 .insert(field.as_name.clone(), result_type);
 
             if let Some(ratio) = field.ratio(&selection.as_names)? {
+                self.money_over_parts(field)?;
                 selection.as_names.insert(field.as_name.as_str());
                 selection.parts.push(format!(
                     "{} AS `{}`",

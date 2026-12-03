@@ -25,7 +25,7 @@ pub(crate) use engine::TableEngine;
 pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
-pub(crate) use money::{Currency, Money, whole_units};
+pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
 
@@ -556,6 +556,11 @@ pub(crate) enum MetricQueryError {
     UnitOnText(String),
     #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
     Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
     #[error(transparent)]

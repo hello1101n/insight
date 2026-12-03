@@ -2563,6 +2563,84 @@ fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
     );
 }
 
+fn priced_divide(divide: &serde_json::Value) -> MetricQuery {
+    query(json!({
+        "table": "silver.runs",
+        "fields": [
+            { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend",
+              "money": { "currency": "USD", "cents": true } },
+            { "column": "fee_cents", "type": "int", "agg": "sum", "as_name": "fee_cents" },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            divide
+        ]
+    }))
+}
+
+#[test]
+fn a_divide_over_money_names_only_its_currency_and_no_cents() {
+    let other_currency: fn(&MoneyConflict) -> bool = |conflict| {
+        matches!(conflict, MoneyConflict::OtherCurrency { named, read }
+            if named.as_str() == "EUR" && read.as_str() == "USD")
+    };
+    let cents: fn(&MoneyConflict) -> bool = |conflict| matches!(conflict, MoneyConflict::Cents);
+    let refused = [
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run",
+                    "money": { "currency": "EUR" } }),
+            other_currency,
+        ),
+        (
+            json!({ "divide": ["runs", "spend"], "type": "float", "as_name": "per_run",
+                    "money": { "currency": "EUR" } }),
+            other_currency,
+        ),
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run",
+                    "money": { "currency": "USD", "cents": true } }),
+            cents,
+        ),
+    ];
+
+    for (divide, expected) in refused {
+        let answer = priced_divide(&divide).compile(&people());
+
+        assert!(
+            matches!(
+                &answer,
+                Err(MetricQueryError::MoneyConflict { as_name, conflict })
+                    if as_name == "per_run" && expected(conflict)
+            ),
+            "should refuse: {divide}: {answer:?}"
+        );
+    }
+}
+
+#[test]
+fn a_divide_restates_the_currency_it_reads_or_turns_raw_cents_into_whole_units() {
+    let restated = json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run",
+                           "money": { "currency": "USD" } });
+    let from_cents = json!({ "divide": ["fee_cents", "runs"], "type": "float", "as_name": "per_run",
+                             "money": { "currency": "USD", "cents": true } });
+
+    for (divide, divided) in [(restated, false), (from_cents, true)] {
+        let compiled = priced_divide(&divide)
+            .compile(&people())
+            .unwrap_or_else(|error| panic!("{divide} compiles: {error}"));
+
+        assert_eq!(
+            compiled.currencies().get("per_run").map(Currency::as_str),
+            Some("USD"),
+            "{divide}"
+        );
+        let sql = &compiled.sql;
+        assert_eq!(
+            sql.contains("/ nullIf(`runs`, 0)) / 100) AS `per_run`"),
+            divided,
+            "{divide}: {sql}"
+        );
+    }
+}
+
 #[test]
 fn money_on_text_a_duration_or_a_percent_is_refused() {
     let usd = json!({ "currency": "USD" });

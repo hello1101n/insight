@@ -12,7 +12,7 @@ use thiserror::Error;
 use crate::domain::definition::DefinitionId;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    FieldLabel, MetricQueryError, OrderBy, imposed_limit, is_identifier,
+    FieldLabel, MetricQueryError, MoneyConflict, OrderBy, imposed_limit, is_identifier,
 };
 
 pub(crate) use admission::{Admitted, Candidate};
@@ -255,6 +255,11 @@ pub(crate) enum CompositeError {
     Unit(String),
     #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
     Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
     #[error(
         "`{0}` cannot name a field: it must be 1-128 letters, digits or underscores, not begin \
          with `__`, not be `bucket`, and not repeat a key or another field"

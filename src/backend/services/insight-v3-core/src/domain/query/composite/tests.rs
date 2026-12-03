@@ -1040,14 +1040,14 @@ fn a_total_of_fields_in_different_currencies_is_refused() {
         (json!(["a_spend", "b_spend"]), "b_spend"),
         (json!(["a_spend", "a_count"]), "a_count"),
         (json!(["a_count", "a_spend"]), "a_spend"),
-        (json!(["a_spend_named_eur", "b_spend"]), "b_spend"),
+        (json!(["a_spend", "a_count_named_eur"]), "a_count_named_eur"),
     ];
 
     for (addends, odd) in cases {
         let composite = over_both_orgs(json!({
             "fields": [
                 { "as_name": "a_spend", "field": "a.spend" },
-                { "as_name": "a_spend_named_eur", "field": "a.spend", "money": { "currency": "EUR" } },
+                { "as_name": "a_count_named_eur", "field": "a.count", "money": { "currency": "EUR" } },
                 { "as_name": "a_count", "field": "a.count" },
                 { "as_name": "b_spend", "field": "b.spend" },
                 { "as_name": "total", "add": addends }
@@ -1126,8 +1126,7 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
         "group_by": ["team"],
         "fields": [
             { "as_name": "cost", "field": "incidents.cost" },
-            { "as_name": "cost_eur", "field": "incidents.cost", "money": { "currency": "EUR" } },
-            { "as_name": "cost_twice", "field": "incidents.cost", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "cost_restated", "field": "incidents.cost", "money": { "currency": "USD" } },
             { "as_name": "fine", "field": "incidents.fine_cents", "money": { "currency": "USD", "cents": true } },
             { "as_name": "deploys", "field": "deploys.count" },
             { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"], "money": { "currency": "USD" } }
@@ -1149,8 +1148,7 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
         currencies,
         BTreeMap::from([
             ("cost", "USD".to_owned()),
-            ("cost_eur", "EUR".to_owned()),
-            ("cost_twice", "USD".to_owned()),
+            ("cost_restated", "USD".to_owned()),
             ("fine", "USD".to_owned()),
             ("cost_per_deploy", "USD".to_owned()),
         ])
@@ -1164,6 +1162,119 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
     assert!(sql.contains("(sum(`cost`) / 100) AS `cost`"), "{sql}");
     assert!(sql.contains(" / 100) AS `fine`"), "{sql}");
     assert_eq!(compiled.column_type("fine"), Some(FieldType::Float));
+}
+
+fn priced_incidents() -> [(&'static str, MetricQuery); 2] {
+    let incidents = per_team(
+        "incidents",
+        &[
+            counted(),
+            json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD", "cents": true } }),
+            json!({ "column": "fee", "type": "float", "agg": "sum", "as_name": "fee",
+                    "money": { "currency": "USD" } }),
+            json!({ "column": "fine", "type": "int", "agg": "sum", "as_name": "fine_cents" }),
+        ],
+        &[],
+    );
+
+    let deploys = per_team(
+        "deploys",
+        &[
+            counted(),
+            json!({ "column": "rollback", "type": "int", "agg": "sum", "as_name": "rollback_cents" }),
+        ],
+        &[],
+    );
+
+    [("incidents", incidents), ("deploys", deploys)]
+}
+
+fn over_priced_incidents(field: &Value) -> Composite {
+    composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "cost", "field": "incidents.cost" },
+            { "as_name": "fine", "field": "incidents.fine_cents", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "fine_cents", "field": "incidents.fine_cents" },
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "rollback_cents", "field": "deploys.rollback_cents" },
+            field
+        ]
+    }))
+}
+
+#[test]
+fn a_composite_field_refuses_a_currency_other_than_the_one_it_reads() {
+    let eur = json!({ "currency": "EUR" });
+    let refused = [
+        json!({ "as_name": "spend", "field": "incidents.cost", "money": eur }),
+        json!({ "as_name": "spend", "add": ["cost", "fine"], "money": eur }),
+        json!({ "as_name": "spend", "divide": ["cost", "deploys"], "money": eur }),
+        json!({ "as_name": "spend", "divide": ["deploys", "fine"], "money": eur }),
+    ];
+
+    for field in refused {
+        let refusal = admitted(&over_priced_incidents(&field), &priced_incidents());
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::MoneyConflict {
+                    ref as_name,
+                    conflict: MoneyConflict::OtherCurrency { ref named, ref read },
+                }) if as_name == "spend" && named.as_str() == "EUR" && read.as_str() == "USD"
+            ),
+            "should refuse: {field}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_composite_field_takes_no_cents_over_money_it_reads() {
+    let cents = json!({ "currency": "USD", "cents": true });
+    let refused = [
+        json!({ "as_name": "spend", "add": ["cost", "fine"], "money": cents }),
+        json!({ "as_name": "spend", "field": "incidents.cost", "money": cents }),
+        json!({ "as_name": "spend", "field": "incidents.fee", "money": cents }),
+        json!({ "as_name": "spend", "divide": ["cost", "deploys"], "money": cents }),
+    ];
+
+    for field in refused {
+        let refusal = admitted(&over_priced_incidents(&field), &priced_incidents());
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::MoneyConflict { ref as_name, conflict: MoneyConflict::Cents })
+                    if as_name == "spend"
+            ),
+            "should refuse: {field}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_composite_total_in_cents_of_raw_cents_divides_the_sum_once() {
+    let field = json!({ "as_name": "spend", "add": ["fine_cents", "rollback_cents"],
+                        "money": { "currency": "USD", "cents": true } });
+
+    let compiled = compiled(
+        &over_priced_incidents(&field),
+        &priced_incidents(),
+        &Window::legacy(),
+    );
+
+    let sql = compiled.sql();
+    assert!(
+        sql.contains("((`fine_cents` + `rollback_cents`) / 100) AS `spend`"),
+        "{sql}"
+    );
+    assert_eq!(
+        compiled.currencies().get("spend").map(Currency::as_str),
+        Some("USD")
+    );
 }
 
 #[test]

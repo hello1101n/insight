@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, Money, OrderBy, Output,
-    Unit, bound_by, ratio_sql, whole_units,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, OrderBy, Unit, bound_by,
+    ratio_sql, whole_units,
 };
 
 #[derive(Debug)]
@@ -168,7 +168,6 @@ impl Composite {
         }
 
         for (index, field) in self.fields.iter().enumerate() {
-            let mut read_in_cents = false;
             let mut expression = match field {
                 Field::Pick {
                     as_name,
@@ -179,11 +178,6 @@ impl Composite {
                     let read = children.iter().find(|child| child.alias.as_str() == alias);
                     if let Some(child) = read {
                         folded.carry(child, column, as_name);
-                        read_in_cents = child
-                            .query
-                            .output(column, None)
-                            .and_then(Output::money)
-                            .is_some_and(Money::cents);
                     }
 
                     picked(index, read.is_some_and(|child| child.query.adds_up(column)))
@@ -224,8 +218,8 @@ impl Composite {
                 folded
                     .currencies
                     .insert(field.as_name().to_owned(), money.currency().clone());
-                // INVARIANT: a child column in cents already answers whole units, so a pick of it never divides twice.
-                if money.cents() && !read_in_cents {
+                // INVARIANT: admission refuses `cents` on a field that reads money, so this divides raw cents only.
+                if money.cents() {
                     folded
                         .column_types
                         .insert(field.as_name().to_owned(), FieldType::Float);
