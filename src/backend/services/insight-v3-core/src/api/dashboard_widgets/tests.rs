@@ -234,7 +234,8 @@ async fn each_listed_widget_names_the_percent_and_duration_columns_its_run_would
 }
 
 #[tokio::test]
-async fn each_listed_widget_names_the_clock_of_the_detail_metric_its_drilldown_reads() -> R {
+async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_takes_a_window() -> R
+{
     let harness = Harness::new();
     let run_ids = json!([{ "column": "run_id", "type": "int", "as_name": "run_id" }]);
     harness
@@ -252,13 +253,9 @@ async fn each_listed_widget_names_the_clock_of_the_detail_metric_its_drilldown_r
         )
         .await?;
     let cases = [
-        (
-            "clocked-detail",
-            Some("clocked"),
-            Some(json!({ "field": "created_at", "from": "metric" })),
-        ),
-        ("clockless-detail", Some("clockless"), None),
-        ("no-detail", None, None),
+        ("clocked-detail", Some("clocked"), true),
+        ("clockless-detail", Some("clockless"), false),
+        ("no-detail", None, false),
     ];
     for (widget, detail, _) in &cases {
         let mut body = json!({ "type": "table", "metric": "clocked", "columns": [] });
@@ -290,11 +287,11 @@ async fn each_listed_widget_names_the_clock_of_the_detail_metric_its_drilldown_r
         cases.len(),
         "every widget is listed: {listed}"
     );
-    for ((widget, _, clock), drawn) in cases.iter().zip(&widgets) {
+    for ((widget, _, windowed), drawn) in cases.iter().zip(&widgets) {
         assert_eq!(drawn["id"], json!(widget), "{drawn}");
         assert_eq!(
-            drawn.get("detail_clock"),
-            clock.as_ref(),
+            drawn["detail_windowed"],
+            json!(windowed),
             "{widget}: {drawn}"
         );
     }

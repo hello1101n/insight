@@ -21,8 +21,9 @@ use crate::domain::drilldown::{
     PointError, Row, Sort,
 };
 use crate::domain::kinds::widget::Role;
-use crate::domain::query::metric_query::{ColumnKind, Unit};
+use crate::domain::query::metric_query::{ColumnKind, MetricQueryError, Unit};
 use crate::domain::query::time_window::WindowRequest;
+use crate::domain::surfaces::CustomError;
 
 pub(crate) const MAX_CONCURRENT_PAGES: usize = 8;
 const ACQUIRE_TIMEOUT_SECS: u64 = 2;
@@ -316,18 +317,35 @@ fn point_error(error: &PointError) -> CanonicalError {
     DrilldownApiError::invalid_field(&format!("point.{}", error.role()), error.to_string())
 }
 
+fn not_read() -> CanonicalError {
+    CanonicalError::internal(NOT_READ).create()
+}
+
+// SAFETY: a member gets the cause only of a refusal of what the request asked. Any other failure can name a library id or a warehouse table.
+fn hidden_from_member(error: &DrilldownError) -> bool {
+    match error {
+        DrilldownError::Custom(CustomError::Compile(MetricQueryError::RangeExceedsMaximum(_)))
+        | DrilldownError::Sort(_)
+        | DrilldownError::PageSize
+        | DrilldownError::Cursor(_)
+        | DrilldownError::Rebuilt
+        | DrilldownError::Point(_) => false,
+        DrilldownError::Custom(_) | DrilldownError::Reserved(_) => true,
+    }
+}
+
 fn drilldown_error(caller: Caller, error: DrilldownError, name: &DefinitionId) -> CanonicalError {
     let said = error.to_string();
+    if !caller.is_administrator() && hidden_from_member(&error) {
+        tracing::error!(
+            said,
+            metric_id = name.as_str(),
+            "a drilldown read for a member failed"
+        );
+        return not_read();
+    }
 
     match error {
-        DrilldownError::Custom(_) | DrilldownError::Reserved(_) if !caller.is_administrator() => {
-            tracing::error!(
-                said,
-                metric_id = name.as_str(),
-                "a drilldown read for a member failed"
-            );
-            CanonicalError::internal(NOT_READ).create()
-        }
         DrilldownError::Custom(source) => DrilldownApiError::custom_error(source),
         DrilldownError::Sort(column) => DrilldownApiError::invalid_field(
             "sort.key",

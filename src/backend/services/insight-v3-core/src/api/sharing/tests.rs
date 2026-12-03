@@ -76,7 +76,10 @@ pub(super) async fn drawn_board(harness: &Harness, owner: &str) -> (String, Stri
 fn commits() -> Value {
     json!({
         "title": "Commits",
-        "fields": [{ "name": "day", "path": "day", "type": "string" }]
+        "fields": [
+            { "name": "day", "path": "day", "type": "string" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
     })
 }
 

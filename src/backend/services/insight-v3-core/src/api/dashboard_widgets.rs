@@ -57,8 +57,17 @@ const NOT_DRAWN: &str = "this widget could not be drawn";
 
 const NOT_ON_DASHBOARD: &str = "this widget is not on the dashboard";
 
+const PERSONAL_ROWS: &str =
+    "the rows behind this widget are personal, and a member reads them only per person";
+
 fn not_drawn() -> CanonicalError {
     CanonicalError::internal(NOT_DRAWN).create()
+}
+
+fn personal_rows() -> CanonicalError {
+    DashboardWidgetApiError::permission_denied()
+        .with_reason(PERSONAL_ROWS)
+        .create()
 }
 
 fn readying_error(
@@ -275,11 +284,18 @@ async fn drill_widget(
     let caller = crate::api::caller(&state, &headers, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let drawn = state
-        .surfaces(caller)
+    let surfaces = state.surfaces(caller);
+    let drawn = surfaces
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
         .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
+    let opens = surfaces
+        .opens_its_rows(&drawn.metric)
+        .await
+        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
+    if !opens {
+        return Err(personal_rows());
+    }
 
     metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles).await
 }

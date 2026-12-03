@@ -541,7 +541,7 @@ Decisions taken by the product owner:
 - **D18.** Withdrawing a grant keeps the person's pins and entries, hidden until access returns.
 - **D19.** The editor level applies only to administrators; members are capped at viewing.
 - **D20.** An entry carries only while its placer owns the dashboard or holds an editor grant on it, directly or through everyone, so withdrawing a grant or transferring a dashboard ends what that person's entries gave; editing through a folder never carries onward.
-- **D21.** Anyone who sees a dashboard reads the rows behind its widgets, members included. A detail metric can return per-record rows that the dashboard does not draw. Owners and editors choose who sees the dashboard, as D10 states.
+- **D21.** Anyone who sees a dashboard reads the rows behind its widgets, members included. A detail metric can return per-record rows that the dashboard does not draw. Owners and editors choose who sees the dashboard, as D10 states. A personal metric is the exception: a member reads its records only per person they may see, so a dashboard refuses them to a member.
 
 ## 12. Risks
 

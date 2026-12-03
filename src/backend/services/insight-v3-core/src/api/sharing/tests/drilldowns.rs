@@ -5,6 +5,9 @@ use serde_json::json;
 
 use super::{Harness, MEMBER, OWNER, drawn_board};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
+use crate::domain::personal::{
+    Direction, MetricFormat, PersonalSettings, PersonalSettingsStore as _,
+};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -176,6 +179,174 @@ async fn a_drilldown_that_fails_reaches_a_member_without_naming_its_metric() -> 
     );
     assert!(
         by_administrator.body.to_string().contains("gone_metric"),
+        "{}",
+        by_administrator.body
+    );
+    Ok(())
+}
+
+async fn shared_board_of(harness: &Harness, widget: serde_json::Value) -> (String, String) {
+    let widget = harness.made(OWNER, "widgets", "Commits", widget).await;
+    let board = harness
+        .made(
+            OWNER,
+            "dashboards",
+            "Board",
+            json!({ "title": "Board", "items": [{ "widget": widget }] }),
+        )
+        .await;
+    harness.share(OWNER, &board, MEMBER).await;
+
+    (board, widget)
+}
+
+fn count_metric() -> serde_json::Value {
+    json!({
+        "dataset": "commits",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
+    })
+}
+
+#[tokio::test]
+async fn a_member_reads_the_rows_of_the_detail_metric_behind_a_widget() {
+    let harness = Harness::reading_from(&warehouse().await);
+    let drawn = harness
+        .made(OWNER, "metrics", "Commit count", count_metric())
+        .await;
+    let detail = harness
+        .made(OWNER, "metrics", "Commits", count_metric())
+        .await;
+    let (board, widget) = shared_board_of(
+        &harness,
+        json!({ "type": "table", "metric": drawn, "columns": ["total"], "detail": detail }),
+    )
+    .await;
+
+    let page = harness
+        .send(MEMBER, "POST", &drilldown(&board, &widget), None)
+        .await;
+
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(
+        page.body["selection"]["metric"],
+        json!(detail),
+        "{}",
+        page.body
+    );
+}
+
+#[tokio::test]
+async fn a_member_gets_the_refusal_of_what_the_request_asked() {
+    let harness = Harness::reading_from(&warehouse().await);
+    let capped = harness
+        .made(
+            OWNER,
+            "metrics",
+            "Commit count",
+            json!({
+                "dataset": "commits",
+                "time": { "field": "occurred_at" },
+                "max_range": "P31D",
+                "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
+            }),
+        )
+        .await;
+    let (board, widget) = shared_board_of(
+        &harness,
+        json!({ "type": "table", "metric": capped, "columns": ["total"] }),
+    )
+    .await;
+    let path = drilldown(&board, &widget);
+    let cases = [
+        (
+            "a range past the metric's maximum",
+            json!({ "range": "inf" }),
+        ),
+        (
+            "a sort by no column",
+            json!({ "sort": { "key": "nope", "direction": "asc" } }),
+        ),
+        (
+            "a point on no role of the widget",
+            json!({ "point": { "series": "web" } }),
+        ),
+        (
+            "a cursor that is not one",
+            json!({ "cursor": "not-a-cursor" }),
+        ),
+    ];
+
+    for (case, asked) in cases {
+        let refused = harness.send(MEMBER, "POST", &path, Some(asked)).await;
+
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{case}: {}",
+            refused.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_member_is_refused_the_records_of_a_personal_metric_through_a_board() -> R {
+    let harness = Harness::reading_from(&warehouse().await);
+    let drawn = harness
+        .made(OWNER, "metrics", "Commit count", count_metric())
+        .await;
+    let personal = harness
+        .made(
+            OWNER,
+            "metrics",
+            "Commits per person",
+            json!({
+                "dataset": "commits",
+                "fields": [
+                    { "field": "day", "type": "string", "as_name": "person" },
+                    { "agg": "count", "type": "int", "as_name": "total" }
+                ],
+                "group_by": ["person"]
+            }),
+        )
+        .await;
+    harness
+        .definitions
+        .set_personal(
+            &DefinitionId::parse(&personal)?,
+            Some(&PersonalSettings {
+                person_field: "person".to_owned(),
+                value_field: "total".to_owned(),
+                unit: None,
+                format: MetricFormat::Number,
+                direction: Direction::Neutral,
+                description: "Commits each person made.".to_owned(),
+            }),
+        )
+        .await?;
+    let (board, widget) = shared_board_of(
+        &harness,
+        json!({ "type": "table", "metric": drawn, "columns": ["total"], "detail": personal }),
+    )
+    .await;
+    let path = drilldown(&board, &widget);
+
+    let by_member = harness.send(MEMBER, "POST", &path, None).await;
+    let by_administrator = harness.send(OWNER, "POST", &path, None).await;
+
+    assert_eq!(
+        by_member.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        by_member.body
+    );
+    assert!(
+        !by_member.body.to_string().contains(personal.as_str()),
+        "{}",
+        by_member.body
+    );
+    assert_eq!(
+        by_administrator.status,
+        StatusCode::OK,
         "{}",
         by_administrator.body
     );
