@@ -7,13 +7,17 @@ use super::agg::Agg;
 use super::field::{Field, ratio_sql};
 use super::filter::FilterBind;
 use super::over::Over;
-use super::{Bound, ColumnKind, MetricQuery, MetricQueryError, bound_by, column_kind};
+use super::{
+    Bound, ColumnKind, MetricQuery, MetricQueryError, ROWS_COLUMN, bound_by, column_kind,
+    series_by_name,
+};
 use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 
 const OTHER_LABEL: &str = "Other";
 const MAX_LABEL_CHARS: usize = 64;
 const TOTAL_COLUMN: &str = "__total";
 const RANK_COLUMN: &str = "__rank";
+const PLACE_COLUMN: &str = "__place";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +41,7 @@ impl TryFrom<Value> for Rest {
 
     fn try_from(value: Value) -> Result<Self, Self::Error> {
         match value {
-            Value::Bool(false) => Ok(Self::Dropped),
+            Value::Null | Value::Bool(false) => Ok(Self::Dropped),
             Value::Bool(true) => Ok(Self::Folded(OTHER_LABEL.to_owned())),
             Value::String(label)
                 if !label.trim().is_empty() && label.chars().count() <= MAX_LABEL_CHARS =>
@@ -53,15 +57,7 @@ impl TryFrom<Value> for Rest {
 }
 
 impl MetricQuery {
-    pub(super) fn ranked(
-        &self,
-        top: &Top,
-        grouped: &str,
-        bucketed: bool,
-        over: Option<Over<'_>>,
-        bound: Bound,
-        binds: &mut Vec<FilterBind>,
-    ) -> Result<String, MetricQueryError> {
+    fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
         let groups: Vec<&str> = self
             .group_by
             .iter()
@@ -71,6 +67,22 @@ impl MetricQuery {
         let Some((&ranked, series)) = groups.split_first() else {
             return Err(MetricQueryError::TopUngrouped);
         };
+
+        Ok((ranked, series.to_vec()))
+    }
+
+    // INVARIANT: the name of the folded group is the first `?` of the text. The fold selects it
+    // ahead of every value the grouped rows bind, and the fill binds its values after them.
+    pub(super) fn ranked(
+        &self,
+        top: &Top,
+        grouped: &str,
+        bucketed: bool,
+        filled: bool,
+        over: Option<Over<'_>>,
+        binds: &mut Vec<FilterBind>,
+    ) -> Result<String, MetricQueryError> {
+        let (ranked, series) = self.ranked_groups()?;
         let additive = self.fields.iter().any(|field| {
             field.as_name == top.by
                 && field.divide.is_none()
@@ -87,99 +99,155 @@ impl MetricQuery {
             top.by
         );
         let n = top.n;
-        let bucket = bucketed.then(|| format!("`{BUCKET_COLUMN}`"));
-        let mut order: Vec<String> = self
-            .order_by
-            .iter()
-            .filter(|order| bucketed || order.field != BUCKET_COLUMN)
-            .map(|order| format!("`{}` {}", order.field, order.direction.sql()))
-            .chain(bucket.clone())
-            .collect();
-        let series_order = series.iter().map(|name| format!("`{name}`"));
 
-        let mut sql = match &top.other {
-            Rest::Dropped => {
-                let columns: Vec<String> = bucket
-                    .into_iter()
-                    .chain(
-                        self.fields
-                            .iter()
-                            .map(|field| format!("`{}`", field.as_name)),
-                    )
-                    .collect();
-                order.push(format!("`{RANK_COLUMN}`"));
-                order.extend(series_order);
-
-                format!(
-                    "SELECT {} FROM ({ranks}) WHERE `{RANK_COLUMN}` <= {n} ORDER BY {}",
-                    columns.join(", "),
-                    order.join(", ")
-                )
-            }
+        match &top.other {
+            Rest::Dropped => Ok(format!(
+                "SELECT *, `{RANK_COLUMN}` AS `{PLACE_COLUMN}` FROM ({ranks}) \
+                 WHERE `{RANK_COLUMN}` <= {n}"
+            )),
             Rest::Folded(label) => {
-                let declaration = over.map(|over| over.declaration);
-                let mut columns: Vec<String> = bucket.iter().cloned().collect();
-                columns.extend(self.folded_columns(ranked, series, n, declaration)?);
+                let fold = Fold {
+                    ranked,
+                    series: &series,
+                    n,
+                    bucketed,
+                    filled,
+                };
+                let folded = self.folded(&fold, &ranks, over.map(|over| over.declaration))?;
                 binds.insert(0, FilterBind::Str(label.clone()));
 
-                let keys: Vec<String> = bucket
-                    .into_iter()
-                    .chain(groups.iter().map(|group| format!("`{group}`")))
-                    .collect();
-                order.push(format!("min(`{RANK_COLUMN}`)"));
-                order.extend(series_order);
-
-                format!(
-                    "SELECT {} FROM ({ranks}) GROUP BY {} ORDER BY {}",
-                    columns.join(", "),
-                    keys.join(", "),
-                    order.join(", ")
-                )
+                Ok(folded)
             }
-        };
-        bound_by(&mut sql, bound, self.limit, None, &[], &[]);
-
-        Ok(sql)
+        }
     }
 
-    fn folded_columns(
+    // INVARIANT: the place, not the shown name, keeps a group apart, so a group named like the
+    // folded group never merges with it.
+    fn folded(
         &self,
-        ranked: &str,
-        series: &[&str],
-        n: NonZeroU32,
+        fold: &Fold<'_>,
+        ranks: &str,
         declaration: Option<&Declaration>,
-    ) -> Result<Vec<String>, MetricQueryError> {
+    ) -> Result<String, MetricQueryError> {
         let text = self
             .fields
             .iter()
-            .find(|field| field.as_name == ranked)
+            .find(|field| field.as_name == fold.ranked)
             .is_some_and(|field| column_kind(field, declaration) == ColumnKind::Text);
         if !text {
-            return Err(MetricQueryError::TopOtherOfNonText(ranked.to_owned()));
+            return Err(MetricQueryError::TopOtherOfNonText(fold.ranked.to_owned()));
         }
 
-        let mut columns = Vec::with_capacity(self.fields.len());
+        let n = fold.n;
+        let bucket = fold.bucketed.then(|| format!("`{BUCKET_COLUMN}`"));
+        let mut grouped: Vec<String> = bucket.iter().cloned().collect();
+        let mut shown: Vec<String> = bucket.iter().cloned().collect();
         for field in &self.fields {
             let name = field.as_name.as_str();
-            let column = if name == ranked {
-                format!("if(`{RANK_COLUMN}` <= {n}, toString(`{name}`), ?) AS `{name}`")
-            } else if series.contains(&name) {
+            if let Some((numerator, denominator)) = field.divided()? {
+                shown.push(format!(
+                    "{} AS `{name}`",
+                    ratio_sql(numerator, denominator, field.percent)
+                ));
+                continue;
+            }
+
+            grouped.push(if name == fold.ranked {
+                format!("if(`{PLACE_COLUMN}` <= {n}, any(toString(`{name}`)), ?) AS `{name}`")
+            } else if fold.series.contains(&name) {
                 format!("`{name}`")
             } else {
                 format!("{} AS `{name}`", folded(field)?)
-            };
-            columns.push(column);
+            });
+            shown.push(format!("`{name}`"));
+        }
+        grouped.push(format!("`{PLACE_COLUMN}`"));
+        shown.push(format!("`{PLACE_COLUMN}`"));
+        if fold.filled {
+            grouped.push(format!("sum(`{ROWS_COLUMN}`) AS `{ROWS_COLUMN}`"));
+            shown.push(format!("`{ROWS_COLUMN}`"));
         }
 
-        Ok(columns)
+        let keys: Vec<String> = bucket
+            .into_iter()
+            .chain([format!("`{PLACE_COLUMN}`")])
+            .chain(fold.series.iter().map(|name| format!("`{name}`")))
+            .collect();
+        let rest = n.get().saturating_add(1);
+
+        Ok(format!(
+            "SELECT {} FROM (SELECT {} FROM (SELECT *, least(`{RANK_COLUMN}`, {rest}) AS \
+             `{PLACE_COLUMN}` FROM ({ranks})) GROUP BY {})",
+            shown.join(", "),
+            grouped.join(", "),
+            keys.join(", ")
+        ))
+    }
+
+    pub(super) fn top_series(&self) -> Result<Vec<String>, MetricQueryError> {
+        let (ranked, series) = self.ranked_groups()?;
+        let mut terms = vec![format!("`{PLACE_COLUMN}`"), format!("`{ranked}`")];
+        terms.extend(series_by_name(&series));
+
+        Ok(terms)
+    }
+
+    pub(super) fn top_bounded(
+        &self,
+        sql: &mut String,
+        filled: bool,
+        bucketed: bool,
+        bound: Bound,
+    ) -> Result<(), MetricQueryError> {
+        let (_, series) = self.ranked_groups()?;
+        let bucket = bucketed.then(|| format!("`{BUCKET_COLUMN}`"));
+        if !filled {
+            let columns: Vec<String> = bucket
+                .iter()
+                .cloned()
+                .chain(
+                    self.fields
+                        .iter()
+                        .map(|field| format!("`{}`", field.as_name)),
+                )
+                .collect();
+            *sql = format!("SELECT {} FROM ({sql})", columns.join(", "));
+        }
+
+        let ordered = match bound {
+            Bound::Whole => true,
+            Bound::Paged => self.limit.is_some(),
+            Bound::Subquery => false,
+        };
+        if ordered {
+            let order: Vec<String> = self
+                .order_by
+                .iter()
+                .filter(|order| bucketed || order.field != BUCKET_COLUMN)
+                .map(|order| format!("`{}` {}", order.field, order.direction.sql()))
+                .chain(bucket)
+                .chain([format!("`{PLACE_COLUMN}`")])
+                .chain(series.iter().map(|name| format!("`{name}`")))
+                .collect();
+            sql.push_str(" ORDER BY ");
+            sql.push_str(&order.join(", "));
+        }
+        bound_by(sql, bound, self.limit, None, &[], &[]);
+
+        Ok(())
     }
 }
 
-fn folded(field: &Field) -> Result<String, MetricQueryError> {
-    if let Some((numerator, denominator)) = field.divided()? {
-        return Ok(ratio_sql(numerator, denominator, field.percent));
-    }
+#[derive(Debug)]
+struct Fold<'a> {
+    ranked: &'a str,
+    series: &'a [&'a str],
+    n: NonZeroU32,
+    bucketed: bool,
+    filled: bool,
+}
 
+fn folded(field: &Field) -> Result<String, MetricQueryError> {
     let function = match field.agg {
         Some(Agg::Count | Agg::Sum) => "sum",
         Some(Agg::Min) => "min",

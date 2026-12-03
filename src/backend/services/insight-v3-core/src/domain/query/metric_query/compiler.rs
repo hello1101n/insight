@@ -24,7 +24,7 @@ use crate::domain::query::time_window::{Grid, Window};
 const DEFAULT_LIMIT: u32 = 1000;
 const MAX_LIMIT: u32 = 10000;
 const PERSON_COLUMN: &str = "__person_id";
-const ROWS_COLUMN: &str = "__rows";
+pub(super) const ROWS_COLUMN: &str = "__rows";
 const SEEN_COLUMN: &str = "__seen";
 const SERIES_COLUMN: &str = "__series";
 const RESERVED_PREFIX: &str = "__";
@@ -376,25 +376,21 @@ impl MetricQuery {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
+        let bucketed = bucket.is_some();
+        if let Some(top) = &self.top {
+            sql = self.ranked(top, &sql, bucketed, fill.is_some(), over, &mut binds)?;
+        }
         if let Some(grid) = fill {
-            sql = self.filled(&sql, grid, bound, &groups, &mut binds)?;
+            sql = self.filled(&sql, grid, bound, &self.fill_series(&groups)?, &mut binds)?;
+        }
+        if self.top.is_some() {
+            self.top_bounded(&mut sql, fill.is_some(), bucketed, bound)?;
+        } else {
+            let carried: &[String] = if numbered { &[] } else { &hidden };
+            let ordered = self.shown_columns(bucketed, carried);
+            bound_by(&mut sql, bound, self.limit, ordering, &groups, &ordered);
         }
         sql.insert_str(0, &prelude);
-
-        let mut columns: Vec<String> = self
-            .fields
-            .iter()
-            .map(|field| field.as_name.clone())
-            .collect();
-        if bucket.is_some() {
-            columns.insert(0, BUCKET_COLUMN.to_owned());
-        }
-        let carried: &[String] = if numbered { &[] } else { &hidden };
-        let ordered: Vec<String> = columns.iter().chain(carried.iter()).cloned().collect();
-        match &self.top {
-            Some(top) => sql = self.ranked(top, &sql, bucket.is_some(), over, bound, &mut binds)?,
-            None => bound_by(&mut sql, bound, self.limit, ordering, &groups, &ordered),
-        }
 
         Ok(CompiledQuery {
             sql,
@@ -431,25 +427,39 @@ impl MetricQuery {
         Ok(window.grid()?)
     }
 
+    fn fill_series(&self, groups: &[String]) -> Result<Vec<String>, MetricQueryError> {
+        if self.top.is_some() {
+            return self.top_series();
+        }
+        let names: Vec<&str> = groups.iter().map(String::as_str).collect();
+
+        Ok(series_by_name(&names))
+    }
+
+    fn shown_columns(&self, bucketed: bool, carried: &[String]) -> Vec<String> {
+        let bucket = bucketed.then(|| BUCKET_COLUMN.to_owned());
+
+        bucket
+            .into_iter()
+            .chain(self.fields.iter().map(|field| field.as_name.clone()))
+            .chain(carried.iter().cloned())
+            .collect()
+    }
+
     fn filled(
         &self,
-        grouped: &str,
+        rows: &str,
         grid: Grid,
         bound: Bound,
-        groups: &[String],
+        series: &[String],
         binds: &mut Vec<FilterBind>,
     ) -> Result<String, MetricQueryError> {
-        let series: Vec<&str> = groups
-            .iter()
-            .map(String::as_str)
-            .filter(|group| *group != BUCKET_COLUMN)
-            .collect();
         let kept = series_kept(grid, bound, self.limit)?;
-        let whole = whole_series(grouped, &series, kept);
+        let whole = whole_series(rows, series, kept);
 
         // INVARIANT: the bucket sorts last and the runner sets `use_with_fill_by_sorting_prefix`,
         // so ClickHouse fills the buckets of each series separately.
-        let mut sorting: Vec<String> = series.iter().map(|group| format!("`{group}`")).collect();
+        let mut sorting = series.to_vec();
         sorting.push(format!("`{BUCKET_COLUMN}`"));
         let fill = fill_clause(grid, binds);
 
@@ -1154,13 +1164,21 @@ fn check_name(as_name: &str) -> Result<(), MetricQueryError> {
 
 // INVARIANT: series rank by their key columns in name order, so a composite keeps only series
 // that every metric it combines kept as well.
-pub(crate) fn whole_series(rows: &str, series: &[&str], kept: u32) -> String {
-    if series.is_empty() {
+pub(crate) fn series_by_name(names: &[&str]) -> Vec<String> {
+    let mut keys: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| *name != BUCKET_COLUMN)
+        .collect();
+    keys.sort_unstable();
+
+    keys.iter().map(|key| format!("`{key}`")).collect()
+}
+
+pub(crate) fn whole_series(rows: &str, ranking: &[String], kept: u32) -> String {
+    if ranking.is_empty() {
         return rows.to_owned();
     }
-    let mut keys = series.to_vec();
-    keys.sort_unstable();
-    let ranking: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
 
     format!(
         "SELECT * EXCEPT (`{SERIES_COLUMN}`) FROM (SELECT *, dense_rank() OVER (ORDER BY {}) AS \

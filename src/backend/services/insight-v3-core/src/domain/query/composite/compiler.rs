@@ -4,7 +4,7 @@ use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
     Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy, Unit,
-    bound_by, ratio_sql, series_kept, whole_series,
+    bound_by, ratio_sql, series_by_name, series_kept, whole_series,
 };
 use crate::domain::query::time_window::Window;
 
@@ -81,7 +81,7 @@ impl Composite {
         if let Some(grid) = grid.filter(|grid| grid.buckets > 0) {
             let kept = series_kept(grid, Bound::Whole, self.limit)?;
             let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
-            sql = whole_series(&sql, &series, kept);
+            sql = whole_series(&sql, &series_by_name(&series), kept);
         }
 
         bound_by(

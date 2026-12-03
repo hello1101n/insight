@@ -21,7 +21,11 @@ use crate::domain::personal::SettingsError;
 use crate::domain::query::time_window::MaximumRange;
 
 pub(crate) use agg::Agg;
-pub(crate) use compiler::{Bound, bound_by, imposed_limit, series_kept, whole_series};
+pub(crate) use compiler::{
+    Bound, bound_by, imposed_limit, series_by_name, series_kept, whole_series,
+};
+
+use compiler::ROWS_COLUMN;
 pub(crate) use engine::TableEngine;
 pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;

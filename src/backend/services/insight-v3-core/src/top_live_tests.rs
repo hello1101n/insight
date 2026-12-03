@@ -337,3 +337,169 @@ async fn without_a_rest_group_the_groups_after_the_top_are_left_out() {
 
     stand.drop_table().await;
 }
+
+#[tokio::test]
+async fn a_kept_group_and_the_rest_read_zero_and_a_null_minimum_in_a_bucket_with_no_row() {
+    let Some(stand) = stand_or_skip(&[
+        ("2026-09-01", "alpha", "ann", 50),
+        ("2026-09-01", "beta", "ann", 30),
+        ("2026-09-01", "gamma", "ann", 10),
+        ("2026-09-02", "alpha", "ann", 20),
+        ("2026-09-03", "gamma", "ann", 5),
+        ("2026-09-03", "delta", "ann", 1),
+    ])
+    .await
+    else {
+        return;
+    };
+    let metric = json!({
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" },
+            { "column": "lines", "type": "int", "agg": "min", "as_name": "smallest" }
+        ],
+        "group_by": ["repo"],
+        "top": { "by": "total", "n": 2, "other": true }
+    });
+
+    let rows = stand.rows(&metric, &daily("2026-09-01/2026-09-04")).await;
+
+    assert_eq!(
+        rows,
+        table(&[
+            &["2026-09-01 00:00:00", "alpha", "50", "50"],
+            &["2026-09-01 00:00:00", "beta", "30", "30"],
+            &["2026-09-01 00:00:00", "Other", "10", "10"],
+            &["2026-09-02 00:00:00", "alpha", "20", "20"],
+            &["2026-09-02 00:00:00", "beta", "0", "null"],
+            &["2026-09-02 00:00:00", "Other", "0", "null"],
+            &["2026-09-03 00:00:00", "alpha", "0", "null"],
+            &["2026-09-03 00:00:00", "beta", "0", "null"],
+            &["2026-09-03 00:00:00", "Other", "6", "1"],
+        ]),
+        "each kept group and the rest answer every day: a sum reads 0 and a min reads null where \
+         they have no row, and the rest folds gamma and delta into one minimum"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn an_authored_order_puts_the_rest_where_its_value_sorts() {
+    let Some(stand) = stand_or_skip(&[
+        ("2026-09-01", "alpha", "ann", 70),
+        ("2026-09-01", "beta", "ann", 30),
+        ("2026-09-01", "gamma", "ann", 15),
+        ("2026-09-01", "delta", "ann", 1),
+    ])
+    .await
+    else {
+        return;
+    };
+    let metric = json!({
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }
+        ],
+        "group_by": ["repo"],
+        "order_by": { "field": "total", "direction": "asc" },
+        "top": { "by": "total", "n": 2, "other": true }
+    });
+
+    let rows = stand.rows(&metric, &whole()).await;
+
+    assert_eq!(
+        rows,
+        table(&[&["Other", "16"], &["beta", "30"], &["alpha", "70"]])
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_group_named_like_the_rest_keeps_its_own_row() {
+    let Some(stand) = stand_or_skip(&[
+        ("2026-09-01", "Cursor", "ann", 80),
+        ("2026-09-01", "Other", "ann", 60),
+        ("2026-09-01", "Copilot", "ann", 40),
+        ("2026-09-01", "Zed", "ann", 24),
+        ("2026-09-01", "Vim", "ann", 6),
+    ])
+    .await
+    else {
+        return;
+    };
+    let metric = json!({
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }
+        ],
+        "group_by": ["repo"],
+        "top": { "by": "total", "n": 3, "other": true }
+    });
+
+    let rows = stand.rows(&metric, &whole()).await;
+
+    assert_eq!(
+        rows,
+        table(&[
+            &["Cursor", "80"],
+            &["Other", "60"],
+            &["Copilot", "40"],
+            &["Other", "30"],
+        ]),
+        "the real group stays at its rank and the rest comes last, so no number moves between them"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_group_with_no_name_ranks_and_shows_as_null() {
+    let Some(client) = live_client() else {
+        return;
+    };
+    let table_name = format!("top_{}", Uuid::now_v7().simple());
+    execute(
+        &client,
+        &format!(
+            "CREATE TABLE {table_name} (committed_at DateTime, repo Nullable(String), lines UInt32) \
+             ENGINE = MergeTree ORDER BY committed_at"
+        ),
+    )
+    .await;
+    execute(
+        &client,
+        &format!(
+            "INSERT INTO {table_name} VALUES ('2026-09-01 12:00:00', NULL, 100), \
+             ('2026-09-01 12:00:00', 'a', 50), ('2026-09-01 12:00:00', 'b', 10), \
+             ('2026-09-01 12:00:00', 'c', 5)"
+        ),
+    )
+    .await;
+    let stand = Stand {
+        runner: MetricRunner::new(
+            insight_clickhouse::Client::new(client.config().clone()),
+            People::new("identity"),
+        ),
+        client,
+        table: table_name,
+    };
+    let metric = json!({
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }
+        ],
+        "group_by": ["repo"],
+        "top": { "by": "total", "n": 2, "other": true }
+    });
+
+    let rows = stand.rows(&metric, &whole()).await;
+
+    assert_eq!(
+        rows,
+        table(&[&["null", "100"], &["a", "50"], &["Other", "15"]])
+    );
+
+    stand.drop_table().await;
+}

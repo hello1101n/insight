@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::domain::query::metric_query::{
     CompiledQuery, FilterBind, MetricQuery, MetricQueryError, People, TableEngine,
 };
-use crate::domain::query::time_window::Window;
+use crate::domain::query::time_window::{RequestedRange, Window};
 
 fn query(body: Value) -> MetricQuery {
     serde_json::from_value(body).unwrap_or_else(|error| panic!("the metric parses: {error}"))
@@ -78,12 +78,23 @@ fn every_field_that_folds_is_accepted_beside_the_rest_group() {
         json!({ "type": "float", "as_name": "lines_per_commit", "divide": ["lines", "commits"] }),
     ];
 
-    let compiled = compile(&per_repo(
+    let sql = compile(&per_repo(
         &folding,
         &json!({ "by": "lines", "n": 3, "other": true }),
-    ));
+    ))
+    .unwrap_or_else(|error| panic!("the metric compiles: {error}"))
+    .sql()
+    .to_owned();
 
-    assert!(compiled.is_ok(), "{compiled:?}");
+    for folded in [
+        "sum(`lines`) AS `lines`",
+        "sum(`commits`) AS `commits`",
+        "min(`fastest`) AS `fastest`",
+        "max(`slowest`) AS `slowest`",
+        "(`lines` / nullIf(`commits`, 0)) AS `lines_per_commit`",
+    ] {
+        assert!(sql.contains(folded), "should fold as {folded}: {sql}");
+    }
 }
 
 #[test]
@@ -210,14 +221,157 @@ fn top_takes_a_positive_count_and_a_short_name_and_nothing_else() {
         json!({ "n": 3 }),
     ];
 
-    for top in refused {
-        let parsed = serde_json::from_value::<MetricQuery>(json!({
+    let parsed = |top: &Value| {
+        serde_json::from_value::<MetricQuery>(json!({
             "table": "commits",
             "fields": [{ "column": "repo", "type": "string", "as_name": "repo" }],
             "group_by": ["repo"],
             "top": top
-        }));
+        }))
+    };
 
-        assert!(parsed.is_err(), "should refuse: {top}");
+    for top in refused {
+        assert!(parsed(&top).is_err(), "should refuse: {top}");
     }
+    for top in [
+        json!({ "by": "lines", "n": 3 }),
+        json!({ "by": "lines", "n": 3, "other": null }),
+        json!({ "by": "lines", "n": 3, "other": false }),
+        json!({ "by": "lines", "n": 3, "other": true }),
+        json!({ "by": "lines", "n": 3, "other": "x".repeat(64) }),
+    ] {
+        assert!(parsed(&top).is_ok(), "should admit: {top}");
+    }
+}
+
+#[test]
+fn a_null_rest_leaves_the_rest_out_as_an_absent_one_does() {
+    let absent = compile(&per_repo(&[], &json!({ "by": "lines", "n": 3 })))
+        .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+    let null = compile(&per_repo(
+        &[],
+        &json!({ "by": "lines", "n": 3, "other": null }),
+    ))
+    .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+
+    assert_eq!(null.sql(), absent.sql());
+    assert!(null.binds().is_empty(), "{:?}", null.binds());
+}
+
+#[test]
+fn the_name_of_the_folded_group_binds_ahead_of_every_other_value() {
+    let metric = query(json!({
+        "table": "commits",
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines",
+              "when": [{ "column": "kind", "type": "string", "op": "eq", "value": "code" }] }
+        ],
+        "group_by": ["repo"],
+        "filters": [{ "column": "state", "type": "string", "op": "eq", "value": "merged" }],
+        "top": { "by": "lines", "n": 3, "other": "Rest" }
+    }));
+
+    let compiled = compile(&metric).unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+    let bound: Vec<String> = compiled
+        .binds()
+        .iter()
+        .map(|bind| match bind {
+            FilterBind::Str(text) => text.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+
+    assert_eq!(
+        bound,
+        ["Rest", "code", "merged"],
+        "the binds follow the text: {}",
+        compiled.sql()
+    );
+    assert_eq!(compiled.sql().matches('?').count(), bound.len());
+}
+
+#[test]
+fn a_kept_group_and_the_folded_rest_never_share_a_row() {
+    let compiled = compile(&per_repo(
+        &[],
+        &json!({ "by": "lines", "n": 3, "other": true }),
+    ))
+    .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+
+    let folded_by = compiled
+        .sql()
+        .rsplit_once("GROUP BY ")
+        .map(|(_, keys)| keys.to_owned());
+
+    assert_eq!(
+        folded_by.as_deref(),
+        Some("`__place`)) ORDER BY `__place` LIMIT 1000"),
+        "rows fold by their place, so a group named like the rest keeps its own row: {}",
+        compiled.sql()
+    );
+}
+
+fn per_repo_daily(top: &Value, limit: Option<u32>) -> CompiledQuery {
+    let mut body = json!({
+        "table": "commits",
+        "time": { "column": "committed_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" }
+        ],
+        "group_by": ["repo"],
+        "top": top
+    });
+    if let Some(limit) = limit {
+        body["limit"] = json!(limit);
+    }
+    let window = RequestedRange::parse("2026-09-01/2026-09-04")
+        .and_then(|range| range.resolve(chrono::Utc::now()))
+        .unwrap_or_else(|error| panic!("the range resolves: {error}"));
+
+    query(body)
+        .compile_window(
+            &People::new("identity"),
+            &window,
+            TableEngine::MergeTree,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("the metric compiles: {error}"))
+}
+
+#[test]
+fn the_groups_rank_before_the_fill_so_it_fills_only_the_kept_places() {
+    let sql = per_repo_daily(&json!({ "by": "lines", "n": 3, "other": true }), None)
+        .sql()
+        .to_owned();
+
+    let fill = sql
+        .find("WITH FILL")
+        .unwrap_or_else(|| panic!("a bucketed run fills: {sql}"));
+    let ranking = sql
+        .find("dense_rank() OVER (ORDER BY `__total` DESC")
+        .unwrap_or_else(|| panic!("the groups rank: {sql}"));
+    assert!(ranking < fill, "the fill wraps the ranked rows: {sql}");
+    assert!(
+        sql.contains("ORDER BY `__place`, `repo`, `bucket` WITH FILL"),
+        "each place fills as one series: {sql}"
+    );
+    assert!(
+        sql.ends_with("WHERE `__seen` > 0 ORDER BY `bucket`, `__place` LIMIT 1000"),
+        "{sql}"
+    );
+}
+
+#[test]
+fn a_limit_keeps_whole_groups_in_the_order_of_their_rank() {
+    let sql = per_repo_daily(&json!({ "by": "lines", "n": 3, "other": true }), Some(6))
+        .sql()
+        .to_owned();
+
+    assert!(
+        sql.contains("dense_rank() OVER (ORDER BY `__place`, `repo`) AS `__series`")
+            && sql.contains("WHERE `__series` <= 2 "),
+        "3 buckets in a limit of 6 rows keep the 2 highest places whole: {sql}"
+    );
 }
