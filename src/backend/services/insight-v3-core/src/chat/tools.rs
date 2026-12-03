@@ -62,8 +62,12 @@ fn condition_schema() -> Value {
         "properties": {
             "field": { "type": "string", "description": "A declared field of the dataset." },
             "type": { "enum": ["string", "int", "float"] },
-            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
-            "value": { "type": ["string", "number", "boolean"] },
+            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "in"] },
+            "value": {
+                "type": ["string", "number", "boolean", "array"],
+                "items": { "type": ["string", "number", "boolean"] },
+                "description": "One value; for `in`, a non-empty array of values.",
+            },
         },
     })
 }

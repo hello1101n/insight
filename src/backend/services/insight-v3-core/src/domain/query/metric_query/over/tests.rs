@@ -108,6 +108,20 @@ fn a_filter_compares_the_declared_field_and_binds_its_value() {
 }
 
 #[test]
+fn an_in_filter_over_a_declared_field_binds_one_placeholder_per_value() {
+    let mut body = lines_per_author();
+    body["filters"] =
+        json!([{ "field": "author", "type": "string", "op": "in", "value": ["ada", "grace"] }]);
+
+    let sql = compiled(body, &Window::legacy());
+
+    assert!(
+        sql.contains("JSONExtract(raw_data, 'author', 'Nullable(String)') IN (?, ?)"),
+        "{sql}"
+    );
+}
+
+#[test]
 fn a_window_selects_by_the_datasets_main_date_when_the_metric_names_none() {
     let sql = compiled(lines_per_author(), &requested("P7D"));
 
