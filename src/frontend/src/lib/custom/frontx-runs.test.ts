@@ -169,6 +169,15 @@ describe("a stat card over its range", () => {
         periods: { ...WEEK, periods: undefined },
       },
     ],
+    [
+      "the periods run answers two rows in one period",
+      COMPARED,
+      {
+        drawn: one(53),
+        previous: one(40),
+        periods: days(["2026-11-16", true, 8, 9], ["2026-11-17", true, 16]),
+      },
+    ],
   ])("draws no sparkline when %s", (_, widget, results) => {
     expect(card(widget, "P7D", results)).toEqual({
       value: 53,

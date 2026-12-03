@@ -76,7 +76,7 @@ function sparkline(
   return values.some((value) => value !== null) ? { sparkline: values } : {};
 }
 
-// INVARIANT: the service lists periods only when each period has at most one row, so rows without periods cannot be read period by period.
+// INVARIANT: a period names the first row of its bucket, so rows are read period by period only when no two rows share a bucket.
 function completePeriods({
   columns,
   rows,
@@ -84,6 +84,8 @@ function completePeriods({
 }: MetricResult): unknown[][] | undefined {
   if (rows.length === 0) return [];
   if (!periods) return undefined;
+  if (periods.filter(({ row }) => row !== null).length !== rows.length)
+    return undefined;
 
   const blank = columns.map(() => null);
   return periods
