@@ -24,7 +24,11 @@ import {
   WIDGET_DESCRIPTION_MAX,
 } from "@/api/custom-client";
 import { BAR_MAX_PX } from "@/components/chart-series";
-import { runOptions } from "@/lib/custom/board-range";
+import {
+  ALL_TIME,
+  readsLastPeriod,
+  runOptions,
+} from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
@@ -43,6 +47,7 @@ export interface FrontxAnswer extends MetricResult {
   seriesGrid: unknown[][];
   shownRows: unknown[][];
   previous?: FrontxAnswer | null;
+  sparkline?: (number | null)[];
 }
 
 // INVARIANT: FrontX grid data holds at most 500 rows, and a longer list fails the cell.
@@ -91,6 +96,14 @@ type FormatOf = (...columns: string[]) => ValueFormat | undefined;
 const PERCENT = { value_type: "percent" } as const;
 
 const SINCE_PREVIOUS = "since the previous period";
+
+function statCaption(
+  label: string | undefined,
+  period: Grain | undefined
+): string | undefined {
+  if (!period) return label;
+  return label ? `${label}, last full ${period}` : `Last full ${period}`;
+}
 
 const isPercent = (format: ValueFormat | undefined) =>
   format?.value_type === "percent";
@@ -518,7 +531,8 @@ function drawn(
   widget: Widget,
   format: FormatOf,
   name: NameOf,
-  daily: boolean
+  daily: boolean,
+  period?: Grain
 ): Drawn | Note {
   switch (widget.type) {
     case "table": {
@@ -606,21 +620,26 @@ function drawn(
       const reference = widget.compare
         ? `, 'reference_value': ${previousFigure(widget.value, percent, round)}`
         : "";
+      const card = (sparkline: string) =>
+        `dyn({'value': ${number("response.rows[0]", "v", percent, round ? rounded : undefined)}${reference}${sparkline}})`;
+      const caption = statCaption(widget.label, period);
       return {
         type: "metric_card",
         ...formatted(shown),
         render: {
-          ...(widget.label ? { value_label: widget.label } : {}),
+          ...(caption ? { value_label: caption } : {}),
           null_value: "dash",
           ...(widget.compare
             ? {
                 better: widget.compare.better ?? "higher",
                 reference_display: "change",
-                reference_label: SINCE_PREVIOUS,
+                reference_label: period
+                  ? `since the ${period} before`
+                  : SINCE_PREVIOUS,
               }
             : {}),
         },
-        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, {'value': ${number("response.rows[0]", "v", percent, round ? rounded : undefined)}${reference}}))`,
+        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, has(response.sparkline) ? ${card(", 'sparkline': response.sparkline")} : ${card("")}))`,
       };
     }
     case "pie": {
@@ -779,7 +798,7 @@ export function frontxBoard(
   const windowed = (read.body.time_ranges ?? []).length > 0;
   const daily = dailyBuckets(range);
   // INVARIANT: a bucket series on a board with no window runs over all time, as runOptions asks.
-  const grain = bucketGrain(range ?? "inf");
+  const period = bucketGrain(range ?? ALL_TIME);
 
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
@@ -805,8 +824,9 @@ export function frontxBoard(
     const shape = drawn(
       widget.body,
       formatOf(widget),
-      nameOf(widget, grain),
-      daily
+      nameOf(widget, period),
+      daily,
+      readsLastPeriod(widget) ? period : undefined
     );
     if ("note" in shape) {
       return [

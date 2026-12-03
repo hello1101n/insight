@@ -26,13 +26,17 @@ import {
   type DashboardWidget,
   type RunOptions,
 } from "@/api/custom-client";
-import { previousOptions, runOptions } from "@/lib/custom/board-range";
 import {
-  frontxAnswer,
+  cellRuns,
+  readsLastPeriod,
+  runOptions,
+} from "@/lib/custom/board-range";
+import {
   frontxBoard,
   type FrontxAnswer,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
+import { cellAnswer, lastPeriodRange } from "@/lib/custom/frontx-runs";
 import { markPoint } from "@/lib/custom/mark-point";
 import {
   dashboardWidgetResultQuery,
@@ -80,28 +84,23 @@ const host: DashboardHost = {
 
     // INVARIANT: a run body is the one runRequest builds plus the range that FrontX adds, so the cache key matches the current renderer's.
     const options = body as RunOptions | undefined;
-    const previous = previousOptions(run.widget.body, options);
-    const [result, earlier] = await Promise.all([
+    const ran = (asked: RunOptions | undefined) =>
       queryClient.query(
-        dashboardWidgetResultQuery(run.dashboard, run.widget.id, options)
-      ),
-      // INVARIANT: a failed previous run leaves the stat without a comparison, as the current renderer does.
-      previous
-        ? queryClient
-            .query(
-              dashboardWidgetResultQuery(run.dashboard, run.widget.id, previous)
-            )
-            .catch(() => null)
-        : undefined,
-    ]);
+        dashboardWidgetResultQuery(run.dashboard, run.widget.id, asked)
+      );
+    // INVARIANT: a failed previous or periods run leaves the stat without that part, as a failed previous run does in the current renderer.
+    const optional = (asked: RunOptions | undefined) =>
+      asked && ran(asked).catch(() => null);
 
-    const answer = frontxAnswer(result, run.widget.body);
+    const runs = cellRuns(run.widget, options);
+    const [drawn, previous, periods] = await Promise.all([
+      ran(runs.drawn),
+      optional(runs.previous),
+      optional(runs.periods),
+    ]);
+    const answer = cellAnswer(run.widget, { drawn, previous, periods });
     answers.set(answer, answer);
-    if (earlier === undefined) return answer;
-    return {
-      ...answer,
-      previous: earlier && frontxAnswer(earlier, run.widget.body),
-    };
+    return answer;
   },
 };
 
@@ -141,12 +140,31 @@ function busyRuns(
       const { queryKey } = dashboardWidgetResultQuery(
         dashboard,
         widget.id,
-        runOptions(widget, range)
+        cellRuns(widget, runOptions(widget, range)).drawn
       );
       return isBusy(queryClient.getQueryState(queryKey)?.error);
     })
     .map((widget) => widget.id)
     .join("\n");
+}
+
+// INVARIANT: a last-period stat opens the rows of the period it shows; an hour has no range token, so it opens the board's range.
+function drilldownOptions(
+  dashboard: string,
+  widget: DashboardWidget,
+  range: string | undefined
+): RunOptions | undefined {
+  const options = runOptions(widget, range);
+  if (!readsLastPeriod(widget)) return options;
+
+  const { queryKey } = dashboardWidgetResultQuery(
+    dashboard,
+    widget.id,
+    cellRuns(widget, options).drawn
+  );
+  const result = queryClient.getQueryData(queryKey);
+  const period = result && lastPeriodRange(result);
+  return period ? { ...options, range: period } : options;
 }
 
 const subscribeRuns = (onChange: () => void) =>
@@ -294,7 +312,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           label={drilldown.widget.body.title ?? drilldown.widget.name}
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
-          options={runOptions(drilldown.widget, range)}
+          options={drilldownOptions(id, drilldown.widget, range)}
           mark={drilldown.mark}
         />
       ) : null}

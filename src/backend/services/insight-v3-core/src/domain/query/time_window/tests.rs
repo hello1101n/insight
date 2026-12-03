@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, TimeZone as _, Utc};
 
 use super::*;
@@ -436,5 +438,57 @@ fn a_previous_period_needs_a_bounded_range_to_move_back() {
             Err(WindowError::NoPreviousPeriod),
             "should refuse: {token:?}"
         );
+    }
+}
+
+const RANGE_GRAINS: &str =
+    include_str!("../../../../../../../frontend/src/lib/custom/range-grains.json");
+
+#[derive(Debug, Deserialize)]
+struct RangeGrains {
+    presets: BTreeMap<String, String>,
+    interval_days: Vec<IntervalGrain>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IntervalGrain {
+    days: i64,
+    grain: String,
+}
+
+fn grain_name(grain: Grain) -> &'static str {
+    match grain {
+        Grain::Hour => "hour",
+        Grain::Day => "day",
+        Grain::Week => "week",
+        Grain::Month => "month",
+    }
+}
+
+#[test]
+fn the_browser_reads_the_grain_the_service_buckets_each_range_by() {
+    let grains: RangeGrains = serde_json::from_str(RANGE_GRAINS)
+        .unwrap_or_else(|error| panic!("range-grains.json parses: {error}"));
+
+    let parsed: BTreeSet<&str> = PRESETS.iter().map(|(token, _)| *token).collect();
+    let read: BTreeSet<&str> = grains.presets.keys().map(String::as_str).collect();
+    assert_eq!(
+        read, parsed,
+        "range-grains.json lists each preset the service parses"
+    );
+    for (token, preset) in PRESETS {
+        assert_eq!(grain_name(preset.grain()), grains.presets[token], "{token}");
+    }
+
+    let Some(widest) = grains.interval_days.last() else {
+        panic!("range-grains.json lists interval grains");
+    };
+    for days in 1..=400 {
+        let read = grains
+            .interval_days
+            .iter()
+            .find(|edge| days <= edge.days)
+            .unwrap_or(widest);
+        assert_eq!(grain_name(grain_for_days(days)), read.grain, "{days} days");
     }
 }

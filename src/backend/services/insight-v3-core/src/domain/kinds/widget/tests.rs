@@ -142,6 +142,103 @@ fn a_stat_reads_one_value() {
     assert!(drawn.check_against(&metric(), CLOCKLESS).is_ok());
 }
 
+fn parsed(body: serde_json::Value) -> Metric {
+    Metric::parse(body).unwrap_or_else(|error| panic!("the fixture parses: {error}"))
+}
+
+fn total_metric() -> Metric {
+    parsed(json!({
+        "dataset": "events",
+        "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "total_lines" }],
+        "filters": []
+    }))
+}
+
+fn stat_of(value_of: &str) -> Widget {
+    widget(json!({
+        "type": "stat", "metric": "lines_per_day", "value": "total_lines", "value_of": value_of
+    }))
+}
+
+#[test]
+fn a_stat_shows_its_last_period_only_over_a_metric_with_a_clock() {
+    let last_period = stat_of("last_period");
+
+    assert!(last_period.check_against(&total_metric(), CLOCKED).is_ok());
+    assert!(matches!(
+        last_period.check_against(&total_metric(), CLOCKLESS),
+        Err(WidgetError::PeriodsWithoutClock(ref named)) if named == "lines_per_day"
+    ));
+    assert!(
+        stat_of("range")
+            .check_against(&total_metric(), CLOCKLESS)
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_stat_shows_its_last_period_only_over_a_metric_that_answers_one_row_per_period() {
+    let refused = [
+        ("grouped", metric()),
+        (
+            "limited",
+            parsed(json!({
+                "dataset": "events",
+                "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "total_lines" }],
+                "limit": 5,
+                "filters": []
+            })),
+        ),
+        (
+            "unaggregated",
+            parsed(json!({
+                "dataset": "events",
+                "fields": [{ "field": "lines", "type": "int", "as_name": "total_lines" }],
+                "filters": []
+            })),
+        ),
+        (
+            "grouped composite",
+            parsed(json!({
+                "combine": { "a": "lines-a", "b": "lines-b" },
+                "group_by": ["team"],
+                "fields": [
+                    { "as_name": "total_lines", "field": "a.total_lines" },
+                    { "as_name": "other_lines", "field": "b.total_lines" }
+                ]
+            })),
+        ),
+    ];
+
+    for (case, metric) in refused {
+        assert!(
+            matches!(
+                stat_of("last_period").check_against(&metric, CLOCKED),
+                Err(WidgetError::PeriodsOfManyRows(ref named)) if named == "lines_per_day"
+            ),
+            "should refuse the last period of a {case} metric"
+        );
+        assert!(
+            stat_of("range").check_against(&metric, CLOCKED).is_ok(),
+            "should show the range of a {case} metric"
+        );
+    }
+
+    let composite = parsed(json!({
+        "combine": { "a": "lines-a", "b": "lines-b" },
+        "fields": [
+            { "as_name": "total_lines", "field": "a.total_lines" },
+            { "as_name": "other_lines", "field": "b.total_lines" }
+        ]
+    }));
+    assert!(
+        stat_of("last_period")
+            .check_against(&composite, CLOCKED)
+            .is_ok(),
+        "should show the last period of an ungrouped composite"
+    );
+}
+
 #[test]
 fn a_chart_can_author_the_bucket_injected_by_a_clocked_metric() {
     let drawn = widget(json!({
@@ -432,6 +529,9 @@ fn the_options_of_a_chart_are_accepted_in_their_shape() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": {} }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "lower" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "neutral" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "range" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_period",
+                "compare": {} }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": true }),
         json!({ "type": "line", "metric": "m", "x": "bucket", "y": "runs",
                 "target": { "value": 15, "label": "Goal" } }),
@@ -453,6 +553,8 @@ fn an_option_out_of_its_shape_is_not_a_widget() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": true }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "up" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "worse": "lower" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_week" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": true }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": "yes" }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "series": "a",
                 "stack": "absolute" }),

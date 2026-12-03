@@ -40,6 +40,14 @@ enum Better {
     Neutral,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ValueOf {
+    #[default]
+    Range,
+    LastPeriod,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Stack {
@@ -177,6 +185,8 @@ enum Widget {
     Stat {
         metric: String,
         value: String,
+        #[serde(default)]
+        value_of: ValueOf,
         #[serde(default)]
         #[expect(dead_code, reason = "parsed only to refuse a malformed comparison")]
         compare: Option<Compare>,
@@ -380,6 +390,19 @@ impl Widget {
 
     fn check_against(&self, metric: &Metric, clocked: bool) -> Result<(), WidgetError> {
         self.check_shape()?;
+        if let Self::Stat {
+            value_of: ValueOf::LastPeriod,
+            ..
+        } = self
+        {
+            if !clocked {
+                return Err(WidgetError::PeriodsWithoutClock(self.metric().to_owned()));
+            }
+            if !metric.answers_one_row_per_bucket() {
+                return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
+            }
+        }
+
         let available = metric.column_names(clocked);
 
         if self.columns().is_empty() {
@@ -463,13 +486,23 @@ pub(crate) enum WidgetError {
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
          `danger`, `warning`, `info` or `neutral`; a stat may add `compare` with `better` of `higher`, `lower` \
-         or `neutral`"
+         or `neutral`, and `value_of` of `range` or `last_period`"
     )]
     Shape(#[from] serde_json::Error),
     #[error(
         "a widget `description` is 1 to {MAX_DESCRIPTION_CHARS} characters of text on one line"
     )]
     Description,
+    #[error(
+        "a stat with `value_of: \"last_period\"` reads its metric period by period, so the metric \
+         needs a time source; `{0}` has none"
+    )]
+    PeriodsWithoutClock(String),
+    #[error(
+        "a stat with `value_of: \"last_period\"` reads one row for each period, so its metric \
+         must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+    )]
+    PeriodsOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
     #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]

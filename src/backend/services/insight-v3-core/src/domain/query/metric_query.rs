@@ -269,6 +269,10 @@ impl MetricQuery {
         self.limit.is_some()
     }
 
+    pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
+        self.group_by.is_empty() && !self.names_a_limit() && self.groups_its_rows()
+    }
+
     pub(crate) fn adds_up(&self, column: &str) -> bool {
         self.fields.iter().any(|field| {
             field.as_name == column

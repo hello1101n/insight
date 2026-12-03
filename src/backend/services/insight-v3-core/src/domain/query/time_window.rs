@@ -1,10 +1,42 @@
 mod grain;
+mod periods;
 
-use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub(crate) use grain::Grain;
+pub(crate) use periods::Period;
+
+const NAIVE_INSTANTS: [&str; 2] = ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"];
+
+const PRESETS: [(&str, RequestedRange); 7] = [
+    ("PDC", RequestedRange::PreviousDay),
+    (
+        "P7D",
+        RequestedRange::RollingDays {
+            days: 7,
+            grain: Grain::Day,
+        },
+    ),
+    (
+        "P30D",
+        RequestedRange::RollingDays {
+            days: 30,
+            grain: Grain::Day,
+        },
+    ),
+    ("PMC", RequestedRange::PreviousMonth),
+    ("PQC", RequestedRange::PreviousQuarter),
+    (
+        "P1Y",
+        RequestedRange::RollingDays {
+            days: 365,
+            grain: Grain::Month,
+        },
+    ),
+    ("inf", RequestedRange::AllTime),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Bounds {
@@ -120,24 +152,9 @@ pub(crate) enum RequestedRange {
 
 impl RequestedRange {
     pub(crate) fn parse(value: &str) -> Result<Self, WindowError> {
-        match value {
-            "PDC" => Ok(Self::PreviousDay),
-            "P7D" => Ok(Self::RollingDays {
-                days: 7,
-                grain: Grain::Day,
-            }),
-            "P30D" => Ok(Self::RollingDays {
-                days: 30,
-                grain: Grain::Day,
-            }),
-            "PMC" => Ok(Self::PreviousMonth),
-            "PQC" => Ok(Self::PreviousQuarter),
-            "P1Y" => Ok(Self::RollingDays {
-                days: 365,
-                grain: Grain::Month,
-            }),
-            "inf" => Ok(Self::AllTime),
-            _ => Self::parse_interval(value),
+        match PRESETS.iter().find(|(token, _)| *token == value) {
+            Some((_, preset)) => Ok(*preset),
+            None => Self::parse_interval(value),
         }
     }
 
@@ -261,6 +278,23 @@ pub(crate) fn canonical_date(value: &str) -> Option<NaiveDate> {
     }
     let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
     (parsed.format("%Y-%m-%d").to_string() == value).then_some(parsed)
+}
+
+pub(crate) fn moment(text: &str) -> Option<DateTime<Utc>> {
+    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
+        return Some(moment.to_utc());
+    }
+    if let Some(naive) = NAIVE_INSTANTS
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+    {
+        return Some(naive.and_utc());
+    }
+
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .and_then(|day| day.and_hms_opt(0, 0, 0))
+        .map(|midnight| midnight.and_utc())
 }
 
 fn grain_for_days(days: i64) -> Grain {

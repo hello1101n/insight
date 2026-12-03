@@ -1,4 +1,6 @@
-use chrono::{DateTime, Datelike as _, Days, Months, TimeDelta, Timelike as _, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike as _, Days, Months, NaiveTime, TimeDelta, Timelike as _, Utc, Weekday,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -21,6 +23,22 @@ impl Grain {
             Self::Week => day && instant.weekday() == Weekday::Mon,
             Self::Month => day && instant.day() == 1,
         }
+    }
+
+    // INVARIANT: this is the bucket that bucket_expression in metric_query/clock.rs gives the instant.
+    pub(super) fn start_of(self, instant: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let day = instant.date_naive();
+        let start = match self {
+            Self::Hour => day.and_hms_opt(instant.hour(), 0, 0)?,
+            Self::Day => day.and_time(NaiveTime::MIN),
+            Self::Week => {
+                let since_monday = Days::new(u64::from(day.weekday().num_days_from_monday()));
+                day.checked_sub_days(since_monday)?.and_time(NaiveTime::MIN)
+            }
+            Self::Month => day.with_day(1)?.and_time(NaiveTime::MIN),
+        };
+
+        Some(start.and_utc())
     }
 
     pub(crate) fn end(self, start: DateTime<Utc>) -> Option<DateTime<Utc>> {

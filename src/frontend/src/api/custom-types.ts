@@ -50,6 +50,7 @@ export interface StatWidget extends WidgetBase {
   type: "stat";
   value: string;
   label?: string;
+  value_of?: "range" | "last_period";
   compare?: { better?: Better };
 }
 
@@ -340,11 +341,19 @@ export interface DatasetRecords {
 
 export type DurationUnit = "ms" | "s" | "min" | "h" | "d";
 
+export interface RunPeriod {
+  start: string;
+  end: string;
+  complete: boolean;
+  row: number | null;
+}
+
 export interface MetricResult {
   columns: string[];
   rows: unknown[][];
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  periods?: RunPeriod[];
 }
 
 export type DrilldownSort = MetricEvidenceSort;

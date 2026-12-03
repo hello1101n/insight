@@ -29,21 +29,19 @@ fn surfaces() -> CustomSurfaces {
 fn surfaces_over(url: &str) -> CustomSurfaces {
     built_over(
         Catalog::fixed(Vec::new()),
-        crate::api::Datasets::holding(
-            url,
-            &[(
-                "commits",
-                json!({
-                    "title": "Commits",
-                    "fields": [
-                        { "name": "actor", "path": "actor", "type": "string" },
-                        { "name": "lines_added", "path": "lines_added", "type": "int" },
-                        { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
-                    ]
-                }),
-            )],
-        ),
+        crate::api::Datasets::holding(url, &[("commits", commits())]),
     )
+}
+
+fn commits() -> Value {
+    json!({
+        "title": "Commits",
+        "fields": [
+            { "name": "actor", "path": "actor", "type": "string" },
+            { "name": "lines_added", "path": "lines_added", "type": "int" },
+            { "name": "occurred_at", "path": "occurred_at", "type": "datetime" }
+        ]
+    })
 }
 
 fn surfaces_without_a_dataset() -> CustomSurfaces {
@@ -728,6 +726,75 @@ async fn a_range_the_server_does_not_know_is_refused_by_the_tool() {
         .await;
 
     assert_refused(&result, "P14D");
+}
+
+async fn bucketing_upstream() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the upstream must bind: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the upstream must have an address: {error}"));
+    let upstream = axum::Router::new().route(
+        "/",
+        axum::routing::post(|sql: String| async move {
+            if sql.contains("countIf(isNull(") {
+                return axum::Json(json!({
+                    "meta": [],
+                    "data": [{"newest": "1757516400000", "undated": "0"}]
+                }));
+            }
+
+            axum::Json(json!({
+                "meta": [{"name": "bucket", "type": "DateTime"}, {"name": "total", "type": "UInt64"}],
+                "data": [{"bucket": "2026-09-10 00:00:00", "total": "2"}]
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+
+    (format!("http://{address}"), server)
+}
+
+#[tokio::test]
+async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() {
+    let (url, server) = bucketing_upstream().await;
+    let surfaces = built_reading(
+        Catalog::fixed(Vec::new()),
+        crate::api::Datasets::holding(&url, &[("commits", commits())]),
+        &url,
+    );
+    let metric = created(
+        &surfaces
+            .put_metric(
+                administrator(),
+                put(
+                    "Commits per day",
+                    json!({
+                        "dataset": "commits",
+                        "time": {"field": "occurred_at"},
+                        "fields": [{"agg": "count", "type": "int", "as_name": "total"}]
+                    }),
+                ),
+            )
+            .await,
+    );
+
+    let answer = assert_accepted(
+        &surfaces
+            .run_metric(Parameters(RunRequest {
+                id: metric,
+                range: Some("2026-09-09/2026-09-12".to_owned()),
+                bucket: None,
+            }))
+            .await,
+    );
+
+    assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
+    assert_eq!(answer.get("periods"), None);
+    server.abort();
 }
 
 #[tokio::test]
