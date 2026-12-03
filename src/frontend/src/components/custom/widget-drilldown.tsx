@@ -51,6 +51,7 @@ export function WidgetDrilldown({
   open,
   onOpenChange,
   options,
+  note,
   mark,
 }: {
   dashboard: string;
@@ -61,6 +62,7 @@ export function WidgetDrilldown({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   options?: RunOptions;
+  note?: string;
   mark?: ClickedMark;
 }) {
   const [view, setView] = useState<View>({ kind: "rows" });
@@ -128,6 +130,7 @@ export function WidgetDrilldown({
 
         {open && view.kind === "rows" ? (
           <>
+            {note ? <p className={TEXT_LABEL}>{note}</p> : null}
             <Rows
               dashboard={dashboard}
               widgetId={widgetId}

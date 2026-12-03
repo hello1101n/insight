@@ -10,8 +10,9 @@ import type {
 import { frontxBoard } from "@/lib/custom/frontx-board";
 import {
   cellAnswer,
-  lastPeriodRange,
+  lastPeriodRows,
   type CellResults,
+  type PeriodRows,
 } from "@/lib/custom/frontx-runs";
 
 // WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
@@ -299,7 +300,7 @@ describe("a stat card over its last period", () => {
   });
 });
 
-describe("lastPeriodRange", () => {
+describe("lastPeriodRows", () => {
   const WEEKS: MetricResult = {
     columns: ["bucket", "n"],
     rows: [],
@@ -337,22 +338,39 @@ describe("lastPeriodRange", () => {
     ],
   };
 
-  it.each<[string, MetricResult, string | undefined]>([
-    ["names the last complete day", WEEK, "2026-11-17/2026-11-18"],
-    ["names the last complete week", WEEKS, "2026-09-21/2026-09-28"],
+  const BOARD = { range: "PDC", bucket: false };
+
+  it.each<[string, MetricResult, PeriodRows]>([
     [
-      "names no range for an hour, which no range token can name",
+      "opens the last complete day",
+      WEEK,
+      { options: { range: "2026-11-17/2026-11-18", bucket: false } },
+    ],
+    [
+      "opens the last complete week",
+      WEEKS,
+      { options: { range: "2026-09-21/2026-09-28", bucket: false } },
+    ],
+    [
+      "opens the whole range for an hour, which no range token can name, and says so",
       HOURS,
-      undefined,
+      {
+        options: BOARD,
+        note: "These rows cover all of Yesterday. The card shows only the last complete hour.",
+      },
     ],
     [
-      "names no range when no period is complete",
+      "opens the whole range without a note when no period is complete",
       { ...WEEK, periods: WEEK.periods?.filter((period) => !period.complete) },
-      undefined,
+      { options: BOARD },
     ],
-    ["names no range for an answer without periods", one(5), undefined],
-  ])("%s", (_, result, range) => {
-    expect(lastPeriodRange(result)).toBe(range);
+    [
+      "opens the whole range without a note for an answer without periods",
+      one(5),
+      { options: BOARD },
+    ],
+  ])("%s", (_, result, rows) => {
+    expect(lastPeriodRows(BOARD, result)).toEqual(rows);
   });
 });
 

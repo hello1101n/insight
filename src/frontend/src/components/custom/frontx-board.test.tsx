@@ -1508,8 +1508,11 @@ describe("FrontxBoard compared stat", () => {
     );
   });
 
-  it("opens the rows of the last complete period from a stat that shows its last period", async () => {
-    const drilldowns: unknown[] = [];
+  function answeringPeriods(
+    drilldowns: unknown[],
+    rows: unknown[][],
+    periods: { start: string; end: string; complete: boolean }[]
+  ) {
     fetchWithAuth.mockImplementation(
       async (url: string, init?: RequestInit) => {
         if (url.endsWith("/drilldown")) {
@@ -1524,30 +1527,11 @@ describe("FrontxBoard compared stat", () => {
         if (init?.method === "POST") {
           return json({
             columns: ["bucket", "n"],
-            rows: [
-              ["2026-11-16 00:00:00", 8],
-              ["2026-11-17 00:00:00", 16],
-            ],
-            periods: [
-              {
-                start: "2026-11-16T00:00:00Z",
-                end: "2026-11-17T00:00:00Z",
-                complete: true,
-                row: 0,
-              },
-              {
-                start: "2026-11-17T00:00:00Z",
-                end: "2026-11-18T00:00:00Z",
-                complete: true,
-                row: 1,
-              },
-              {
-                start: "2026-11-18T00:00:00Z",
-                end: "2026-11-19T00:00:00Z",
-                complete: false,
-                row: null,
-              },
-            ],
+            rows,
+            periods: periods.map((period, at) => ({
+              ...period,
+              row: at < rows.length ? at : null,
+            })),
           });
         }
         if (url.includes("/metrics/")) {
@@ -1559,6 +1543,36 @@ describe("FrontxBoard compared stat", () => {
         }
         return json({ items: [LAST] });
       }
+    );
+  }
+
+  const WHOLE_RANGE = /The card shows only the last complete hour/;
+
+  it("opens the rows of the last complete period from a stat that shows its last period", async () => {
+    const drilldowns: unknown[] = [];
+    answeringPeriods(
+      drilldowns,
+      [
+        ["2026-11-16 00:00:00", 8],
+        ["2026-11-17 00:00:00", 16],
+      ],
+      [
+        {
+          start: "2026-11-16T00:00:00Z",
+          end: "2026-11-17T00:00:00Z",
+          complete: true,
+        },
+        {
+          start: "2026-11-17T00:00:00Z",
+          end: "2026-11-18T00:00:00Z",
+          complete: true,
+        },
+        {
+          start: "2026-11-18T00:00:00Z",
+          end: "2026-11-19T00:00:00Z",
+          complete: false,
+        },
+      ]
     );
     const host = await hostOf("board-c7", STAT_READ, "P30D");
     const dashboard = await shownDashboard(host);
@@ -1575,5 +1589,50 @@ describe("FrontxBoard compared stat", () => {
         })
       )
     );
+    expect(screen.queryByText(WHOLE_RANGE)).toBeNull();
+  });
+
+  it("opens the rows of the whole range from a stat that shows its last hour, and says so", async () => {
+    const drilldowns: unknown[] = [];
+    answeringPeriods(
+      drilldowns,
+      [
+        ["2026-11-17 21:00:00", 8],
+        ["2026-11-17 22:00:00", 16],
+      ],
+      [
+        {
+          start: "2026-11-17T21:00:00Z",
+          end: "2026-11-17T22:00:00Z",
+          complete: true,
+        },
+        {
+          start: "2026-11-17T22:00:00Z",
+          end: "2026-11-17T23:00:00Z",
+          complete: true,
+        },
+      ]
+    );
+    const read: DashboardRead = {
+      ...STAT_READ,
+      body: { ...STAT_READ.body, time_ranges: ["PDC"] },
+    };
+    const host = await hostOf("board-c8", read, "PDC");
+    const dashboard = await shownDashboard(host);
+    const [cell] = dashboard.layout.cells;
+    await ask(host, "board-c8", "PDC");
+
+    act(() => actionsOf(dashboard, cell.widget.id)[0].onSelect());
+
+    await waitFor(() =>
+      expect(drilldowns).toContainEqual(
+        expect.objectContaining({ range: "PDC", bucket: false })
+      )
+    );
+    expect(
+      screen.getByText(
+        "These rows cover all of Yesterday. The card shows only the last complete hour."
+      )
+    ).toBeInTheDocument();
   });
 });
