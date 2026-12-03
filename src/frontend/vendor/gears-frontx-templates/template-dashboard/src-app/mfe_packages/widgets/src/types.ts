@@ -47,9 +47,10 @@ export interface CartesianRender {
     /**
      * `auto` skips labels that would collide and keeps the first and the last category labelled; `every` labels every
      * category, thinning out only when they cannot fit. On a category axis either first cuts a level label longer than
-     * its room with an ellipsis.
+     * its room with an ellipsis. `all` names every category of a horizontal chart, which grows as tall as its
+     * categories need; on a vertical chart it labels as `every`.
      */
-    tick_labels?: 'auto' | 'every';
+    tick_labels?: 'auto' | 'every' | 'all';
     /** `auto` turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when none fits, the turn that labels more categories. */
     tick_angle?: 0 | -45 | -90 | 'auto';
   };
@@ -248,6 +249,8 @@ export interface HeatmapRender {
   max_value?: number | null;
   /** Whether to show each cell's value inside the cell. */
   show_cell_values?: boolean;
+  /** `linear` (the default) places a value by its distance from the scale ends; `quantile` by its rank among the delivered values. */
+  color_scale?: 'linear' | 'quantile';
   /** `matrix` (the default) draws x by y categories; `calendar` draws one tile per day, weeks by weekdays. */
   mode?: 'matrix' | 'calendar';
   /** Calendar mode only: the weekday each week column starts on; Monday when absent. */
@@ -262,6 +265,10 @@ export interface HeatmapData {
    * In calendar mode x is a `YYYY-MM-DD` date and y is omitted or null; in matrix mode an omitted y counts as null.
    */
   rows: { x: string | number | null; y?: string | number | null; value: number | null }[];
+  /** Matrix mode only: the x categories to draw first, in this order, also those with no row; the others follow in first appearance. */
+  x_order?: (string | number | null)[];
+  /** Matrix mode only: the y categories to draw first, in this order, also those with no row; the others follow in first appearance. */
+  y_order?: (string | number | null)[];
 }
 
 /** The `markdown_card` render: the CommonMark body to show, with embedded HTML as text. It carries no data. */

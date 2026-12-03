@@ -70,6 +70,28 @@
                   }
                 }
               }
+            },
+            "x_order": {
+              "type": "array",
+              "description": "Optional, matrix mode only. The x categories to draw first, in this order, also a category with no row, whose tiles are empty. The other categories of the rows follow in the order of their first appearance. Not allowed in calendar mode (a cross-check the widget runs).",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "y_order": {
+              "type": "array",
+              "description": "Optional, matrix mode only. The y categories to draw first, in this order, also a category with no row, whose tiles are empty. The other categories of the rows follow in the order of their first appearance. Not allowed in calendar mode (a cross-check the widget runs).",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              }
             }
           }
         }
@@ -113,6 +135,14 @@
             "show_cell_values": {
               "type": "boolean",
               "description": "Whether to show each cell's value inside the cell. A value its cell would cut is left out, whole, in a matrix as in a calendar, and stays in the cell's name."
+            },
+            "color_scale": {
+              "enum": [
+                "linear",
+                "quantile"
+              ],
+              "default": "linear",
+              "description": "Optional colour scale. linear, the default, places a value by its distance from the scale ends. quantile places it by its rank among the distinct delivered values, from the lowest at the colour floor to the highest at the full colour, so one outlier does not push every other value to the floor. Not allowed with min_value or max_value set (a cross-check the widget runs)."
             },
             "mode": {
               "enum": [

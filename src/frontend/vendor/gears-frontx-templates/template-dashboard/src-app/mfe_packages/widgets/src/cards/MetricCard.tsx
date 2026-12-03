@@ -166,7 +166,7 @@ export function MetricCard({
   // One point per step; a single point draws no line.
   const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y }));
   return (
-    <div ref={measure} className={styles.metric}>
+    <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
         {/* The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole. */}
         <Text typography="kpi" render={<strong />}>

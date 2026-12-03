@@ -225,10 +225,11 @@
                 "tick_labels": {
                   "enum": [
                     "auto",
-                    "every"
+                    "every",
+                    "all"
                   ],
                   "default": "auto",
-                  "description": "auto skips tick labels that would collide, and on a category axis keeps the first and the last category labelled; every labels each category, thinning out to every second, third and so on only when the labels cannot fit; a value or time axis has no categories, so there every acts as auto. On a category axis, with either value, a label longer than its room is first cut with an ellipsis: a level label on a vertical chart to its category's band, a turned label to a third of the chart's height, and a category of a horizontal chart to its column, a third of the chart's width. A cut label keeps at least 10 characters. A level label on a vertical chart keeps as many more as two categories need to read apart, and the labels thin out when they do not fit. A turned label and a category of a horizontal chart never grow past their room, so two names that differ only after it show the same label. The tooltip, the data view and the text alternative show each whole name. Without it, auto."
+                  "description": "auto skips tick labels that would collide, and on a category axis keeps the first and the last category labelled; every labels each category, thinning out to every second, third and so on only when the labels cannot fit; a value or time axis has no categories, so there every acts as auto. On a category axis, with either value, a label longer than its room is first cut with an ellipsis: a level label on a vertical chart to its category's band, a turned label to a third of the chart's height, and a category of a horizontal chart to its column, a third of the chart's width. A cut label keeps at least 10 characters. A level label on a vertical chart keeps as many more as two categories need to read apart, and the labels thin out when they do not fit. A turned label and a category of a horizontal chart never grow past their room, so two names that differ only after it show the same label. The tooltip, the data view and the text alternative show each whole name. Without it, auto. all names every category of a horizontal chart: each category takes a tick line, or a value label and its gap when bars write values, so the chart is as tall as its categories need and scrolls in its cell; on a vertical chart all labels as every does."
                 },
                 "tick_angle": {
                   "enum": [
