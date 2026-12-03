@@ -1,5 +1,6 @@
 mod admission;
 mod compiler;
+mod field;
 #[cfg(test)]
 mod tests;
 
@@ -11,11 +12,12 @@ use thiserror::Error;
 use crate::domain::definition::DefinitionId;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    FieldLabel, MetricQueryError, Money, OrderBy, Unit, imposed_limit, is_identifier,
+    FieldLabel, MetricQueryError, OrderBy, imposed_limit, is_identifier,
 };
 
 pub(crate) use admission::{Admitted, Candidate};
 pub(crate) use compiler::Stacked;
+use field::Field;
 
 const FEWEST_COMBINED: usize = 2;
 const MOST_COMBINED: usize = 4;
@@ -56,54 +58,6 @@ pub(crate) struct Composite {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(try_from = "RawField")]
-enum Field {
-    Pick {
-        as_name: String,
-        alias: String,
-        column: String,
-        unit: Option<Unit>,
-        label: Option<FieldLabel>,
-        money: Option<Money>,
-    },
-    Ratio {
-        as_name: String,
-        numerator: String,
-        denominator: String,
-        percent: bool,
-        unit: Option<Unit>,
-        label: Option<FieldLabel>,
-        money: Option<Money>,
-    },
-}
-
-impl Field {
-    fn as_name(&self) -> &str {
-        match self {
-            Self::Pick { as_name, .. } | Self::Ratio { as_name, .. } => as_name,
-        }
-    }
-
-    fn unit(&self) -> Option<Unit> {
-        match self {
-            Self::Pick { unit, .. } | Self::Ratio { unit, .. } => *unit,
-        }
-    }
-
-    fn label(&self) -> Option<&FieldLabel> {
-        match self {
-            Self::Pick { label, .. } | Self::Ratio { label, .. } => label.as_ref(),
-        }
-    }
-
-    fn money(&self) -> Option<&Money> {
-        match self {
-            Self::Pick { money, .. } | Self::Ratio { money, .. } => money.as_ref(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawComposite {
     combine: BTreeMap<String, String>,
@@ -114,65 +68,6 @@ struct RawComposite {
     order_by: Option<OrderBy>,
     #[serde(default)]
     limit: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawField {
-    as_name: String,
-    #[serde(default)]
-    field: Option<String>,
-    #[serde(default)]
-    divide: Option<[String; 2]>,
-    #[serde(default)]
-    percent: bool,
-    #[serde(default)]
-    unit: Option<Unit>,
-    #[serde(default)]
-    label: Option<FieldLabel>,
-    #[serde(default)]
-    money: Option<Money>,
-}
-
-impl TryFrom<RawField> for Field {
-    type Error = CompositeError;
-
-    fn try_from(raw: RawField) -> Result<Self, Self::Error> {
-        if raw.money.is_some() && (raw.unit.is_some() || raw.percent) {
-            return Err(CompositeError::Money(raw.as_name));
-        }
-
-        match (raw.field, raw.divide) {
-            (Some(read), None) if !raw.percent => {
-                let Some((alias, column)) = read.split_once('.') else {
-                    return Err(CompositeError::Pick(read));
-                };
-                if !is_identifier(column) {
-                    return Err(CompositeError::Pick(read));
-                }
-
-                Ok(Self::Pick {
-                    as_name: raw.as_name,
-                    alias: alias.to_owned(),
-                    column: column.to_owned(),
-                    unit: raw.unit,
-                    label: raw.label,
-                    money: raw.money,
-                })
-            }
-            (None, Some([numerator, denominator])) => Ok(Self::Ratio {
-                as_name: raw.as_name,
-                numerator,
-                denominator,
-                percent: raw.percent,
-                unit: raw.unit,
-                label: raw.label,
-                money: raw.money,
-            }),
-            (Some(_), None) => Err(CompositeError::Percent(raw.as_name)),
-            (Some(_), Some(_)) | (None, None) => Err(CompositeError::FieldShape(raw.as_name)),
-        }
-    }
 }
 
 impl TryFrom<RawComposite> for Composite {
