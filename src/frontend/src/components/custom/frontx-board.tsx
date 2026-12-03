@@ -26,12 +26,16 @@ import {
   type DashboardWidget,
   type RunOptions,
 } from "@/api/custom-client";
-import { runOptions } from "@/lib/custom/board-range";
+import {
+  cellRuns,
+  readsLastPeriod,
+  runOptions,
+} from "@/lib/custom/board-range";
 import {
   frontxBoard,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
-import { cellAnswer, cellRuns } from "@/lib/custom/frontx-runs";
+import { cellAnswer, lastPeriodRange } from "@/lib/custom/frontx-runs";
 import { markPoint, type MarkPoint } from "@/lib/custom/mark-point";
 import {
   dashboardWidgetResultQuery,
@@ -130,6 +134,25 @@ function busyRuns(
     })
     .map((widget) => widget.id)
     .join("\n");
+}
+
+// INVARIANT: a last-period stat opens the rows of the period it shows; an hour has no range token, so it opens the board's range.
+function drilldownOptions(
+  dashboard: string,
+  widget: DashboardWidget,
+  range: string | undefined
+): RunOptions | undefined {
+  const options = runOptions(widget, range);
+  if (!readsLastPeriod(widget)) return options;
+
+  const { queryKey } = dashboardWidgetResultQuery(
+    dashboard,
+    widget.id,
+    cellRuns(widget, options).drawn
+  );
+  const result = queryClient.getQueryData(queryKey);
+  const period = result && lastPeriodRange(result);
+  return period ? { ...options, range: period } : options;
 }
 
 const subscribeRuns = (onChange: () => void) =>
@@ -278,7 +301,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           label={drilldown.widget.body.title ?? drilldown.widget.name}
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
-          options={runOptions(drilldown.widget, range)}
+          options={drilldownOptions(id, drilldown.widget, range)}
           point={drilldown.point}
         />
       ) : null}

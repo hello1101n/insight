@@ -1,43 +1,20 @@
 import type {
   DashboardWidget,
   MetricResult,
-  RunOptions,
   StatWidget,
 } from "@/api/custom-client";
-import {
-  ALL_TIME,
-  previousOptions,
-  readsLastPeriod,
-} from "@/lib/custom/board-range";
+import { readsLastPeriod } from "@/lib/custom/board-range";
 import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
+import { toRangeToken } from "@/lib/custom/time-range";
 
-export interface CellRuns {
-  drawn: RunOptions | undefined;
-  previous?: RunOptions;
-  periods?: RunOptions;
-}
+const NO_PERIODS = "The run answered rows without their periods.";
+
+const MIDNIGHT = "T00:00:00Z";
 
 export interface CellResults {
   drawn: MetricResult;
   previous?: MetricResult | null;
   periods?: MetricResult | null;
-}
-
-export function cellRuns(
-  widget: DashboardWidget,
-  options: RunOptions | undefined
-): CellRuns {
-  const periods =
-    widget.body.type === "stat" && widget.clock
-      ? { range: options?.range ?? ALL_TIME, bucket: true }
-      : undefined;
-  if (readsLastPeriod(widget)) return { drawn: periods };
-
-  return {
-    drawn: options,
-    previous: previousOptions(widget.body, options),
-    periods,
-  };
 }
 
 export function cellAnswer(
@@ -50,6 +27,7 @@ export function cellAnswer(
 
   if (readsLastPeriod(widget)) {
     const periods = completePeriods(results.drawn);
+    if (!periods) throw new Error(NO_PERIODS);
     const period = (row: unknown[] | undefined) =>
       answer({ ...results.drawn, rows: row ? [row] : [] });
     return {
@@ -60,13 +38,28 @@ export function cellAnswer(
   }
 
   const { previous, periods } = results;
+  const line = periods && completePeriods(periods);
   return {
     ...answer(results.drawn),
     ...(previous === undefined
       ? {}
       : { previous: previous && answer(previous) }),
-    ...(periods ? sparkline(completePeriods(periods), periods, body) : {}),
+    ...(periods && line ? sparkline(line, periods, body) : {}),
   };
+}
+
+const calendarDay = (instant: string) =>
+  instant.endsWith(MIDNIGHT) ? instant.slice(0, -MIDNIGHT.length) : undefined;
+
+export function lastPeriodRange({
+  periods = [],
+}: MetricResult): string | undefined {
+  const last = periods.filter((period) => period.complete).at(-1);
+  if (!last) return undefined;
+
+  const from = calendarDay(last.start);
+  const to = calendarDay(last.end);
+  return from && to ? toRangeToken({ from, to }) : undefined;
 }
 
 function sparkline(
@@ -83,13 +76,14 @@ function sparkline(
   return values.some((value) => value !== null) ? { sparkline: values } : {};
 }
 
-// INVARIANT: a period without rows is a row of nulls, and a period with several rows keeps its first, the row an unbucketed stat reads.
+// INVARIANT: the service lists periods only when each period has at most one row, so rows without periods cannot be read period by period.
 function completePeriods({
   columns,
   rows,
-  periods = [],
-}: MetricResult): unknown[][] {
+  periods,
+}: MetricResult): unknown[][] | undefined {
   if (rows.length === 0) return [];
+  if (!periods) return undefined;
 
   const blank = columns.map(() => null);
   return periods

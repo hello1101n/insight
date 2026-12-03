@@ -5,13 +5,12 @@ import type {
   DashboardRead,
   DashboardWidget,
   MetricResult,
-  RunOptions,
   StatWidget,
 } from "@/api/custom-client";
 import { frontxBoard } from "@/lib/custom/frontx-board";
 import {
   cellAnswer,
-  cellRuns,
+  lastPeriodRange,
   type CellResults,
 } from "@/lib/custom/frontx-runs";
 
@@ -116,54 +115,6 @@ const QUIET_WEEK = days(
 
 const WEEK_LINE = [10, 12, null, null, 8, 16];
 
-describe("cellRuns", () => {
-  const OVER_30_DAYS: RunOptions = { range: "P30D", bucket: false };
-
-  it.each<[string, DashboardWidget, RunOptions | undefined, unknown]>([
-    [
-      "a chart runs what it draws and nothing else",
-      {
-        id: "w",
-        name: "w",
-        body: { type: "line", metric: "m", x: "bucket", y: "n" },
-        clock: CLOCK,
-      },
-      { range: "P30D", bucket: true },
-      { drawn: { range: "P30D", bucket: true } },
-    ],
-    [
-      "a compared stat over its range runs the range, the previous period and the periods",
-      stat({ compare: {} }),
-      OVER_30_DAYS,
-      {
-        drawn: OVER_30_DAYS,
-        previous: { ...OVER_30_DAYS, previous: true },
-        periods: { range: "P30D", bucket: true },
-      },
-    ],
-    [
-      "a stat on a board with no range reads its periods over all time",
-      stat(),
-      undefined,
-      { drawn: undefined, periods: { range: "inf", bucket: true } },
-    ],
-    [
-      "a stat that shows its last period runs the periods alone",
-      stat({ value_of: "last_period", compare: {} }),
-      OVER_30_DAYS,
-      { drawn: { range: "P30D", bucket: true } },
-    ],
-    [
-      "a stat whose metric has no clock runs what it ran before",
-      stat({ value_of: "last_period", compare: {} }, { clock: null }),
-      OVER_30_DAYS,
-      { drawn: OVER_30_DAYS, previous: { ...OVER_30_DAYS, previous: true } },
-    ],
-  ])("%s", (_, widget, options, expected) => {
-    expect(cellRuns(widget, options)).toEqual(expected);
-  });
-});
-
 describe("a stat card over its range", () => {
   const COMPARED = stat({ label: "runs", compare: {} });
 
@@ -207,6 +158,15 @@ describe("a stat card over its range", () => {
         drawn: one(53),
         previous: one(40),
         periods: days(["2026-11-17", true], ["2026-11-18", false, 3]),
+      },
+    ],
+    [
+      "the periods run answers rows without their periods",
+      COMPARED,
+      {
+        drawn: one(53),
+        previous: one(40),
+        periods: { ...WEEK, periods: undefined },
       },
     ],
   ])("draws no sparkline when %s", (_, widget, results) => {
@@ -326,24 +286,73 @@ describe("a stat card over its last period", () => {
     expect(card(LAST, "P7D", { drawn: QUIET_WEEK })).toEqual({});
   });
 
-  it("reads the first row of a period, as a stat reads the first row of its range", () => {
-    const grouped: MetricResult = {
-      columns: ["bucket", "team", "n"],
-      rows: [
-        ["2026-11-17 00:00:00", "Atlas", 16],
-        ["2026-11-17 00:00:00", "Borealis", 99],
-      ],
-      periods: [
-        {
-          start: "2026-11-17T00:00:00Z",
-          end: "2026-11-18T00:00:00Z",
-          complete: true,
-          row: 0,
-        },
-      ],
-    };
+  it("fails, rather than shows the empty state, when the run answers rows without their periods", () => {
+    expect(() =>
+      cellAnswer(LAST, { drawn: { ...WEEK, periods: undefined } })
+    ).toThrow();
+  });
 
-    expect(card(LAST, "P7D", { drawn: grouped })).toMatchObject({ value: 16 });
+  it("shows the empty state when the run answers neither rows nor periods", () => {
+    expect(
+      card(LAST, "P7D", { drawn: { columns: ["bucket", "n"], rows: [] } })
+    ).toEqual({});
+  });
+});
+
+describe("lastPeriodRange", () => {
+  const WEEKS: MetricResult = {
+    columns: ["bucket", "n"],
+    rows: [],
+    periods: [
+      {
+        start: "2026-09-14T00:00:00Z",
+        end: "2026-09-21T00:00:00Z",
+        complete: true,
+        row: null,
+      },
+      {
+        start: "2026-09-21T00:00:00Z",
+        end: "2026-09-28T00:00:00Z",
+        complete: true,
+        row: null,
+      },
+      {
+        start: "2026-09-28T00:00:00Z",
+        end: "2026-10-05T00:00:00Z",
+        complete: false,
+        row: null,
+      },
+    ],
+  };
+  const HOURS: MetricResult = {
+    columns: ["bucket", "n"],
+    rows: [],
+    periods: [
+      {
+        start: "2026-11-17T22:00:00Z",
+        end: "2026-11-17T23:00:00Z",
+        complete: true,
+        row: null,
+      },
+    ],
+  };
+
+  it.each<[string, MetricResult, string | undefined]>([
+    ["names the last complete day", WEEK, "2026-11-17/2026-11-18"],
+    ["names the last complete week", WEEKS, "2026-09-21/2026-09-28"],
+    [
+      "names no range for an hour, which no range token can name",
+      HOURS,
+      undefined,
+    ],
+    [
+      "names no range when no period is complete",
+      { ...WEEK, periods: WEEK.periods?.filter((period) => !period.complete) },
+      undefined,
+    ],
+    ["names no range for an answer without periods", one(5), undefined],
+  ])("%s", (_, result, range) => {
+    expect(lastPeriodRange(result)).toBe(range);
   });
 });
 

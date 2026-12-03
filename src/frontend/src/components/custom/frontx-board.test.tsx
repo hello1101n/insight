@@ -731,4 +731,73 @@ describe("FrontxBoard compared stat", () => {
       expect(heldLabelsOf(dashboard, cell.widget.id)).toEqual([])
     );
   });
+
+  it("opens the rows of the last complete period from a stat that shows its last period", async () => {
+    const drilldowns: unknown[] = [];
+    fetchWithAuth.mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/drilldown")) {
+          drilldowns.push(JSON.parse(String(init?.body)));
+          return json({
+            selection: { metric: "m", sort: null },
+            columns: [],
+            rows: [],
+            next_cursor: null,
+          });
+        }
+        if (init?.method === "POST") {
+          return json({
+            columns: ["bucket", "n"],
+            rows: [
+              ["2026-11-16 00:00:00", 8],
+              ["2026-11-17 00:00:00", 16],
+            ],
+            periods: [
+              {
+                start: "2026-11-16T00:00:00Z",
+                end: "2026-11-17T00:00:00Z",
+                complete: true,
+                row: 0,
+              },
+              {
+                start: "2026-11-17T00:00:00Z",
+                end: "2026-11-18T00:00:00Z",
+                complete: true,
+                row: 1,
+              },
+              {
+                start: "2026-11-18T00:00:00Z",
+                end: "2026-11-19T00:00:00Z",
+                complete: false,
+                row: null,
+              },
+            ],
+          });
+        }
+        if (url.includes("/metrics/")) {
+          return json({
+            name: "m",
+            body: { table: "t", fields: [] },
+            clock: { field: "day", from: "metric" },
+          });
+        }
+        return json({ items: [LAST] });
+      }
+    );
+    const host = await hostOf("board-c7", STAT_READ, "P30D");
+    const dashboard = await shownDashboard(host);
+    const [cell] = dashboard.layout.cells;
+    await ask(host, "board-c7", "P30D");
+
+    act(() => actionsOf(dashboard, cell.widget.id)[0].onSelect());
+
+    await waitFor(() =>
+      expect(drilldowns).toContainEqual(
+        expect.objectContaining({
+          range: "2026-11-17/2026-11-18",
+          bucket: false,
+        })
+      )
+    );
+  });
 });

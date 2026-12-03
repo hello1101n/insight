@@ -48,3 +48,26 @@ export function previousOptions(
 export function readsLastPeriod({ body, clock }: DashboardWidget): boolean {
   return body.type === "stat" && body.value_of === "last_period" && !!clock;
 }
+
+export interface CellRuns {
+  drawn: RunOptions | undefined;
+  previous?: RunOptions;
+  periods?: RunOptions;
+}
+
+export function cellRuns(
+  widget: DashboardWidget,
+  options: RunOptions | undefined
+): CellRuns {
+  const periods =
+    widget.body.type === "stat" && widget.clock
+      ? { range: options?.range ?? ALL_TIME, bucket: true }
+      : undefined;
+  if (readsLastPeriod(widget)) return { drawn: periods };
+
+  return {
+    drawn: options,
+    previous: previousOptions(widget.body, options),
+    periods,
+  };
+}
