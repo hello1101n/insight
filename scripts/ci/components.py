@@ -42,6 +42,9 @@ COMPONENTS = [
         "lang": "rust",
         "root": "src/backend",
         "package": "insight-clickhouse",
+        # live_ch: the two-tenant scope test reads a real ClickHouse
+        # (INTEGRATION_TESTS_CLICKHOUSE_URL) and skips without one.
+        "live_ch": True,
         "paths": ["src/backend/libs/insight-clickhouse"],
     },
     # cover=False (mirrors identity-resolution): the crate is an I/O shell over
@@ -266,8 +269,8 @@ COMPONENTS = [
         "lang": "python",
         "root": "src/ingestion/scripts",
         "cov_package": "load_field_value_map",
-        # The tenant migration's integration suite runs against a real
-        # ClickHouse (TENANT_MIGRATION_TEST_CH_URL) and skips without one.
+        # The live field-value-map tests run against a real ClickHouse
+        # (INGESTION_SCRIPTS_TEST_CH_URL) and skip without one.
         "live_ch": True,
         # The ClickHouse is a container, and the small runner has no Docker.
         "runner": "large",
