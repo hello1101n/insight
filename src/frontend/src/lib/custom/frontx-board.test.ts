@@ -746,7 +746,7 @@ describe("frontxBoard", () => {
     ]);
 
     expect(line.widget.render).toMatchObject({
-      x_axis: { type: "category", label: "Month" },
+      x_axis: { type: "category", label: "Date" },
       y_axis: { type: "value", label: "Deploys" },
     });
     expect(line.widget.render).not.toHaveProperty("drill_down");
@@ -763,7 +763,7 @@ describe("frontxBoard", () => {
 
     expect(table.widget.render).toEqual({
       columns: [
-        { key: "c0", title: "Month" },
+        { key: "c0", title: "Date" },
         { key: "c1", title: "Deploys" },
       ],
       column_widths: "content",
@@ -2130,7 +2130,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(MATRIX, "PQC").widget.render).toEqual({
       show_cell_values: true,
-      x_axis_label: "Week",
+      x_axis_label: "Date",
       y_axis_label: "Team",
     });
     expect(drawnData(MATRIX, [], answer, "PQC")).toEqual({
@@ -2225,7 +2225,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(CALENDAR, "PQC").widget.render).toMatchObject({
       series: [{ name: "N", type: "bar" }],
-      x_axis: { type: "category", label: "Week" },
+      x_axis: { type: "category", label: "Date" },
       max_bar_width: 24,
     });
     expect(drawnData(CALENDAR, [], answer, "PQC").data).toEqual({
@@ -2479,28 +2479,50 @@ describe("frontxBoard column names", () => {
       response: frontxAnswer(answer, body),
     });
 
-  it.each<[string | undefined, string]>([
-    [undefined, "Month"],
-    ["PDC", "Hour"],
-    ["P30D", "Day"],
-    ["PQC", "Week"],
-    ["P1Y", "Month"],
-  ])(
-    "titles a table column by its label, else by its as_name, and the bucket by the grain of %s",
-    (range, bucket) => {
-      const table: Widget = {
-        type: "table",
-        metric: "m",
-        columns: ["bucket", "code_sessions", "review_wait__p95"],
-      };
+  it("titles a table column by its label, else by its as_name, and the bucket as a date", () => {
+    const table: Widget = {
+      type: "table",
+      metric: "m",
+      columns: ["bucket", "code_sessions", "review_wait__p95"],
+    };
 
-      expect(renderOf(table, range).columns).toEqual([
-        { key: "c0", title: bucket },
-        { key: "c1", title: "Code sessions" },
-        { key: "c2", title: "Review wait p95" },
-      ]);
+    expect(renderOf(table, "PQC").columns).toEqual([
+      { key: "c0", title: "Date" },
+      { key: "c1", title: "Code sessions" },
+      { key: "c2", title: "Review wait p95" },
+    ]);
+  });
+
+  it("keeps the board file across a range switch that changes the bucket grain, so FrontX does not reload the board", () => {
+    const bodies: Widget[] = [
+      { type: "table", metric: "m", columns: ["bucket", "code_sessions"] },
+      { type: "line", metric: "m", x: "bucket", y: "code_sessions" },
+      {
+        type: "heatmap",
+        metric: "m",
+        x: "team_name",
+        y: "bucket",
+        value: "code_sessions",
+      },
+      {
+        type: "stat",
+        metric: "m",
+        value: "code_sessions",
+        compare: { better: "higher" },
+      },
+    ];
+    const ranges = ["PDC", "P30D", "PQC", "P1Y"];
+    const items = bodies.map((_, index) => ({ widget: `w${index}` }));
+    const widgets = bodies.map((body, index) => widget(`w${index}`, body));
+    const instancesOver = (range: string | undefined) =>
+      JSON.stringify(
+        frontxBoard("board", read(items, ranges), widgets, range).file.instances
+      );
+
+    for (const range of [...ranges, undefined]) {
+      expect(instancesOver(range), `${range}`).toBe(instancesOver("P30D"));
     }
-  );
+  });
 
   it("names the axes and the one series of a chart by their labels, in the render and the data alike", () => {
     const line: Widget = {
@@ -2515,7 +2537,7 @@ describe("frontxBoard column names", () => {
     };
 
     expect(renderOf(line, "P30D")).toMatchObject({
-      x_axis: { label: "Day" },
+      x_axis: { label: "Date" },
       y_axis: { label: "Code sessions" },
       series: [{ name: "Code sessions", type: "line" }],
     });
@@ -2580,7 +2602,7 @@ describe("frontxBoard column names", () => {
     });
     expect(renderOf(heatmap, "PQC")).toMatchObject({
       x_axis_label: "Team name",
-      y_axis_label: "Week",
+      y_axis_label: "Date",
     });
     expect(renderOf(scatter)).toMatchObject({
       series: [{ name: "Code sessions", type: "scatter" }],

@@ -160,26 +160,19 @@ type NameOf = (column: string) => string;
 
 const BUCKET = "bucket";
 
-const GRAIN_NAMES: Record<Grain, string> = {
-  hour: "Hour",
-  day: "Day",
-  week: "Week",
-  month: "Month",
-};
+// INVARIANT: the bucket title names no grain. FrontX reads a title only when it loads the board, so a title that changes with the range reloads every cell.
+const BUCKET_TITLE = "Date";
 
 const readable = (column: string) => {
   const spaced = column.replace(/_+/g, " ").trim();
   return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : column;
 };
 
-function nameOf(
-  { labels = {} }: DashboardWidget,
-  grain: Grain | undefined
-): NameOf {
+function nameOf({ labels = {} }: DashboardWidget): NameOf {
   return (column) => {
     const label = own(labels, column);
     if (label) return label;
-    if (column === BUCKET && grain) return GRAIN_NAMES[grain];
+    if (column === BUCKET) return BUCKET_TITLE;
     return readable(column);
   };
 }
@@ -824,7 +817,7 @@ export function frontxBoard(
     const shape = drawn(
       widget.body,
       formatOf(widget),
-      nameOf(widget, period),
+      nameOf(widget),
       daily,
       readsLastPeriod(widget) ? period : undefined
     );
