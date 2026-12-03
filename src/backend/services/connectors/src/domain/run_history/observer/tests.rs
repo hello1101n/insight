@@ -721,7 +721,7 @@ impl CapacityReplay {
             "attempt": attempt,
             "started_at": self.start + chrono::Duration::minutes(offset),
             "episode_started_at": self.start,
-            "holder": "example-main",
+            "blocked_by_sync": true,
             "reason": "Insufficient memory"
         });
         if let Some(job) = withdrawn {
@@ -948,7 +948,7 @@ async fn withdrawal_replaces_a_stale_job_and_keeps_each_resend_in_one_bronze_row
             queued["waits"],
             json!([{
                 "kind": "placement", "started_at": start + chrono::Duration::minutes(5), "ended_at": null,
-                "holder": "example-main", "reason": "Insufficient memory",
+                "blocked_by_sync": true, "reason": "Insufficient memory",
                 "withdrawn_job": "19", "episode_started_at": start
             }])
         );
