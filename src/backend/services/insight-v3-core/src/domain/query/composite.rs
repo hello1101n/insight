@@ -307,6 +307,10 @@ impl Composite {
         imposed_limit(self.limit)
     }
 
+    pub(crate) fn limit(&self) -> Option<u32> {
+        self.limit
+    }
+
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {
         let mut names = Vec::with_capacity(self.group_by.len() + self.fields.len() + 1);
         if clocked {

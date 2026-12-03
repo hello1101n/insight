@@ -3019,7 +3019,7 @@ fn a_rolling_range_starts_its_buckets_at_the_first_day_it_holds_whole() {
 }
 
 #[test]
-fn a_window_with_more_buckets_than_the_limit_is_refused() {
+fn a_window_with_more_buckets_than_the_limit_answers_only_the_buckets_that_hold_rows() {
     let metric = query(json!({
         "table": "silver.ci_runs",
         "time": { "column": "started_at" },
@@ -3027,30 +3027,16 @@ fn a_window_with_more_buckets_than_the_limit_is_refused() {
         "limit": 5
     }));
 
-    let bucketed = metric.compile_window(
-        &people(),
-        &window("P30D", true),
-        TableEngine::MergeTree,
-        None,
-    );
-    let unbucketed = metric.compile_window(
-        &people(),
-        &window("P30D", false),
-        TableEngine::MergeTree,
-        None,
-    );
+    let sql = compiled(&metric, "P30D", true, TableEngine::MergeTree).sql;
 
     assert!(
-        matches!(
-            bucketed,
-            Err(MetricQueryError::BucketsPastLimit {
-                buckets: 30,
-                limit: 5
-            })
-        ),
-        "{bucketed:?}"
+        !sql.contains("WITH FILL") && !sql.contains("__rows"),
+        "30 day buckets do not fit a limit of 5 rows: {sql}"
     );
-    assert!(unbucketed.is_ok(), "{unbucketed:?}");
+    assert!(
+        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` LIMIT 5"),
+        "{sql}"
+    );
 }
 
 #[test]

@@ -94,8 +94,9 @@ impl Composite {
         } else {
             None
         };
-        if let Some(grid) = grid.filter(|grid| grid.buckets > 0) {
-            let kept = series_kept(grid, Bound::Whole, self.limit)?;
+        let grid = grid.filter(|grid| grid.buckets > 0);
+        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.limit));
+        if let Some(kept) = kept {
             let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
             sql = whole_series(&sql, &series_by_name(&series), kept);
         }
@@ -116,6 +117,7 @@ impl Composite {
             folded.percents,
             folded.exacts,
             folded.units,
+            grid.is_some() && kept.is_none(),
         ))
     }
 

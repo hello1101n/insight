@@ -34,6 +34,8 @@ pub(crate) struct RunResult {
     pub(crate) undated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) reached_limit: bool,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -184,6 +186,7 @@ impl MetricRunner {
             units: compiled.units.clone(),
             undated: None,
             clock: None,
+            reached_limit: compiled.unfilled,
         })
     }
 

@@ -577,3 +577,37 @@ async fn a_run_answer_names_the_unit_of_each_duration_beside_its_percents() -> R
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn a_run_whose_buckets_do_not_fit_its_limit_answers_without_the_fill_and_says_so() -> R {
+    for (case, limit, fills, reached) in [
+        ("30 days in a limit of 5 rows", 5, false, Some(json!(true))),
+        ("30 days in a limit of 40 rows", 40, true, None),
+    ] {
+        let (address, server, seen) = recording_upstream().await;
+        let harness = TestHarness::new(&address).await;
+        let mut metric = clocked_metric();
+        metric["limit"] = json!(limit);
+
+        let response = harness
+            .ask(
+                "opened",
+                Some(metric),
+                Some(json!({"range": "2026-09-01/2026-10-01"})),
+            )
+            .await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{case}");
+        assert_eq!(
+            response.json().await.get("reached_limit").cloned(),
+            reached,
+            "{case}"
+        );
+        let sql = only_read(&seen);
+        assert_eq!(sql.contains("WITH FILL"), fills, "{case}: {sql}");
+
+        server.abort();
+    }
+
+    Ok(())
+}

@@ -435,6 +435,7 @@ pub(crate) struct CompiledQuery {
     units: BTreeMap<String, Unit>,
     hidden: Vec<String>,
     numbered: bool,
+    unfilled: bool,
 }
 
 impl CompiledQuery {
@@ -445,6 +446,7 @@ impl CompiledQuery {
         percents: Vec<String>,
         exacts: Vec<String>,
         units: BTreeMap<String, Unit>,
+        unfilled: bool,
     ) -> Self {
         Self {
             sql,
@@ -455,6 +457,7 @@ impl CompiledQuery {
             units,
             hidden: Vec::new(),
             numbered: false,
+            unfilled,
         }
     }
 
@@ -547,11 +550,6 @@ pub(crate) enum MetricQueryError {
     PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
-    #[error(
-        "this window holds {buckets} buckets, and a bucketed run answers each bucket of a series \
-         within its limit of {limit} rows; ask for a shorter range or raise `limit`"
-    )]
-    BucketsPastLimit { buckets: u32, limit: u32 },
     #[error(transparent)]
     Window(#[from] WindowError),
     #[error(transparent)]

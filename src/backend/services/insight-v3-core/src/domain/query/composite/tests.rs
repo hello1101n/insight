@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::query::metric_query::{
-    CompiledQuery, FieldType, MetricQuery, MetricQueryError, People, TableEngine, Unit,
+    CompiledQuery, FieldType, MetricQuery, People, TableEngine, Unit,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -119,7 +119,13 @@ fn compile(
         .into_iter()
         .map(|(alias, child)| {
             let compiled = child
-                .compile_subquery(&people, window, TableEngine::MergeTree, None)
+                .compile_subquery(
+                    &people,
+                    window,
+                    TableEngine::MergeTree,
+                    None,
+                    composite.limit(),
+                )
                 .unwrap_or_else(|error| panic!("the child compiles: {error}"));
 
             Stacked {
@@ -133,13 +139,14 @@ fn compile(
     composite.compile(&admitted, &stacked, window)
 }
 
-fn subquery_sql(child: &MetricQuery, window: &Window) -> String {
+fn subquery_sql(child: &MetricQuery, window: &Window, read_by: Option<u32>) -> String {
     child
         .compile_subquery(
             &People::new("identity"),
             window,
             TableEngine::MergeTree,
             None,
+            read_by,
         )
         .unwrap_or_else(|error| panic!("the child compiles: {error}"))
         .sql()
@@ -158,7 +165,7 @@ fn a_child_compiled_for_a_composite_keeps_every_row_in_no_order() {
         "order_by": { "field": "count", "direction": "desc" }
     }));
 
-    let sql = subquery_sql(&ordered, &Window::legacy());
+    let sql = subquery_sql(&ordered, &Window::legacy(), None);
 
     assert_eq!(
         sql,
@@ -171,8 +178,8 @@ fn a_composite_stacks_its_children_and_folds_them_by_key() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
     let window = Window::legacy();
-    let incidents_sql = subquery_sql(&incidents, &window);
-    let deploys_sql = subquery_sql(&deploys, &window);
+    let incidents_sql = subquery_sql(&incidents, &window, None);
+    let deploys_sql = subquery_sql(&deploys, &window, None);
 
     let compiled = compiled(
         &incidents_per_deploy(),
@@ -198,8 +205,8 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
     let window = last_week(true);
-    let incidents_sql = subquery_sql(&incidents, &window);
-    let deploys_sql = subquery_sql(&deploys, &window);
+    let incidents_sql = subquery_sql(&incidents, &window, Some(50));
+    let deploys_sql = subquery_sql(&deploys, &window, Some(50));
 
     let compiled = compiled(
         &incidents_per_deploy(),
@@ -225,7 +232,7 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
 }
 
 #[test]
-fn a_windowed_composite_with_more_buckets_than_its_limit_is_refused() {
+fn a_windowed_composite_with_more_buckets_than_its_limit_answers_only_the_buckets_that_hold_rows() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
     let limited = composite(json!({
@@ -238,21 +245,26 @@ fn a_windowed_composite_with_more_buckets_than_its_limit_is_refused() {
         "limit": 5
     }));
 
-    let refusal = compile(
+    let compiled = compiled(
         &limited,
         &[("incidents", incidents), ("deploys", deploys)],
         &last_week(true),
     );
 
+    for absent in ["WITH FILL", "__rows", "__series"] {
+        assert!(
+            !compiled.sql().contains(absent),
+            "7 day buckets do not fit a limit of 5 rows, so neither the composite nor a child \
+             fills or keeps whole series ({absent}): {}",
+            compiled.sql()
+        );
+    }
     assert!(
-        matches!(
-            refusal,
-            Err(CompositeError::Window(MetricQueryError::BucketsPastLimit {
-                buckets: 7,
-                limit: 5
-            }))
-        ),
-        "{refusal:?}"
+        compiled
+            .sql()
+            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket`, `team` LIMIT 5"),
+        "{}",
+        compiled.sql()
     );
 }
 
@@ -260,7 +272,7 @@ fn a_windowed_composite_with_more_buckets_than_its_limit_is_refused() {
 fn a_windowed_child_fills_its_empty_buckets_and_is_not_cut() {
     let deploys = per_team("deploys", &[counted()], &[]);
 
-    let sql = subquery_sql(&deploys, &last_week(true));
+    let sql = subquery_sql(&deploys, &last_week(true), None);
 
     assert!(
         sql.contains(" ORDER BY `team`, `bucket` WITH FILL FROM "),
@@ -791,8 +803,8 @@ fn a_total_adds_one_measure_over_two_sources_into_one_row() {
         &[json!({ "agg": "count", "type": "int", "as_name": "members" })],
     );
     let window = Window::legacy();
-    let a_sql = subquery_sql(&children[0].1, &window);
-    let b_sql = subquery_sql(&children[1].1, &window);
+    let a_sql = subquery_sql(&children[0].1, &window, None);
+    let b_sql = subquery_sql(&children[1].1, &window, None);
     let composite = over_both_orgs(json!({
         "fields": [
             { "as_name": "a_members", "field": "a.members" },

@@ -217,7 +217,7 @@ impl MetricQuery {
         let ordered = match bound {
             Bound::Whole => true,
             Bound::Paged => self.limit.is_some(),
-            Bound::Subquery => false,
+            Bound::Subquery { .. } => false,
         };
         if ordered {
             let order: Vec<String> = self

@@ -47,7 +47,7 @@ pub(crate) fn imposed_limit(limit: Option<u32>) -> Option<u32> {
 pub(crate) enum Bound {
     Whole,
     Paged,
-    Subquery,
+    Subquery { read_by: Option<u32> },
 }
 
 #[derive(Debug)]
@@ -278,8 +278,16 @@ impl MetricQuery {
         window: &Window,
         engine: TableEngine,
         over: Option<Over<'_>>,
+        read_by: Option<u32>,
     ) -> Result<CompiledQuery, MetricQueryError> {
-        self.assemble(people, window, engine, over, Bound::Subquery, &[])
+        self.assemble(
+            people,
+            window,
+            engine,
+            over,
+            Bound::Subquery { read_by },
+            &[],
+        )
     }
 
     pub(crate) fn compile_paged(
@@ -340,9 +348,10 @@ impl MetricQuery {
         let (hidden, numbered) =
             self.distinguished(bound, over.is_some(), qualifier, carried, &mut parts);
         let grid = self.grid(window, bucket.is_some())?;
-        let cut = grid.map(Grid::window);
+        let kept = grid.and_then(|grid| series_kept(grid, bound, self.limit));
+        let fill = grid.zip(kept);
+        let cut = fill.map(|(grid, _)| grid.window());
         let window = cut.as_ref().unwrap_or(window);
-        let fill = grid.filter(|grid| grid.buckets > 0);
         if fill.is_some() {
             parts.push(format!("count() AS `{ROWS_COLUMN}`"));
         }
@@ -385,8 +394,8 @@ impl MetricQuery {
         if let Some(top) = &self.top {
             sql = self.ranked(top, &sql, bucketed, fill.is_some(), over, &mut binds)?;
         }
-        if let Some(grid) = fill {
-            sql = self.filled(&sql, grid, bound, &self.fill_series(&groups)?, &mut binds)?;
+        if let Some((grid, kept)) = fill {
+            sql = self.filled(&sql, grid, kept, &self.fill_series(&groups)?, &mut binds);
         }
         if self.top.is_some() {
             self.top_bounded(&mut sql, fill.is_some(), bucketed, bound)?;
@@ -406,6 +415,7 @@ impl MetricQuery {
             units: self.units(),
             hidden,
             numbered,
+            unfilled: grid.is_some() && fill.is_none(),
         })
     }
 
@@ -429,7 +439,7 @@ impl MetricQuery {
             return Ok(None);
         }
 
-        Ok(window.grid()?)
+        Ok(window.grid()?.filter(|grid| grid.buckets > 0))
     }
 
     fn fill_series(&self, groups: &[String]) -> Result<Vec<String>, MetricQueryError> {
@@ -455,11 +465,10 @@ impl MetricQuery {
         &self,
         rows: &str,
         grid: Grid,
-        bound: Bound,
+        kept: u32,
         series: &[String],
         binds: &mut Vec<FilterBind>,
-    ) -> Result<String, MetricQueryError> {
-        let kept = series_kept(grid, bound, self.limit)?;
+    ) -> String {
         let whole = whole_series(rows, series, kept);
 
         // INVARIANT: the bucket sorts last and the runner sets `use_with_fill_by_sorting_prefix`,
@@ -473,12 +482,12 @@ impl MetricQuery {
 
         // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
         // series column. The filter on `__seen` removes these rows.
-        Ok(format!(
+        format!(
             "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}` \
              FROM ({whole} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
             shown.join(", "),
             sorting.join(", ")
-        ))
+        )
     }
 
     fn distinguished(
@@ -771,6 +780,7 @@ impl MetricQuery {
             units: self.record_units(),
             hidden,
             numbered,
+            unfilled: false,
         })
     }
 
@@ -893,6 +903,7 @@ impl MetricQuery {
                 .collect(),
             hidden: Vec::new(),
             numbered: false,
+            unfilled: false,
         })
     }
 
@@ -1193,24 +1204,15 @@ pub(crate) fn whole_series(rows: &str, ranking: &[String], kept: u32) -> String 
 }
 
 // INVARIANT: the kept series fill at most the row cap of the run, so its `LIMIT` never cuts a
-// bucket from a series.
-pub(crate) fn series_kept(
-    grid: Grid,
-    bound: Bound,
-    limit: Option<u32>,
-) -> Result<u32, MetricQueryError> {
+// bucket from a series. A child of a composite keeps the series that the composite can keep.
+pub(crate) fn series_kept(grid: Grid, bound: Bound, limit: Option<u32>) -> Option<u32> {
     let cap = match bound {
         Bound::Whole => limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
-        Bound::Paged | Bound::Subquery => limit.unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
+        Bound::Subquery { read_by } => read_by.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT),
+        Bound::Paged => limit.unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
     };
-    if grid.buckets > cap {
-        return Err(MetricQueryError::BucketsPastLimit {
-            buckets: grid.buckets,
-            limit: cap,
-        });
-    }
 
-    Ok(cap.checked_div(grid.buckets).unwrap_or(0))
+    cap.checked_div(grid.buckets).filter(|kept| *kept > 0)
 }
 
 fn identified(
@@ -1242,7 +1244,7 @@ pub(crate) fn bound_by(
     let limit = match bound {
         Bound::Whole => Some(limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT)),
         Bound::Paged => limit.map(|limit| limit.min(MAX_LIMIT)),
-        Bound::Subquery => None,
+        Bound::Subquery { .. } => None,
     };
     let Some(limit) = limit else {
         return;
