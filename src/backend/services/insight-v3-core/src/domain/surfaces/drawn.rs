@@ -17,6 +17,7 @@ pub(crate) struct DrawnWidget {
     name: String,
     body: Value,
     clock: Option<EffectiveClock>,
+    detail_windowed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     percents: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -67,6 +68,7 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
+            let detail_windowed = self.detail_windowed(&stored.body).await?;
             let (percents, units, currencies) = reading
                 .compiled
                 .map(|compiled| {
@@ -83,6 +85,7 @@ impl Surfaces<'_> {
                 name: stored.name,
                 body: stored.body,
                 clock: reading.clock,
+                detail_windowed,
                 percents,
                 units,
                 labels: reading.labels,
@@ -140,6 +143,25 @@ impl Surfaces<'_> {
             .await
             .map_err(CustomError::Store)?
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
+    }
+
+    // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
+    async fn detail_windowed(&self, widget: &Value) -> Result<bool, CustomError> {
+        let Some(detail) =
+            kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
+        else {
+            return Ok(false);
+        };
+        let Some(body) = self
+            .definitions
+            .get(DefinitionKind::Metric, &detail)
+            .await
+            .map_err(CustomError::Store)?
+        else {
+            return Ok(false);
+        };
+
+        Ok(self.clock_of(DefinitionKind::Metric, &body).await.is_some())
     }
 
     async fn drawn_reading(
