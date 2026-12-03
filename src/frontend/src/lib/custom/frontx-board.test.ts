@@ -1276,7 +1276,12 @@ describe("frontxBoard data", () => {
 
 describe("frontxBoard x values", () => {
   const LINE: Widget = { type: "line", metric: "m", x: "bucket", y: "runs" };
-  const BAR: Widget = { type: "bar", metric: "m", x: "day", y: "runs" };
+  const BAR = {
+    type: "bar",
+    metric: "m",
+    x: "day",
+    y: "runs",
+  } satisfies Widget;
   const STACKED: Widget = { ...BAR, series: "outcome" };
 
   function xs(body: Widget, values: unknown[]): unknown[] {
@@ -1890,7 +1895,7 @@ describe("frontxBoard options", () => {
     expect(data.reference_value).toEqual(reference);
   });
 
-  const BAR: Widget = { type: "bar", metric: "m", x: "team", y: "n" };
+  const BAR = { type: "bar", metric: "m", x: "team", y: "n" } satisfies Widget;
   const STACKED: Widget = { ...BAR, series: "outcome" };
 
   it.each<[string, Widget, string[], Record<string, unknown>]>([

@@ -5,6 +5,7 @@ import type { MetricDefinition, MetricRead, Widget } from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { Badge } from "@gears-frontx/ui-kit";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
+import { valueColumns } from "@/lib/custom/draws-bucket";
 import { metricSource } from "@/lib/custom/metric-source";
 import { cn } from "@/lib/utils";
 
@@ -137,7 +138,7 @@ function drawn(widget: Widget): string {
     case "bar":
       return parts([
         ["x", widget.x],
-        ["y", widget.y],
+        ["y", valueColumns(widget.y).join(", ")],
         ["series", widget.series],
       ]);
   }

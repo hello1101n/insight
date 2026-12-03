@@ -3,7 +3,11 @@ import type {
   MetricResult,
   StatWidget,
 } from "@/api/custom-client";
-import { readsLastPeriod } from "@/lib/custom/board-range";
+import {
+  comparedChart,
+  readsLastPeriod,
+  type ComparedChart,
+} from "@/lib/custom/board-range";
 import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
 import { toRangeToken } from "@/lib/custom/time-range";
 
@@ -23,6 +27,12 @@ export function cellAnswer(
 ): FrontxAnswer {
   const { body } = widget;
   const answer = (result: MetricResult) => frontxAnswer(result, body);
+  if (comparedChart(body) && results.previous) {
+    return {
+      ...answer(results.drawn),
+      previousRows: previousRows(results.drawn, results.previous, body),
+    };
+  }
   if (body.type !== "stat") return answer(results.drawn);
 
   if (readsLastPeriod(widget)) {
@@ -74,6 +84,36 @@ function sparkline(
   });
 
   return values.some((value) => value !== null) ? { sparkline: values } : {};
+}
+
+const numberOf = (value: unknown): number | null => {
+  const read = value == null ? Number.NaN : Number(value);
+  return Number.isFinite(read) ? read : null;
+};
+
+const periodRows = ({ rows, periods }: MetricResult): (unknown[] | null)[] =>
+  periods ? periods.map(({ row }) => (row === null ? null : rows[row])) : rows;
+
+// INVARIANT: a compared chart draws a metric with one row per period, so the n-th period of the range lines up with the n-th period before it.
+function previousRows(
+  drawn: MetricResult,
+  previous: MetricResult,
+  chart: ComparedChart
+): unknown[][] {
+  const xAt = drawn.columns.indexOf(chart.x);
+  const yAt = previous.columns.indexOf(chart.y);
+  const before = periodRows(previous);
+  const placeOf = new Map(
+    periodRows(drawn).flatMap((row, place) => (row ? [[row, place]] : []))
+  );
+
+  return drawn.rows.map((row) => {
+    const place = placeOf.get(row);
+    return [
+      row[xAt],
+      place === undefined ? null : numberOf(before[place]?.[yAt]),
+    ];
+  });
 }
 
 // INVARIANT: the service lists periods only when each period has at most one row, so rows without periods cannot be read period by period.

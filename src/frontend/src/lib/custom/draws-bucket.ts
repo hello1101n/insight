@@ -2,6 +2,10 @@ import type { Widget } from "@/api/custom-client";
 
 const BUCKET = "bucket";
 
+export function valueColumns(y: string | string[]): string[] {
+  return typeof y === "string" ? [y] : y;
+}
+
 export function drawnColumns(widget: Widget): string[] {
   return listed(widget).filter((column) => column !== undefined);
 }
@@ -13,7 +17,7 @@ function listed(widget: Widget): (string | undefined)[] {
     case "line":
     case "area":
     case "bar":
-      return [widget.x, widget.y, widget.series];
+      return [widget.x, ...valueColumns(widget.y), widget.series];
     case "stat":
       return [widget.value];
     case "pie":

@@ -21,28 +21,28 @@ export interface Target {
   label?: string;
 }
 
-export interface SeriesWidget extends WidgetBase {
-  type: "line" | "area";
+// INVARIANT: the service refuses a list of y columns beside a series, and a comparison beside either.
+export type Plotted =
+  | { y: string; series?: undefined; compare?: boolean }
+  | { y: string; series: string; compare?: false }
+  | { y: string[]; series?: undefined; compare?: false };
+
+interface ChartBase extends WidgetBase {
   x: string;
-  y: string;
-  series?: string;
   labels?: boolean;
   target?: Target;
 }
+
+export type SeriesWidget = ChartBase & { type: "line" | "area" } & Plotted;
 
 export type SeriesTone = "success" | "danger" | "warning" | "info" | "neutral";
 
-export interface BarWidget extends WidgetBase {
+export type BarWidget = ChartBase & {
   type: "bar";
-  x: string;
-  y: string;
-  series?: string;
-  labels?: boolean;
   horizontal?: boolean;
   stack?: "percent";
-  target?: Target;
   colors?: Record<string, SeriesTone>;
-}
+} & Plotted;
 
 export type Better = "higher" | "lower" | "neutral";
 

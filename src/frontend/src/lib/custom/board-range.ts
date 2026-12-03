@@ -35,15 +35,34 @@ export function runOptions(
   return bucket ? { range: ALL_TIME, bucket } : undefined;
 }
 
+const previousWindow = (
+  options: RunOptions | undefined
+): RunOptions | undefined =>
+  options?.range !== undefined && options.range !== ALL_TIME
+    ? { ...options, previous: true }
+    : undefined;
+
+// INVARIANT: the current renderer draws no period before on a chart, so it asks for the previous window of a compared stat only.
 export function previousOptions(
   widget: Widget,
   options: RunOptions | undefined
 ): RunOptions | undefined {
-  const bounded = options?.range !== undefined && options.range !== ALL_TIME;
   const compares = widget.type === "stat" && widget.compare !== undefined;
 
-  return bounded && compares ? { ...options, previous: true } : undefined;
+  return compares ? previousWindow(options) : undefined;
 }
+
+export type ComparedChart = Extract<
+  Widget,
+  { type: "line" | "bar" | "area" }
+> & {
+  y: string;
+  compare: true;
+};
+
+export const comparedChart = (widget: Widget): widget is ComparedChart =>
+  (widget.type === "line" || widget.type === "bar" || widget.type === "area") &&
+  widget.compare === true;
 
 export function readsLastPeriod({ body, clock }: DashboardWidget): boolean {
   return body.type === "stat" && body.value_of === "last_period" && !!clock;
@@ -65,9 +84,8 @@ export function cellRuns(
       : undefined;
   if (readsLastPeriod(widget)) return { drawn: periods };
 
-  return {
-    drawn: options,
-    previous: previousOptions(widget.body, options),
-    periods,
-  };
+  const previous = comparedChart(widget.body)
+    ? previousWindow(options)
+    : previousOptions(widget.body, options);
+  return { drawn: options, previous, periods };
 }

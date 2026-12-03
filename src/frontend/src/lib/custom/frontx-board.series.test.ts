@@ -1,0 +1,298 @@
+import type { Dashboard as FrontxDashboard } from "@gears-frontx/frontx-dashboard-root/contract";
+import { describe, expect, it } from "vitest";
+
+import type {
+  DashboardRead,
+  DashboardWidget,
+  MetricResult,
+  RunPeriod,
+  Widget,
+} from "@/api/custom-client";
+import { ALL_TIME, cellRuns, previousOptions } from "@/lib/custom/board-range";
+import { frontxBoard } from "@/lib/custom/frontx-board";
+import { cellAnswer, type CellResults } from "@/lib/custom/frontx-runs";
+import { markPoint } from "@/lib/custom/mark-point";
+
+// WORKAROUND: the FrontX root runs transforms with this module, and the package does not export it.
+import { compileTransform } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/src/runtime/cel";
+
+const CLOCK = { field: "day", from: "metric" } as const;
+
+const RANGE = "P30D";
+
+function listed(
+  body: Widget,
+  extra: Partial<DashboardWidget> = {}
+): DashboardWidget {
+  return { id: "w", name: "w name", body, clock: CLOCK, ...extra };
+}
+
+function read(): DashboardRead {
+  return {
+    name: "Board",
+    body: { title: "", items: [{ widget: "w" }], time_ranges: [RANGE] },
+    tags: [],
+    ownerPersonId: null,
+    ownerName: null,
+    access: "owner",
+    visibility: null,
+    folders: [],
+    carries: false,
+  };
+}
+
+interface Cell {
+  render: Record<string, unknown>;
+  value_format?: unknown;
+  data: { transform: string };
+}
+
+function cellOf(widget: DashboardWidget): Cell {
+  const board = frontxBoard("board", read(), [widget], RANGE);
+  const [cell] = (board.file.instances[0] as unknown as FrontxDashboard).layout
+    .cells;
+  return cell.widget as unknown as Cell;
+}
+
+function drawn(widget: DashboardWidget, results: CellResults) {
+  return compileTransform(cellOf(widget).data.transform).evaluate({
+    response: cellAnswer(widget, results),
+  }) as { series: { name: string; points: { x: unknown; y: unknown }[] }[] };
+}
+
+const day = (date: string, row: number | null): RunPeriod => ({
+  start: `${date}T00:00:00Z`,
+  end: `${date}T00:00:00Z`,
+  complete: true,
+  row,
+});
+
+const ACTIVITY: MetricResult = {
+  columns: ["bucket", "commits", "reviews"],
+  rows: [
+    ["2026-11-01", 4, 2],
+    ["2026-11-02", 6, null],
+  ],
+};
+
+type ChartType = "line" | "area" | "bar";
+
+const chartOf = (type: ChartType, plotted: Record<string, unknown>) =>
+  ({ type, metric: "m", x: "bucket", ...plotted }) as Widget;
+
+describe("a chart of several y columns", () => {
+  const several = (type: ChartType) =>
+    chartOf(type, { y: ["commits", "reviews"] });
+
+  it.each(["line", "area", "bar"] as const)(
+    "draws each column of a %s as one series named by its label, with a legend and an untitled y axis",
+    (type) => {
+      const widget = listed(several(type), {
+        labels: { commits: "Commits" },
+      });
+
+      expect(cellOf(widget).render).toMatchObject({
+        series: [
+          { name: "Commits", type },
+          { name: "Reviews", type },
+        ],
+        legend_position: "bottom",
+        y_axis: { type: "value" },
+      });
+      expect(cellOf(widget).render.y_axis).not.toHaveProperty("label");
+      expect(drawn(widget, { drawn: ACTIVITY })).toEqual({
+        series: [
+          {
+            name: "Commits",
+            points: [
+              { x: "Nov 1", y: 4 },
+              { x: "Nov 2", y: 6 },
+            ],
+          },
+          {
+            name: "Reviews",
+            points: [
+              { x: "Nov 1", y: 2 },
+              { x: "Nov 2", y: null },
+            ],
+          },
+        ],
+      });
+    }
+  );
+
+  it("writes the values of several bars, and none over several lines, which can meet at one x", () => {
+    expect(cellOf(listed(several("bar"))).render).toMatchObject({
+      value_labels: "always",
+    });
+    expect(cellOf(listed(several("line"))).render).not.toHaveProperty(
+      "point_labels"
+    );
+    expect(cellOf(listed(several("area"))).render).not.toHaveProperty(
+      "point_labels"
+    );
+  });
+
+  it("formats the columns by the format they share, and leaves columns of two formats plain", () => {
+    const shares = listed(several("line"), {
+      percents: ["commits", "reviews"],
+    });
+    const mixed = listed(several("line"), { percents: ["commits"] });
+
+    expect(cellOf(shares).value_format).toEqual({ value_type: "percent" });
+    expect(drawn(shares, { drawn: ACTIVITY }).series[0].points[0].y).toBe(0.04);
+    expect(cellOf(mixed).value_format).toBeUndefined();
+    expect(drawn(mixed, { drawn: ACTIVITY }).series[0].points[0].y).toBe(4);
+  });
+
+  it("opens the rows at the x of a picked mark, whichever series it is on", () => {
+    const answer = cellAnswer(listed(several("bar")), { drawn: ACTIVITY });
+
+    expect(
+      markPoint(several("bar"), answer, { row: 1, series: 1, values: [] })
+    ).toEqual({ x: "2026-11-02" });
+  });
+});
+
+describe("a chart compared with the period before", () => {
+  const compared = (type: ChartType, compare = true) =>
+    chartOf(type, { y: "commits", compare });
+
+  const WITH_A_GAP: MetricResult = {
+    columns: ["bucket", "commits"],
+    rows: [
+      ["2026-11-01", 4],
+      ["2026-11-03", 8],
+    ],
+    periods: [
+      day("2026-11-01", 0),
+      day("2026-11-02", null),
+      day("2026-11-03", 1),
+    ],
+  };
+  const BEFORE: MetricResult = {
+    columns: ["bucket", "commits"],
+    rows: [
+      ["2026-10-02", 5],
+      ["2026-10-03", 6],
+      ["2026-10-04", 7],
+    ],
+    periods: [day("2026-10-02", 0), day("2026-10-03", 1), day("2026-10-04", 2)],
+  };
+
+  it.each(["line", "area", "bar"] as const)(
+    "draws the period before beside a %s as a dashed grey line with no values, named in the legend",
+    (type) => {
+      expect(cellOf(listed(compared(type))).render).toMatchObject({
+        series: [
+          { name: "Commits", type },
+          {
+            name: "Previous period",
+            type: "line",
+            line_style: "dashed",
+            point_labels: "never",
+          },
+        ],
+        series_tones: { "Previous period": "neutral" },
+        legend_position: "bottom",
+      });
+    }
+  );
+
+  it("draws each value of the period before at the x of the period of the range it lines up with", () => {
+    expect(
+      drawn(listed(compared("line")), { drawn: WITH_A_GAP, previous: BEFORE })
+    ).toEqual({
+      series: [
+        {
+          name: "Commits",
+          points: [
+            { x: "Nov 1", y: 4 },
+            { x: "Nov 3", y: 8 },
+          ],
+        },
+        {
+          name: "Previous period",
+          points: [
+            { x: "Nov 1", y: 5 },
+            { x: "Nov 3", y: 7 },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("leaves a gap in the period before where its period has no row, and shows its values as the range shows its own", () => {
+    const sparse: MetricResult = {
+      ...BEFORE,
+      rows: [["2026-10-02", 50]],
+      periods: [
+        day("2026-10-02", 0),
+        day("2026-10-03", null),
+        day("2026-10-04", null),
+      ],
+    };
+    const shares = listed(compared("line"), { percents: ["commits"] });
+
+    expect(
+      drawn(shares, { drawn: WITH_A_GAP, previous: sparse }).series[1]
+    ).toEqual({
+      name: "Previous period",
+      points: [
+        { x: "Nov 1", y: 0.5 },
+        { x: "Nov 3", y: null },
+      ],
+    });
+  });
+
+  it("draws the range alone when the run of the period before fails", () => {
+    expect(
+      drawn(listed(compared("bar")), { drawn: WITH_A_GAP, previous: null })
+        .series
+    ).toHaveLength(1);
+  });
+
+  it("keeps the colour a bar widget gives its series beside the grey of the period before", () => {
+    const toned = listed({
+      type: "bar",
+      metric: "m",
+      x: "bucket",
+      y: "commits",
+      compare: true,
+      colors: { Commits: "success" },
+    });
+
+    expect(cellOf(toned).render.series_tones).toEqual({
+      Commits: "success",
+      "Previous period": "neutral",
+    });
+  });
+
+  it("runs the window before a bounded range, and none over all time or on the current renderer", () => {
+    const widget = listed(compared("line"));
+    const bounded = { range: RANGE, bucket: true };
+
+    expect(cellRuns(widget, bounded).previous).toEqual({
+      ...bounded,
+      previous: true,
+    });
+    expect(
+      cellRuns(widget, { range: ALL_TIME, bucket: true }).previous
+    ).toBeUndefined();
+    expect(previousOptions(widget.body, bounded)).toBeUndefined();
+    expect(
+      cellRuns(listed(compared("line", false)), bounded).previous
+    ).toBeUndefined();
+  });
+
+  it("opens the rows of the range at the x of a picked mark", () => {
+    const answer = cellAnswer(listed(compared("line")), {
+      drawn: WITH_A_GAP,
+      previous: BEFORE,
+    });
+
+    expect(markPoint(compared("line"), answer, { row: 1, values: [] })).toEqual(
+      { x: "2026-11-03" }
+    );
+  });
+});

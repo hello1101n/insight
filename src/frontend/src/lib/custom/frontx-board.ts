@@ -30,7 +30,7 @@ import {
   runOptions,
 } from "@/lib/custom/board-range";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
-import { drawsBucket } from "@/lib/custom/draws-bucket";
+import { drawsBucket, valueColumns } from "@/lib/custom/draws-bucket";
 import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
 import { formatTableDate, HOURS_UNIT } from "@/lib/format";
 
@@ -47,6 +47,7 @@ export interface FrontxAnswer extends MetricResult {
   seriesGrid: unknown[][];
   shownRows: unknown[][];
   previous?: FrontxAnswer | null;
+  previousRows?: unknown[][];
   sparkline?: (number | null)[];
 }
 
@@ -283,13 +284,35 @@ function chart(
   };
 }
 
+type Render = Record<string, unknown> & {
+  series_tones?: Record<string, string>;
+};
+
+const PREVIOUS = "Previous period";
+
+// INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
+// It writes no point labels, so the values a widget writes stay on the current period.
+const PREVIOUS_SERIES = {
+  name: PREVIOUS,
+  type: "line",
+  line_style: "dashed",
+  point_labels: "never",
+};
+
+// INVARIANT: the host adds `previousRows` only to the answer of a compared chart whose previous run answered.
+const previousSeries = (point: PointOf) =>
+  `(has(response.previousRows) ? [{'name': ${cel(PREVIOUS)}, 'points': response.previousRows.map(c, ${point("c", "0", "1")})}] : [])`;
+
 function oneSeries(
-  widget: { x: string; y: string },
+  widget: { x: string; y: string; compare?: boolean },
   name: NameOf,
   kind: string,
   format: ValueFormat | undefined,
-  render: Record<string, unknown> = {}
+  render: Render = {}
 ): Drawn {
+  const drawn = { name: name(widget.y), type: kind };
+  const compared = widget.compare === true;
+
   return chart(
     widget.x,
     widget.y,
@@ -297,11 +320,44 @@ function oneSeries(
     format,
     {
       ...render,
-      series: [{ name: name(widget.y), type: kind }],
-      legend_position: "none",
+      ...(compared
+        ? {
+            series: [drawn, PREVIOUS_SERIES],
+            series_tones: { ...render.series_tones, [PREVIOUS]: "neutral" },
+            legend_position: "bottom",
+          }
+        : { series: [drawn], legend_position: "none" }),
     },
-    (point, value) =>
-      `[{'name': ${value}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`
+    (point, value) => {
+      const current = `[{'name': ${value}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`;
+      return compared ? `${current} + ${previousSeries(point)}` : current;
+    }
+  );
+}
+
+// INVARIANT: the columns share one y axis, so the axis takes the title of no column, and the legend names each series.
+function severalSeries(
+  widget: { x: string; y: string[] },
+  name: NameOf,
+  kind: string,
+  format: ValueFormat | undefined,
+  render: Render
+): Drawn {
+  const line = (read: string, point: PointOf) =>
+    `{'name': ${cel(name(read))}, 'points': response.rows.map(r, ${point("r", "x", column(read))})}`;
+
+  return chart(
+    widget.x,
+    widget.y[0],
+    name,
+    format,
+    {
+      ...render,
+      y_axis: { type: "value" },
+      series: widget.y.map((read) => ({ name: name(read), type: kind })),
+      legend_position: "bottom",
+    },
+    (point) => `[${widget.y.map((read) => line(read, point)).join(", ")}]`
   );
 }
 
@@ -552,19 +608,31 @@ function drawn(
     }
     case "line":
     case "area": {
-      const shown = format(widget.y);
+      const shown = format(...valueColumns(widget.y));
       const lines = targetLines(widget.target, isPercent(shown));
       const labels = widget.labels !== false;
       const values = labels
         ? { point_labels: "always", ...(shown ? {} : ONE_DECIMAL_LABELS) }
         : {};
-      if (!widget.series) {
-        return oneSeries(widget, name, widget.type, shown, {
-          ...lines,
-          ...values,
-        });
+      // INVARIANT: lines can meet at one x, where no step parts their labels, so of several lines only a stacked area writes values.
+      if (typeof widget.y !== "string") {
+        return severalSeries(
+          { x: widget.x, y: widget.y },
+          name,
+          widget.type,
+          shown,
+          lines
+        );
       }
-      // INVARIANT: lines can meet at one x, where no step parts their labels, so only a stacked area writes its totals.
+      if (!widget.series) {
+        return oneSeries(
+          { x: widget.x, y: widget.y, compare: widget.compare },
+          name,
+          widget.type,
+          shown,
+          { ...lines, ...values }
+        );
+      }
       return seriesPerValue({ ...widget, series: widget.series }, name, shown, {
         ...lines,
         unlisted_type: widget.type,
@@ -574,12 +642,12 @@ function drawn(
       });
     }
     case "bar": {
-      const shown = format(widget.y);
+      const shown = format(...valueColumns(widget.y));
       const share = widget.series !== undefined && widget.stack === "percent";
       const labels = widget.labels !== false;
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
       const width = labels && isDuration(shown) ? {} : BARS;
-      const render = {
+      const render: Render = {
         ...width,
         ...(labels && !shown ? ONE_DECIMAL_LABELS : {}),
         ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
@@ -587,6 +655,16 @@ function drawn(
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
       };
+      const bars = { ...render, value_labels: labels ? "always" : "never" };
+      if (typeof widget.y !== "string") {
+        return severalSeries(
+          { x: widget.x, y: widget.y },
+          name,
+          "bar",
+          shown,
+          bars
+        );
+      }
       if (widget.series) {
         return seriesPerValue(
           { ...widget, series: widget.series },
@@ -601,10 +679,13 @@ function drawn(
           }
         );
       }
-      return oneSeries(widget, name, "bar", shown, {
-        ...render,
-        value_labels: labels ? "always" : "never",
-      });
+      return oneSeries(
+        { x: widget.x, y: widget.y, compare: widget.compare },
+        name,
+        "bar",
+        shown,
+        bars
+      );
     }
     case "stat": {
       const shown = format(widget.value);

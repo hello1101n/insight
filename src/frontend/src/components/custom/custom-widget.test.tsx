@@ -307,6 +307,41 @@ describe("<CustomWidget>", () => {
     ]);
   });
 
+  it("draws the first of several y columns, and no period before, as this renderer draws one column", () => {
+    const activity = {
+      columns: ["day", "lines", "reviews"],
+      rows: [["2026-09-01", 59, 3]],
+    };
+    const { unmount } = render(
+      <CustomWidget
+        widget={{ type: "bar", metric: "m", x: "day", y: ["lines", "reviews"] }}
+        result={activity}
+      />
+    );
+
+    expect(screen.getAllByTestId("bar").map((bar) => bar.dataset.key)).toEqual([
+      "lines",
+    ]);
+    unmount();
+
+    render(
+      <CustomWidget
+        widget={{
+          type: "line",
+          metric: "m",
+          x: "day",
+          y: "lines",
+          compare: true,
+        }}
+        result={activity}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId("line").map((line) => line.dataset.key)
+    ).toEqual(["lines"]);
+  });
+
   it("shows the service's refusal in place of the content", () => {
     render(
       <CustomWidget
