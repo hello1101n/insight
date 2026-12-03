@@ -190,6 +190,11 @@ export class SharedRequests {
     return answer;
   }
 
+  /** Drops every held answer that ended in a rejection, so the next `get` of each sends it again. */
+  forgetFailures(): void {
+    for (const [key, answer] of this.held) if (this.rejected.delete(answer)) this.held.delete(key);
+  }
+
   /**
    * Drops the held answer of the shared request `name` for these values when it ended in a rejection, so the next
    * `get` sends it again, once, for every cell that reads it. An answer still on the way or a good one is kept.

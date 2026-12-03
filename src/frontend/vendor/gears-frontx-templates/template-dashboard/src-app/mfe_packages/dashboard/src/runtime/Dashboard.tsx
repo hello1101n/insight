@@ -20,7 +20,7 @@ const SETTLE_MS = 80;
 const HIDDEN: CSSProperties = { display: 'none' };
 const SLOT: CSSProperties = { display: 'flex', flex: 1, flexDirection: 'column', minBlockSize: 0 };
 const PLACING_FRAME: CSSProperties = { ...SLOT, position: 'relative' };
-// The loader covers the slot and never paints past it: a frameless cell's slot has no height before its widget draws.
+// The loader over the slot of a framed cell or a larger view, whose slot has its size: it never paints past the slot.
 const PLACING_LOADER: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' };
 
 /** The slot whose actions the root asks the host for: the widget instance a cell or its larger view shows. */
@@ -41,7 +41,8 @@ export interface DashboardProps {
   /**
    * The variable values the requests take, by variable name, owned by the host (for example its own period control
    * or the product's URL). A request that names a variable missing here, or whose value is not a string, a finite
-   * number or a boolean, fails its cell. A change of a value re-runs only the cells whose request names it.
+   * number or a boolean, fails its cell. A change of a value re-runs only the cells whose request names it. Under the
+   * root option `keepWhileReloading`, a change during a reload waits until the new file loads.
    */
   variables?: VariableValues;
   /**
@@ -73,9 +74,18 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   const [reloads, setReloads] = useState(0);
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const previous = useRef<string | undefined>(undefined);
+  // Under keepWhileReloading, true from a reload until its load shows: the kept cells hold their variable re-runs till then.
+  const reloading = useRef(false);
 
   // A reload of the root drops the shown dashboard and loads it again.
-  useEffect(() => root.onReload(() => setReloads((count) => count + 1)), [root]);
+  useEffect(
+    () =>
+      root.onReload(() => {
+        if (root.keepWhileReloading) reloading.current = true;
+        setReloads((count) => count + 1);
+      }),
+    [root],
+  );
   useEffect(() => {
     let current = true;
     let settled = false;
@@ -102,6 +112,10 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   const loaded = ofThisId?.reloads === reloads ? ofThisId.outcome : undefined;
   // Under keepWhileReloading the dashboard shown before a reload stays, under the same key, until the new file loads.
   const shown = loaded !== undefined || root.keepWhileReloading ? ofThisId : undefined;
+  // A layout effect, so the flag is down before the cells' own effects of the commit that shows the load.
+  useLayoutEffect(() => {
+    if (loaded !== undefined) reloading.current = false;
+  }, [loaded]);
   const frameTexts = texts?.frame ?? DEFAULT_FRAME_TEXTS;
   return (
     <div data-theme={kitScopeOf(theme)} lang={intlLocaleOf(language)} ref={setContainer} style={{ display: 'contents' }}>
@@ -118,6 +132,7 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
           container={overlayContainer ?? container}
           values={variables}
           cellActions={cellActions}
+          reloading={reloading}
         />
       ) : (
         <DashboardArea failed={loaded !== undefined} renderCell={() => null} texts={texts?.dashboard ?? DEFAULT_DASHBOARD_TEXTS} />
@@ -136,10 +151,11 @@ function LoadedDashboard({
   container,
   values: given,
   cellActions,
+  reloading,
 }: {
   root: DashboardRoot;
   dashboardId: string;
-  loaded: Extract<LoadOutcome, { ok: true }>;
+  loaded: Loaded;
   /** The root that loaded `loaded`: a new root shows the dashboard it loaded before until its own load ends. */
   loadedBy: DashboardRoot;
   texts?: DashboardTexts;
@@ -147,6 +163,7 @@ function LoadedDashboard({
   container: HTMLElement | null;
   values?: VariableValues;
   cellActions?: DashboardProps['cellActions'];
+  reloading: RefObject<boolean>;
 }) {
   // One set of held shared answers per load of the dashboard: a reload under keepWhileReloading by the same root that
   // serves the same requests keeps it, and with it every cell whose widget stays the same.
@@ -176,6 +193,8 @@ function LoadedDashboard({
   useEffect(() => {
     const atLoad = prefetched.current?.loaded !== loaded || prefetched.current.shared !== shared;
     prefetched.current = { loaded, shared };
+    // A load is a retry: a held answer that failed goes out again. The cells that run again ask for it only after this.
+    if (atLoad) shared.forgetFailures();
     loaded.dashboard.layout.cells.forEach((cell, index) => {
       for (const [widget, role] of [[cell.widget, 'cell'], [cell.larger_view, 'larger_view']] as const) {
         const run = widget && runs.get(widget.id);
@@ -203,7 +222,7 @@ function LoadedDashboard({
       layout={loaded.dashboard.layout}
       texts={texts ?? DEFAULT_DASHBOARD_TEXTS}
       renderCell={(cell, index) => (
-        <Cell root={root} dashboardId={dashboardId} cell={cell} index={index} failed={loaded.failed} shared={shared} values={current} texts={frameTexts} container={container} runs={runs} retry={retry} cellActions={cellActions} />
+        <Cell root={root} dashboardId={dashboardId} loaded={loaded} reloading={reloading} cell={cell} index={index} shared={shared} values={current} texts={frameTexts} container={container} runs={runs} retry={retry} cellActions={cellActions} />
       )}
     />
   );
@@ -257,10 +276,14 @@ const keyOfValues = (values: VariableValues, names: readonly string[]) =>
     }),
   );
 
+type Loaded = Extract<LoadOutcome, { ok: true }>;
+
 /** Runs a widget through the root and gives back its state and the element that holds its container. */
 function useWidget(
   root: DashboardRoot,
   dashboardId: string,
+  loaded: Loaded,
+  reloading: RefObject<boolean>,
   widget: WidgetInstance,
   role: Role,
   failure: string | undefined,
@@ -272,9 +295,13 @@ function useWidget(
   const widgetKey = useMemo(() => JSON.stringify(widget), [widget]);
   // `widgetKey` stands for `widget`.
   const instance = useMemo(() => widget, [widgetKey]);
-  const binding = useMemo(() => root.bindingOf(instance, failure), [root, instance, failure]);
+  // `loaded` stands for the types the root holds: a cell shown before a new root loaded its file reads its binding again.
+  const binding = useMemo(() => root.bindingOf(instance, failure), [root, instance, failure, loaded]);
   // The first state the root reports, so a cell that sends no request never draws the loader, not even for one frame.
   const [state, setState] = useState<CellState | 'placing'>(() => (sendsRequest(binding) ? 'loading' : 'shown'));
+  // A new load of the dashboard is a retry for a cell that cannot be shown: a cell kept across a reload runs again.
+  const [attempt, setAttempt] = useState({ loaded, count: 0 });
+  if (attempt.loaded !== loaded) setAttempt({ loaded, count: state === 'cannot-be-shown' ? attempt.count + 1 : attempt.count });
   // True while the cannot-be-shown state came from a failed data request: the frame then offers a retry.
   const [retryable, setRetryable] = useState(false);
   // The kind of the failure while the cell is cannot-be-shown, for the frame's text.
@@ -284,7 +311,14 @@ function useWidget(
   const run = useRef<CellRun>(undefined);
   const latest = useRef(values);
   latest.current = values;
+  // Only a change of a variable this widget's request names re-runs it: the values of those variables are its key.
+  const dependsOn = binding ? variablesOfBinding(binding, shared) : [];
+  const dependencyKey = keyOfValues(values, dependsOn);
+  // The key the cell last ran with: StrictMode runs this effect twice on mount, and the second run, with the same key,
+  // must not re-run the cell. The root's own `latest` check covers a re-run the first show has not started yet.
+  const ranWith = useRef(dependencyKey);
   useEffect(() => {
+    ranWith.current = dependencyKey;
     const cell = root.runCell({
       dashboardId,
       widget: instance,
@@ -306,18 +340,15 @@ function useWidget(
       if (runs.get(instance.id) === cell) runs.delete(instance.id);
       cell.leave();
     };
-  }, [root, dashboardId, instance, role, failure, shared, runs]);
-  // Only a change of a variable this widget's request names re-runs it: the values of those variables are its key.
-  const dependsOn = binding ? variablesOfBinding(binding, shared) : [];
-  const dependencyKey = keyOfValues(values, dependsOn);
-  // The key the cell last ran with: StrictMode runs this effect twice on mount, and the second run, with the same key,
-  // must not re-run the cell. The root's own `latest` check covers a re-run the first show has not started yet.
-  const ranWith = useRef(dependencyKey);
+    // `attempt.count` starts a new run of a cell that could not be shown; a new run takes the current values.
+  }, [root, dashboardId, instance, role, failure, shared, runs, attempt.count]);
+  // A variable change during a reload waits for the new load: a cell that the load changes then runs once, with its new widget.
   useEffect(() => {
-    if (ranWith.current === dependencyKey) return;
+    if (reloading.current || ranWith.current === dependencyKey) return;
     ranWith.current = dependencyKey;
     run.current?.rerun(latest.current);
-  }, [dependencyKey]);
+    // `loaded` runs a re-run that waited for the load.
+  }, [dependencyKey, loaded, reloading]);
   // The domain mounts the container under its own hidden root; the cell takes it once it shows.
   useEffect(() => {
     const target = slot.current;
@@ -341,9 +372,10 @@ function useWidget(
 function Cell({
   root,
   dashboardId,
+  loaded,
+  reloading,
   cell,
   index,
-  failed,
   shared,
   values,
   texts,
@@ -354,9 +386,11 @@ function Cell({
 }: {
   root: DashboardRoot;
   dashboardId: string;
+  /** The load whose cells the dashboard shows. */
+  loaded: Loaded;
+  reloading: RefObject<boolean>;
   cell: DashboardCell;
   index: number;
-  failed: ReadonlyMap<string, string>;
   shared: SharedRequests;
   values: VariableValues;
   texts: FrameTexts;
@@ -365,7 +399,7 @@ function Cell({
   retry: (widgetId: string) => void;
   cellActions?: DashboardProps['cellActions'];
 }) {
-  const { state, slot, retryable, failureKind, loader } = useWidget(root, dashboardId, cell.widget, 'cell', failed.get(slotOf(index, 'cell')), shared, values, runs);
+  const { state, slot, retryable, failureKind, loader } = useWidget(root, dashboardId, loaded, reloading, cell.widget, 'cell', loaded.failed.get(slotOf(index, 'cell')), shared, values, runs);
   const [open, setOpen] = useState(false);
   // A frameless cell has no button to open a larger view; one that names a larger view failed its registration.
   const frame = cell.frame !== false;
@@ -394,9 +428,11 @@ function Cell({
                 <LargerView
                   root={root}
                   dashboardId={dashboardId}
+                  loaded={loaded}
+                  reloading={reloading}
                   widget={larger}
                   title={largerTitle}
-                  failure={failed.get(slotOf(index, 'larger_view'))}
+                  failure={loaded.failed.get(slotOf(index, 'larger_view'))}
                   shared={shared}
                   values={values}
                   texts={texts}
@@ -411,7 +447,7 @@ function Cell({
           : undefined
       }
     >
-      <WidgetSlot state={state} slot={slot} texts={texts} loader={loader} />
+      <WidgetSlot state={state} slot={slot} texts={texts} loader={loader} frameless={!frame} />
     </CellFrame>
   );
 }
@@ -419,6 +455,8 @@ function Cell({
 function LargerView({
   root,
   dashboardId,
+  loaded,
+  reloading,
   widget,
   title,
   failure,
@@ -430,6 +468,8 @@ function LargerView({
 }: {
   root: DashboardRoot;
   dashboardId: string;
+  loaded: Loaded;
+  reloading: RefObject<boolean>;
   widget: WidgetInstance;
   /** The overlay's title, for the retry button's name. */
   title: string;
@@ -440,7 +480,7 @@ function LargerView({
   runs: Map<string, CellRun>;
   retry: (widgetId: string) => void;
 }) {
-  const { state, slot, retryable, failureKind, loader } = useWidget(root, dashboardId, widget, 'larger_view', failure, shared, values, runs);
+  const { state, slot, retryable, failureKind, loader } = useWidget(root, dashboardId, loaded, reloading, widget, 'larger_view', failure, shared, values, runs);
   const shown = state === 'placing' ? 'shown' : state;
   // Inside the dialog too, a retry keeps focus in place: on this wrapper while it loads, then on the new button or here.
   const focus = useRetryFocus(shown, retryable ? () => retry(widget.id) : undefined);
@@ -456,18 +496,17 @@ function LargerView({
 /**
  * The element the widget's container goes into. While the root places it (`placing`), the slot already has its
  * full size so the widget draws at the cell's size, but stays hidden until render_widget has gone out: under the
- * cell's loader when the cell waits for a request (`loader`), and under nothing when it sends none.
+ * cell's loader when the cell waits for a request (`loader`), and under nothing when it sends none. A frameless cell
+ * has no height before its widget draws, so its loader stays in the flow above the slot and keeps the cell's place.
  */
-function WidgetSlot({ state, slot, texts, loader }: { state: CellState | 'placing'; slot: RefObject<HTMLDivElement | null>; texts: FrameTexts; loader: boolean }) {
+function WidgetSlot({ state, slot, texts, loader, frameless = false }: { state: CellState | 'placing'; slot: RefObject<HTMLDivElement | null>; texts: FrameTexts; loader: boolean; frameless?: boolean }) {
   const placing = state === 'placing';
+  const loading = placing && loader ? <StateBody state="loading" texts={texts} /> : null;
   return (
     <div style={PLACING_FRAME}>
+      {frameless ? loading : null}
       <div ref={slot} style={placing ? { ...SLOT, visibility: 'hidden' } : SLOT} />
-      {placing && loader ? (
-        <div style={PLACING_LOADER}>
-          <StateBody state="loading" texts={texts} />
-        </div>
-      ) : null}
+      {loading && !frameless ? <div style={PLACING_LOADER}>{loading}</div> : null}
     </div>
   );
 }

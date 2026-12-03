@@ -102,8 +102,8 @@ export interface DashboardRootOptions {
   /**
    * Keeps a shown dashboard on screen across a `reload()`. Its cells keep their frames until the new file loads; a cell
    * whose widget the new file serves unchanged keeps running and keeps its drawn widget, a changed widget runs again in
-   * its frame, a removed one leaves and a new one enters. Off by default: a reload shows the dashboard-level loader and
-   * runs every cell again.
+   * its frame, a removed one leaves and a new one enters. A cell that cannot be shown runs again. Off by default: a
+   * reload shows the dashboard-level loader and runs every cell again.
    */
   keepWhileReloading?: boolean;
 }
@@ -228,14 +228,48 @@ export class DashboardRoot {
    * loads, with no page reload. It drops every load and releases the generated extensions of every dashboard; a shown
    * `<Dashboard>` loads its dashboard again. The root keeps its registry, so no widget bundle loads again. Under
    * `keepWhileReloading`, a dashboard that still runs cells keeps its extensions: its cells stay drawn, and the next
-   * release of that dashboard id unregisters them.
+   * release of that dashboard id unregisters them. The release of another dashboard leaves out every extension that a
+   * kept dashboard holds, and the new load of a kept dashboard releases the extensions of the widgets it no longer serves.
    */
   reload(): void {
     this.reloads += 1;
     this.file = undefined;
     this.loads.clear();
     for (const listener of [...this.reloadListeners]) listener();
-    for (const dashboardId of [...this.extensions.keys()]) if (!(this.keepWhileReloading && this.liveRuns.has(dashboardId))) void this.release(dashboardId);
+    const kept = this.keptExtensions();
+    for (const [dashboardId, ids] of [...this.extensions]) {
+      if (this.keepWhileReloading && this.liveRuns.has(dashboardId)) continue;
+      this.extensions.delete(dashboardId);
+      void this.unregister(dashboardId, [...ids].filter((id) => !kept.has(id)));
+    }
+  }
+
+  /** The extensions of every dashboard that keeps running its cells across a reload, except the dashboard `except`. */
+  private keptExtensions(except?: string): Set<string> {
+    const kept = new Set<string>();
+    if (!this.keepWhileReloading) return kept;
+    for (const [dashboardId, ids] of this.extensions) {
+      if (dashboardId !== except && this.liveRuns.has(dashboardId)) for (const id of ids) kept.add(id);
+    }
+    return kept;
+  }
+
+  /**
+   * Under `keepWhileReloading`, a dashboard kept across a reload still holds the extensions of the widgets that its new
+   * file removed. Their cells leave when the new file shows, so the root releases them now, except an extension that
+   * another kept dashboard holds.
+   */
+  private releaseRemoved(dashboardId: string, dashboard: Dashboard): void {
+    const ids = this.extensions.get(dashboardId);
+    if (!this.keepWhileReloading || !ids) return;
+    const served = new Set(dashboard.layout.cells.flatMap((cell) => [`cell:${cell.widget.id}`, ...(cell.larger_view ? [`larger_view:${cell.larger_view.id}`] : [])]));
+    const kept = this.keptExtensions(dashboardId);
+    const removed = [...ids].filter((id) => {
+      const slot = this.slots.get(id);
+      return !kept.has(id) && !(slot && served.has(`${slot.role}:${slot.widgetId}`));
+    });
+    for (const id of removed) ids.delete(id);
+    void this.unregister(dashboardId, removed);
   }
 
   private countRun(dashboardId: string, step: 1 | -1): void {
@@ -309,6 +343,7 @@ export class DashboardRoot {
       return fail(`the dashboard cannot be registered: ${String(error).split('\n').slice(0, 2).join(' ')}`);
     }
     if (!outcome.ok) return fail(outcome.problem);
+    this.releaseRemoved(dashboardId, outcome.dashboard);
     // Each failed widget is reported once, by its cell, when the cell runs. The cells run the copies read on load.
     return { ok: true, dashboard: outcome.dashboard, failed: outcome.failed };
   }
@@ -326,10 +361,16 @@ export class DashboardRoot {
   release(dashboardId: string): Promise<void> {
     const ids = this.extensions.get(dashboardId);
     this.extensions.delete(dashboardId);
+    return this.unregister(dashboardId, [...(ids ?? [])]);
+  }
+
+  /** Unregisters these generated extensions of a dashboard after an earlier release of that dashboard ends. */
+  private unregister(dashboardId: string, ids: readonly string[]): Promise<void> {
     const before = this.releasing.get(dashboardId) ?? Promise.resolve();
     const done = before.then(async () => {
-      for (const id of ids ?? []) {
+      for (const id of ids) {
         this.answers.delete(id);
+        this.slots.delete(id);
         this.leaving.add(id);
         await this.registry?.unregisterExtension(id).catch(() => undefined);
         this.leaving.delete(id);
