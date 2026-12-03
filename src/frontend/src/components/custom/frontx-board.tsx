@@ -26,7 +26,9 @@ import {
   type DashboardWidget,
   type RunOptions,
 } from "@/api/custom-client";
+import { useWidgetMenu } from "@/hooks/use-widget-menu";
 import { previousOptions, runOptions } from "@/lib/custom/board-range";
+import { dashboardAllows } from "@/lib/custom/dashboard-access";
 import {
   frontxAnswer,
   frontxBoard,
@@ -57,6 +59,7 @@ let shown: Drawn & { id: string; key: string } = {
   file: { types: [], instances: [] },
   runs: new Map(),
   widgets: new Map(),
+  places: new Map(),
 };
 
 // INVARIANT: FrontX hands a pick the answer object this host returned, so a lookup by identity proves its shape.
@@ -200,6 +203,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     open: boolean;
     mark?: ClickedMark;
   }>();
+  const editable = dashboardAllows(read.access).edit;
+  const widgetMenu = useWidgetMenu(id, read);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);
@@ -245,6 +250,14 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     ];
   };
 
+  const more = ({ widgetId }: CellActionTarget): CellAction[] => {
+    const widget = board.widgets.get(widgetId);
+    const place = board.places.get(widgetId);
+    if (!editable || !widget || place === undefined) return [];
+
+    return [widgetMenu.action(widget, place)];
+  };
+
   const openMark = ({ widgetId, mark, answer }: MarkPick) => {
     const widget = board.widgets.get(widgetId);
     // INVARIANT: as with Details, a mark of a widget whose run the warehouse refused as busy opens no drilldown.
@@ -282,9 +295,10 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         }}
         variables={range ? { range } : {}}
         overlayContainer={document.body}
-        cellActions={details}
+        cellActions={(target) => [...details(target), ...more(target)]}
         onMarkPick={openMark}
       />
+      {widgetMenu.menu}
       {drilldown ? (
         <WidgetDrilldown
           dashboard={id}
