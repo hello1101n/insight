@@ -1074,6 +1074,59 @@ async fn a_rolling_range_over_a_date_clock_starts_at_the_first_day_it_holds_whol
 }
 
 #[tokio::test]
+async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() {
+    let Some(stand) =
+        stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
+    else {
+        return;
+    };
+    let now = Utc::now();
+    let start = now - chrono::TimeDelta::days(7);
+    let rows: Vec<String> = [
+        start - chrono::TimeDelta::hours(1),
+        start + chrono::TimeDelta::minutes(1),
+        now - chrono::TimeDelta::days(3),
+        now - chrono::TimeDelta::hours(1),
+    ]
+    .into_iter()
+    .map(stamp)
+    .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("occurred_at", &rows).await;
+
+    let metric = stand.metric(&counted(&json!({ "time": { "column": "occurred_at" } })));
+    let (bucketed, _) = stand
+        .answer(&metric, &request("P7D", None), TableEngine::MergeTree)
+        .await;
+    let (total, _) = stand
+        .answer(
+            &metric,
+            &request("P7D", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+    let answered = pairs(&bucketed);
+    let summed: u64 = answered
+        .iter()
+        .map(|(_, count)| {
+            count
+                .parse::<u64>()
+                .unwrap_or_else(|error| panic!("`{count}` is a count: {error}"))
+        })
+        .sum();
+
+    assert_eq!(totals(&total), vec!["3".to_owned()]);
+    assert_eq!(summed, 3, "{answered:?}");
+    assert_eq!(
+        answered.first(),
+        Some(&(format!("{} 00:00:00", start.date_naive()), "1".to_owned())),
+        "the day the range starts part way through answers the rows the range holds: {answered:?}"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn an_ordered_and_limited_run_answers_whole_series_and_drops_the_rest() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

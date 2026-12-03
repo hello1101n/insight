@@ -224,10 +224,11 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
              FROM (SELECT `bucket`, `team`, NULL AS `__c0`, `count` AS `__c1` FROM ({deploys_sql}) \
              UNION ALL SELECT `bucket`, `team`, `count` AS `__c0`, NULL AS `__c1` \
              FROM ({incidents_sql})) \
-             GROUP BY `bucket`, `team`)) WHERE `__series` <= 7 \
+             GROUP BY `bucket`, `team`)) WHERE `__series` <= 6 \
              ORDER BY `incidents_per_deploy` DESC LIMIT 50"
         ),
-        "7 day buckets in a limit of 50 rows keep 7 whole teams"
+        "7 whole days and the part of the first day make 8 rows a team, so a limit of 50 rows \
+         keeps 6 whole teams"
     );
 }
 

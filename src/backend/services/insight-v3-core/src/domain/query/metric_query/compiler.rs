@@ -350,8 +350,6 @@ impl MetricQuery {
         let grid = self.grid(window, bucket.is_some())?;
         let kept = grid.and_then(|grid| series_kept(grid, bound, self.limit));
         let fill = grid.zip(kept);
-        let cut = fill.map(|(grid, _)| grid.window());
-        let window = cut.as_ref().unwrap_or(window);
         if fill.is_some() {
             parts.push(format!("count() AS `{ROWS_COLUMN}`"));
         }
@@ -1212,7 +1210,8 @@ pub(crate) fn series_kept(grid: Grid, bound: Bound, limit: Option<u32>) -> Optio
         Bound::Paged => limit.unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
     };
 
-    cap.checked_div(grid.buckets).filter(|kept| *kept > 0)
+    cap.checked_div(grid.rows_per_series)
+        .filter(|kept| *kept > 0)
 }
 
 fn identified(

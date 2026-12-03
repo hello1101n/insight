@@ -46,20 +46,7 @@ pub(crate) struct Grid {
     pub(crate) to: DateTime<Utc>,
     pub(crate) grain: Grain,
     pub(crate) buckets: u32,
-    asked: AskedRange,
-}
-
-impl Grid {
-    pub(crate) fn window(self) -> Window {
-        Window::Requested {
-            bounds: Bounds::Finite {
-                from: self.from,
-                to: self.to,
-            },
-            grain: Some(self.grain),
-            asked: self.asked,
-        }
-    }
+    pub(crate) rows_per_series: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -148,17 +135,18 @@ impl Window {
         let Self::Requested {
             bounds: Bounds::Finite { from, to },
             grain: Some(grain),
-            asked,
+            ..
         } = *self
         else {
             return Ok(None);
         };
 
         let start = grain.start_of(from)?;
-        let first = if start == from {
-            from
-        } else {
+        let partial = start != from;
+        let first = if partial {
             grain.end(start).ok_or(WindowError::Overflow)?
+        } else {
+            from
         };
         let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
             .ok_or(WindowError::Overflow)?;
@@ -175,7 +163,7 @@ impl Window {
             to,
             grain,
             buckets,
-            asked,
+            rows_per_series: buckets.saturating_add(u32::from(partial)),
         }))
     }
 

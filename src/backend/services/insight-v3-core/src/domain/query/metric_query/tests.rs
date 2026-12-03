@@ -3001,20 +3001,30 @@ fn a_plain_metric_refuses_an_as_name_the_service_writes_itself() {
 }
 
 #[test]
-fn a_rolling_range_starts_its_buckets_at_the_first_day_it_holds_whole() {
-    let compiled = compiled(&runs_per_repo(), "P7D", true, TableEngine::MergeTree);
+fn a_rolling_range_reads_every_row_of_its_range_and_fills_from_the_first_day_it_holds_whole() {
+    let bucketed = compiled(&runs_per_repo(), "P7D", true, TableEngine::MergeTree);
+    let total = compiled(&runs_per_repo(), "P7D", false, TableEngine::MergeTree);
+    let range = ["1788447600000".to_owned(), "1789052400000".to_owned()];
     let first_whole_day = "1788480000000".to_owned();
 
+    for (run, binds) in [("bucketed", &bucketed.binds), ("total", &total.binds)] {
+        assert_eq!(
+            binds[..2],
+            range,
+            "the {run} run reads P7D at 2026-09-10T15:00Z from 2026-09-03T15:00Z: {binds:?}"
+        );
+    }
     assert_eq!(
-        compiled.binds[0], first_whole_day,
-        "P7D at 2026-09-10T15:00Z starts part way through 2026-09-03, so the rows start at \
-         2026-09-04T00:00Z: {:?}",
-        compiled.binds
+        bucketed.binds[2], first_whole_day,
+        "the fill starts at 2026-09-04T00:00Z, the first day the range holds whole: {:?}",
+        bucketed.binds
     );
-    assert_eq!(
-        compiled.binds[2], first_whole_day,
-        "the fill starts at the same bucket: {:?}",
-        compiled.binds
+    assert!(
+        bucketed
+            .sql
+            .contains("WHERE `__series` <= 125 ORDER BY `repo`, `bucket` WITH FILL"),
+        "7 whole days and the part of 2026-09-03 make 8 rows a series in a limit of 1000: {}",
+        bucketed.sql
     );
 }
 
