@@ -12,6 +12,7 @@ import { Badge } from "@gears-frontx/ui-kit";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { valueColumns } from "@/lib/custom/draws-bucket";
 import { metricSource } from "@/lib/custom/metric-source";
+import { formatLevel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function source(read: MetricRead): string {
@@ -25,7 +26,11 @@ function source(read: MetricRead): string {
 
 function reads(field: MetricDefinition["fields"][number]): string {
   const read = source(field);
-  const applied = field.agg ? `${field.agg}(${read})` : read;
+  const agg =
+    field.agg === "percentile" && field.p !== undefined
+      ? `p${formatLevel(field.p)}`
+      : field.agg;
+  const applied = agg ? `${agg}(${read})` : read;
 
   return `${applied} as ${field.as_name}`;
 }

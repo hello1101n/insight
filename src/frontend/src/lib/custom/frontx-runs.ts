@@ -2,6 +2,7 @@ import type {
   DashboardWidget,
   MetricResult,
   RunPeriod,
+  RunOptions,
   StatWidget,
 } from "@/api/custom-client";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@/lib/custom/board-range";
 import { sparklineColumns } from "@/lib/custom/draws-bucket";
 import { frontxAnswer, type FrontxAnswer } from "@/lib/custom/frontx-board";
-import { toRangeToken } from "@/lib/custom/time-range";
+import { rangeLabel, toRangeToken } from "@/lib/custom/time-range";
 
 const NO_PERIODS = "The run answered rows without their periods.";
 
@@ -72,15 +73,30 @@ export function cellAnswer(
 const calendarDay = (instant: string) =>
   instant.endsWith(MIDNIGHT) ? instant.slice(0, -MIDNIGHT.length) : undefined;
 
-export function lastPeriodRange({
-  periods = [],
-}: MetricResult): string | undefined {
+export interface PeriodRows {
+  options: RunOptions | undefined;
+  note?: string;
+}
+
+export function lastPeriodRows(
+  options: RunOptions | undefined,
+  { periods = [] }: MetricResult
+): PeriodRows {
   const last = periods.filter((period) => period.complete).at(-1);
-  if (!last) return undefined;
+  if (!last) return { options };
 
   const from = calendarDay(last.start);
   const to = calendarDay(last.end);
-  return from && to ? toRangeToken({ from, to }) : undefined;
+  if (from && to) {
+    return { options: { ...options, range: toRangeToken({ from, to }) } };
+  }
+
+  // INVARIANT: a range token names whole days only, so the rows of an hour are the rows of the whole range.
+  const range = options?.range ? rangeLabel(options.range) : "the range";
+  return {
+    options,
+    note: `These rows cover all of ${range}. The card shows only the last complete hour.`,
+  };
 }
 
 function sparkline(

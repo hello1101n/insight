@@ -50,6 +50,20 @@ impl Grain {
         }
     }
 
+    pub(super) fn steps(self, first: DateTime<Utc>, last: DateTime<Utc>) -> i64 {
+        match self {
+            Self::Hour => (last - first).num_hours(),
+            Self::Day => (last - first).num_days(),
+            Self::Week => (last - first).num_days() / 7,
+            Self::Month => {
+                let months = |instant: DateTime<Utc>| {
+                    i64::from(instant.year()) * 12 + i64::from(instant.month0())
+                };
+                months(last) - months(first)
+            }
+        }
+    }
+
     pub(super) fn back(self, start: DateTime<Utc>, count: u32) -> Option<DateTime<Utc>> {
         match self {
             Self::Hour => start.checked_sub_signed(TimeDelta::hours(i64::from(count))),

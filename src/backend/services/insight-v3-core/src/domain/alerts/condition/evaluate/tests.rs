@@ -643,6 +643,17 @@ fn a_run_cut_at_the_row_bound_decides_only_what_the_missing_rows_cannot_change()
 }
 
 #[test]
+fn a_run_that_says_it_reached_its_limit_is_cut_however_few_rows_it_holds() {
+    let mut failing = rows(&[row("core", json!(1)), row("infra", json!(3))]);
+    failing.reached_limit = true;
+    let written = json!({ "rows": "any", "where": { "column": "open", "op": ">", "value": 10 } });
+
+    let outcome = evaluate(&failing, &condition(&written), &[], &[], None, checked_at());
+
+    assert_eq!(decided(&outcome), Err(UnknownReason::RowLimit));
+}
+
+#[test]
 fn a_witness_keeps_wide_integers_as_digits_and_lists_as_cut_text() {
     let result = rows(&[[
         json!(["core", "infra"]),

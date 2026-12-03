@@ -1,3 +1,4 @@
+mod agg;
 mod clock;
 mod compiler;
 mod engine;
@@ -8,6 +9,7 @@ mod money;
 pub(crate) mod over;
 mod people;
 mod runner;
+mod top;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,18 +22,24 @@ use crate::domain::kinds::dataset::declaration::{
 use crate::domain::personal::SettingsError;
 use crate::domain::query::time_window::MaximumRange;
 
-pub(crate) use compiler::{Bound, bound_by, imposed_limit};
+pub(crate) use agg::Agg;
+pub(crate) use compiler::{
+    Bound, bound_by, imposed_limit, series_by_name, series_kept, whole_series,
+};
+
+use compiler::ROWS_COLUMN;
 pub(crate) use engine::TableEngine;
-pub(crate) use field::{Agg, FieldType, OrderBy, Unit, is_identifier, ratio_sql};
+pub(crate) use field::{FieldType, OrderBy, Unit, is_identifier, ratio_sql};
 pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
-pub(crate) use money::{Currency, Money, whole_units};
+pub(crate) use money::{Currency, Money, MoneyConflict, whole_units};
 pub(crate) use people::People;
 pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult};
 
 use clock::TimeField;
 use field::Field;
 use filter::Filter;
+use top::Top;
 
 use crate::domain::query::time_window::WindowError;
 
@@ -102,6 +110,8 @@ pub(crate) struct MetricQuery {
     order_by: Option<OrderBy>,
     #[serde(default)]
     limit: Option<u32>,
+    #[serde(default)]
+    top: Option<Box<Top>>,
 }
 
 impl MetricQuery {
@@ -274,11 +284,15 @@ impl MetricQuery {
         !splits && !self.names_a_limit() && self.groups_its_rows()
     }
 
+    pub(crate) fn names_a_top(&self) -> bool {
+        self.top.is_some()
+    }
+
     pub(crate) fn adds_up(&self, column: &str) -> bool {
         self.fields.iter().any(|field| {
             field.as_name == column
                 && field.divide.is_none()
-                && matches!(field.agg, Some(field::Agg::Count | field::Agg::Sum))
+                && field.agg.is_some_and(Agg::zero_without_rows)
         })
     }
 
@@ -360,7 +374,7 @@ impl MetricQuery {
 }
 
 fn column_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
-    let counted = field.agg == Some(Agg::Count)
+    let counted = matches!(field.agg, Some(Agg::Count | Agg::CountDistinct))
         || field.agg.is_some_and(Agg::arithmetic)
         || field.divide.is_some();
     if counted {
@@ -446,9 +460,14 @@ pub(crate) struct CompiledQuery {
     currencies: BTreeMap<String, Currency>,
     hidden: Vec<String>,
     numbered: bool,
+    unfilled: bool,
 }
 
 impl CompiledQuery {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a composite hands over each part of the compiled answer it folds"
+    )]
     pub(crate) fn composed(
         sql: String,
         binds: Vec<FilterBind>,
@@ -457,6 +476,7 @@ impl CompiledQuery {
         exacts: Vec<String>,
         units: BTreeMap<String, Unit>,
         currencies: BTreeMap<String, Currency>,
+        unfilled: bool,
     ) -> Self {
         Self {
             sql,
@@ -468,6 +488,7 @@ impl CompiledQuery {
             currencies,
             hidden: Vec::new(),
             numbered: false,
+            unfilled,
         }
     }
 
@@ -516,6 +537,11 @@ impl CompiledQuery {
 pub(crate) enum MetricQueryError {
     #[error("`{0}` must be 1-128 characters of letters, digits or underscore")]
     Identifier(String),
+    #[error(
+        "`{0}` starts with `__`, which this service keeps for the names it writes itself; \
+         give that field another `as_name`"
+    )]
+    ReservedName(String),
     #[error("`{0}` must name a json key of 1-128 characters between its dots")]
     JsonKey(String),
     #[error("`{0}` must name one of this query's as_name values")]
@@ -557,6 +583,13 @@ pub(crate) enum MetricQueryError {
     UnitOnText(String),
     #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]
     Money(String),
+    #[error("`{as_name}` {conflict}")]
+    MoneyConflict {
+        as_name: String,
+        conflict: MoneyConflict,
+    },
+    #[error("`{0}` is not a number, so it has no percentile")]
+    PercentileOfText(String),
     #[error("the requested range exceeds maximum `{0}`")]
     RangeExceedsMaximum(String),
     #[error(transparent)]
@@ -565,6 +598,20 @@ pub(crate) enum MetricQueryError {
     Personal(#[from] SettingsError),
     #[error("a personal value needs at least one person")]
     NoPersons,
+    #[error("`top` ranks the first `group_by` entry other than `bucket`, and this metric has none")]
+    TopUngrouped,
+    #[error(
+        "`top.by` names `{0}`, which is not a count or a sum of this metric; the groups rank by \
+         their total over every series and bucket"
+    )]
+    TopBy(String),
+    #[error("`{0}` is not text, so its groups after `top.n` cannot fold into one named group")]
+    TopOtherOfNonText(String),
+    #[error(
+        "`{0}` cannot fold into the `top.other` group: only a count, a sum, a min, a max, or a \
+         divide of these folds"
+    )]
+    TopUnfolded(String),
 }
 
 #[cfg(test)]

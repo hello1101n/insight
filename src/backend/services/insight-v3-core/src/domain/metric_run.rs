@@ -332,7 +332,7 @@ impl<'a> MetricRuns<'a> {
             &result,
             composite.answers_one_row_per_bucket(),
         );
-        result.reached_limit = reached(composite.imposed_limit(), &result);
+        result.reached_limit |= reached(composite.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -360,7 +360,7 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of_table(metric);
         result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
-        result.reached_limit = reached(metric.imposed_limit(), &result);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }
@@ -422,7 +422,7 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
         result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
-        result.reached_limit = reached(metric.imposed_limit(), &result);
+        result.reached_limit |= reached(metric.imposed_limit(), &result);
 
         Ok(result)
     }

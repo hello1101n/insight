@@ -102,6 +102,15 @@ fn compiled(
     children: &[(&str, MetricQuery)],
     window: &Window,
 ) -> CompiledQuery {
+    compile(composite, children, window)
+        .unwrap_or_else(|error| panic!("the composite compiles: {error}"))
+}
+
+fn compile(
+    composite: &Composite,
+    children: &[(&str, MetricQuery)],
+    window: &Window,
+) -> Result<CompiledQuery, CompositeError> {
     let people = People::new("identity");
     let admitted = admitted(composite, children)
         .unwrap_or_else(|error| panic!("the children are admitted: {error}"));
@@ -110,7 +119,13 @@ fn compiled(
         .into_iter()
         .map(|(alias, child)| {
             let compiled = child
-                .compile_subquery(&people, window, TableEngine::MergeTree, None)
+                .compile_subquery(
+                    &people,
+                    window,
+                    TableEngine::MergeTree,
+                    None,
+                    composite.limit(),
+                )
                 .unwrap_or_else(|error| panic!("the child compiles: {error}"));
 
             Stacked {
@@ -121,16 +136,17 @@ fn compiled(
         })
         .collect();
 
-    composite.compile(&admitted, &stacked, window.grain().is_some())
+    composite.compile(&admitted, &stacked, window)
 }
 
-fn subquery_sql(child: &MetricQuery, window: &Window) -> String {
+fn subquery_sql(child: &MetricQuery, window: &Window, read_by: Option<u32>) -> String {
     child
         .compile_subquery(
             &People::new("identity"),
             window,
             TableEngine::MergeTree,
             None,
+            read_by,
         )
         .unwrap_or_else(|error| panic!("the child compiles: {error}"))
         .sql()
@@ -149,7 +165,7 @@ fn a_child_compiled_for_a_composite_keeps_every_row_in_no_order() {
         "order_by": { "field": "count", "direction": "desc" }
     }));
 
-    let sql = subquery_sql(&ordered, &Window::legacy());
+    let sql = subquery_sql(&ordered, &Window::legacy(), None);
 
     assert_eq!(
         sql,
@@ -162,8 +178,8 @@ fn a_composite_stacks_its_children_and_folds_them_by_key() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
     let window = Window::legacy();
-    let incidents_sql = subquery_sql(&incidents, &window);
-    let deploys_sql = subquery_sql(&deploys, &window);
+    let incidents_sql = subquery_sql(&incidents, &window, None);
+    let deploys_sql = subquery_sql(&deploys, &window, None);
 
     let compiled = compiled(
         &incidents_per_deploy(),
@@ -189,8 +205,8 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     let incidents = per_team("incidents", &[counted()], &[]);
     let deploys = per_team("deploys", &[counted()], &[]);
     let window = last_week(true);
-    let incidents_sql = subquery_sql(&incidents, &window);
-    let deploys_sql = subquery_sql(&deploys, &window);
+    let incidents_sql = subquery_sql(&incidents, &window, Some(50));
+    let deploys_sql = subquery_sql(&deploys, &window, Some(50));
 
     let compiled = compiled(
         &incidents_per_deploy(),
@@ -201,15 +217,89 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     assert_eq!(
         compiled.sql(),
         format!(
-            "SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
+            "SELECT * EXCEPT (`__series`) FROM (SELECT *, max(`__series`) OVER () > 6 AS `__cut` \
+             FROM (SELECT *, dense_rank() OVER (ORDER BY `team`) \
+             AS `__series` FROM (SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
              coalesce(any(`__c1`), 0) AS `deploys`, \
              (`incidents` / nullIf(`deploys`, 0)) AS `incidents_per_deploy` \
              FROM (SELECT `bucket`, `team`, NULL AS `__c0`, `count` AS `__c1` FROM ({deploys_sql}) \
              UNION ALL SELECT `bucket`, `team`, `count` AS `__c0`, NULL AS `__c1` \
              FROM ({incidents_sql})) \
-             GROUP BY `bucket`, `team` ORDER BY `incidents_per_deploy` DESC LIMIT 50"
-        )
+             GROUP BY `bucket`, `team`))) WHERE `__series` <= 6 \
+             ORDER BY `incidents_per_deploy` DESC LIMIT 50"
+        ),
+        "7 whole days and the part of the first day make 8 rows a team, so a limit of 50 rows \
+         keeps 6 whole teams"
     );
+}
+
+#[test]
+fn a_windowed_composite_with_more_buckets_than_its_limit_answers_only_the_buckets_that_hold_rows() {
+    let incidents = per_team("incidents", &[counted()], &[]);
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let limited = composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "incidents", "field": "incidents.count" },
+            { "as_name": "deploys", "field": "deploys.count" }
+        ],
+        "limit": 5
+    }));
+
+    let compiled = compiled(
+        &limited,
+        &[("incidents", incidents), ("deploys", deploys)],
+        &last_week(true),
+    );
+
+    for absent in ["WITH FILL", "__rows", "__series"] {
+        assert!(
+            !compiled.sql().contains(absent),
+            "7 day buckets do not fit a limit of 5 rows, so neither the composite nor a child \
+             fills or keeps whole series ({absent}): {}",
+            compiled.sql()
+        );
+    }
+    assert!(
+        compiled
+            .sql()
+            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket`, `team` LIMIT 5"),
+        "{}",
+        compiled.sql()
+    );
+}
+
+#[test]
+fn a_windowed_child_ranks_its_series_by_their_keys_whatever_its_order() {
+    let ordered = query(json!({
+        "table": "deploys",
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "team", "type": "string", "as_name": "team" }, counted()],
+        "group_by": ["team"],
+        "order_by": { "field": "count", "direction": "desc" }
+    }));
+
+    let sql = subquery_sql(&ordered, &last_week(true), Some(50));
+
+    assert!(
+        sql.contains("dense_rank() OVER (ORDER BY `team`) AS `__series`")
+            && !sql.contains("__score"),
+        "a composite keeps the first teams by name, so its child keeps them too: {sql}"
+    );
+}
+
+#[test]
+fn a_windowed_child_fills_its_empty_buckets_and_is_not_cut() {
+    let deploys = per_team("deploys", &[counted()], &[]);
+
+    let sql = subquery_sql(&deploys, &last_week(true), None);
+
+    assert!(
+        sql.contains(" ORDER BY `team`, `bucket` WITH FILL FROM "),
+        "{sql}"
+    );
+    assert!(sql.ends_with(" WHERE `__seen` > 0"), "{sql}");
 }
 
 #[test]
@@ -232,7 +322,7 @@ fn an_unbucketed_window_folds_by_the_keys_alone() {
 }
 
 #[test]
-fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
+fn only_a_count_a_distinct_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
     let incidents = per_team(
         "incidents",
         &[
@@ -241,6 +331,7 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
             json!({ "column": "minutes", "type": "int", "agg": "avg", "as_name": "mean" }),
             json!({ "column": "minutes", "type": "int", "agg": "max", "as_name": "longest" }),
             json!({ "type": "float", "as_name": "per_incident", "divide": ["minutes", "count"] }),
+            json!({ "column": "responder", "type": "string", "agg": "count_distinct", "as_name": "responders" }),
         ],
         &[],
     );
@@ -254,7 +345,8 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
             { "as_name": "mean", "field": "incidents.mean" },
             { "as_name": "longest", "field": "incidents.longest" },
             { "as_name": "per_incident", "field": "incidents.per_incident" },
-            { "as_name": "deploys", "field": "deploys.count" }
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "responders", "field": "incidents.responders" }
         ]
     }));
 
@@ -271,6 +363,7 @@ fn only_a_count_or_a_sum_reads_zero_where_its_child_has_no_row() {
         "any(`__c3`) AS `longest`",
         "any(`__c4`) AS `per_incident`",
         "coalesce(any(`__c5`), 0) AS `deploys`",
+        "coalesce(any(`__c6`), 0) AS `responders`",
     ] {
         assert!(
             compiled.sql().contains(&format!(", {expected}")),
@@ -650,6 +743,46 @@ fn a_composite_field_that_is_not_a_number_cannot_carry_a_unit() {
     ));
 }
 
+#[test]
+fn a_composite_combines_no_metric_that_ranks_its_own_top_groups() {
+    let incidents = query(json!({
+        "table": "incidents",
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "team", "type": "string", "as_name": "team" },
+            { "agg": "count", "type": "int", "as_name": "count" }
+        ],
+        "group_by": ["team"],
+        "top": { "by": "count", "n": 5, "other": true }
+    }));
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let composite = incidents_per_deploy();
+    let candidates: Vec<Candidate<'_>> = composite
+        .combine()
+        .iter()
+        .map(|combined| {
+            let child = if combined.alias.as_str() == "incidents" {
+                &incidents
+            } else {
+                &deploys
+            };
+            Candidate {
+                alias: &combined.alias,
+                query: child,
+                kinds: child.column_kinds(None, false),
+                dated: true,
+            }
+        })
+        .collect();
+
+    let admitted = composite.admit(&candidates);
+
+    assert!(
+        matches!(&admitted, Err(CompositeError::Topped(alias)) if alias == "incidents"),
+        "a folded `Other` key matches no key of the other metrics: {admitted:?}"
+    );
+}
+
 fn per_org(table: &str, group_by: &[&str], fields: &[Value]) -> MetricQuery {
     let mut selected: Vec<Value> = group_by
         .iter()
@@ -691,8 +824,8 @@ fn a_total_adds_one_measure_over_two_sources_into_one_row() {
         &[json!({ "agg": "count", "type": "int", "as_name": "members" })],
     );
     let window = Window::legacy();
-    let a_sql = subquery_sql(&children[0].1, &window);
-    let b_sql = subquery_sql(&children[1].1, &window);
+    let a_sql = subquery_sql(&children[0].1, &window, None);
+    let b_sql = subquery_sql(&children[1].1, &window, None);
     let composite = over_both_orgs(json!({
         "fields": [
             { "as_name": "a_members", "field": "a.members" },
@@ -1040,14 +1173,14 @@ fn a_total_of_fields_in_different_currencies_is_refused() {
         (json!(["a_spend", "b_spend"]), "b_spend"),
         (json!(["a_spend", "a_count"]), "a_count"),
         (json!(["a_count", "a_spend"]), "a_spend"),
-        (json!(["a_spend_named_eur", "b_spend"]), "b_spend"),
+        (json!(["a_spend", "a_count_named_eur"]), "a_count_named_eur"),
     ];
 
     for (addends, odd) in cases {
         let composite = over_both_orgs(json!({
             "fields": [
                 { "as_name": "a_spend", "field": "a.spend" },
-                { "as_name": "a_spend_named_eur", "field": "a.spend", "money": { "currency": "EUR" } },
+                { "as_name": "a_count_named_eur", "field": "a.count", "money": { "currency": "EUR" } },
                 { "as_name": "a_count", "field": "a.count" },
                 { "as_name": "b_spend", "field": "b.spend" },
                 { "as_name": "total", "add": addends }
@@ -1126,8 +1259,7 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
         "group_by": ["team"],
         "fields": [
             { "as_name": "cost", "field": "incidents.cost" },
-            { "as_name": "cost_eur", "field": "incidents.cost", "money": { "currency": "EUR" } },
-            { "as_name": "cost_twice", "field": "incidents.cost", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "cost_restated", "field": "incidents.cost", "money": { "currency": "USD" } },
             { "as_name": "fine", "field": "incidents.fine_cents", "money": { "currency": "USD", "cents": true } },
             { "as_name": "deploys", "field": "deploys.count" },
             { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"], "money": { "currency": "USD" } }
@@ -1149,8 +1281,7 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
         currencies,
         BTreeMap::from([
             ("cost", "USD".to_owned()),
-            ("cost_eur", "EUR".to_owned()),
-            ("cost_twice", "USD".to_owned()),
+            ("cost_restated", "USD".to_owned()),
             ("fine", "USD".to_owned()),
             ("cost_per_deploy", "USD".to_owned()),
         ])
@@ -1164,6 +1295,119 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
     assert!(sql.contains("(sum(`cost`) / 100) AS `cost`"), "{sql}");
     assert!(sql.contains(" / 100) AS `fine`"), "{sql}");
     assert_eq!(compiled.column_type("fine"), Some(FieldType::Float));
+}
+
+fn priced_incidents() -> [(&'static str, MetricQuery); 2] {
+    let incidents = per_team(
+        "incidents",
+        &[
+            counted(),
+            json!({ "column": "cost", "type": "int", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD", "cents": true } }),
+            json!({ "column": "fee", "type": "float", "agg": "sum", "as_name": "fee",
+                    "money": { "currency": "USD" } }),
+            json!({ "column": "fine", "type": "int", "agg": "sum", "as_name": "fine_cents" }),
+        ],
+        &[],
+    );
+
+    let deploys = per_team(
+        "deploys",
+        &[
+            counted(),
+            json!({ "column": "rollback", "type": "int", "agg": "sum", "as_name": "rollback_cents" }),
+        ],
+        &[],
+    );
+
+    [("incidents", incidents), ("deploys", deploys)]
+}
+
+fn over_priced_incidents(field: &Value) -> Composite {
+    composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "cost", "field": "incidents.cost" },
+            { "as_name": "fine", "field": "incidents.fine_cents", "money": { "currency": "USD", "cents": true } },
+            { "as_name": "fine_cents", "field": "incidents.fine_cents" },
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "rollback_cents", "field": "deploys.rollback_cents" },
+            field
+        ]
+    }))
+}
+
+#[test]
+fn a_composite_field_refuses_a_currency_other_than_the_one_it_reads() {
+    let eur = json!({ "currency": "EUR" });
+    let refused = [
+        json!({ "as_name": "spend", "field": "incidents.cost", "money": eur }),
+        json!({ "as_name": "spend", "add": ["cost", "fine"], "money": eur }),
+        json!({ "as_name": "spend", "divide": ["cost", "deploys"], "money": eur }),
+        json!({ "as_name": "spend", "divide": ["deploys", "fine"], "money": eur }),
+    ];
+
+    for field in refused {
+        let refusal = admitted(&over_priced_incidents(&field), &priced_incidents());
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::MoneyConflict {
+                    ref as_name,
+                    conflict: MoneyConflict::OtherCurrency { ref named, ref read },
+                }) if as_name == "spend" && named.as_str() == "EUR" && read.as_str() == "USD"
+            ),
+            "should refuse: {field}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_composite_field_takes_no_cents_over_money_it_reads() {
+    let cents = json!({ "currency": "USD", "cents": true });
+    let refused = [
+        json!({ "as_name": "spend", "add": ["cost", "fine"], "money": cents }),
+        json!({ "as_name": "spend", "field": "incidents.cost", "money": cents }),
+        json!({ "as_name": "spend", "field": "incidents.fee", "money": cents }),
+        json!({ "as_name": "spend", "divide": ["cost", "deploys"], "money": cents }),
+    ];
+
+    for field in refused {
+        let refusal = admitted(&over_priced_incidents(&field), &priced_incidents());
+
+        assert!(
+            matches!(
+                refusal,
+                Err(CompositeError::MoneyConflict { ref as_name, conflict: MoneyConflict::Cents })
+                    if as_name == "spend"
+            ),
+            "should refuse: {field}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_composite_total_in_cents_of_raw_cents_divides_the_sum_once() {
+    let field = json!({ "as_name": "spend", "add": ["fine_cents", "rollback_cents"],
+                        "money": { "currency": "USD", "cents": true } });
+
+    let compiled = compiled(
+        &over_priced_incidents(&field),
+        &priced_incidents(),
+        &Window::legacy(),
+    );
+
+    let sql = compiled.sql();
+    assert!(
+        sql.contains("((`fine_cents` + `rollback_cents`) / 100) AS `spend`"),
+        "{sql}"
+    );
+    assert_eq!(
+        compiled.currencies().get("spend").map(Currency::as_str),
+        Some("USD")
+    );
 }
 
 #[test]

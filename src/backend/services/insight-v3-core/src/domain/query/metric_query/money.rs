@@ -19,6 +19,43 @@ impl Money {
     pub(crate) fn cents(&self) -> bool {
         self.cents
     }
+
+    pub(crate) fn fits_over<'c>(
+        &self,
+        read: impl IntoIterator<Item = &'c Currency>,
+    ) -> Result<(), MoneyConflict> {
+        let mut read = read.into_iter().peekable();
+        let reads_money = read.peek().is_some();
+
+        if let Some(other) = read.find(|currency| **currency != self.currency) {
+            return Err(MoneyConflict::OtherCurrency {
+                named: self.currency.clone(),
+                read: other.clone(),
+            });
+        }
+        if self.cents && reads_money {
+            return Err(MoneyConflict::Cents);
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum MoneyConflict {
+    #[error(
+        "names {}, but the value it reads is in {}; `money` labels a value and does not \
+         convert it, so name {} or leave out `money`",
+        .named.as_str(),
+        .read.as_str(),
+        .read.as_str()
+    )]
+    OtherCurrency { named: Currency, read: Currency },
+    #[error(
+        "takes no `cents`: the money it reads is already in whole units, so `cents` goes on the \
+         field that reads the column in cents"
+    )]
+    Cents,
 }
 
 pub(crate) fn whole_units(cents: &str) -> String {

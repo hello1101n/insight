@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
-use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
+use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, Money, OrderBy, Output,
-    Unit, bound_by, ratio_sql, whole_units,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy,
+    Unit, bound_by, ratio_sql, series_by_name, series_kept, whole_series, whole_units,
 };
+use crate::domain::query::time_window::Window;
 
 #[derive(Debug)]
 pub(crate) struct Stacked<'a> {
@@ -77,9 +78,9 @@ impl Composite {
         &self,
         admitted: &Admitted,
         children: &[Stacked<'_>],
-        windowed: bool,
-    ) -> CompiledQuery {
-        let bucketed = windowed && admitted.dated();
+        window: &Window,
+    ) -> Result<CompiledQuery, CompositeError> {
+        let bucketed = window.grain().is_some() && admitted.dated();
         let mut keys: Vec<String> = Vec::with_capacity(self.group_by.len() + 1);
         if bucketed {
             keys.push(BUCKET_COLUMN.to_owned());
@@ -101,6 +102,17 @@ impl Composite {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
+        let grid = if bucketed {
+            window.grid().map_err(MetricQueryError::from)?
+        } else {
+            None
+        };
+        let grid = grid.filter(|grid| grid.buckets > 0);
+        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.limit));
+        if let Some(kept) = kept {
+            let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
+            sql = whole_series(&sql, &series_by_name(&series), kept);
+        }
 
         bound_by(
             &mut sql,
@@ -111,7 +123,7 @@ impl Composite {
             &[],
         );
 
-        CompiledQuery::composed(
+        Ok(CompiledQuery::composed(
             sql,
             binds,
             folded.column_types,
@@ -119,7 +131,8 @@ impl Composite {
             folded.exacts,
             folded.units,
             folded.currencies,
-        )
+            grid.is_some() && kept.is_none(),
+        ))
     }
 
     fn ordering(&self, bucketed: bool) -> Option<&OrderBy> {
@@ -168,7 +181,6 @@ impl Composite {
         }
 
         for (index, field) in self.fields.iter().enumerate() {
-            let mut read_in_cents = false;
             let mut expression = match field {
                 Field::Pick {
                     as_name,
@@ -179,11 +191,6 @@ impl Composite {
                     let read = children.iter().find(|child| child.alias.as_str() == alias);
                     if let Some(child) = read {
                         folded.carry(child, column, as_name);
-                        read_in_cents = child
-                            .query
-                            .output(column, None)
-                            .and_then(Output::money)
-                            .is_some_and(Money::cents);
                     }
 
                     picked(index, read.is_some_and(|child| child.query.adds_up(column)))
@@ -224,8 +231,8 @@ impl Composite {
                 folded
                     .currencies
                     .insert(field.as_name().to_owned(), money.currency().clone());
-                // INVARIANT: a child column in cents already answers whole units, so a pick of it never divides twice.
-                if money.cents() && !read_in_cents {
+                // INVARIANT: admission refuses `cents` on a field that reads money, so this divides raw cents only.
+                if money.cents() {
                     folded
                         .column_types
                         .insert(field.as_name().to_owned(), FieldType::Float);
