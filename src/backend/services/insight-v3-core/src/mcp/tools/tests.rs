@@ -811,6 +811,7 @@ async fn a_bucketed_run_answers_its_rows_without_the_periods_the_portal_reads() 
 
     assert_eq!(answer["rows"], json!([["2026-09-10 00:00:00", 2]]));
     assert_eq!(answer.get("periods"), None);
+    assert_eq!(answer.get("one_row_per_period"), None);
     server.abort();
 }
 

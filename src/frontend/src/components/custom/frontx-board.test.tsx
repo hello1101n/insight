@@ -840,6 +840,7 @@ describe("FrontxBoard compared stat", () => {
                 row: null,
               },
             ],
+            one_row_per_period: true,
           });
         }
         if (url.includes("/metrics/")) {

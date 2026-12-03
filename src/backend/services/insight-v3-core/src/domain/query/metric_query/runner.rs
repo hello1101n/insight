@@ -34,8 +34,14 @@ pub(crate) struct RunResult {
     pub(crate) undated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) periods: Option<Vec<crate::domain::query::time_window::Period>>,
+    #[serde(flatten)]
+    pub(crate) periods: Option<RunPeriods>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct RunPeriods {
+    pub(crate) periods: Vec<crate::domain::query::time_window::Period>,
+    pub(crate) one_row_per_period: bool,
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]

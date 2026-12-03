@@ -27,7 +27,7 @@ pub(crate) use filter::FilterBind;
 pub(crate) use label::FieldLabel;
 pub(crate) use money::{Currency, Money, whole_units};
 pub(crate) use people::People;
-pub(crate) use runner::{MetricRunError, MetricRunner, RunResult};
+pub(crate) use runner::{MetricRunError, MetricRunner, RunPeriods, RunResult};
 
 use clock::TimeField;
 use field::Field;

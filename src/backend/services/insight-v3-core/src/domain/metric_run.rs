@@ -9,9 +9,10 @@ use super::query::composite::{Composite, CompositeError};
 use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
 use super::query::metric_query::{
-    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
+    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunPeriods,
+    RunResult,
 };
-use super::query::time_window::{Period, Window, WindowRequest, moment};
+use super::query::time_window::{Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
@@ -325,7 +326,12 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
-        result.periods = periods_of(&window, now, &result);
+        result.periods = periods_of(
+            &window,
+            now,
+            &result,
+            composite.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -352,7 +358,7 @@ impl<'a> MetricRuns<'a> {
             .counted(metric, &compiled, request.is_ranged(), engine, None)
             .await?;
         result.clock = EffectiveClock::of_table(metric);
-        result.periods = periods_of(&window, now, &result);
+        result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
 
         Ok(result)
     }
@@ -413,7 +419,7 @@ impl<'a> MetricRuns<'a> {
             )
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
-        result.periods = periods_of(&window, now, &result);
+        result.periods = periods_of(&window, now, &result, metric.answers_one_row_per_bucket());
 
         Ok(result)
     }
@@ -546,7 +552,12 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
     }
 }
 
-fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option<Vec<Period>> {
+fn periods_of(
+    window: &Window,
+    now: DateTime<Utc>,
+    result: &RunResult,
+    one_row_per_period: bool,
+) -> Option<RunPeriods> {
     let at = result
         .columns
         .iter()
@@ -557,7 +568,12 @@ fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option
         .map(|row| row.get(at)?.as_str().and_then(moment))
         .collect();
 
-    window.periods(now, &buckets)
+    let periods = window.periods(now, &buckets)?;
+
+    Some(RunPeriods {
+        periods,
+        one_row_per_period,
+    })
 }
 
 fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {

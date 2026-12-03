@@ -95,7 +95,12 @@ function days(...listed: Day[]): MetricResult {
     };
   });
 
-  return { columns: ["bucket", "n"], rows, periods };
+  return {
+    columns: ["bucket", "n"],
+    rows,
+    periods,
+    one_row_per_period: true,
+  };
 }
 
 const WEEK_DAYS: Day[] = [
@@ -172,12 +177,12 @@ describe("a stat card over its range", () => {
       },
     ],
     [
-      "the periods run answers two rows in one period",
+      "the periods run can answer many rows a period",
       COMPARED,
       {
         drawn: one(53),
         previous: one(40),
-        periods: days(["2026-11-16", true, 8, 9], ["2026-11-17", true, 16]),
+        periods: { ...WEEK, one_row_per_period: false },
       },
     ],
   ])("draws no sparkline when %s", (_, widget, results) => {
@@ -456,6 +461,7 @@ describe("a table with sparkline columns", () => {
       period("2026-11-14", true, 0),
       period("2026-11-15", false, null),
     ],
+    one_row_per_period: false,
   };
 
   const grid = (results: CellResults) => {

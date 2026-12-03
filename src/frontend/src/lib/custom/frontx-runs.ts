@@ -33,10 +33,12 @@ export function cellAnswer(
 ): FrontxAnswer {
   const { body } = widget;
   const answer = (result: MetricResult) => frontxAnswer(result, body);
-  if (comparedChart(body) && results.previous) {
+  if (comparedChart(body)) {
+    const before =
+      results.previous && previousRows(results.drawn, results.previous, body);
     return {
       ...answer(results.drawn),
-      previousRows: previousRows(results.drawn, results.previous, body),
+      ...(before && { previousRows: before }),
     };
   }
   if (body.type === "table")
@@ -99,20 +101,29 @@ const numberOf = (value: unknown): number | null => {
   return Number.isFinite(read) ? read : null;
 };
 
-const periodRows = ({ rows, periods }: MetricResult): (unknown[] | null)[] =>
-  periods ? periods.map(({ row }) => (row === null ? null : rows[row])) : rows;
+const periodRows = ({
+  rows,
+  periods,
+  one_row_per_period,
+}: MetricResult): (unknown[] | null)[] | undefined =>
+  periods && one_row_per_period
+    ? periods.map(({ row }) => (row === null ? null : rows[row]))
+    : undefined;
 
-// INVARIANT: a compared chart draws a metric with one row per period, so the n-th period of the range lines up with the n-th period before it.
+// INVARIANT: the n-th period of the range lines up with the n-th period before it.
 function previousRows(
   drawn: MetricResult,
   previous: MetricResult,
   chart: ComparedChart
-): unknown[][] {
+): unknown[][] | undefined {
   const xAt = drawn.columns.indexOf(chart.x);
   const yAt = previous.columns.indexOf(chart.y);
   const before = periodRows(previous);
+  const current = periodRows(drawn);
+  if (!before || !current) return undefined;
+
   const placeOf = new Map(
-    periodRows(drawn).flatMap((row, place) => (row ? [[row, place]] : []))
+    current.flatMap((row, place) => (row ? [[row, place]] : []))
   );
 
   return drawn.rows.map((row) => {
@@ -124,16 +135,14 @@ function previousRows(
   });
 }
 
-// INVARIANT: a period names the first row of its bucket, so rows are read period by period only when no two rows share a bucket.
 function completePeriods({
   columns,
   rows,
   periods,
+  one_row_per_period,
 }: MetricResult): unknown[][] | undefined {
   if (rows.length === 0) return [];
-  if (!periods) return undefined;
-  if (periods.filter(({ row }) => row !== null).length !== rows.length)
-    return undefined;
+  if (!periods || !one_row_per_period) return undefined;
 
   const blank = columns.map(() => null);
   return periods

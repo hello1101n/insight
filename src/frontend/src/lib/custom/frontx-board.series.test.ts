@@ -169,6 +169,7 @@ describe("a chart compared with the period before", () => {
       day("2026-11-02", null),
       day("2026-11-03", 1),
     ],
+    one_row_per_period: true,
   };
   const BEFORE: MetricResult = {
     columns: ["bucket", "commits"],
@@ -178,6 +179,7 @@ describe("a chart compared with the period before", () => {
       ["2026-10-04", 7],
     ],
     periods: [day("2026-10-02", 0), day("2026-10-03", 1), day("2026-10-04", 2)],
+    one_row_per_period: true,
   };
 
   it.each(["line", "area", "bar"] as const)(
@@ -250,6 +252,31 @@ describe("a chart compared with the period before", () => {
       drawn(listed(compared("bar")), { drawn: WITH_A_GAP, previous: null })
         .series
     ).toHaveLength(1);
+  });
+
+  it.each<[string, CellResults]>([
+    [
+      "the range can answer many rows a period",
+      {
+        drawn: { ...WITH_A_GAP, one_row_per_period: false },
+        previous: BEFORE,
+      },
+    ],
+    [
+      "the period before can answer many rows a period",
+      {
+        drawn: WITH_A_GAP,
+        previous: { ...BEFORE, one_row_per_period: false },
+      },
+    ],
+    [
+      "the period before lists no periods",
+      { drawn: WITH_A_GAP, previous: { ...BEFORE, periods: undefined } },
+    ],
+  ])("draws the range alone when %s", (_, results) => {
+    expect(
+      drawn(listed(compared("line")), results).series.map(({ name }) => name)
+    ).toEqual(["Commits"]);
   });
 
   it("keeps the colour a bar widget gives its series beside the grey of the period before", () => {
