@@ -180,19 +180,25 @@ fn a_stored_body_with_a_bad_size_is_refused_at_its_item() {
 }
 
 #[test]
-fn a_stored_item_is_read_the_same_with_or_without_a_size() {
+fn a_stored_item_keeps_saving_with_a_field_its_kind_does_not_read() {
     for item in [
         json!({ "widget": "one", "note": "x" }),
         json!({ "widget": "one", "note": "x", "size": "large" }),
-        json!({ "label": "Commits" }),
+        json!({ "widget": "one", "width": 2, "sizing": "auto" }),
+        json!({ "heading": "Commits", "note": "x" }),
+        json!({ "text": "Bots excluded.", "note": "x" }),
     ] {
-        let refused = refusal(&json!({ "items": [{ "heading": "Commits" }, item] }));
+        let body = json!({ "items": [{ "heading": "Commits" }, item] });
 
-        assert!(
-            refused.contains("items[1]"),
-            "should refuse {item} at its place, said: {refused}"
-        );
+        assert!(check(&body).is_ok(), "should accept: {body}");
     }
+}
+
+#[test]
+fn an_item_that_names_no_kind_is_refused_at_its_place() {
+    let refused = refusal(&json!({ "items": [{ "heading": "Commits" }, { "label": "Commits" }] }));
+
+    assert!(refused.contains("items[1]"), "{refused}");
 }
 
 #[test]

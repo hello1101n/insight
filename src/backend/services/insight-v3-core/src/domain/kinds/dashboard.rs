@@ -20,7 +20,6 @@ pub(crate) enum WidgetSize {
 
 /// A stored widget, by name.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct WidgetItem {
     pub(crate) widget: String,
     /// `medium` when absent.
@@ -30,22 +29,21 @@ pub(crate) struct WidgetItem {
 
 /// A section title, over the widgets that follow it.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct HeadingItem {
     pub(crate) heading: String,
 }
 
 /// A line of prose between widgets — what a number means, what it leaves out.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct TextItem {
     pub(crate) text: String,
 }
 
 /// One thing a dashboard draws.
 ///
-/// Each variant refuses fields that are not its own, so an item naming two
-/// things at once is a refusal rather than one of them quietly dropped.
+/// An item names exactly one of `widget`, `heading` or `text`, so an item
+/// naming two things at once is a refusal rather than one of them quietly
+/// dropped. The item ignores a field that its kind does not read.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Item {
@@ -57,17 +55,23 @@ pub(crate) enum Item {
 impl<'de> Deserialize<'de> for Item {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let item = Value::deserialize(deserializer)?;
+        let names = |key: &str| item.get(key).is_some();
 
-        let parsed = if item.get("widget").is_some() {
-            WidgetItem::deserialize(&item).map(Self::Widget)
-        } else if item.get("heading").is_some() {
-            HeadingItem::deserialize(&item).map(Self::Heading)
-        } else if item.get("text").is_some() {
-            TextItem::deserialize(&item).map(Self::Text)
-        } else {
+        if names("size") && !names("widget") {
             return Err(de::Error::custom(
-                "an item names one of `widget`, `heading` or `text`",
+                "unknown field `size`, expected `size` on a widget item",
             ));
+        }
+
+        let parsed = match (names("widget"), names("heading"), names("text")) {
+            (true, false, false) => WidgetItem::deserialize(&item).map(Self::Widget),
+            (false, true, false) => HeadingItem::deserialize(&item).map(Self::Heading),
+            (false, false, true) => TextItem::deserialize(&item).map(Self::Text),
+            _ => {
+                return Err(de::Error::custom(
+                    "an item names exactly one of `widget`, `heading` or `text`",
+                ));
+            }
         };
 
         parsed.map_err(de::Error::custom)
