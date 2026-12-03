@@ -1,3 +1,4 @@
+mod chart;
 mod description;
 
 use std::collections::BTreeMap;
@@ -14,7 +15,9 @@ use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::MetricQuery;
+use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
+
+use chart::{Chart, Values};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
 
 const FEWEST_STAGES: usize = 2;
@@ -117,9 +120,11 @@ enum Widget {
     Line {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -135,9 +140,11 @@ enum Widget {
     Bar {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -167,9 +174,11 @@ enum Widget {
     Area {
         metric: String,
         x: String,
-        y: String,
+        y: Values,
         #[serde(default)]
         series: Option<String>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         #[expect(
             dead_code,
@@ -339,7 +348,12 @@ impl Widget {
             Self::Table { columns, .. } => columns.iter().map(String::as_str).collect(),
             Self::Line { x, y, series, .. }
             | Self::Bar { x, y, series, .. }
-            | Self::Area { x, y, series, .. } => present([Some(x), Some(y), series.as_ref()]),
+            | Self::Area { x, y, series, .. } => {
+                let mut drawn = vec![x.as_str()];
+                drawn.extend(y.columns());
+                drawn.extend(series.as_deref());
+                drawn
+            }
             Self::Stat { value, .. } => vec![value.as_str()],
             Self::Pie { label, value, .. } => vec![label.as_str(), value.as_str()],
             Self::Heatmap { x, y, value, .. } => present([Some(x), y.as_ref(), Some(value)]),
@@ -367,7 +381,48 @@ impl Widget {
         }
     }
 
+    fn chart(&self) -> Option<Chart<'_>> {
+        match self {
+            Self::Line {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Bar {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            }
+            | Self::Area {
+                x,
+                y,
+                series,
+                compare,
+                ..
+            } => Some(Chart {
+                x,
+                y,
+                series: series.as_deref(),
+                compare: *compare,
+            }),
+            Self::Table { .. }
+            | Self::Stat { .. }
+            | Self::Pie { .. }
+            | Self::Heatmap { .. }
+            | Self::Funnel { .. }
+            | Self::Treemap { .. }
+            | Self::Scatter { .. } => None,
+        }
+    }
+
     fn check_shape(&self) -> Result<(), WidgetError> {
+        if let Some(chart) = self.chart() {
+            chart.check_shape()?;
+        }
         if let Self::Bar {
             stack: Some(Stack::Percent),
             series: None,
@@ -402,6 +457,9 @@ impl Widget {
                 return Err(WidgetError::PeriodsOfManyRows(self.metric().to_owned()));
             }
         }
+        if self.chart().is_some_and(|chart| chart.compare) && !metric.answers_one_row_per_bucket() {
+            return Err(WidgetError::CompareOfManyRows(self.metric().to_owned()));
+        }
 
         let available = metric.column_names(clocked);
 
@@ -420,6 +478,11 @@ impl Widget {
         }
 
         Ok(())
+    }
+
+    fn check_kinds(&self, kinds: &[(String, ColumnKind)]) -> Result<(), WidgetError> {
+        self.chart()
+            .map_or(Ok(()), |chart| chart.check_kinds(kinds, self.metric()))
     }
 
     fn check_detail_against(
@@ -485,7 +548,10 @@ pub(crate) enum WidgetError {
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
-         `danger`, `warning`, `info` or `neutral`; a stat may add `compare` with `better` of `higher`, `lower` \
+         `danger`, `warning`, `info` or `neutral`; a line, bar or area may name a list of 2 to 8 \
+         number columns as `y`, one series each, in place of one column; a line, bar or area \
+         with `x` of `bucket`, one `y` column and no `series` may add `compare: true` to draw \
+         the period before as a dashed line; a stat may add `compare` with `better` of `higher`, `lower` \
          or `neutral`, and `value_of` of `range` or `last_period`"
     )]
     Shape(#[from] serde_json::Error),
@@ -505,6 +571,35 @@ pub(crate) enum WidgetError {
     PeriodsOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
+    #[error(
+        "a line, bar or area draws a list of `y` columns, one series each, or one `y` column \
+         split by `series`; this one names a list and a `series`"
+    )]
+    ValuesWithSeries,
+    #[error("a list of `y` columns names 2 to 8 columns; this one names {0}")]
+    ValueCount(usize),
+    #[error("`{0}` is in the list of `y` columns twice; each column is one series, named once")]
+    RepeatedValue(String),
+    #[error(
+        "`{column}` is not a number column of metric `{metric}`; each column in a list of `y` \
+         columns is a number"
+    )]
+    ValueNotNumber { column: String, metric: String },
+    #[error(
+        "a chart with `compare` draws the period before at the same bucket of its range, so its \
+         `x` is `bucket`; this one names `{0}`"
+    )]
+    CompareNotByBucket(String),
+    #[error(
+        "a chart with `compare` draws one `y` column and no `series`, and the period before as \
+         one more series"
+    )]
+    CompareSplit,
+    #[error(
+        "a chart with `compare` matches each period to the period before by one row each, so its \
+         metric must aggregate its fields with no `group_by` and no `limit`; `{0}` does not"
+    )]
+    CompareOfManyRows(String),
     #[error("a heatmap without `y` is a calendar, so its `x` is `bucket`; this one names `{0}`")]
     CalendarNotByBucket(String),
     #[error("a funnel draws 2 to 12 stages; this one names {0}")]
@@ -549,15 +644,23 @@ pub(crate) async fn check(
     WidgetDescription::of(body).map_err(KindError::Widget)?;
 
     let metric = stored_metric(widget.metric(), definitions).await?;
-    let dated = match &metric {
-        Metric::Query(query) => clocked(query, datasets).await,
-        Metric::Composite(combined) => composite::children(combined, definitions, datasets)
-            .await?
-            .dated(),
+    let drawn = match &metric {
+        Metric::Query(query) => query_columns(query, datasets).await,
+        Metric::Composite(combined) => {
+            let children = composite::children(combined, definitions, datasets).await?;
+            let dated = children.dated();
+            MetricColumns {
+                dated,
+                kinds: children.column_kinds(dated),
+            }
+        }
     };
 
     widget
-        .check_against(&metric, dated)
+        .check_against(&metric, drawn.dated)
+        .map_err(KindError::Widget)?;
+    widget
+        .check_kinds(&drawn.kinds)
         .map_err(KindError::Widget)?;
 
     let Some(named) = widget.detail() else {
@@ -568,7 +671,7 @@ pub(crate) async fn check(
             named.to_owned(),
         )));
     };
-    let dated = clocked(&detail, datasets).await;
+    let dated = query_columns(&detail, datasets).await.dated;
 
     widget
         .check_detail_against(&metric, &detail, dated)
@@ -588,16 +691,33 @@ async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, 
     Metric::parse(stored).map_err(|error| KindError::Widget(error.into()))
 }
 
-async fn clocked(metric: &MetricQuery, datasets: &dyn Datasets) -> bool {
+#[derive(Debug)]
+struct MetricColumns {
+    dated: bool,
+    kinds: Vec<(String, ColumnKind)>,
+}
+
+async fn query_columns(metric: &MetricQuery, datasets: &dyn Datasets) -> MetricColumns {
     let Some(named) = metric.dataset() else {
-        return metric.has_clock().unwrap_or(false);
+        let dated = metric.has_clock().unwrap_or(false);
+        return MetricColumns {
+            dated,
+            kinds: metric.column_kinds(None, dated),
+        };
     };
     let held = crate::domain::datasets::ready(datasets, named).await;
     let Ok(Some(ready)) = held else {
-        return false;
+        return MetricColumns {
+            dated: false,
+            kinds: metric.column_kinds(None, false),
+        };
     };
 
-    effective_clock(metric, &ready.declaration).is_some()
+    let dated = effective_clock(metric, &ready.declaration).is_some();
+    MetricColumns {
+        dated,
+        kinds: metric.column_kinds(Some(&ready.declaration), dated),
+    }
 }
 
 const METRIC_KEYS: [&str; 2] = ["metric", "detail"];

@@ -377,6 +377,23 @@ fn put_widget_tells_a_client_how_to_describe_a_widget() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_draw_several_columns_and_the_period_before() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    for option in [
+        "\"y\": [\"commits\", \"reviews\"]",
+        "\"compare\": true",
+        "cannot have a `series` column",
+    ] {
+        assert!(description.contains(option), "{option}: {description}");
+    }
+}
+
+#[test]
 fn put_metric_tells_a_client_how_to_read_a_duration() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_metric) = tools.iter().find(|tool| tool.name == "put_metric") else {
