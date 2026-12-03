@@ -1,11 +1,3 @@
-"""Umbrella render-contract for the scoring half of insight-v3-core.
-
-The nightly scoring job reads its own Redis setting, so it runs on an install
-with metric alerts off. The scoring credential is three settings that only
-work together with the mounted key: a token endpoint without the key stops the
-pod at start, so the three render only when the key Secret is named.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

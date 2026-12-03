@@ -38,9 +38,8 @@ ingest:
   tokenSecret: insight-v3-core-token
   tokenKey: token
 
-# Secret with the private key of the `insight-v3` service principal, mounted
-# at /keys/insight-v3.key.pem. Empty mounts nothing; the config Secret must
-# then leave `service_token_endpoint` unset, or the pod does not start.
+# Secret with the private key of the `insight-v3` service principal. Empty
+# mounts nothing: keep `service_token_endpoint` unset then, or the pod stops.
 serviceKey:
   secret: ""
   key: key.pem
