@@ -124,7 +124,11 @@ async fn start_scoring_nightly(
 ) -> anyhow::Result<()> {
     let nightly = config.scoring_nightly();
     if nightly.redis_url.is_empty() {
-        tracing::info!("the nightly scoring job is off: scoring_nightly.redis_url is not set");
+        if nightly.enabled {
+            tracing::warn!(
+                "the nightly scoring job is off: set scoring_nightly.redis_url, or enable alerts"
+            );
+        }
         return Ok(());
     }
 

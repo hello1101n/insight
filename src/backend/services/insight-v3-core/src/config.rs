@@ -192,6 +192,7 @@ impl DestinationProvider {
 pub(crate) struct ScoringNightlyConfig {
     pub(crate) enabled: bool,
     pub(crate) redis_url: String,
+    pub(crate) redis_password: Option<SecretString>,
     pub(crate) pattern: String,
     pub(crate) lock_secs: u64,
     pub(crate) attempts: u32,
@@ -203,6 +204,7 @@ impl Default for ScoringNightlyConfig {
         Self {
             enabled: true,
             redis_url: String::new(),
+            redis_password: None,
             pattern: "0 3 * * *".to_owned(),
             lock_secs: 1800,
             attempts: 3,
@@ -216,6 +218,7 @@ impl fmt::Debug for ScoringNightlyConfig {
         f.debug_struct("ScoringNightlyConfig")
             .field("enabled", &self.enabled)
             .field("redis_url", &"<redacted>")
+            .field("redis_password", &"<redacted>")
             .field("pattern", &self.pattern)
             .field("lock_secs", &self.lock_secs)
             .field("attempts", &self.attempts)
@@ -711,7 +714,7 @@ impl GearConfig {
             &self.tenant_id,
         )?;
         let alerts = validate_alerts(self.alerts)?;
-        let scoring_nightly = validate_scoring_nightly(self.scoring_nightly)?;
+        let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
 
@@ -819,8 +822,29 @@ fn validate_mcp(mcp: &McpConfig) -> Result<(), ConfigError> {
 }
 
 fn validate_scoring_nightly(
-    nightly: ScoringNightlyConfig,
+    mut nightly: ScoringNightlyConfig,
+    alerts: &AlertsConfig,
 ) -> Result<ScoringNightlyConfig, ConfigError> {
+    if nightly.redis_url.is_empty() {
+        if alerts.enabled {
+            nightly.redis_url.clone_from(&alerts.redis_url);
+        }
+    } else {
+        nightly.redis_url =
+            redis_url_with_password(&nightly.redis_url, nightly.redis_password.take()).map_err(
+                |error| match error {
+                    ConfigError::AlertRedisCredentialsTwice => ConfigError::ScoringNightly(
+                        "scoring_nightly.redis_url already carries credentials; set them there or in redis_password, not both"
+                            .to_owned(),
+                    ),
+                    _ => ConfigError::ScoringNightly(
+                        "scoring_nightly.redis_url must be a URL with a host to carry redis_password"
+                            .to_owned(),
+                    ),
+                },
+            )?;
+    }
+
     if !nightly.enabled {
         return Ok(nightly);
     }
