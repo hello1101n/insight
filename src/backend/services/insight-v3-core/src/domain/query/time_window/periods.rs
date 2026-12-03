@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::{Bounds, Window};
 
-const MAX_PERIODS: usize = 2_000;
+const MAX_PERIODS: u32 = 2_000;
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct Period {
@@ -45,13 +45,17 @@ impl Window {
             return Some(Vec::new());
         };
         let completed_by = to.min(now);
+        let ending = grain.start_of(to)?;
+        let last = if ending < to {
+            ending
+        } else {
+            grain.back(ending, 1)?
+        };
+        let earliest = grain.back(last, MAX_PERIODS - 1)?;
 
         let mut periods = Vec::new();
-        let mut start = grain.start_of(opening)?;
+        let mut start = grain.start_of(opening)?.max(earliest);
         while start < to {
-            if periods.len() == MAX_PERIODS {
-                return None;
-            }
             let end = grain.end(start)?;
             periods.push(Period {
                 start,
