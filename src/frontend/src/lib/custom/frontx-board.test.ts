@@ -2690,6 +2690,24 @@ describe("frontxBoard money columns", () => {
     expect(data).toEqual({ rows: [["Atlas", 1234.56, 12.3]], total_rows: 1 });
   });
 
+  it("colours a heatmap of money by the exact amount, every cent kept", () => {
+    const heatmap: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "team",
+      y: "day",
+      value: "spend",
+    };
+
+    const { format, data } = moneyData(heatmap, {
+      columns: ["team", "day", "spend"],
+      rows: [["Atlas", "Mon", 12.34]],
+    });
+
+    expect(format).toEqual({ value_type: "currency", currency: "USD" });
+    expect(data).toEqual({ rows: [{ x: "Atlas", y: "Mon", value: 12.34 }] });
+  });
+
   it("gives no currency to columns of two currencies, and none to a column without money", () => {
     const funnel: Widget = {
       type: "funnel",
