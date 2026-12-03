@@ -279,9 +279,21 @@ pub(crate) enum CompositeError {
     Units {
         as_name: String,
         first: String,
-        first_unit: String,
+        first_unit: &'static str,
         other: String,
-        other_unit: String,
+        other_unit: &'static str,
+    },
+    #[error(
+        "`{as_name}` adds `{first}` ({first_currency}) and `{other}` ({other_currency}); every \
+         field it adds must hold the same currency, and `money` on a field changes its label, not \
+         its value"
+    )]
+    Currencies {
+        as_name: String,
+        first: String,
+        first_currency: String,
+        other: String,
+        other_currency: String,
     },
     #[error("`{0}` is combined but no field reads it")]
     Unread(String),

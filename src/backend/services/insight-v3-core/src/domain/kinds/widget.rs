@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use super::{KindError, Reference};
 use crate::domain::datasets::Datasets;
 use crate::domain::definition::{DefinitionId, DefinitionKind, Lookup};
-use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
+use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
@@ -299,24 +299,6 @@ impl Widget {
         }
     }
 
-    fn narrowing_columns<'w>(&'w self, drawn: &'w Metric) -> Vec<&'w str> {
-        match self {
-            Self::Line { x, .. } | Self::Bar { x, .. } | Self::Area { x, .. } => vec![x.as_str()],
-            Self::Pie { label, .. } => vec![label.as_str()],
-            Self::Table { columns, .. } => columns
-                .iter()
-                .filter_map(TableColumn::plain)
-                .filter(|column| {
-                    *column == BUCKET_COLUMN || drawn.groups().contains(&(*column).to_owned())
-                })
-                .collect(),
-            Self::Heatmap { x, y, .. } => present([Some(x), y.as_ref()]),
-            Self::Treemap { label, group, .. } => present([Some(label), group.as_ref()]),
-            Self::Scatter { label, series, .. } => present([label.as_ref(), series.as_ref()]),
-            Self::Stat { .. } | Self::Funnel { .. } => Vec::new(),
-        }
-    }
-
     fn roles(&self) -> Vec<(Role, &str)> {
         match self {
             Self::Line { x, series, .. }
@@ -496,19 +478,34 @@ impl Widget {
             return table::check_kinds(columns, self.metric(), kinds);
         }
 
-        self.chart()
-            .map_or(Ok(()), |chart| chart.check_kinds(kinds, self.metric()))
+        if let Some(chart) = self.chart() {
+            return chart.check_kinds(kinds, self.metric());
+        }
+
+        let Self::Stat { metric, value, .. } = self else {
+            return Ok(());
+        };
+        let Some((_, kind)) = kinds.iter().find(|(name, _)| name == value) else {
+            return Ok(());
+        };
+
+        let kind = match kind {
+            ColumnKind::Number => return Ok(()),
+            ColumnKind::Text => "text",
+            ColumnKind::Date => "a date",
+        };
+
+        Err(WidgetError::StatNotANumber {
+            column: value.clone(),
+            metric: metric.clone(),
+            kind,
+        })
     }
 
-    fn check_detail_against(
-        &self,
-        drawn: &Metric,
-        detail: &MetricQuery,
-        clocked: bool,
-    ) -> Result<(), WidgetError> {
+    fn check_detail_against(&self, detail: &MetricQuery, clocked: bool) -> Result<(), WidgetError> {
         let available = detail.column_names(clocked);
 
-        for column in self.narrowing_columns(drawn) {
+        for (_, column) in self.roles() {
             if !available.iter().any(|name| name == column) {
                 return Err(WidgetError::DetailLacksColumn {
                     column: column.to_owned(),
@@ -658,6 +655,15 @@ pub(crate) enum WidgetError {
         metric: String,
         available: String,
     },
+    #[error(
+        "a stat draws one number, and `{column}` of metric `{metric}` is {kind}; name a column \
+         that is a number, or draw this column in a table"
+    )]
+    StatNotANumber {
+        column: String,
+        metric: String,
+        kind: &'static str,
+    },
     #[error("there is no metric named `{0}`")]
     NoMetric(String),
     #[error(
@@ -690,22 +696,26 @@ pub(crate) async fn check(
     WidgetDescription::of(body).map_err(KindError::Widget)?;
 
     let metric = stored_metric(widget.metric(), definitions).await?;
-    let produced = match &metric {
-        Metric::Query(query) => produced_by(query, datasets).await,
+    let (dated, kinds) = match &metric {
+        Metric::Query(query) => {
+            let source = source_of(query, datasets).await?;
+            let dated = source.clocked(query);
+            (dated, source.kinds(query, dated))
+        }
         Metric::Composite(combined) => {
             let children = composite::children(combined, definitions, datasets).await?;
             let dated = children.dated();
-            Produced {
-                dated,
-                kinds: children.column_kinds(dated),
-            }
+            (dated, Some(children.column_kinds(dated)))
         }
     };
 
     widget
-        .check_against(&metric, produced.dated)
-        .and_then(|()| widget.check_kinds(&produced.kinds))
+        .check_against(&metric, dated)
         .map_err(KindError::Widget)?;
+
+    if let Some(kinds) = kinds {
+        widget.check_kinds(&kinds).map_err(KindError::Widget)?;
+    }
 
     let Some(named) = widget.detail() else {
         return Ok(());
@@ -715,10 +725,10 @@ pub(crate) async fn check(
             named.to_owned(),
         )));
     };
-    let dated = produced_by(&detail, datasets).await.dated;
+    let dated = source_of(&detail, datasets).await?.clocked(&detail);
 
     widget
-        .check_detail_against(&metric, &detail, dated)
+        .check_detail_against(&detail, dated)
         .map_err(KindError::Widget)
 }
 
@@ -736,28 +746,41 @@ async fn stored_metric(named: &str, definitions: &dyn Lookup) -> Result<Metric, 
 }
 
 #[derive(Debug)]
-struct Produced {
-    dated: bool,
-    kinds: Vec<(String, ColumnKind)>,
+enum Source {
+    Table,
+    Dataset(Declaration),
+    UnreadyDataset,
 }
 
-async fn produced_by(metric: &MetricQuery, datasets: &dyn Datasets) -> Produced {
-    let undeclared = |dated| Produced {
-        dated,
-        kinds: metric.column_kinds(None, dated),
-    };
+async fn source_of(metric: &MetricQuery, datasets: &dyn Datasets) -> Result<Source, KindError> {
     let Some(named) = metric.dataset() else {
-        return undeclared(metric.has_clock().unwrap_or(false));
-    };
-    let held = crate::domain::datasets::ready(datasets, named).await;
-    let Ok(Some(ready)) = held else {
-        return undeclared(false);
+        return Ok(Source::Table);
     };
 
-    let dated = effective_clock(metric, &ready.declaration).is_some();
-    Produced {
-        dated,
-        kinds: metric.column_kinds(Some(&ready.declaration), dated),
+    let ready = crate::domain::datasets::ready(datasets, named)
+        .await
+        .map_err(KindError::Datasets)?;
+
+    Ok(ready.map_or(Source::UnreadyDataset, |ready| {
+        Source::Dataset(ready.declaration)
+    }))
+}
+
+impl Source {
+    fn clocked(&self, metric: &MetricQuery) -> bool {
+        match self {
+            Self::Table => metric.has_clock().unwrap_or(false),
+            Self::Dataset(declaration) => effective_clock(metric, declaration).is_some(),
+            Self::UnreadyDataset => false,
+        }
+    }
+
+    fn kinds(&self, metric: &MetricQuery, clocked: bool) -> Option<Vec<(String, ColumnKind)>> {
+        match self {
+            Self::Table => Some(metric.column_kinds(None, clocked)),
+            Self::Dataset(declaration) => Some(metric.column_kinds(Some(declaration), clocked)),
+            Self::UnreadyDataset => None,
+        }
     }
 }
 

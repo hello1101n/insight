@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery, Output, Unit};
+use crate::domain::query::metric_query::{ColumnKind, Currency, MetricQuery, Money, Output, Unit};
 
 use super::{Alias, Composite, CompositeError, Field};
 
@@ -18,6 +18,7 @@ pub(crate) struct Admitted {
     dated: bool,
     kinds: Vec<(String, ColumnKind)>,
     units: Vec<(String, Option<Unit>)>,
+    currencies: Vec<(String, Option<Currency>)>,
 }
 
 impl Admitted {
@@ -37,6 +38,10 @@ impl Admitted {
 
     pub(crate) fn held_unit(&self, field: &str) -> Option<Unit> {
         unit_held(&self.units, field)
+    }
+
+    pub(crate) fn held_currency(&self, field: &str) -> Option<&Currency> {
+        currency_held(&self.currencies, field)
     }
 }
 
@@ -83,15 +88,17 @@ impl Composite {
             kinds.push((key.clone(), kind));
         }
         let mut units: Vec<(String, Option<Unit>)> = Vec::with_capacity(self.fields.len());
+        let mut currencies: Vec<(String, Option<Currency>)> = Vec::with_capacity(self.fields.len());
         for field in &self.fields {
-            let (kind, read_unit) = match field {
+            let (kind, read_unit, read_currency) = match field {
                 Field::Pick { alias, column, .. } => value_of(children, &keys, alias, column)?,
-                Field::Ratio { .. } => (ColumnKind::Number, None),
+                Field::Ratio { .. } => (ColumnKind::Number, None, None),
                 Field::Total {
                     as_name, addends, ..
                 } => (
                     ColumnKind::Number,
                     added_unit(as_name, addends, &kinds, &units)?,
+                    added_currency(as_name, addends, &currencies)?,
                 ),
             };
             if field.unit().is_some() && kind != ColumnKind::Number {
@@ -104,12 +111,15 @@ impl Composite {
             kinds.push((field.as_name().to_owned(), kind));
             // INVARIANT: a `unit` on a field changes the label of the value, not the value.
             units.push((field.as_name().to_owned(), read_unit.or(field.unit())));
+            let named_currency = field.money().map(Money::currency).cloned();
+            currencies.push((field.as_name().to_owned(), read_currency.or(named_currency)));
         }
 
         Ok(Admitted {
             dated: first.dated,
             kinds,
             units,
+            currencies,
         })
     }
 }
@@ -167,7 +177,7 @@ fn value_of(
     keys: &BTreeSet<&str>,
     alias: &str,
     column: &str,
-) -> Result<(ColumnKind, Option<Unit>), CompositeError> {
+) -> Result<(ColumnKind, Option<Unit>, Option<Currency>), CompositeError> {
     let Some(child) = children.iter().find(|child| child.alias.as_str() == alias) else {
         return Err(CompositeError::Unread(alias.to_owned()));
     };
@@ -179,7 +189,16 @@ fn value_of(
         .collect();
 
     match kind_of(&child.kinds, column) {
-        Some(kind) if values.contains(column) => Ok((kind, child.query.unit_of(column))),
+        Some(kind) if values.contains(column) => {
+            let currency = child
+                .query
+                .output(column, None)
+                .and_then(Output::money)
+                .map(Money::currency)
+                .cloned();
+
+            Ok((kind, child.query.unit_of(column), currency))
+        }
         Some(_) | None => Err(CompositeError::NotAValue {
             alias: alias.to_owned(),
             column: column.to_owned(),
@@ -224,6 +243,45 @@ fn added_unit(
     Ok(first_unit)
 }
 
+fn added_currency(
+    as_name: &str,
+    addends: &[String],
+    currencies: &[(String, Option<Currency>)],
+) -> Result<Option<Currency>, CompositeError> {
+    let Some((first, rest)) = addends.split_first() else {
+        return Ok(None);
+    };
+    let first_currency = currency_held(currencies, first);
+    if let Some(other) = rest
+        .iter()
+        .find(|name| currency_held(currencies, name) != first_currency)
+    {
+        return Err(CompositeError::Currencies {
+            as_name: as_name.to_owned(),
+            first: first.clone(),
+            first_currency: currency_named(first_currency),
+            other: other.clone(),
+            other_currency: currency_named(currency_held(currencies, other)),
+        });
+    }
+
+    Ok(first_currency.cloned())
+}
+
+fn currency_held<'c>(
+    currencies: &'c [(String, Option<Currency>)],
+    field: &str,
+) -> Option<&'c Currency> {
+    currencies
+        .iter()
+        .find(|(named, _)| named == field)
+        .and_then(|(_, currency)| currency.as_ref())
+}
+
+fn currency_named(currency: Option<&Currency>) -> String {
+    currency.map_or("no currency", Currency::as_str).to_owned()
+}
+
 fn unit_held(units: &[(String, Option<Unit>)], field: &str) -> Option<Unit> {
     units
         .iter()
@@ -231,8 +289,8 @@ fn unit_held(units: &[(String, Option<Unit>)], field: &str) -> Option<Unit> {
         .and_then(|(_, unit)| *unit)
 }
 
-fn unit_named(unit: Option<Unit>) -> String {
-    unit.map_or("no unit", Unit::as_str).to_owned()
+fn unit_named(unit: Option<Unit>) -> &'static str {
+    unit.map_or("no unit", Unit::as_str)
 }
 
 fn kind_of(kinds: &[(String, ColumnKind)], column: &str) -> Option<ColumnKind> {

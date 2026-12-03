@@ -50,6 +50,15 @@ impl Grain {
         }
     }
 
+    pub(super) fn back(self, start: DateTime<Utc>, count: u32) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Hour => start.checked_sub_signed(TimeDelta::hours(i64::from(count))),
+            Self::Day => start.checked_sub_days(Days::new(u64::from(count))),
+            Self::Week => start.checked_sub_days(Days::new(7 * u64::from(count))),
+            Self::Month => start.checked_sub_months(Months::new(count)),
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Hour => "hour",

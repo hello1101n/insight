@@ -280,21 +280,88 @@ fn all_time_runs_from_the_bucket_of_the_earliest_row_up_to_now() {
 }
 
 #[test]
-fn an_answer_with_more_periods_than_the_cap_lists_none() {
+fn a_range_with_more_periods_than_the_cap_keeps_the_most_recent_ones() {
+    let now = at(PINNED_NOW);
+    let cap = usize::try_from(MAX_PERIODS).unwrap_or_else(|error| panic!("the cap: {error}"));
+    let months_before = |start: &str, count: u32| {
+        at(start)
+            .checked_sub_months(Months::new(count))
+            .unwrap_or_else(|| panic!("{count} months before {start} is a date"))
+            .format("%Y-%m-%d")
+            .to_string()
+    };
+    let all_time = resolve("inf", now);
+    let since = |earliest: String| (all_time.clone(), vec![earliest, "2026-11-01".to_owned()]);
+    let cases = [
+        (
+            "all time, as many months as the cap",
+            since(months_before("2026-11-01T00:00:00Z", MAX_PERIODS - 1)),
+            "2026-11-01T00:00:00Z",
+        ),
+        (
+            "all time, one month more than the cap",
+            since(months_before("2026-11-01T00:00:00Z", MAX_PERIODS)),
+            "2026-11-01T00:00:00Z",
+        ),
+        (
+            "all time, from a row in the year 1001",
+            since("1001-01-01".to_owned()),
+            "2026-11-01T00:00:00Z",
+        ),
+        (
+            "a range of months that ends on a month",
+            (resolve("1800-01-01/2026-11-01", now), Vec::new()),
+            "2026-10-01T00:00:00Z",
+        ),
+    ];
+
+    for (case, (window, buckets), last_start) in cases {
+        let buckets: Vec<&str> = buckets.iter().map(String::as_str).collect();
+        let periods = periods_at(&window, now, &buckets);
+
+        let (Some(first), Some(last)) = (periods.first(), periods.last()) else {
+            panic!("{case}: the range has periods");
+        };
+        assert_eq!(periods.len(), cap, "{case}");
+        assert_eq!(
+            last.start,
+            at(last_start),
+            "{case}: the last period holds the end"
+        );
+        assert_eq!(
+            first.start.format("%Y-%m-%d").to_string(),
+            months_before(last_start, MAX_PERIODS - 1),
+            "{case}: the cap counts back from the last period"
+        );
+        for pair in periods.windows(2) {
+            assert_eq!(
+                pair[0].end, pair[1].start,
+                "{case}: the periods leave no gap"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_capped_range_still_names_the_row_of_its_last_period() {
     let now = at(PINNED_NOW);
     let all_time = resolve("inf", now);
-    let months = |count: usize| {
-        let back = u32::try_from(count - 1).unwrap_or_else(|error| panic!("{count}: {error}"));
-        let earliest = at("2026-11-01T00:00:00Z")
-            .checked_sub_months(Months::new(back))
-            .unwrap_or_else(|| panic!("{count} months back is a date"));
-        all_time
-            .periods(now, &[Some(earliest)])
-            .map(|periods| periods.len())
-    };
 
-    assert_eq!(months(MAX_PERIODS), Some(MAX_PERIODS));
-    assert_eq!(months(MAX_PERIODS + 1), None);
+    let periods = periods_at(&all_time, now, &["1001-01-01", "2026-10-01", "2026-11-01"]);
+    let rows: Vec<(DateTime<Utc>, bool, Option<usize>)> = periods
+        .iter()
+        .rev()
+        .take(2)
+        .map(|period| (period.start, period.complete, period.row))
+        .collect();
+
+    assert_eq!(
+        rows,
+        [
+            (at("2026-11-01T00:00:00Z"), false, Some(2)),
+            (at("2026-10-01T00:00:00Z"), true, Some(1)),
+        ]
+    );
 }
 
 #[test]
