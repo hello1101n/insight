@@ -84,5 +84,7 @@ spec:
             - "-c"
             - "bash /ingestion/scripts/apply-ch-migrations.sh"
           env:
+            - name: INSIGHT_TENANT_ID
+              value: {{ include "insight.tenantId" . | quote }}
             {{- include "insight.clickhouse.ddlEnv" (dict "root" .) | nindent 12 }}
 {{- end }}

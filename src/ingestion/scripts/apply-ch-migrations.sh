@@ -1056,27 +1056,61 @@ echo "=== Making insight_tenant_id non-Nullable in staging and silver ==="
 # tenant cutover (#116) left neither behind.
 # INVARIANT: repairs releases without #267 (main before the release that ships it); delete once every CH_FLOOR_RELEASES release runs it.
 heal_tenant_not_nullable() {
-  local relations db table in_key pending
-  relations="$(ch_rows "SELECT c.database, c.table, c.is_in_sorting_key
+  local tenant_id="${INSIGHT_TENANT_ID:-}"
+  local temporary_default temporary_default_sql relations db table in_key nullable has_default pending default_clause
+  if [[ -z "${tenant_id}" ]]; then
+    temporary_default="toString(throwIf(1, 'Tenant UUID is required'))"
+  elif [[ "${tenant_id}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    temporary_default="replaceOne('heal_tenant_not_nullable:${tenant_id}', 'heal_tenant_not_nullable:', '')"
+  else
+    echo "ERROR: INSIGHT_TENANT_ID must be a lowercase UUID." >&2
+    exit 1
+  fi
+  temporary_default_sql=${temporary_default//\'/\\\'}
+
+  relations="$(ch_rows "SELECT c.database, c.table, c.is_in_sorting_key,
+    c.type = 'Nullable(String)', c.default_kind != ''
     FROM system.columns AS c
     INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table
     WHERE c.database IN ('staging', 'silver') AND c.name = 'insight_tenant_id'
-      AND c.type = 'Nullable(String)' AND t.engine LIKE '%MergeTree'
+      AND (c.type = 'Nullable(String)' OR (c.type = 'String' AND c.default_kind = 'DEFAULT'
+        AND c.default_expression = '${temporary_default_sql}'))
+      AND t.engine LIKE '%MergeTree'
       AND c.table NOT LIKE '%\\_\\_tenant\\_backup%'
     ORDER BY c.database, c.table FORMAT TSV")"
-  while IFS=$'\t' read -r db table in_key; do
+  while IFS=$'\t' read -r db table in_key nullable has_default; do
     [[ -n "${db}" ]] || continue
-    # WORKAROUND: after a String -> Nullable(String) retype, ClickHouse 25.7 reads
-    # IS NULL from the `.null` subcolumn and counts every row; read the column.
-    pending="$(ch_scalar "SELECT count() FROM ${db}.${table} WHERE insight_tenant_id IS NULL
-      SETTINGS optimize_functions_to_subcolumns = 0")"
-    if [[ "${pending}" -gt 0 || "${in_key}" != 0 ]]; then
-      echo "ERROR: ${db}.${table}.insight_tenant_id cannot become String: ${pending} NULL row(s), sort key: ${in_key}. Every row must carry the installation's tenant UUID." >&2
-      exit 1
+    if [[ "${nullable}" == 0 ]]; then
+      pending="$(ch_scalar "SELECT count() FROM system.mutations
+        WHERE database = '${db}' AND table = '${table}' AND is_done = 0
+          AND position(command, 'insight_tenant_id') > 0
+          AND position(command, '${temporary_default_sql}') > 0")"
+      if [[ "${pending}" -gt 0 ]]; then
+        echo "ERROR: ${db}.${table}.insight_tenant_id still has a pending type change." >&2
+        exit 1
+      fi
+    else
+      # WORKAROUND: after a String -> Nullable(String) retype, ClickHouse 25.7 reads
+      # IS NULL from the `.null` subcolumn and counts every row; read the column.
+      pending="$(ch_scalar "SELECT count() FROM ${db}.${table} WHERE insight_tenant_id IS NULL
+        SETTINGS optimize_functions_to_subcolumns = 0")"
+      if [[ "${pending}" -gt 0 || "${in_key}" != 0 ]]; then
+        echo "ERROR: ${db}.${table}.insight_tenant_id cannot become String: ${pending} NULL row(s), sort key: ${in_key}. Every row must carry the installation's tenant UUID." >&2
+        exit 1
+      fi
+      echo "  ${db}.${table}.insight_tenant_id: Nullable(String) -> String"
+      default_clause=""
+      if [[ "${has_default}" == 0 ]]; then
+        default_clause=" DEFAULT ${temporary_default}"
+      fi
+      run_ch <<SQL
+ALTER TABLE ${db}.${table} MODIFY COLUMN insight_tenant_id String${default_clause} SETTINGS mutations_sync = 2;
+SQL
+      [[ "${has_default}" == 0 ]] || continue
     fi
-    echo "  ${db}.${table}.insight_tenant_id: Nullable(String) -> String"
+
     run_ch <<SQL
-ALTER TABLE ${db}.${table} MODIFY COLUMN insight_tenant_id String SETTINGS mutations_sync = 2;
+ALTER TABLE ${db}.${table} MODIFY COLUMN insight_tenant_id REMOVE DEFAULT;
 SQL
   done <<< "${relations}"
 }

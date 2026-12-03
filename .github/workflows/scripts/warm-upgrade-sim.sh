@@ -64,6 +64,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 source "$REPO_ROOT/src/ingestion/scripts/lib/ch-topology.sh"
 
 WARM_TENANT="7e57a7e5-0000-4000-8000-000000000001"
+export INSIGHT_TENANT_ID="${WARM_TENANT}"
 
 warm_sql() {
   sed -e "s/__WARM_TENANT__/${WARM_TENANT}/g" | ch_render_topology | run_ch
