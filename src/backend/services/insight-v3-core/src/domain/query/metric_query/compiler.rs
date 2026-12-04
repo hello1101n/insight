@@ -1342,8 +1342,7 @@ pub(crate) fn series_kept(grid: Grid, bound: Bound, limit: Option<u32>) -> Optio
         Bound::Paged => limit.unwrap_or(MAX_LIMIT).min(MAX_LIMIT),
     };
 
-    cap.checked_div(grid.rows_per_series)
-        .filter(|kept| *kept > 0)
+    cap.checked_div(grid.buckets).filter(|kept| *kept > 0)
 }
 
 fn identified(

@@ -15,18 +15,18 @@ async fn a_bucket_point_reads_one_bucket_of_the_board_range_and_no_more() {
             millis(2026, 9, 4),
         ),
         (
-            "a week that starts before the range",
+            "a week that starts before the range, which the range does not hold whole",
             "2026-09-02/2026-11-01",
             "2026-08-31",
-            millis(2026, 9, 2),
+            millis(2026, 9, 7),
             millis(2026, 9, 7),
         ),
         (
-            "a week that ends after the range",
+            "a week that ends after the range, which the range does not hold whole",
             "2026-09-02/2026-11-01",
             "2026-10-26",
             millis(2026, 10, 26),
-            millis(2026, 11, 1),
+            millis(2026, 10, 26),
         ),
         (
             "a month of all time",

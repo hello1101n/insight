@@ -94,14 +94,14 @@ pub(super) fn add_window_predicates(
     where_parts: &mut Vec<String>,
     binds: &mut Vec<FilterBind>,
 ) -> Result<(), MetricQueryError> {
-    let Window::Requested { bounds, .. } = window else {
+    let Some(bounds) = window.read_bounds()? else {
         return Ok(());
     };
     let Some(clock) = time_expression else {
         return Err(MetricQueryError::ClocklessWindow);
     };
 
-    match *bounds {
+    match bounds {
         Bounds::Finite { from, to } => {
             where_parts.push(format!("{clock} >= fromUnixTimestamp64Milli(?, 'UTC')"));
             where_parts.push(format!("{clock} < fromUnixTimestamp64Milli(?, 'UTC')"));

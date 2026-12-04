@@ -22,13 +22,12 @@ impl Window {
         buckets: &[Option<DateTime<Utc>>],
     ) -> Option<Vec<Period>> {
         let Self::Requested {
-            bounds,
-            grain: Some(grain),
-            ..
+            grain: Some(grain), ..
         } = *self
         else {
             return None;
         };
+        let bounds = self.read_bounds().ok()??;
 
         let mut first_rows = HashMap::new();
         for (row, bucket) in buckets.iter().enumerate() {
