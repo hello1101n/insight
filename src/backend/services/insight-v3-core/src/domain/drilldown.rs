@@ -13,8 +13,10 @@ use thiserror::Error;
 use super::definition::DefinitionId;
 use super::kinds::widget::Role;
 use super::metric_run::{MetricRuns, Source};
-use super::query::metric_query::{ColumnKind, CompiledQuery, MetricRunner, Unit};
-use super::query::time_window::{Window, WindowRequest};
+use super::query::metric_query::{
+    ColumnKind, CompiledQuery, Currency, FieldLabel, MetricRunner, Unit,
+};
+use super::query::time_window::{Grain, Window, WindowRequest};
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 
@@ -28,6 +30,7 @@ pub(crate) const MAX_PAGE_ROWS: usize = 250;
 #[derive(Debug)]
 pub(crate) struct Asked {
     pub(crate) window: WindowRequest,
+    pub(crate) grain: Option<Grain>,
     pub(crate) range: Option<String>,
     pub(crate) bucket: Option<bool>,
     pub(crate) sort: Option<Sort>,
@@ -45,10 +48,12 @@ pub(crate) struct Sort {
 #[derive(Debug, Serialize)]
 pub(crate) struct Column {
     pub(crate) key: String,
+    pub(crate) label: Option<FieldLabel>,
     pub(crate) kind: ColumnKind,
     pub(crate) percent: bool,
     pub(crate) exact: bool,
     pub(crate) unit: Option<Unit>,
+    pub(crate) currency: Option<Currency>,
 }
 
 #[derive(Debug)]
@@ -118,13 +123,13 @@ impl<'a> Drilldowns<'a> {
                 MetricRuns::resolve(&asked.window, Utc::now()).map_err(DrilldownError::Custom)?
             }
         };
-        let window = asked.point.window(window)?;
+        let window = asked.point.window(window.grained(asked.grain))?;
         let prepared = self
             .runs
             .prepare(name, &window, self.links)
             .await
             .map_err(DrilldownError::Custom)?;
-        let columns = columns_of(&prepared.kinds, &prepared.compiled);
+        let columns = columns_of(&prepared.kinds, &prepared.labels, &prepared.compiled);
         let narrowing = asked
             .point
             .narrowing(&columns, &prepared.compiled, &window)?;
@@ -287,15 +292,21 @@ fn page_size(limit: usize) -> Result<(), DrilldownError> {
     Ok(())
 }
 
-fn columns_of(kinds: &[(String, ColumnKind)], compiled: &CompiledQuery) -> Vec<Column> {
+fn columns_of(
+    kinds: &[(String, ColumnKind)],
+    labels: &BTreeMap<String, FieldLabel>,
+    compiled: &CompiledQuery,
+) -> Vec<Column> {
     kinds
         .iter()
         .map(|(key, kind)| Column {
             key: key.clone(),
+            label: labels.get(key).cloned(),
             kind: *kind,
             percent: compiled.percents().contains(key),
             exact: compiled.exacts().contains(key),
             unit: compiled.unit_of(key),
+            currency: compiled.currencies().get(key).cloned(),
         })
         .collect()
 }

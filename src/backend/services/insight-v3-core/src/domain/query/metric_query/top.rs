@@ -56,8 +56,21 @@ impl TryFrom<Value> for Rest {
     }
 }
 
+impl Top {
+    pub(super) fn by(&self) -> &str {
+        &self.by
+    }
+
+    pub(super) fn folded_label(&self) -> Option<&str> {
+        match &self.other {
+            Rest::Dropped => None,
+            Rest::Folded(label) => Some(label),
+        }
+    }
+}
+
 impl MetricQuery {
-    fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
+    pub(super) fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
         let groups: Vec<&str> = self
             .group_by
             .iter()
@@ -230,7 +243,7 @@ impl MetricQuery {
             sql.push_str(" ORDER BY ");
             sql.push_str(&order.join(", "));
         }
-        bound_by(sql, bound, self.row_limit(), None, &[], &[]);
+        bound_by(sql, bound, self.row_limit(), None, &[], &[], false);
 
         Ok(())
     }
@@ -250,7 +263,7 @@ fn folded(field: &Field) -> Result<String, MetricQueryError> {
         Some(Agg::Count | Agg::Sum) => "sum",
         Some(Agg::Min) => "min",
         Some(Agg::Max) => "max",
-        Some(Agg::Avg | Agg::CountDistinct | Agg::Percentile(_)) | None => {
+        Some(Agg::Avg | Agg::CountDistinct | Agg::Last | Agg::Percentile(_)) | None => {
             return Err(MetricQueryError::TopUnfolded(field.as_name.clone()));
         }
     };
