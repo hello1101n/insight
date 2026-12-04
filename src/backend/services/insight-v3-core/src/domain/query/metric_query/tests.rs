@@ -1210,6 +1210,63 @@ fn a_metric_with_no_fields_is_refused() {
 }
 
 #[test]
+fn an_in_filter_compares_against_each_listed_value() {
+    let metric = query(json!({
+        "database": "insight",
+        "table": "task_status_entries",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "entries" }],
+        "group_by": [],
+        "filters": [{
+            "column": "issue_type_name", "type": "string", "op": "in",
+            "value": ["User Story", "Technical Story"]
+        }]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled.sql.contains("WHERE `issue_type_name` IN (?, ?)"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec!["User Story".to_owned(), "Technical Story".to_owned()]
+    );
+}
+
+#[test]
+fn an_in_filter_needs_a_non_empty_list_of_its_type() {
+    let cases = [
+        ("an empty list", json!([])),
+        ("a single value", json!("User Story")),
+        (
+            "a list with a value of another type",
+            json!(["User Story", 7]),
+        ),
+    ];
+
+    for (case, value) in cases {
+        let metric = query(json!({
+            "table": "events",
+            "fields": [{ "agg": "count", "type": "int", "as_name": "entries" }],
+            "group_by": [],
+            "filters": [{ "column": "kind", "type": "string", "op": "in", "value": value }]
+        }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::FilterValue(_))
+            ),
+            "should refuse {case}"
+        );
+    }
+}
+
+#[test]
 fn numeric_filters_bind_the_numeric_value_not_its_json_encoding() {
     let metric = query(json!({
         "table": "events",
@@ -1600,6 +1657,27 @@ fn a_where_picks_the_one_array_element_the_field_means() {
         compiled.sql
     );
     assert_eq!(compiled.binds, vec!["Status".to_owned()]);
+}
+
+#[test]
+fn a_where_compares_one_value_and_refuses_an_in_list() {
+    let metric = query(json!({
+        "table": "project_items",
+        "fields": [{
+            "column": "field_values_json",
+            "json": "name",
+            "type": "string",
+            "as_name": "status",
+            "where": { "json": "field.name", "type": "string", "op": "in", "value": ["Status"] }
+        }],
+        "group_by": [],
+        "filters": []
+    }));
+
+    assert!(matches!(
+        metric.compile(&people()),
+        Err(MetricQueryError::FilterValue(_))
+    ));
 }
 
 #[test]

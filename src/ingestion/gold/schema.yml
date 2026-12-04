@@ -1102,6 +1102,81 @@ models:
         tests:
           - not_null
 
+  - name: task_status_entries
+    description: >
+      One row per entry of an issue into a status: the status differs from
+      the status before it in the issue's field history. Each row carries the
+      assignee at the moment of the entry, the issue's current key, project
+      key, type and kind, and the event kind that recorded the entry. A
+      `changelog` entry is an observed transition. A `snapshot_diff` or
+      `synthetic_initial` entry records a state the history did not show
+      changing, for example the state an issue had when it moved into the
+      project. Deleted and trashed issues are excluded, as in task_issue_state.
+    columns:
+      - name: insight_tenant_id
+        description: "Canonical tenant the row belongs to; never NULL or empty."
+        tests:
+          - not_null
+          - not_empty
+      - name: entity_id
+        description: "Normalized email of the assignee at the entry; '' when the issue had no assignee or the account has no email"
+        tests:
+          - not_null
+      - name: account_source_type
+        description: "Assignee account family in the identity store's vocabulary"
+      - name: account_source_id
+        description: "Raw connector source id of the assignee account"
+      - name: account_id
+        description: "Tracker account id of the assignee at the entry; '' when the issue had no assignee"
+      - name: insight_source_id
+        description: "Connector source instance"
+        tests:
+          - not_null
+      - name: data_source
+        description: "Tracker family: jira, youtrack or github"
+      - name: issue_id
+        description: "Source issue identifier"
+        tests:
+          - not_null
+      - name: id_readable
+        description: "The issue's current key, for example 'PROJ-7' or 'owner/repo#12'"
+      - name: project_key
+        description: "Key prefix of id_readable: 'PROJ' of 'PROJ-7', 'owner/repo' of 'owner/repo#12'; '' when the key has neither form"
+      - name: title
+        description: "Current issue title"
+      - name: issue_type_name
+        description: "Current issue type name, as in task_issue_state"
+      - name: issue_kind
+        description: "Current issue kind (bug, task or unknown), as in task_issue_state"
+      - name: status_id
+        description: "Status the issue entered"
+        tests:
+          - not_null
+      - name: status_name
+        description: "Display name of the status from class_task_statuses"
+      - name: status_category
+        description: "Category of the status from class_task_statuses"
+      - name: entered_at
+        description: "Time of the entry"
+        tests:
+          - not_null
+      - name: event_kind
+        description: "Kind of the field-history event that recorded the entry: changelog, snapshot_diff or synthetic_initial"
+        tests:
+          - not_null
+      - name: event_order
+        description: "Position of the entry in the issue's field history; unique per (insight_source_id, issue_id)"
+        tests:
+          - not_null
+      - name: is_first_transition
+        description: "1 on the issue's first changelog entry into this status, 0 on a later one and on every other event kind"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
   - name: task_worklog_flow
     description: >
       Per-person per-day time flow for the task-delivery observation pipeline:
