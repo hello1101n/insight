@@ -284,7 +284,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     if (!widget || busy.has(widget.id)) return;
 
     const drawn = answerOf(answer);
-    const point = drawn && markPoint(widget.body, drawn, mark, range);
+    const point =
+      drawn && markPoint(widget.body, drawn, mark, range, widget.grain);
     setDrilldown({
       widget,
       open: true,

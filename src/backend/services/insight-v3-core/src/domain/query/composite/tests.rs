@@ -1347,6 +1347,61 @@ fn a_composite_divide_of_money_by_a_value_that_is_not_money_keeps_the_currency()
     );
 }
 
+fn per_team_pinned(table: &str, grain: &str) -> MetricQuery {
+    query(json!({
+        "table": table,
+        "time": { "column": "occurred_at" },
+        "fields": [{ "column": "team", "type": "string", "as_name": "team" }, counted()],
+        "group_by": ["team"],
+        "grain": grain
+    }))
+}
+
+#[test]
+fn a_composite_buckets_by_the_grain_its_metrics_pin() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-09-10T15:00:00Z")
+        .unwrap_or_else(|error| panic!("the synthetic clock parses: {error}"))
+        .to_utc();
+    let summer = RequestedRange::parse("2026-06-01/2026-09-01")
+        .and_then(|range| range.resolve(now))
+        .unwrap_or_else(|error| panic!("the range resolves: {error}"));
+
+    let compiled = compiled(
+        &incidents_per_deploy(),
+        &[
+            ("incidents", per_team_pinned("incidents", "month")),
+            ("deploys", per_team_pinned("deploys", "month")),
+        ],
+        &summer,
+    );
+    let refused = admitted(
+        &incidents_per_deploy(),
+        &[
+            ("incidents", per_team_pinned("incidents", "week")),
+            ("deploys", per_team_pinned("deploys", "month")),
+        ],
+    );
+
+    let sql = compiled.sql();
+    assert!(
+        sql.contains("STEP INTERVAL 1 MONTH") && !sql.contains("INTERVAL 1 WEEK"),
+        "a 92-day range charts by week, and both metrics pin a month: {sql}"
+    );
+    assert!(
+        sql.contains("max(`__series`) OVER () > 16 AS `__cut`"),
+        "3 months in a limit of 50 rows keep 16 whole teams: {sql}"
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(CompositeError::Grains { ref first, first_grain, ref other, other_grain })
+                if first == "deploys" && first_grain == "month"
+                    && other == "incidents" && other_grain == "week"
+        ),
+        "{refused:?}"
+    );
+}
+
 fn priced_incidents() -> [(&'static str, MetricQuery); 2] {
     let incidents = per_team(
         "incidents",

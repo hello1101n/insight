@@ -96,6 +96,7 @@ struct Case {
     units: Option<Value>,
     labels: Option<Value>,
     currencies: Option<Value>,
+    grain: Option<Value>,
 }
 
 fn cases() -> [Case; 5] {
@@ -114,6 +115,7 @@ fn cases() -> [Case; 5] {
             units: Some(json!({ "review": "h" })),
             labels: Some(json!({ "review": "Review time" })),
             currencies: None,
+            grain: None,
         },
         Case {
             widget: "over-a-table",
@@ -133,12 +135,14 @@ fn cases() -> [Case; 5] {
                     { "column": "cost_cents", "type": "int", "agg": "sum", "as_name": "spend", "money": { "currency": "USD", "cents": true } }
                 ],
                 "group_by": ["pipeline_name"],
-                "order_by": { "field": "pipeline_name" }
+                "order_by": { "field": "pipeline_name" },
+                "grain": "month"
             }),
             percents: Some(json!(["failure_share"])),
             units: Some(json!({ "wait": "s" })),
             labels: None,
             currencies: Some(json!({ "spend": "USD" })),
+            grain: Some(json!("month")),
         },
         Case {
             widget: "combined",
@@ -155,6 +159,7 @@ fn cases() -> [Case; 5] {
             units: Some(json!({ "minutes": "min" })),
             labels: Some(json!({ "rate": "Minutes per deploy" })),
             currencies: None,
+            grain: None,
         },
         Case {
             widget: "plain-count",
@@ -166,6 +171,7 @@ fn cases() -> [Case; 5] {
             units: None,
             labels: None,
             currencies: None,
+            grain: None,
         },
         Case {
             widget: "not-compilable",
@@ -177,6 +183,7 @@ fn cases() -> [Case; 5] {
             units: None,
             labels: None,
             currencies: None,
+            grain: None,
         },
     ]
 }
@@ -248,6 +255,7 @@ async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_col
             case.currencies.as_ref(),
             "{id}: {widget}"
         );
+        assert_eq!(widget.get("grain"), case.grain.as_ref(), "{id}: {widget}");
     }
 
     Ok(())

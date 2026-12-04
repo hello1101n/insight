@@ -794,7 +794,6 @@ export function frontxBoard(
 ): FrontxBoard {
   const byId = new Map(widgets.map((widget) => [widget.id, widget]));
   const windowed = (read.body.time_ranges ?? []).length > 0;
-  const daily = dailyBuckets(range);
   // INVARIANT: a bucket series on a board with no window runs over all time, as runOptions asks.
   const period = bucketGrain(range ?? ALL_TIME);
 
@@ -824,8 +823,8 @@ export function frontxBoard(
       widget.body,
       formatOf(widget),
       nameOf(widget),
-      daily,
-      readsLastPeriod(widget) ? period : undefined
+      dailyBuckets(range, widget.grain),
+      readsLastPeriod(widget) ? (widget.grain ?? period) : undefined
     );
     if ("note" in shape) {
       return [

@@ -11,7 +11,7 @@ use super::query::metric_query::over::Over;
 use super::query::metric_query::{
     ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
 };
-use super::query::time_window::{Period, Window, WindowRequest, moment};
+use super::query::time_window::{Grain, Period, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
@@ -122,6 +122,13 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Store)?
             .ok_or_else(|| missing_metric(id))
+    }
+
+    pub(crate) async fn grain_of(&self, id: &DefinitionId) -> Result<Option<Grain>, CustomError> {
+        Ok(match self.metric_of(id).await? {
+            Metric::Query(query) => query.pinned_grain(),
+            Metric::Composite(composite) => self.children_of(&composite).await?.grain(),
+        })
     }
 
     async fn metric_of(&self, id: &DefinitionId) -> Result<Metric, CustomError> {
@@ -305,7 +312,7 @@ impl<'a> MetricRuns<'a> {
         request: &WindowRequest,
     ) -> Result<RunResult, CustomError> {
         let now = Utc::now();
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(children.grain());
         children
             .read_engines(self.metrics)
             .await
@@ -346,7 +353,7 @@ impl<'a> MetricRuns<'a> {
             .await
             .map_err(CustomError::Run)?;
         let now = Utc::now();
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_window(self.metrics.people(), &window, engine, None)
             .map_err(CustomError::Compile)?;
@@ -404,7 +411,7 @@ impl<'a> MetricRuns<'a> {
         let over = self.over_of(declaration, table);
 
         let now = Utc::now();
-        let window = Self::resolve(request, now)?;
+        let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_over(self.metrics.people(), &window, over)
             .map_err(CustomError::Compile)?;

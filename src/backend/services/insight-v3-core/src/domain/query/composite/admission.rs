@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{ColumnKind, Currency, MetricQuery, Money, Output, Unit};
+use crate::domain::query::time_window::Grain;
 
 use super::{Alias, Composite, CompositeError, Field};
 
@@ -16,6 +17,7 @@ pub(crate) struct Candidate<'a> {
 #[derive(Debug)]
 pub(crate) struct Admitted {
     dated: bool,
+    grain: Option<Grain>,
     kinds: Vec<(String, ColumnKind)>,
     units: Vec<(String, Option<Unit>)>,
     currencies: Vec<(String, Option<Currency>)>,
@@ -24,6 +26,10 @@ pub(crate) struct Admitted {
 impl Admitted {
     pub(crate) fn dated(&self) -> bool {
         self.dated
+    }
+
+    pub(crate) fn grain(&self) -> Option<Grain> {
+        self.grain
     }
 
     pub(crate) fn column_kinds(&self, clocked: bool) -> Vec<(String, ColumnKind)> {
@@ -122,6 +128,7 @@ impl Composite {
 
         Ok(Admitted {
             dated: first.dated,
+            grain: pinned_grain(children)?,
             kinds,
             units,
             currencies,
@@ -148,6 +155,29 @@ fn divided_currency(field: &Field, currencies: &[(String, Option<Currency>)]) ->
         (Some(currency), None) => Some(currency.clone()),
         (Some(_) | None, Some(_)) | (None, None) => None,
     }
+}
+
+fn pinned_grain(children: &[Candidate<'_>]) -> Result<Option<Grain>, CompositeError> {
+    let mut pinned: Option<(&Candidate<'_>, Grain)> = None;
+    for child in children {
+        let Some(grain) = child.query.pinned_grain() else {
+            continue;
+        };
+        match pinned {
+            Some((first, held)) if held != grain => {
+                return Err(CompositeError::Grains {
+                    first: first.alias.as_str().to_owned(),
+                    first_grain: held.name(),
+                    other: child.alias.as_str().to_owned(),
+                    other_grain: grain.name(),
+                });
+            }
+            Some(_) => {}
+            None => pinned = Some((child, grain)),
+        }
+    }
+
+    Ok(pinned.map(|(_, grain)| grain))
 }
 
 fn mixes_money(field: &Field, children: &[Candidate<'_>]) -> bool {

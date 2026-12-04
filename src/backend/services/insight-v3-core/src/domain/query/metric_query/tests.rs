@@ -2858,6 +2858,45 @@ fn a_count_or_a_sum_without_zero_fill_leaves_a_bucket_with_no_row_empty() {
     assert!(!metric.adds_up("used") && !metric.adds_up("members") && metric.adds_up("rows"));
 }
 
+#[test]
+fn a_metric_that_pins_its_grain_buckets_by_it_whatever_the_range() {
+    let mut body = runs_per_repo_body();
+    body["grain"] = json!("month");
+    let pinned = query(body);
+
+    for (token, buckets) in [("PQC", 3), ("P1Y", 11), ("PMC", 1)] {
+        let compiled = compiled(&pinned, token, true, TableEngine::MergeTree);
+
+        let sql = &compiled.sql;
+        assert!(
+            sql.contains("toStartOfMonth(toDateTime(`started_at`, 'UTC'), 'UTC') AS `bucket`")
+                && sql.contains("STEP INTERVAL 1 MONTH"),
+            "{token}: {sql}"
+        );
+        assert_eq!(
+            compiled.grain(),
+            Some(crate::domain::query::time_window::Grain::Month)
+        );
+        assert!(
+            sql.contains(&format!(
+                "max(`__series`) OVER () > {} AS `__cut`",
+                1000 / buckets
+            )),
+            "{token} holds {buckets} whole months: {sql}"
+        );
+    }
+    let total = compiled(&pinned, "PQC", false, TableEngine::MergeTree);
+    assert!(!total.sql.contains("`bucket`"), "{}", total.sql);
+}
+
+#[test]
+fn a_grain_is_hour_day_week_or_month() {
+    let mut body = runs_per_repo_body();
+    body["grain"] = json!("year");
+
+    assert!(serde_json::from_value::<MetricQuery>(body).is_err());
+}
+
 fn runs_per_repo() -> MetricQuery {
     query(runs_per_repo_body())
 }

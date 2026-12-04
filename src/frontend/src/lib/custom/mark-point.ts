@@ -3,7 +3,7 @@ import type { PickedMark } from "@gears-frontx/frontx-dashboard-root/contract";
 import type { DrilldownPoint, Widget } from "@/api/custom-client";
 import { POINT_ROLES } from "@/lib/custom/drilldown";
 import type { FrontxAnswer } from "@/lib/custom/frontx-board";
-import { dailyBuckets } from "@/lib/custom/time-range";
+import { dailyBuckets, type Grain } from "@/lib/custom/time-range";
 
 type Row = Record<string, unknown>;
 type Role = keyof DrilldownPoint;
@@ -16,7 +16,8 @@ export function markPoint(
   widget: Widget,
   answer: FrontxAnswer,
   mark: PickedMark,
-  range?: string
+  range?: string,
+  grain?: Grain
 ): DrilldownPoint | undefined {
   const rows = answer.rows.map((row) =>
     Object.fromEntries(answer.columns.map((name, at) => [name, row[at]]))
@@ -38,7 +39,7 @@ export function markPoint(
     case "heatmap":
       if (widget.y !== undefined)
         return picked(rows, { x: widget.x, y: widget.y });
-      if (!dailyBuckets(range)) return picked(rows, { x: widget.x });
+      if (!dailyBuckets(range, grain)) return picked(rows, { x: widget.x });
       return picked(
         rows.filter((row) => isDate(row[widget.x])),
         { x: widget.x }

@@ -80,6 +80,7 @@ impl Composite {
         children: &[Stacked<'_>],
         window: &Window,
     ) -> Result<CompiledQuery, CompositeError> {
+        let window = &window.clone().grained(admitted.grain());
         let bucketed = window.grain().is_some() && admitted.dated();
         let mut keys: Vec<String> = Vec::with_capacity(self.group_by.len() + 1);
         if bucketed {
@@ -132,7 +133,8 @@ impl Composite {
             folded.units,
             folded.currencies,
             grid.is_some() && kept.is_none(),
-        ))
+        )
+        .pinned(admitted.grain()))
     }
 
     fn ordering(&self, bucketed: bool) -> Option<&OrderBy> {

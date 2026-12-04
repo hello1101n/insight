@@ -10,6 +10,7 @@ use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{CompiledQuery, Currency, FieldLabel, Unit};
+use crate::domain::query::time_window::Grain;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct DrawnWidget {
@@ -26,6 +27,8 @@ pub(crate) struct DrawnWidget {
     labels: BTreeMap<String, FieldLabel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     currencies: BTreeMap<String, Currency>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grain: Option<&'static str>,
 }
 
 #[derive(Debug, Default)]
@@ -69,13 +72,14 @@ impl Surfaces<'_> {
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
             let detail_windowed = self.detail_windowed(&stored.body).await?;
-            let (percents, units, currencies) = reading
+            let (percents, units, currencies, grain) = reading
                 .compiled
                 .map(|compiled| {
                     (
                         compiled.percents().to_vec(),
                         compiled.units().clone(),
                         compiled.currencies().clone(),
+                        compiled.grain().map(Grain::name),
                     )
                 })
                 .unwrap_or_default();
@@ -90,6 +94,7 @@ impl Surfaces<'_> {
                 units,
                 labels: reading.labels,
                 currencies,
+                grain,
             });
         }
 

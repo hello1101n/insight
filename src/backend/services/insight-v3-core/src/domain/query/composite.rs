@@ -229,6 +229,16 @@ impl Composite {
 
 #[derive(Debug, Error)]
 pub(crate) enum CompositeError {
+    #[error(
+        "`{first}` buckets by {first_grain} and `{other}` by {other_grain}; the metrics a \
+         composite combines pin one `grain` or none"
+    )]
+    Grains {
+        first: String,
+        first_grain: &'static str,
+        other: String,
+        other_grain: &'static str,
+    },
     #[error("a composite combines 2 to 4 metrics; this one combines {0}")]
     Count(usize),
     #[error(

@@ -20,7 +20,7 @@ use crate::domain::kinds::dataset::declaration::{
     BUCKET_COLUMN, Declaration, FieldType as DeclaredType,
 };
 use crate::domain::personal::SettingsError;
-use crate::domain::query::time_window::MaximumRange;
+use crate::domain::query::time_window::{Grain, MaximumRange};
 
 pub(crate) use agg::Agg;
 pub(crate) use compiler::{
@@ -98,7 +98,7 @@ pub(crate) struct MetricQuery {
     #[serde(default)]
     table: String,
     #[serde(default)]
-    time: Option<TimeField>,
+    time: Option<Box<TimeField>>,
     #[serde(default)]
     max_range: Option<String>,
     fields: Vec<Field>,
@@ -112,11 +112,37 @@ pub(crate) struct MetricQuery {
     limit: Option<u32>,
     #[serde(default)]
     top: Option<Box<Top>>,
+    #[serde(default)]
+    grain: Option<PinnedGrain>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PinnedGrain {
+    Hour,
+    Day,
+    Week,
+    Month,
+}
+
+impl From<PinnedGrain> for Grain {
+    fn from(pinned: PinnedGrain) -> Self {
+        match pinned {
+            PinnedGrain::Hour => Self::Hour,
+            PinnedGrain::Day => Self::Day,
+            PinnedGrain::Week => Self::Week,
+            PinnedGrain::Month => Self::Month,
+        }
+    }
 }
 
 impl MetricQuery {
     pub(crate) fn dataset(&self) -> Option<&str> {
         self.dataset.as_deref()
+    }
+
+    pub(crate) fn pinned_grain(&self) -> Option<Grain> {
+        self.grain.map(Grain::from)
     }
 
     pub(crate) fn addresses_a_relation(&self) -> bool {
@@ -139,7 +165,7 @@ impl MetricQuery {
             filter.physical_keys(&format!("filters[{index}]"), &mut reached);
         }
 
-        if let Some(time) = self.time.as_ref() {
+        if let Some(time) = self.time.as_deref() {
             time.physical_keys("time", &mut reached);
         }
 
@@ -178,7 +204,7 @@ impl MetricQuery {
             }
         }
 
-        if let Some(read) = self.time.as_ref().and_then(TimeField::reads) {
+        if let Some(read) = self.time.as_deref().and_then(TimeField::reads) {
             named.push(Reference {
                 at: "time.field".to_owned(),
                 field: read,
@@ -242,7 +268,7 @@ impl MetricQuery {
     }
 
     pub(crate) fn own_clock(&self) -> Option<&str> {
-        self.time.as_ref().and_then(TimeField::reads)
+        self.time.as_deref().and_then(TimeField::reads)
     }
     pub(crate) fn database(&self) -> Option<&str> {
         self.split().0
@@ -253,7 +279,7 @@ impl MetricQuery {
     }
 
     pub(crate) fn table_clock(&self) -> Option<&str> {
-        let time = self.time.as_ref()?;
+        let time = self.time.as_deref()?;
 
         time.column.as_deref().or(time.json.as_deref())
     }
@@ -363,7 +389,7 @@ impl MetricQuery {
     pub(crate) fn has_clock(&self) -> Result<bool, MetricQueryError> {
         Ok(self
             .time
-            .as_ref()
+            .as_deref()
             .map(TimeField::source)
             .transpose()?
             .is_some())
@@ -454,6 +480,7 @@ pub(crate) struct CompiledQuery {
     hidden: Vec<String>,
     numbered: bool,
     unfilled: bool,
+    grain: Option<Grain>,
 }
 
 impl CompiledQuery {
@@ -482,7 +509,16 @@ impl CompiledQuery {
             hidden: Vec::new(),
             numbered: false,
             unfilled,
+            grain: None,
         }
+    }
+
+    pub(crate) fn pinned(self, grain: Option<Grain>) -> Self {
+        Self { grain, ..self }
+    }
+
+    pub(crate) fn grain(&self) -> Option<Grain> {
+        self.grain
     }
 
     pub(crate) fn sql(&self) -> &str {

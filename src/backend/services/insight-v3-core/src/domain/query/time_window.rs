@@ -121,6 +121,24 @@ impl Window {
         }
     }
 
+    pub(crate) fn grained(self, pin: Option<Grain>) -> Self {
+        match (self, pin) {
+            (
+                Self::Requested {
+                    bounds,
+                    grain: Some(_),
+                    asked,
+                },
+                Some(pin),
+            ) => Self::Requested {
+                bounds,
+                grain: Some(pin),
+                asked,
+            },
+            (window, _) => window,
+        }
+    }
+
     pub(crate) fn grain(&self) -> Option<Grain> {
         match self {
             Self::Unwindowed => None,

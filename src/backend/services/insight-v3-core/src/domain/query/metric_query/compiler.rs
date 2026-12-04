@@ -76,7 +76,7 @@ impl MetricQuery {
             return self.dataset_clock(window, over, qualifier, as_names);
         }
 
-        let clock = self.time.as_ref().map(TimeField::source).transpose()?;
+        let clock = self.time.as_deref().map(TimeField::source).transpose()?;
         if matches!(window, Window::Requested { .. }) && clock.is_none() {
             return Err(MetricQueryError::ClocklessWindow);
         }
@@ -401,6 +401,7 @@ impl MetricQuery {
         if over.is_none() {
             self.validate_shape(table)?;
         }
+        let window = &window.clone().grained(self.pinned_grain());
 
         let joins_a_person = self
             .fields
@@ -499,6 +500,7 @@ impl MetricQuery {
             hidden,
             numbered,
             unfilled: grid.is_some() && fill.is_none(),
+            grain: self.pinned_grain(),
         })
     }
 
@@ -908,6 +910,7 @@ impl MetricQuery {
             hidden,
             numbered,
             unfilled: false,
+            grain: None,
         })
     }
 
@@ -1032,6 +1035,7 @@ impl MetricQuery {
             hidden: Vec::new(),
             numbered: false,
             unfilled: false,
+            grain: None,
         })
     }
 
