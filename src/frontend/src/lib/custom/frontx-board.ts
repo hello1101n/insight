@@ -798,7 +798,7 @@ function drawn(
           ...(widget.compare
             ? {
                 better: widget.compare.better ?? "higher",
-                reference_display: "change",
+                reference_display: "badge",
                 reference_label: period
                   ? `since the ${period} before`
                   : SINCE_PREVIOUS,

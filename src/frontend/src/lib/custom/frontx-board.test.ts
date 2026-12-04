@@ -1958,15 +1958,18 @@ describe("frontxBoard options", () => {
       { ...STAT, compare: { better: "lower" } },
       { better: "lower" },
     ],
-  ])("compares a stat with the previous period, %s", (_, body, render) => {
-    expect(renderOf(body)).toEqual({
-      value_label: "runs",
-      null_value: "dash",
-      reference_display: "change",
-      reference_label: "since the previous period",
-      ...render,
-    });
-  });
+  ])(
+    "compares a stat with the previous period in a badge with no words beside it, the period named only in its title and accessible name, %s",
+    (_, body, render) => {
+      expect(renderOf(body)).toEqual({
+        value_label: "runs",
+        null_value: "dash",
+        reference_display: "badge",
+        reference_label: "since the previous period",
+        ...render,
+      });
+    }
+  );
 
   it("leaves a stat that does not compare without a reference", () => {
     expect(renderOf(STAT)).toEqual({ value_label: "runs", null_value: "dash" });
