@@ -197,6 +197,36 @@ describe("markPoint", () => {
       _case
     ).toEqual(expected);
   });
+
+  it("names the start of a bucket that the answer labels with the day the range starts", () => {
+    const weeks: MetricResult = {
+      columns: ["bucket", "deploys"],
+      rows: [
+        ["2026-09-03 00:00:00", 2],
+        ["2026-09-07 00:00:00", 5],
+      ],
+      periods: [
+        {
+          start: "2026-08-31T00:00:00Z",
+          end: "2026-09-07T00:00:00Z",
+          complete: false,
+          row: 0,
+        },
+        {
+          start: "2026-09-07T00:00:00Z",
+          end: "2026-09-14T00:00:00Z",
+          complete: true,
+          row: 1,
+        },
+      ],
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "bucket", y: "deploys" };
+    const picked = (row: number) =>
+      markPoint(bar, frontxAnswer(weeks, bar), { row, values: [] });
+
+    expect(picked(0)).toEqual({ x: "2026-08-31T00:00:00Z" });
+    expect(picked(1)).toEqual({ x: "2026-09-07 00:00:00" });
+  });
 });
 
 function delivered(body: Widget, answer: MetricResult, range?: string) {
@@ -281,6 +311,65 @@ describe("markPoint against the delivered data", () => {
         label: item.label,
         group: item.group,
       })
+    );
+  });
+
+  it("names the x and y of each delivered matrix tile, and delivers no tile without a value", () => {
+    const matrix: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "bucket",
+      y: "team",
+      value: "deploys",
+    };
+    const answer = result(
+      ["bucket", "team", "deploys"],
+      [
+        ["2026-10-02", "web", 2],
+        ["2026-10-01", "api", null],
+        ["2026-10-01", "web", 3],
+      ]
+    );
+    const { rows } = delivered(matrix, answer, "PQC") as {
+      rows: { x: string; y: string; value: number }[];
+    };
+
+    expect(rows.map(({ value }) => value)).toEqual([3, 2]);
+    rows.forEach(({ y }, row) =>
+      expect(pointOf(matrix, answer, row)).toMatchObject({ y })
+    );
+    expect(rows.map((_, row) => pointOf(matrix, answer, row).x)).toEqual([
+      "2026-10-01",
+      "2026-10-02",
+    ]);
+  });
+
+  it("delivers every dated calendar day, also one without a value, and names the day of each one it delivers", () => {
+    const calendar: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "bucket",
+      value: "deploys",
+    };
+    const answer = result(
+      ["bucket", "deploys"],
+      [
+        ["2026-10-01", null],
+        ["2026-10-02", 2],
+        ["2026-10-03", 5],
+      ]
+    );
+    const { rows } = delivered(calendar, answer, "P7D") as {
+      rows: { x: string }[];
+    };
+
+    expect(rows.map(({ x }) => x)).toEqual([
+      "2026-10-01",
+      "2026-10-02",
+      "2026-10-03",
+    ]);
+    rows.forEach(({ x }, row) =>
+      expect(pointOf(calendar, answer, row, { range: "P7D" }).x).toBe(x)
     );
   });
 
