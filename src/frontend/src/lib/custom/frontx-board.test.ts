@@ -513,6 +513,30 @@ describe("frontxBoard", () => {
     expect(board.places.has(text.widget.id)).toBe(false);
   });
 
+  it("sizes a cell of any other widget by its own widget alone, whatever stands beside it", () => {
+    const items: DashboardItem[] = [
+      { widget: "line" },
+      { widget: "stat" },
+      { widget: "pie", size: "large" },
+      { widget: "figure" },
+      { heading: "Next" },
+      { widget: "bar", size: "small" },
+      { widget: "gone" },
+    ];
+    const sizeOf = ({ size, height }: { size?: string; height?: string }) => ({
+      size,
+      height,
+    });
+    const drawn = cells(items).map(sizeOf);
+
+    for (const at of [0, 2, 5, 6])
+      expect(drawn[at], `item ${at}`).toEqual(sizeOf(cells([items[at]])[0]));
+    expect(drawn[0]).toEqual({ size: "medium", height: "high" });
+    expect(drawn[2]).toEqual({ size: "large", height: "high" });
+    expect(drawn[5]).toEqual({ size: "small", height: "high" });
+    expect(drawn[6]).toEqual({ size: "medium", height: "low" });
+  });
+
   it("gives a run of stat cards a high cell when one of them draws a sparkline, and a low one otherwise", () => {
     const items: DashboardItem[] = [
       { widget: "figure" },
@@ -529,7 +553,6 @@ describe("frontxBoard", () => {
 
     const heights = cells(items).map((cell) => cell.height);
 
-    // A heading or another widget ends a run; a heading cell has no height of its own.
     expect(heights).toEqual([
       "high",
       "high",
@@ -567,7 +590,6 @@ describe("frontxBoard", () => {
         max_bar_width: 24,
       });
     }
-    // A bar that turns its labels off writes them only where every bar has room.
     expect(off.widget.render).toMatchObject({
       value_labels: "auto",
       legend_position: "none",
@@ -698,7 +720,7 @@ describe("frontxBoard", () => {
     expect(off.widget.render).toMatchObject({ value_labels: "never" });
   });
 
-  it("keeps a labelled duration bar at its full width, so each two-part label stays on one line", () => {
+  it("keeps a labelled duration bar at its full width, so each two-part label stays on one line, and caps a duration bar without labels", () => {
     const labelled = { ...WIDGETS.bar, units: { deploys: "h" as const } };
     const plain = {
       ...WIDGETS.plainBar,
@@ -714,9 +736,10 @@ describe("frontxBoard", () => {
 
     expect(withLabels.widget.render).toMatchObject({ value_labels: "always" });
     expect(withLabels.widget.render).not.toHaveProperty("max_bar_width");
-    // Labels off can still write values where the bars have room, so the bar keeps its full width too.
-    expect(withoutLabels.widget.render).toMatchObject({ value_labels: "auto" });
-    expect(withoutLabels.widget.render).not.toHaveProperty("max_bar_width");
+    expect(withoutLabels.widget.render).toMatchObject({
+      value_labels: "auto",
+      max_bar_width: 24,
+    });
   });
 
   it("names every bar of a horizontal bar chart, which grows as tall as its bars need", () => {
@@ -968,17 +991,17 @@ function drawnData(
   answer: MetricResult,
   range?: string,
   units?: DashboardWidget["units"],
-  top?: MetricTop
+  listed: Pick<DashboardWidget, "top" | "orders_by_measure"> = {}
 ) {
   const board = frontxBoard(
     "board",
     read([{ widget: "w" }]),
-    [{ ...widget("w", body), percents, units, top }],
+    [{ ...widget("w", body), percents, units, ...listed }],
     range
   );
   const [cell] = dashboardOf(board).layout.cells;
   const data = compileTransform(bound(cell).data.transform).evaluate({
-    response: frontxAnswer(answer, body, top),
+    response: frontxAnswer(answer, body, listed),
   });
 
   return { format: cell.widget.value_format, data };
@@ -1213,7 +1236,6 @@ describe("frontxBoard data", () => {
     expect(ys(bar)).toEqual(exact);
     expect(labelDecimals(bar)).toBe(1);
     expect(ys({ ...bar, labels: false })).toEqual(exact);
-    // Labels off still write values where the bars have room, so they round too.
     expect(labelDecimals({ ...bar, labels: false })).toBe(1);
     expect(labelDecimals(bar, ["spend"])).toBeUndefined();
     expect(ys(bar, ["spend"])).toEqual([
@@ -1651,15 +1673,31 @@ describe("frontxBoard duration columns", () => {
     expect(formatValue(200, format, "en")).toBe("3h 20m");
   });
 
-  it.each([52, 0.0149, 12.345, 16_078.517, -52.4, 983_640 / 3600])(
-    "writes the hours stat %d h in hours at most, never in days, as a dialog writes it",
-    (value) => {
+  it.each<[number, DurationUnit]>([
+    [52, "h"],
+    [0.0149, "h"],
+    [12.345, "h"],
+    [16_078.517, "h"],
+    [-52.4, "h"],
+    [983_640 / 3600, "h"],
+    [983_640, "s"],
+    [86_400, "s"],
+    [3_599.6, "s"],
+    [5_000.4, "min"],
+    [1_440, "min"],
+    [-90, "min"],
+    [2.5, "d"],
+    [1, "d"],
+    [400.75, "d"],
+  ])(
+    "writes the duration stat %d %s in hours at most, never in days, as a dialog writes it",
+    (value, unit) => {
       const { format, data } = drawnData(
         LEAD,
         [],
         { columns: ["lead"], rows: [[value]] },
         undefined,
-        { lead: "h" }
+        { lead: unit }
       );
       const shown = formatValue(
         (data as { value: number }).value,
@@ -1667,7 +1705,7 @@ describe("frontxBoard duration columns", () => {
         "en"
       );
 
-      expect(shown).toBe(groupedNumber(value, "h"));
+      expect(shown).toBe(groupedNumber(value, unit));
       expect(shown).not.toMatch(/d/);
     }
   );
@@ -1738,7 +1776,11 @@ describe("frontxBoard duration columns", () => {
       "heatmap",
       { type: "heatmap", metric: "m", x: "team", y: "day", value: "wait" },
       { columns: ["team", "day", "wait"], rows: [["Atlas", "Mon", 5]] },
-      { rows: [{ x: "Atlas", y: "Mon", value: 5 }], x_order: [], y_order: [] },
+      {
+        rows: [{ x: "Atlas", y: "Mon", value: 5 }],
+        x_order: ["Atlas"],
+        y_order: ["Mon"],
+      },
     ],
     [
       "treemap",
@@ -2205,7 +2247,7 @@ describe("frontxBoard new types", () => {
     expect(typeOf(cellOf(body, range))).toBe(type);
   });
 
-  it("draws a heatmap with a y column as a matrix of x by y", () => {
+  it("draws a heatmap with a y column as a matrix of x by y, a tile with no value as no button, and its day and row still on the axes", () => {
     const answer = {
       columns: ["bucket", "team", "n"],
       rows: [
@@ -2220,13 +2262,12 @@ describe("frontxBoard new types", () => {
       y_axis_label: "Team",
       drill_down: "host",
     });
-    // A tile with no value has no row, so it takes no click, and its day still has a column.
     expect(drawnData(MATRIX, [], answer, "PQC")).toEqual({
       format: undefined,
       data: {
         rows: [{ x: "Nov 3", y: "Atlas", value: 4 }],
         x_order: ["Nov 3", "Nov 4"],
-        y_order: [],
+        y_order: ["Atlas", "Borealis"],
       },
     });
   });
@@ -2234,7 +2275,6 @@ describe("frontxBoard new types", () => {
   it("draws the days of a matrix heatmap in calendar order and its rows by the rank of the metric's top, whatever order the rows come in", () => {
     const answer = {
       columns: ["bucket", "repo", "merged", "hours"],
-      // Sorted by a measure, as a metric with an order_by delivers them.
       rows: [
         ["2026-11-05", "web", 9, 30],
         ["2026-11-03", "api", 8, 2],
@@ -2251,10 +2291,9 @@ describe("frontxBoard new types", () => {
     } as Widget;
 
     const { data } = drawnData(heat, [], answer, "PQC", undefined, {
-      by: "merged",
+      top: { column: "repo", by: "merged" },
     });
 
-    // api and web merged 11 and 10, cli 5, docs 1: the larger total first, a tie by name.
     expect(data).toMatchObject({
       x_order: ["Nov 3", "Nov 4", "Nov 5"],
       y_order: ["api", "web", "cli", "docs"],
@@ -2270,7 +2309,7 @@ describe("frontxBoard new types", () => {
 
   it("draws the folded group of a metric's top last, in a heatmap, a bar, a legend and a table", () => {
     const other = "All other repos";
-    const top: MetricTop = { by: "merged", other };
+    const top: MetricTop = { column: "repo", by: "merged", other };
     const ranked = {
       columns: ["repo", "kind", "merged"],
       rows: [
@@ -2282,7 +2321,7 @@ describe("frontxBoard new types", () => {
     };
     const bar: Widget = { type: "bar", metric: "m", x: "repo", y: "merged" };
     const xs = (
-      drawnData(bar, [], ranked, undefined, undefined, top).data as {
+      drawnData(bar, [], ranked, undefined, undefined, { top }).data as {
         series: { points: { x: unknown }[] }[];
       }
     ).series[0].points.map(({ x }) => x);
@@ -2291,11 +2330,11 @@ describe("frontxBoard new types", () => {
     const legend = frontxAnswer(
       ranked,
       { type: "bar", metric: "m", x: "kind", y: "merged", series: "repo" },
-      top
+      { top }
     ).distinct.repo;
     expect(legend).toEqual(["api", "web", other]);
 
-    const table = frontxAnswer(ranked, TABLE_OF(ranked), top).shownRows;
+    const table = frontxAnswer(ranked, TABLE_OF(ranked), { top }).shownRows;
     expect(table.map(([repo]) => repo)).toEqual(["api", "web", other, other]);
 
     const heat = frontxAnswer(
@@ -2307,9 +2346,103 @@ describe("frontxBoard new types", () => {
         ],
       },
       { type: "heatmap", metric: "m", x: "bucket", y: "repo", value: "merged" },
-      top
+      { top }
     );
     expect(heat.yOrder).toEqual(["api", other]);
+  });
+
+  it("moves only the rows whose ranked column is the folded group, whatever another column holds", () => {
+    const top: MetricTop = { column: "repo", by: "merged", other: "Other" };
+    const answer = {
+      columns: ["kind", "repo", "merged"],
+      rows: [
+        ["Other", "api", 9],
+        ["fix", "Other", 7],
+        ["refactor", "web", 4],
+      ],
+    };
+    const bar: Widget = { type: "bar", metric: "m", x: "repo", y: "merged" };
+
+    const result = frontxAnswer(answer, bar, { top });
+
+    expect(result.rows.map(([, repo]) => repo)).toEqual([
+      "api",
+      "web",
+      "Other",
+    ]);
+    expect(result.distinct.kind).toEqual(["fix", "Other", "refactor"]);
+    expect(result.distinct.repo).toEqual(["api", "web", "Other"]);
+  });
+
+  it.each([
+    [
+      "a date",
+      {
+        columns: ["team", "day", "merged"],
+        rows: [
+          ["Atlas", "2026-11-05", 1],
+          ["Borealis", "2026-11-03", 9],
+          ["Atlas", "2026-11-04", 5],
+        ],
+      },
+      { type: "heatmap", metric: "m", x: "team", y: "day", value: "merged" },
+      ["2026-11-05", "2026-11-03", "2026-11-04"],
+      "day",
+    ],
+    [
+      "a column the top does not rank",
+      {
+        columns: ["kind", "repo", "merged"],
+        rows: [
+          ["fix", "api", 1],
+          ["feat", "web", 9],
+          ["chore", "api", 5],
+        ],
+      },
+      { type: "heatmap", metric: "m", x: "repo", y: "kind", value: "merged" },
+      ["fix", "feat", "chore"],
+      "repo",
+    ],
+  ] as const)(
+    "keeps the rows of a heatmap whose y is %s in the order they come",
+    (_, answer, heat, order, column) => {
+      const top: MetricTop = { column, by: "merged" };
+
+      expect(
+        frontxAnswer(
+          {
+            columns: [...answer.columns],
+            rows: answer.rows.map((row) => [...row]),
+          },
+          heat as Widget,
+          { top }
+        ).yOrder
+      ).toEqual(order);
+    }
+  );
+
+  it("keeps every category of a matrix heatmap on its axes, also one whose tiles all hold no value", () => {
+    const heat: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "team",
+      y: "day",
+      value: "n",
+    };
+    const answer = {
+      columns: ["team", "day", "n"],
+      rows: [
+        ["Atlas", "Mon", 4],
+        ["Borealis", "Tue", null],
+        ["Atlas", "Tue", null],
+      ],
+    };
+
+    expect(drawnData(heat, [], answer).data).toEqual({
+      rows: [{ x: "Atlas", y: "Mon", value: 4 }],
+      x_order: ["Atlas", "Borealis"],
+      y_order: ["Mon", "Tue"],
+    });
   });
 
   it("keeps the dates of a chart in calendar order when the metric sorts its rows by value", () => {
@@ -2343,6 +2476,67 @@ describe("frontxBoard new types", () => {
       ).toEqual(["Nov 1", "Nov 2", "Nov 20"]);
   });
 
+  it.each([
+    ["the bucket", "bucket", true, ["Nov 1", "Nov 2", "Nov 20"]],
+    [
+      "a date column of a metric no measure orders",
+      "day",
+      false,
+      ["Nov 1", "Nov 2", "Nov 20"],
+    ],
+    [
+      "a date column of a metric a measure orders",
+      "day",
+      true,
+      ["Nov 20", "Nov 1", "Nov 2"],
+    ],
+  ] as const)(
+    "orders the bars over %s as the dates or the rank say",
+    (_, x, orders_by_measure, order) => {
+      const bar: Widget = { type: "bar", metric: "m", x, y: "closed" };
+      const answer = {
+        columns: [x, "closed"],
+        rows: [
+          ["2026-11-20", 9],
+          ["2026-11-01", 7],
+          ["2026-11-02", 2],
+        ],
+      };
+
+      const { data } = drawnData(bar, [], answer, "PMC", undefined, {
+        orders_by_measure,
+      });
+
+      expect(
+        (
+          data as { series: { points: { x: unknown }[] }[] }
+        ).series[0].points.map(({ x: shown }) => shown)
+      ).toEqual(order);
+    }
+  );
+
+  it("ticks a duration axis at whole steps of the duration, and leaves any other axis its FrontX ticks", () => {
+    const board = frontxBoard(
+      "board",
+      read([{ widget: "w" }, { widget: "c" }, { widget: "s" }]),
+      [
+        { ...widget("w", WIDGETS.line.body), units: { deploys: "h" } },
+        { ...widget("c", WIDGETS.line.body), units: {} },
+        { ...widget("s", SCATTER), units: { size: "min" } },
+      ]
+    );
+    const [hours, count, scatter] = dashboardOf(board).layout.cells;
+
+    expect(hours.widget.render).toMatchObject({
+      y_axis: { tick_steps: "duration" },
+    });
+    expect(count.widget.render).not.toHaveProperty("y_axis.tick_steps");
+    expect(scatter.widget.render).toMatchObject({
+      x_axis: { tick_steps: "duration" },
+    });
+    expect(scatter.widget.render).not.toHaveProperty("y_axis.tick_steps");
+  });
+
   it("colours a duration heatmap by rank, so one slow cell does not wash out the others", () => {
     const board = frontxBoard(
       "board",
@@ -2373,7 +2567,7 @@ describe("frontxBoard new types", () => {
         { x: "Nov 2026", y: "Atlas", value: 2 },
       ],
       x_order: ["Oct 2026", "Nov 2026"],
-      y_order: [],
+      y_order: ["Atlas"],
     });
   });
 
@@ -2954,8 +3148,8 @@ describe("frontxBoard money columns", () => {
     expect(format).toEqual({ value_type: "currency", currency: "USD" });
     expect(data).toEqual({
       rows: [{ x: "Atlas", y: "Mon", value: 12.34 }],
-      x_order: [],
-      y_order: [],
+      x_order: ["Atlas"],
+      y_order: ["Mon"],
     });
   });
 

@@ -31,7 +31,7 @@ import {
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
-import { columnName, own } from "@/lib/custom/column-name";
+import { BUCKET, columnName, own } from "@/lib/custom/column-name";
 import { dashboardItems } from "@/lib/custom/dashboard-items";
 import { drawsBucket } from "@/lib/custom/draws-bucket";
 import { bucketGrain, dailyBuckets, type Grain } from "@/lib/custom/time-range";
@@ -127,6 +127,9 @@ const exact = (format: ValueFormat | undefined) =>
 
 const formatted = (format: ValueFormat | undefined) =>
   format ? { value_format: format } : {};
+
+const tickSteps = (format: ValueFormat | undefined) =>
+  isDuration(format) ? { tick_steps: "duration" } : {};
 
 const BARS = { max_bar_width: BAR_MAX_PX };
 
@@ -268,7 +271,7 @@ function chart(
     type: "cartesian_chart",
     render: {
       x_axis: { ...EVERY_X_LABEL, label: name(x) },
-      y_axis: { type: "value", label: name(y) },
+      y_axis: { type: "value", label: name(y), ...tickSteps(format) },
       ...render,
     },
     transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(name(y)))}})`)})`,
@@ -507,8 +510,13 @@ function scatter(
           }
         : { unlisted_type: "scatter", legend_position: "bottom" }),
       // INVARIANT: the FrontX scatter tooltip names x by the x axis label, and "x" without one.
-      x_axis: { type: "value", label: name(widget.x), ...formatted(xFormat) },
-      y_axis: { type: "value", label: name(widget.y) },
+      x_axis: {
+        type: "value",
+        label: name(widget.x),
+        ...formatted(xFormat),
+        ...tickSteps(xFormat),
+      },
+      y_axis: { type: "value", label: name(widget.y), ...tickSteps(format) },
       ...(widget.size === undefined ? {} : { size_label: name(widget.size) }),
     },
     transform,
@@ -571,10 +579,10 @@ function drawn(
     case "bar": {
       const shown = format(widget.y);
       const share = widget.series !== undefined && widget.stack === "percent";
-      // INVARIANT: labels false writes values only where every bar has room for one, so a chart dense on its default range still writes them on a short range.
+      // INVARIANT: labels false writes values only where every bar has room for one, so a horizontal chart dense on its default range still writes them on a short range. A vertical bar under max_bar_width never has room.
       const values = widget.labels === false ? "auto" : "always";
       // WORKAROUND: a FrontX value label wraps at a space to its bar's width, so a two-part duration over a capped bar takes two lines.
-      const width = isDuration(shown) ? {} : BARS;
+      const width = widget.labels !== false && isDuration(shown) ? {} : BARS;
       const across = widget.horizontal
         ? {
             orientation: "horizontal",
@@ -938,15 +946,18 @@ const tableValue = (value: unknown) => {
   return text === null ? value : { text, value };
 };
 
+type Listed = Pick<DashboardWidget, "top" | "orders_by_measure">;
+
 export function frontxAnswer(
   answer: MetricResult,
   widget: Widget,
-  top?: MetricTop
+  listed: Listed = {}
 ): FrontxAnswer {
+  const { top } = listed;
   const scalars = answer.rows.map((row) => row.map(scalar));
   const result = {
     ...answer,
-    rows: orderedRows(scalars, answer.columns, widget, top?.other),
+    rows: orderedRows(scalars, answer.columns, widget, listed),
   };
   const at = Object.fromEntries(
     result.columns.map((name, index) => [name, index])
@@ -959,7 +970,7 @@ export function frontxAnswer(
         [...new Set(result.rows.map((row) => row[index]))].sort((a, b) =>
           label(a).localeCompare(label(b), "en", { numeric: true })
         ),
-        top?.other
+        name === top?.column ? top.other : undefined
       ),
     ])
   );
@@ -1008,28 +1019,38 @@ const otherLast = <T>(values: T[], other: string | undefined) =>
         ...values.filter((value) => value === other),
       ];
 
+// INVARIANT: a bar over dates other than the bucket keeps the rank of a metric that a measure orders, such as its ten busiest days.
+const keepsRank = (widget: Widget, { orders_by_measure }: Listed) =>
+  widget.type === "bar" && widget.x !== BUCKET && orders_by_measure === true;
+
 // INVARIANT: a chart draws its x in row order, and a metric's own order_by can sort its rows by value. So a time x goes in calendar order, and the folded group of a top otherwise goes last.
 function orderedRows(
   rows: unknown[][],
   columns: string[],
   widget: Widget,
-  other: string | undefined
+  listed: Listed
 ): unknown[][] {
   const time = timeColumnOf(widget);
   const xAt = time === undefined ? -1 : columns.indexOf(time);
-  if (xAt >= 0 && datedAt(rows, xAt)) {
+  if (xAt >= 0 && datedAt(rows, xAt) && !keepsRank(widget, listed)) {
     return rows.toSorted((a, b) => earlier(a[xAt], b[xAt]));
   }
-  if (other === undefined) return rows;
 
-  const folded = (row: unknown[]) => row.includes(other);
+  const { top } = listed;
+  const rankedAt = top ? columns.indexOf(top.column) : -1;
+  if (top?.other === undefined || rankedAt < 0) return rows;
+
+  const folded = (row: unknown[]) => row[rankedAt] === top.other;
   return [
     ...rows.filter((row) => !folded(row)),
     ...rows.filter((row) => folded(row)),
   ];
 }
 
-// INVARIANT: a heatmap draws its days in calendar order, also a day whose tiles hold no value, and its rows by the rank of the metric's top: the larger total of top.by first, then the name, as the warehouse ranks them.
+const distinctAt = (rows: unknown[][], at: number) =>
+  at < 0 ? [] : [...new Set(rows.map((row) => row[at]))];
+
+// INVARIANT: a heatmap lists every x and y of its rows, also one whose tiles hold no value, its days in calendar order, and its y by the rank of the metric's top when y is the ranked column: the larger total of top.by first, then the name, as the warehouse ranks them.
 function heatmapOrder(
   result: MetricResult,
   widget: Widget,
@@ -1039,14 +1060,14 @@ function heatmapOrder(
     return { xOrder: [], yOrder: [] };
 
   const xAt = result.columns.indexOf(widget.x);
-  const xOrder =
-    xAt >= 0 && datedAt(result.rows, xAt)
-      ? [...new Set(result.rows.map((row) => row[xAt]))]
-      : [];
+  const xs = distinctAt(result.rows, xAt);
+  const xOrder = datedAt(result.rows, xAt) ? xs.toSorted(earlier) : xs;
 
   const yAt = result.columns.indexOf(widget.y);
-  const byAt = top ? result.columns.indexOf(top.by) : -1;
-  if (yAt < 0 || byAt < 0) return { xOrder, yOrder: [] };
+  const ys = distinctAt(result.rows, yAt);
+  const ranked = top?.column === widget.y && !datedAt(result.rows, yAt);
+  const byAt = top && ranked ? result.columns.indexOf(top.by) : -1;
+  if (yAt < 0 || byAt < 0) return { xOrder, yOrder: ys };
 
   const totals = new Map<unknown, number>();
   for (const row of result.rows) {
@@ -1056,11 +1077,11 @@ function heatmapOrder(
       (totals.get(row[yAt]) ?? 0) + (Number.isFinite(amount) ? amount : 0)
     );
   }
-  const ranked = [...totals]
+  const rank = [...totals]
     .toSorted(([a, aTotal], [b, bTotal]) => bTotal - aTotal || earlier(a, b))
     .map(([value]) => value);
 
-  return { xOrder, yOrder: otherLast(ranked, top?.other) };
+  return { xOrder, yOrder: otherLast(rank, top?.other) };
 }
 
 // WORKAROUND: a FrontX category axis orders its categories as the series first deliver them, and CEL has no sum,

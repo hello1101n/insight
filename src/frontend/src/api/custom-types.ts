@@ -223,9 +223,11 @@ export interface DashboardWidget {
   currencies?: Partial<Record<string, string>>;
   records?: boolean;
   top?: MetricTop;
+  orders_by_measure?: boolean;
 }
 
 export interface MetricTop {
+  column: string;
   by: string;
   other?: string;
 }

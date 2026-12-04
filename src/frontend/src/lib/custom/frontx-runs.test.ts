@@ -418,7 +418,7 @@ describe("a chart answer", () => {
       id: "w",
       name: "w name",
       body: { type: "bar", metric: "m", x: "kind", y: "n", series: "repo" },
-      top: { by: "n", other: "All other repos" },
+      top: { column: "repo", by: "n", other: "All other repos" },
     };
     const drawn: MetricResult = {
       columns: ["kind", "repo", "n"],

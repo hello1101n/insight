@@ -20,7 +20,7 @@ describe("durationText", () => {
     expect(durationText(value, unit)).toBe(text);
   });
 
-  // The cases of the FrontX compound duration with compound_max h, so a dialog and a chart write one text.
+  // INVARIANT: these are the cases of the FrontX compound duration with compound_max h, so a dialog and a chart write one text.
   it.each<[number, DurationUnit, string]>([
     [52, "h", "52h"],
     [16_078.5, "h", "16,078h 30m"],
