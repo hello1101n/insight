@@ -1085,7 +1085,9 @@ models:
       `changelog` entry is an observed transition. A `snapshot_diff` or
       `synthetic_initial` entry records a state the history did not show
       changing, for example the state an issue had when it moved into the
-      project. Deleted and trashed issues are excluded, as in task_issue_state.
+      project. An issue that enters a status again gets a new row, so count
+      distinct issue_id to count issues. Deleted and trashed issues are
+      excluded, as in task_issue_state.
     columns:
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
@@ -1142,14 +1144,6 @@ models:
         description: "Position of the entry in the issue's field history; unique per (insight_source_id, issue_id)"
         tests:
           - not_null
-      - name: is_first_transition
-        description: "1 on the issue's first changelog entry into this status, 0 on a later one and on every other event kind"
-        tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [0, 1]
-                quote: false
 
   - name: task_worklog_flow
     description: >

@@ -41,8 +41,9 @@ role_history AS (
 ),
 
 -- The assignee in force at each history row: the latest assignee value at or
--- before it. An assignee row sorts before a status row of the same order, so a
--- change written in one event reaches that event's status entry.
+-- before it. INVARIANT: the initial markers of an issue are one instant, and
+-- within an instant the assignee sorts before the status. The rank between
+-- initial markers follows field ids, not time.
 timeline AS (
     SELECT
         insight_tenant_id,
@@ -55,7 +56,11 @@ timeline AS (
         value_id,
         ifNull(anyLast(if(role = 'assignee', toNullable(value_id), NULL)) OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
-            ORDER BY event_order, role = 'status'
+            ORDER BY
+                event_kind != 'synthetic_initial',
+                if(event_kind = 'synthetic_initial', toInt64(0), event_order),
+                role = 'status',
+                event_order
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ), '') AS assignee_account_id
     FROM role_history
@@ -89,11 +94,7 @@ status_entries AS (
         event_at,
         event_kind,
         status_id,
-        assignee_account_id,
-        toUInt8(event_kind = 'changelog' AND row_number() OVER (
-            PARTITION BY insight_tenant_id, insight_source_id, issue_id, status_id, event_kind = 'changelog'
-            ORDER BY event_order
-        ) = 1) AS is_first_transition
+        assignee_account_id
     FROM status_events
     WHERE status_id != ''
       AND status_id != previous_status_id
@@ -133,8 +134,7 @@ SELECT
     st.status_category                                                       AS status_category,
     e.event_at                                                               AS entered_at,
     e.event_kind                                                             AS event_kind,
-    e.event_order                                                            AS event_order,
-    e.is_first_transition                                                    AS is_first_transition
+    e.event_order                                                            AS event_order
 FROM status_entries AS e
 INNER JOIN {{ ref('task_issue_state') }} AS s
     ON s.insight_tenant_id = e.insight_tenant_id
