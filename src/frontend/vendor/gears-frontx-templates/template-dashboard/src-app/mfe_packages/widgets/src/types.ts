@@ -195,9 +195,10 @@ export interface MetricCardRender {
   reference_label?: string;
   /**
    * How the comparison with `reference_value` reads: `values` (the default) as the reference's name and value with the
-   * difference; `change` as the direction and the change in whole units (points for a percent value), then the name.
+   * difference; `change` as the direction and the change in whole units (points for a percent value), then the name;
+   * `badge` as `change` with the name only as the badge's hover title and the end of its accessible name.
    */
-  reference_display?: 'values' | 'change';
+  reference_display?: 'values' | 'change' | 'badge';
   /** A link at the card's foot. */
   link?: WidgetLink;
   /** What a null `value` shows: the empty state (`empty`, when absent), or a dash as the headline with the rest of the card (`dash`). */
