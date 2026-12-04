@@ -58,6 +58,11 @@ impl Agg {
         };
 
         match condition {
+            // WORKAROUND: `sumIf` over a nullable read gives NULL when no row meets the
+            // condition. A sum of no row is 0.
+            Some(condition) if self == Self::Sum => {
+                format!("ifNull(sumIf({read}, {condition}), 0)")
+            }
             Some(condition) => format!("{function}If{combinator}{level}({read}, {condition})"),
             None => format!("{function}{combinator}{level}({read})"),
         }

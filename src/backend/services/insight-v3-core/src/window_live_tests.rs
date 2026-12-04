@@ -849,6 +849,52 @@ async fn an_empty_day_reads_zero_for_a_count_or_a_sum_and_null_for_an_average() 
 }
 
 #[tokio::test]
+async fn a_conditional_sum_of_a_nullable_column_reads_zero_when_no_row_of_a_bucket_meets_it() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, kind String, minutes Nullable(Int64)) \
+         ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, kind, minutes",
+            &[
+                "('2026-09-01 04:00:00', 'a', 10)",
+                "('2026-09-02 04:00:00', 'b', 20)",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [{
+            "column": "minutes", "type": "int", "agg": "sum", "as_name": "a_minutes",
+            "when": [{ "column": "kind", "type": "string", "op": "eq", "value": "a" }]
+        }]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-03", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", 10]),
+            json!(["2026-09-02 00:00:00", 0]),
+        ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

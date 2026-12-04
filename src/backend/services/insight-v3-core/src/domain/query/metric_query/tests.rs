@@ -557,7 +557,7 @@ fn merged_by_author(person: &str) -> MetricQuery {
 }
 
 #[test]
-fn a_field_aggregates_only_what_its_own_condition_matches() {
+fn a_field_aggregates_only_what_its_own_condition_matches_and_a_sum_of_no_match_is_zero() {
     let metric = query(json!({
         "database": "insight",
         "table": "ci_metric_observations",
@@ -580,7 +580,7 @@ fn a_field_aggregates_only_what_its_own_condition_matches() {
     assert!(
         compiled
             .sql
-            .contains("sumIf(`value`, `measure_key` = ?) AS `passed`"),
+            .contains("ifNull(sumIf(`value`, `measure_key` = ?), 0) AS `passed`"),
         "{}",
         compiled.sql
     );
