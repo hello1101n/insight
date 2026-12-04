@@ -31,6 +31,8 @@ export interface ReferenceLineOption {
 
 export type LegendPosition = 'top' | 'right' | 'bottom' | 'left' | 'none';
 
+export type TickSteps = 'auto' | 'duration';
+
 export interface CartesianRender {
   series?: CartesianSeriesOption[];
   /** How each data series without an entry in `series` is drawn, on the primary axis; bars without it. */
@@ -53,8 +55,15 @@ export interface CartesianRender {
     tick_labels?: 'auto' | 'every' | 'all';
     /** `auto` turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when none fits, the turn that labels more categories. */
     tick_angle?: 0 | -45 | -90 | 'auto';
+    /** A value x axis of a scatter chart only: `duration` ticks a duration axis as `y_axis.tick_steps` does. */
+    tick_steps?: TickSteps;
   };
-  y_axis?: { type?: 'value' | 'log'; label?: string };
+  y_axis?: {
+    type?: 'value' | 'log';
+    label?: string;
+    /** `duration` ticks a duration axis at whole steps of the duration and ends it at its outer ticks; `auto` keeps the chart's own ticks. */
+    tick_steps?: TickSteps;
+  };
   y_axis_secondary?: { type?: 'value' | 'log'; label?: string; unit?: string };
   legend_position?: LegendPosition;
   /** Values written at the bars' ends (below a bar that grows down): `auto` when every bar is wide enough. */

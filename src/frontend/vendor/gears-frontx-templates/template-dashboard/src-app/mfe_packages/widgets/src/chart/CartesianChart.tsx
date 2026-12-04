@@ -564,9 +564,10 @@ export function CartesianChart({
     const high = drawn.reduce((max, value) => Math.max(max, value), fromZero ? 0 : -Infinity);
     return [low, high];
   };
-  // A duration value axis ticks at whole steps of the duration; null for any other axis, which Recharts ticks itself.
+  // A duration value axis with tick_steps duration ticks at whole steps of the duration; null for any other axis, which Recharts ticks itself.
   const primaryExtent = extentOf('primary');
-  const durationAxisTicks = percentAxis('primary') || render.y_axis?.type === 'log' || !primaryExtent ? null : durationTicks(primaryExtent[0], primaryExtent[1], value_format);
+  const durationAxisTicks =
+    render.y_axis?.tick_steps !== 'duration' || percentAxis('primary') || render.y_axis.type === 'log' || !primaryExtent ? null : durationTicks(primaryExtent[0], primaryExtent[1], value_format);
   const durationAxis = durationAxisTicks ? { ticks: durationAxisTicks, domain: [durationAxisTicks[0], durationAxisTicks[durationAxisTicks.length - 1]] } : {};
   const valueAxisWidth = (side: 'primary' | 'secondary') => {
     const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
@@ -641,7 +642,7 @@ export function CartesianChart({
     const edge = sized ? Math.ceil(Math.sqrt(bubbles.largest / Math.PI)) + 1 : 0;
     const bubblePadding = { x: { left: edge, right: edge }, y: { top: edge, bottom: edge } };
     const firstOverhang = xs.length > 0 ? overhangOf(tickText(xs.reduce((min, x) => Math.min(min, x), Infinity)).length) : 0;
-    const xTicks = axis === 'value' && xs.length > 0 ? durationTicks(xs.reduce((min, x) => Math.min(min, x), Infinity), xs.reduce((max, x) => Math.max(max, x), -Infinity), xFormat) : null;
+    const xTicks = axis === 'value' && render.x_axis?.tick_steps === 'duration' && xs.length > 0 ? durationTicks(xs.reduce((min, x) => Math.min(min, x), Infinity), xs.reduce((max, x) => Math.max(max, x), -Infinity), xFormat) : null;
     return (
       <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
         <ChartShell
