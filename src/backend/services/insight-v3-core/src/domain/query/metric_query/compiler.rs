@@ -7,7 +7,7 @@ use super::clock::{
 };
 use super::field::{Field, FieldType, OrderBy, Unit, is_identifier};
 use super::filter::FilterBind;
-use super::money::{Currency, Money};
+use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
@@ -163,9 +163,10 @@ impl MetricQuery {
     fn currencies(&self) -> BTreeMap<String, Currency> {
         self.fields
             .iter()
-            .filter_map(|field| {
-                let money = field.money.as_ref()?;
-                Some((field.as_name.clone(), money.currency().clone()))
+            .enumerate()
+            .filter_map(|(index, field)| {
+                let currency = self.held_currency(index)?;
+                Some((field.as_name.clone(), currency.clone()))
             })
             .collect()
     }
@@ -186,10 +187,39 @@ impl MetricQuery {
             })
     }
 
-    fn currency_of(&self, as_name: &str) -> Option<&Currency> {
-        let field = self.fields.iter().find(|field| field.as_name == as_name)?;
+    pub(crate) fn currency_of(&self, as_name: &str) -> Option<&Currency> {
+        let index = self
+            .fields
+            .iter()
+            .position(|field| field.as_name == as_name)?;
 
-        field.money.as_ref().map(Money::currency)
+        self.held_currency(index)
+    }
+
+    // INVARIANT: an amount of money divided by a value that is not money is money of the same
+    // currency; money divided by money is a plain ratio.
+    fn held_currency(&self, index: usize) -> Option<&Currency> {
+        let field = self.fields.get(index)?;
+        if let Some(money) = &field.money {
+            return Some(money.currency());
+        }
+        if field.percent || field.unit.is_some() {
+            return None;
+        }
+        let Ok(Some((numerator, denominator))) = field.divided() else {
+            return None;
+        };
+
+        let earlier = |name: &str| {
+            self.fields[..index]
+                .iter()
+                .rposition(|earlier| earlier.as_name == name)
+                .and_then(|at| self.held_currency(at))
+        };
+        match (earlier(numerator), earlier(denominator)) {
+            (Some(currency), None) => Some(currency),
+            (Some(_) | None, Some(_)) | (None, None) => None,
+        }
     }
 
     fn check_grouping(&self, as_names: &HashSet<&str>) -> Result<(), MetricQueryError> {

@@ -1297,6 +1297,53 @@ fn a_composite_field_shows_the_currency_it_names_or_the_one_its_column_has_in_wh
     assert_eq!(compiled.column_type("fine"), Some(FieldType::Float));
 }
 
+#[test]
+fn a_composite_divide_of_money_by_a_value_that_is_not_money_keeps_the_currency() {
+    let incidents = per_team(
+        "incidents",
+        &[
+            counted(),
+            json!({ "column": "cost", "type": "float", "agg": "sum", "as_name": "cost",
+                    "money": { "currency": "USD" } }),
+            json!({ "divide": ["cost", "count"], "type": "float", "as_name": "cost_per_incident" }),
+        ],
+        &[],
+    );
+    let deploys = per_team("deploys", &[counted()], &[]);
+    let composite = composite(json!({
+        "combine": { "incidents": "incident-counts", "deploys": "deploy-counts" },
+        "group_by": ["team"],
+        "fields": [
+            { "as_name": "cost", "field": "incidents.cost" },
+            { "as_name": "per_incident", "field": "incidents.cost_per_incident" },
+            { "as_name": "deploys", "field": "deploys.count" },
+            { "as_name": "cost_per_deploy", "divide": ["cost", "deploys"] },
+            { "as_name": "cost_share", "divide": ["cost", "deploys"], "percent": true },
+            { "as_name": "cost_per_cost", "divide": ["cost", "per_incident"] }
+        ]
+    }));
+
+    let compiled = compiled(
+        &composite,
+        &[("incidents", incidents), ("deploys", deploys)],
+        &Window::legacy(),
+    );
+
+    let currencies: BTreeMap<&str, String> = compiled
+        .currencies()
+        .iter()
+        .map(|(name, currency)| (name.as_str(), String::from(currency.clone())))
+        .collect();
+    assert_eq!(
+        currencies,
+        BTreeMap::from([
+            ("cost", "USD".to_owned()),
+            ("per_incident", "USD".to_owned()),
+            ("cost_per_deploy", "USD".to_owned()),
+        ])
+    );
+}
+
 fn priced_incidents() -> [(&'static str, MetricQuery); 2] {
     let incidents = per_team(
         "incidents",

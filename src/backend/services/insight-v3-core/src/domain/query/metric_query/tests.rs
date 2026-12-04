@@ -2567,7 +2567,11 @@ fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
         .collect();
     assert_eq!(
         currencies,
-        BTreeMap::from([("average", "EUR".to_owned()), ("spend", "USD".to_owned())])
+        BTreeMap::from([
+            ("average", "EUR".to_owned()),
+            ("spend", "USD".to_owned()),
+            ("spend_per_run", "USD".to_owned())
+        ])
     );
 }
 
@@ -2647,6 +2651,71 @@ fn a_divide_restates_the_currency_it_reads_or_turns_raw_cents_into_whole_units()
             "{divide}: {sql}"
         );
     }
+}
+
+#[test]
+fn a_divide_of_money_by_a_value_that_is_not_money_keeps_the_currency() {
+    let cases = [
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run" }),
+            Some("USD"),
+        ),
+        (
+            json!({ "divide": ["fee_cents", "runs"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["runs", "spend"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["spend", "spend"], "type": "float", "as_name": "per_run" }),
+            None,
+        ),
+        (
+            json!({ "divide": ["spend", "runs"], "type": "float", "as_name": "per_run", "percent": true }),
+            None,
+        ),
+    ];
+
+    for (divide, expected) in cases {
+        let compiled = priced_divide(&divide)
+            .compile(&people())
+            .unwrap_or_else(|error| panic!("{divide} compiles: {error}"));
+
+        assert_eq!(
+            compiled.currencies().get("per_run").map(Currency::as_str),
+            expected,
+            "{divide}"
+        );
+    }
+}
+
+#[test]
+fn a_divide_of_a_divide_over_money_keeps_the_currency() {
+    let metric = query(json!({
+        "table": "silver.runs",
+        "fields": [
+            { "column": "cost", "type": "float", "agg": "sum", "as_name": "spend",
+              "money": { "currency": "EUR" } },
+            { "agg": "count", "type": "int", "as_name": "runs" },
+            { "column": "day", "type": "string", "agg": "count_distinct", "as_name": "days" },
+            { "divide": ["spend", "runs"], "type": "float", "as_name": "per_run" },
+            { "divide": ["per_run", "days"], "type": "float", "as_name": "per_run_per_day" }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("the metric compiles: {error}"));
+
+    assert_eq!(
+        compiled
+            .currencies()
+            .get("per_run_per_day")
+            .map(Currency::as_str),
+        Some("EUR")
+    );
 }
 
 #[test]

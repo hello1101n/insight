@@ -208,6 +208,9 @@ impl Composite {
                     if *percent {
                         folded.percents.push(as_name.clone());
                     }
+                    if let Some(currency) = admitted.held_currency(as_name) {
+                        folded.currencies.insert(as_name.clone(), currency.clone());
+                    }
 
                     ratio_sql(numerator, denominator, *percent)
                 }

@@ -405,7 +405,7 @@ pub(crate) struct Output<'a> {
     declaration: Option<&'a Declaration>,
 }
 
-impl<'a> Output<'a> {
+impl Output<'_> {
     pub(crate) fn carries_a_person(self) -> bool {
         match self.declaration {
             Some(declaration) => self
@@ -435,10 +435,6 @@ impl<'a> Output<'a> {
 
     pub(crate) fn unit(self) -> Option<Unit> {
         self.field.unit
-    }
-
-    pub(crate) fn money(self) -> Option<&'a Money> {
-        self.field.money.as_ref()
     }
 }
 

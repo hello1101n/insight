@@ -92,7 +92,11 @@ impl Composite {
         for field in &self.fields {
             let (kind, read_unit, read_currency) = match field {
                 Field::Pick { alias, column, .. } => value_of(children, &keys, alias, column)?,
-                Field::Ratio { .. } => (ColumnKind::Number, None, None),
+                Field::Ratio { .. } => (
+                    ColumnKind::Number,
+                    None,
+                    divided_currency(field, &currencies),
+                ),
                 Field::Total {
                     as_name, addends, ..
                 } => (
@@ -125,15 +129,39 @@ impl Composite {
     }
 }
 
-fn mixes_money(field: &Field, children: &[Candidate<'_>]) -> bool {
-    let read = match field {
-        Field::Pick { alias, column, .. } => children
-            .iter()
-            .find(|child| child.alias.as_str() == alias)
-            .and_then(|child| child.query.output(column, None)),
-        Field::Ratio { .. } | Field::Total { .. } => None,
+fn divided_currency(field: &Field, currencies: &[(String, Option<Currency>)]) -> Option<Currency> {
+    let Field::Ratio {
+        numerator,
+        denominator,
+        percent: false,
+        unit: None,
+        ..
+    } = field
+    else {
+        return None;
     };
-    let money = field.money().is_some() || read.and_then(Output::money).is_some();
+
+    match (
+        currency_held(currencies, numerator),
+        currency_held(currencies, denominator),
+    ) {
+        (Some(currency), None) => Some(currency.clone()),
+        (Some(_) | None, Some(_)) | (None, None) => None,
+    }
+}
+
+fn mixes_money(field: &Field, children: &[Candidate<'_>]) -> bool {
+    let (read, read_money) = match field {
+        Field::Pick { alias, column, .. } => {
+            let child = children.iter().find(|child| child.alias.as_str() == alias);
+            (
+                child.and_then(|child| child.query.output(column, None)),
+                child.is_some_and(|child| child.query.currency_of(column).is_some()),
+            )
+        }
+        Field::Ratio { .. } | Field::Total { .. } => (None, false),
+    };
+    let money = field.money().is_some() || read_money;
     let unit = field.unit().is_some() || read.and_then(Output::unit).is_some();
     let percent = read.is_some_and(Output::percent);
 
@@ -221,12 +249,7 @@ fn value_of(
 
     match kind_of(&child.kinds, column) {
         Some(kind) if values.contains(column) => {
-            let currency = child
-                .query
-                .output(column, None)
-                .and_then(Output::money)
-                .map(Money::currency)
-                .cloned();
+            let currency = child.query.currency_of(column).cloned();
 
             Ok((kind, child.query.unit_of(column), currency))
         }
