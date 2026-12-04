@@ -53,7 +53,7 @@ export function MetricsChangeDatePanel({
           <ToggleGroupItem
             key={option}
             value={String(option)}
-            className="flex-1 aria-pressed:bg-selection-subtle"
+            className="flex-1"
           >
             {t("metrics_view.weeks", { count: option })}
           </ToggleGroupItem>

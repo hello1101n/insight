@@ -97,10 +97,10 @@ export function MetricsComparePicker({
           }}
           className="w-full"
         >
-          <ToggleGroupItem value="people" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="people" className="flex-1">
             {t("metrics_view.mode_people")}
           </ToggleGroupItem>
-          <ToggleGroupItem value="team" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="team" className="flex-1">
             {t("metrics_view.mode_team_time")}
           </ToggleGroupItem>
         </ToggleGroup>
