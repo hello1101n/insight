@@ -52,7 +52,6 @@ struct DrawnReading {
     clock: Option<EffectiveClock>,
     compiled: Option<CompiledQuery>,
     labels: BTreeMap<String, FieldLabel>,
-    combines: bool,
     top: Option<Top>,
     orders_by_measure: bool,
     groups: Vec<String>,
@@ -98,10 +97,7 @@ impl Surfaces<'_> {
                 Some(body) => self.clock_of(DefinitionKind::Metric, body).await.is_some(),
                 None => false,
             };
-            // INVARIANT: the drilldown reads the detail metric when the widget names one, and a composite metric has no records.
-            let records = detail
-                .as_ref()
-                .map_or(!reading.combines, |body| !Metric::combines(body));
+            let records = self.has_records(&stored.body).await?;
             let (percents, units, currencies) = reading
                 .compiled
                 .map(|compiled| {
@@ -204,6 +200,22 @@ impl Surfaces<'_> {
             .map_err(CustomError::Store)
     }
 
+    // INVARIANT: the drilldown reads the metric that drilled_metric names, and a missing or composite metric has no records.
+    async fn has_records(&self, widget: &Value) -> Result<bool, CustomError> {
+        let Some(metric) =
+            kinds::widget::drilled_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
+        else {
+            return Ok(false);
+        };
+        let body = self
+            .definitions
+            .get(DefinitionKind::Metric, &metric)
+            .await
+            .map_err(CustomError::Store)?;
+
+        Ok(body.is_some_and(|body| !Metric::combines(&body)))
+    }
+
     async fn drawn_reading(
         &self,
         widget_id: &str,
@@ -239,7 +251,6 @@ impl Surfaces<'_> {
                 None
             }
         };
-        let combines = Metric::combines(&body);
         let parsed = Metric::parse(body).ok();
         let labels = parsed.as_ref().map(Metric::labels).unwrap_or_default();
         let top = parsed
@@ -267,7 +278,6 @@ impl Surfaces<'_> {
             clock,
             compiled,
             labels,
-            combines,
             top,
             orders_by_measure,
             groups,

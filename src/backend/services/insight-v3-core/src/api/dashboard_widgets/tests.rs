@@ -428,6 +428,11 @@ async fn each_listed_widget_says_if_it_has_records_and_how_its_metric_ranks_and_
         (
             ("detail-combined", "dropped", Some("combined")),
             false,
+            dropped.clone(),
+        ),
+        (
+            ("detail-missing", "dropped", Some("never-stored")),
+            false,
             dropped,
         ),
         (("by-measure-widget", "by-measure", None), true, Value::Null),
