@@ -1143,7 +1143,7 @@ export function frontxAnswer(
       widget.type === "treemap"
         ? largestRows(result, widget.value)
         : result.rows.slice(0, TABLE_ROWS).map((row) => row.map(tableValue)),
-    ...heatmapOrder(result, widget, top),
+    ...heatmapOrder({ ...answer, rows: scalars }, widget, top),
   };
 }
 
@@ -1209,7 +1209,7 @@ function orderedRows(
 const distinctAt = (rows: unknown[][], at: number) =>
   at < 0 ? [] : [...new Set(rows.map((row) => row[at]))];
 
-// INVARIANT: a heatmap lists every x and y of its rows, also one whose tiles hold no value, its days in calendar order, and its y by the rank of the metric's top when y is the ranked column: the larger total of top.by first, then the name, as the warehouse ranks them.
+// INVARIANT: a heatmap lists every x and y of its rows, also one whose tiles hold no value, its days in calendar order, and its y in row order. The warehouse returns the rows of a metric's top in the order of its rank, which it takes over all rows before its limit.
 function heatmapOrder(
   result: MetricResult,
   widget: Widget,
@@ -1225,22 +1225,8 @@ function heatmapOrder(
   const yAt = result.columns.indexOf(widget.y);
   const ys = distinctAt(result.rows, yAt);
   const ranked = top?.column === widget.y && !datedAt(result.rows, yAt);
-  const byAt = top && ranked ? result.columns.indexOf(top.by) : -1;
-  if (yAt < 0 || byAt < 0) return { xOrder, yOrder: ys };
 
-  const totals = new Map<unknown, number>();
-  for (const row of result.rows) {
-    const amount = Number(row[byAt]);
-    totals.set(
-      row[yAt],
-      (totals.get(row[yAt]) ?? 0) + (Number.isFinite(amount) ? amount : 0)
-    );
-  }
-  const rank = [...totals]
-    .toSorted(([a, aTotal], [b, bTotal]) => bTotal - aTotal || earlier(a, b))
-    .map(([value]) => value);
-
-  return { xOrder, yOrder: otherLast(rank, top?.other) };
+  return { xOrder, yOrder: otherLast(ys, ranked ? top.other : undefined) };
 }
 
 // WORKAROUND: a FrontX category axis orders its categories as the series first deliver them, and CEL has no sum,

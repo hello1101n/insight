@@ -2278,16 +2278,17 @@ describe("frontxBoard new types", () => {
     });
   });
 
-  it("draws the days of a matrix heatmap in calendar order and its rows by the rank of the metric's top, whatever order the rows come in", () => {
+  it("draws the days of a matrix heatmap in calendar order and its rows in the rank of the metric's top that the warehouse returns, also when its limit cut the rows", () => {
+    // The warehouse ranks api over web by every merged row, and its limit kept only the first two days.
     const answer = {
       columns: ["bucket", "repo", "merged", "hours"],
       rows: [
-        ["2026-11-05", "web", 9, 30],
-        ["2026-11-03", "api", 8, 2],
-        ["2026-11-04", "web", 1, 1],
-        ["2026-11-03", "docs", 1, 5],
-        ["2026-11-05", "api", 3, null],
-        ["2026-11-04", "cli", 5, 3],
+        ["2026-11-03", "api", 1, 2],
+        ["2026-11-03", "web", 9, 30],
+        ["2026-11-03", "cli", 5, 3],
+        ["2026-11-04", "api", 2, null],
+        ["2026-11-04", "web", 8, 1],
+        ["2026-11-04", "docs", 4, 5],
       ],
     };
     const heat: Widget = {
@@ -2301,16 +2302,9 @@ describe("frontxBoard new types", () => {
     });
 
     expect(data).toMatchObject({
-      x_order: ["Nov 3", "Nov 4", "Nov 5"],
+      x_order: ["Nov 3", "Nov 4"],
       y_order: ["api", "web", "cli", "docs"],
     });
-    expect((data as { rows: { x: string }[] }).rows.map(({ x }) => x)).toEqual([
-      "Nov 3",
-      "Nov 3",
-      "Nov 4",
-      "Nov 4",
-      "Nov 5",
-    ]);
   });
 
   it("draws the folded group of a metric's top last, in a heatmap, a bar, a legend and a table", () => {
