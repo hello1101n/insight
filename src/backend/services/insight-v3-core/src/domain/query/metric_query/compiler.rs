@@ -11,7 +11,7 @@ use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, MetricQuery, MetricQueryError, RECORD_COLUMN,
+    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, MetricQuery, MetricQueryError, RECORD_COLUMN,
     RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
@@ -562,14 +562,20 @@ impl MetricQuery {
         }
 
         // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
-        // series column. The filter on `__seen` removes these rows. The filter on `__latest`
-        // removes the buckets after the last bucket that holds a row, which the source has not
-        // read yet.
+        // series column. The filter on `__seen` removes these rows. With `fill_to: data`, the
+        // filter on `__latest` removes the buckets after the last bucket that holds a row.
+        let (latest, through_data) = match self.fill_to {
+            FillTo::Window => (String::new(), String::new()),
+            FillTo::Data => (
+                format!(
+                    ", maxIf(`{BUCKET_COLUMN}`, `{ROWS_COLUMN}` > 0) OVER () AS `{LATEST_COLUMN}`"
+                ),
+                format!(" AND `{BUCKET_COLUMN}` <= `{LATEST_COLUMN}`"),
+            ),
+        };
         Ok(format!(
-            "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}`, \
-             maxIf(`{BUCKET_COLUMN}`, `{ROWS_COLUMN}` > 0) OVER () AS `{LATEST_COLUMN}` \
-             FROM ({whole} ORDER BY {}{fill})) \
-             WHERE `{SEEN_COLUMN}` > 0 AND `{BUCKET_COLUMN}` <= `{LATEST_COLUMN}`",
+            "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}`{latest} \
+             FROM ({whole} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0{through_data}",
             shown.join(", "),
             sorting.join(", ")
         ))

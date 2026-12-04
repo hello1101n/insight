@@ -115,6 +115,16 @@ pub(crate) struct MetricQuery {
     top: Option<Box<Top>>,
     #[serde(default)]
     grain: Option<PinnedGrain>,
+    #[serde(default)]
+    fill_to: FillTo,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FillTo {
+    #[default]
+    Window,
+    Data,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

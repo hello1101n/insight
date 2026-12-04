@@ -411,9 +411,7 @@ fn the_groups_rank_before_the_fill_so_it_fills_only_the_kept_places() {
         "each place fills as one series: {sql}"
     );
     assert!(
-        sql.ends_with(
-            "WHERE `__seen` > 0 AND `bucket` <= `__latest` ORDER BY `bucket`, `__place` LIMIT 1000"
-        ),
+        sql.ends_with("WHERE `__seen` > 0 ORDER BY `bucket`, `__place` LIMIT 1000"),
         "{sql}"
     );
 }

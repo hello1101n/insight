@@ -299,10 +299,7 @@ fn a_windowed_child_fills_its_empty_buckets_and_is_not_cut() {
         sql.contains(" ORDER BY `team`, `bucket` WITH FILL FROM "),
         "{sql}"
     );
-    assert!(
-        sql.ends_with(" WHERE `__seen` > 0 AND `bucket` <= `__latest`"),
-        "{sql}"
-    );
+    assert!(sql.ends_with(" WHERE `__seen` > 0"), "{sql}");
 }
 
 #[test]
