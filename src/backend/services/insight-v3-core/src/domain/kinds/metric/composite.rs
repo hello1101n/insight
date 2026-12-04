@@ -169,7 +169,7 @@ impl Children {
             };
             let compiled = child
                 .query
-                .compile_subquery(people, window, engine, over, composite.limit())
+                .compile_subquery(people, window, engine, over, composite.row_limit())
                 .map_err(|source| CompositeError::Compile {
                     alias: child.alias.as_str().to_owned(),
                     source,

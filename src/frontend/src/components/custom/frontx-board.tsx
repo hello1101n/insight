@@ -95,7 +95,7 @@ const host: DashboardHost = {
       queryClient.query(
         dashboardWidgetResultQuery(run.dashboard, run.widget.id, asked)
       );
-    // INVARIANT: a failed previous or periods run leaves the stat without that part, as a failed previous run does in the current renderer.
+    // INVARIANT: a failed previous or periods run drops only its part: the change or sparkline of a stat, the period before of a chart, or the trends of a table.
     const optional = (asked: RunOptions | undefined) =>
       asked && ran(asked).catch(() => null);
 
@@ -189,7 +189,11 @@ function failureTexts(admin: boolean): FrameTexts["cannotBeShownFor"] {
 let root: DashboardRoot | undefined;
 
 const appRoot = () =>
-  (root ??= new DashboardRoot({ host, onFailure: reportFailure }));
+  (root ??= new DashboardRoot({
+    host,
+    onFailure: reportFailure,
+    keepWhileReloading: true,
+  }));
 
 function subscribeTheme(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
@@ -275,7 +279,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     const place = board.places.get(widgetId);
     if (!editable || !widget || place === undefined) return [];
 
-    return [widgetMenu.action(widget, place)];
+    return [widgetMenu.action(widget, place, board.key)];
   };
 
   const openMark = ({ widgetId, mark, answer }: MarkPick) => {

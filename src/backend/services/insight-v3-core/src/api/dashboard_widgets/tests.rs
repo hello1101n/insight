@@ -16,6 +16,7 @@ use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
 mod point;
+mod trends;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -88,7 +89,7 @@ fn per_team(table: &str, measure: &Value) -> Value {
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Case {
     widget: &'static str,
     metric: Value,
@@ -97,9 +98,10 @@ struct Case {
     labels: Option<Value>,
     currencies: Option<Value>,
     grain: Option<Value>,
+    groups: Option<Value>,
 }
 
-fn cases() -> [Case; 5] {
+fn cases() -> [Case; 6] {
     [
         Case {
             widget: "over-a-dataset",
@@ -116,6 +118,7 @@ fn cases() -> [Case; 5] {
             labels: Some(json!({ "review": "Review time" })),
             currencies: None,
             grain: None,
+            groups: None,
         },
         Case {
             widget: "over-a-table",
@@ -143,6 +146,7 @@ fn cases() -> [Case; 5] {
             labels: None,
             currencies: Some(json!({ "spend": "USD" })),
             grain: Some(json!("month")),
+            groups: Some(json!(["pipeline_name"])),
         },
         Case {
             widget: "combined",
@@ -160,6 +164,7 @@ fn cases() -> [Case; 5] {
             labels: Some(json!({ "rate": "Minutes per deploy" })),
             currencies: None,
             grain: None,
+            groups: Some(json!(["team"])),
         },
         Case {
             widget: "plain-count",
@@ -167,11 +172,7 @@ fn cases() -> [Case; 5] {
                 "dataset": "commits",
                 "fields": [{ "agg": "count", "type": "int", "as_name": "total" }]
             }),
-            percents: None,
-            units: None,
-            labels: None,
-            currencies: None,
-            grain: None,
+            ..Case::default()
         },
         Case {
             widget: "not-compilable",
@@ -179,11 +180,21 @@ fn cases() -> [Case; 5] {
                 "dataset": "never_declared",
                 "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "review", "unit": "h" }]
             }),
+            ..Case::default()
+        },
+        Case {
+            widget: "per-bucket-and-team",
+            metric: json!({
+                "dataset": "commits",
+                "fields": [{ "field": "day", "type": "string", "as_name": "team" }, { "agg": "count", "type": "int", "as_name": "total" }],
+                "group_by": ["bucket", "team"]
+            }),
             percents: None,
             units: None,
             labels: None,
             currencies: None,
             grain: None,
+            groups: Some(json!(["team"])),
         },
     ]
 }
@@ -225,7 +236,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_columns_of_its_metric()
+async fn each_listed_widget_names_the_percent_duration_labelled_currency_and_group_columns_of_its_metric()
 -> R {
     let harness = Harness::new();
     let cases = cases();
@@ -256,6 +267,7 @@ async fn each_listed_widget_names_the_percent_duration_labelled_and_currency_col
             "{id}: {widget}"
         );
         assert_eq!(widget.get("grain"), case.grain.as_ref(), "{id}: {widget}");
+        assert_eq!(widget.get("groups"), case.groups.as_ref(), "{id}: {widget}");
     }
 
     Ok(())
@@ -320,6 +332,73 @@ async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_t
         assert_eq!(
             drawn["detail_windowed"],
             json!(windowed),
+            "{widget}: {drawn}"
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_listed_chart_names_its_series_as_the_service_checks_them() -> R {
+    let harness = Harness::new();
+    let daily = json!({
+        "dataset": "commits",
+        "time": { "field": "occurred_at" },
+        "fields": [
+            { "agg": "count", "type": "int", "as_name": "total" },
+            { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines_added", "label": "Lines" }
+        ]
+    });
+    harness
+        .stored(DefinitionKind::Metric, "daily", &daily)
+        .await?;
+    let cases = [
+        (
+            "several",
+            json!({ "type": "line", "metric": "daily", "x": "bucket", "y": ["total", "lines_added"] }),
+            Some(json!({ "values": ["Total", "Lines"] })),
+        ),
+        (
+            "compared",
+            json!({ "type": "bar", "metric": "daily", "x": "bucket", "y": "lines_added", "compare": true }),
+            Some(json!({ "values": ["Lines"], "previous": "Previous period" })),
+        ),
+        (
+            "split",
+            json!({ "type": "area", "metric": "daily", "x": "bucket", "y": "total", "series": "lines_added" }),
+            None,
+        ),
+        (
+            "tabled",
+            json!({ "type": "table", "metric": "daily", "columns": ["total"] }),
+            None,
+        ),
+    ];
+    for (widget, body, _) in &cases {
+        harness.stored(DefinitionKind::Widget, widget, body).await?;
+    }
+    let items: Vec<Value> = cases
+        .iter()
+        .map(|(widget, ..)| json!({ "widget": widget }))
+        .collect();
+    harness
+        .stored(
+            DefinitionKind::Dashboard,
+            BOARD,
+            &json!({ "title": "Board", "items": items }),
+        )
+        .await?;
+
+    let (status, listed) = harness.listed().await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let widgets = listed["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(widgets.len(), cases.len(), "{listed}");
+    for ((widget, _, names), drawn) in cases.iter().zip(&widgets) {
+        assert_eq!(
+            drawn.get("series_names"),
+            names.as_ref(),
             "{widget}: {drawn}"
         );
     }

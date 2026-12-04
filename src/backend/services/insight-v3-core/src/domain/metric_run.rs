@@ -9,15 +9,38 @@ use super::query::composite::{Composite, CompositeError};
 use super::query::metric::Metric;
 use super::query::metric_query::over::Over;
 use super::query::metric_query::{
-    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunResult,
+    ColumnKind, CompiledQuery, MetricQuery, MetricQueryError, MetricRunner, People, RunPeriods,
+    RunResult, rows_each_period,
 };
-use super::query::time_window::{Grain, Period, Window, WindowRequest, moment};
+use super::query::time_window::{Grain, Window, WindowRequest, moment};
 use super::query::undated::UndatedCount;
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 use crate::domain::query::metric_query::TableEngine;
 
 const DATE_CHARS: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowCap {
+    Default,
+    EachPeriod,
+}
+
+impl RowCap {
+    fn over(
+        self,
+        request: &WindowRequest,
+        now: DateTime<Utc>,
+        pinned: Option<Grain>,
+    ) -> Result<Option<u32>, CustomError> {
+        match self {
+            Self::Default => Ok(None),
+            Self::EachPeriod => Ok(rows_each_period(
+                &MetricRuns::resolve(request, now)?.grained(pinned),
+            )),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Prepared {
@@ -189,7 +212,8 @@ impl<'a> MetricRuns<'a> {
                 let children = self.children_of(composite).await?;
                 let kinds = children.column_kinds(false);
                 (
-                    self.run_composite(composite, children, request).await?,
+                    self.run_composite(composite, children, request, Utc::now())
+                        .await?,
                     kinds,
                 )
             }
@@ -208,12 +232,12 @@ impl<'a> MetricRuns<'a> {
         request: &WindowRequest,
     ) -> Result<(RunResult, Vec<(String, ColumnKind)>), CustomError> {
         let Some(named) = query.dataset() else {
-            let result = self.run_over_table(query, request).await?;
+            let result = self.run_over_table(query, request, Utc::now()).await?;
             return Ok((result, query.column_kinds(None, false)));
         };
         let (declaration, table) = self.ready_dataset(named).await?;
         let result = self
-            .run_over_ready_dataset(query, &declaration, &table, request)
+            .run_over_ready_dataset(query, &declaration, &table, request, Utc::now())
             .await?;
 
         Ok((result, query.column_kinds(Some(&declaration), false)))
@@ -224,19 +248,39 @@ impl<'a> MetricRuns<'a> {
         name: &DefinitionId,
         request: &WindowRequest,
     ) -> Result<RunResult, CustomError> {
-        let metric = match self.metric_of(name).await? {
+        self.run_within(name, request, RowCap::Default).await
+    }
+
+    pub(crate) async fn run_within(
+        &self,
+        name: &DefinitionId,
+        request: &WindowRequest,
+        rows: RowCap,
+    ) -> Result<RunResult, CustomError> {
+        let now = Utc::now();
+        let metric = self.metric_of(name).await?;
+
+        let mut metric = match metric {
             Metric::Query(query) => query,
-            Metric::Composite(composite) => {
+            Metric::Composite(mut composite) => {
                 let children = self.children_of(&composite).await?;
-                return self.run_composite(&composite, children, request).await;
+                let cap = rows.over(request, now, children.grain())?;
+                if let Some(cap) = cap.filter(|_| !composite.names_a_limit()) {
+                    composite.read_up_to(cap);
+                }
+                return self.run_composite(&composite, children, request, now).await;
             }
         };
+        let cap = rows.over(request, now, metric.pinned_grain())?;
+        if let Some(cap) = cap.filter(|_| !metric.names_a_limit()) {
+            metric.read_up_to(cap);
+        }
 
         let Some(named) = metric.dataset() else {
-            return self.run_over_table(&metric, request).await;
+            return self.run_over_table(&metric, request, now).await;
         };
 
-        self.run_over_dataset(&metric, named, request).await
+        self.run_over_dataset(&metric, named, request, now).await
     }
 
     pub(crate) async fn prepare(
@@ -312,8 +356,8 @@ impl<'a> MetricRuns<'a> {
         composite: &Composite,
         mut children: Children,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
-        let now = Utc::now();
         let window = Self::resolve(request, now)?.grained(children.grain());
         children
             .read_engines(self.metrics)
@@ -335,10 +379,12 @@ impl<'a> MetricRuns<'a> {
             .map_err(CustomError::Run)?;
         result.clock = children.clock();
         result.reached_limit |= reached(composite.imposed_limit(), &result);
-        if composite.answers_one_row_per_bucket() {
-            result.periods = periods_of(&window, now, &result);
-        }
-        label_opening_bucket(&window, &mut result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            composite.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -347,6 +393,7 @@ impl<'a> MetricRuns<'a> {
         &self,
         metric: &MetricQuery,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         metric.check_table().map_err(CustomError::Compile)?;
 
@@ -355,7 +402,6 @@ impl<'a> MetricRuns<'a> {
             .engine_of(metric.database(), metric.table_name())
             .await
             .map_err(CustomError::Run)?;
-        let now = Utc::now();
         let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_window(self.metrics.people(), &window, engine, None)
@@ -366,10 +412,12 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of_table(metric);
         result.reached_limit |= reached(metric.imposed_limit(), &result);
-        if metric.answers_one_row_per_bucket() {
-            result.periods = periods_of(&window, now, &result);
-        }
-        label_opening_bucket(&window, &mut result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -398,10 +446,11 @@ impl<'a> MetricRuns<'a> {
         metric: &MetricQuery,
         named: &str,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         let (declaration, table) = self.ready_dataset(named).await?;
 
-        self.run_over_ready_dataset(metric, &declaration, &table, request)
+        self.run_over_ready_dataset(metric, &declaration, &table, request, now)
             .await
     }
 
@@ -411,10 +460,10 @@ impl<'a> MetricRuns<'a> {
         declaration: &Declaration,
         table: &str,
         request: &WindowRequest,
+        now: DateTime<Utc>,
     ) -> Result<RunResult, CustomError> {
         let over = self.over_of(declaration, table);
 
-        let now = Utc::now();
         let window = Self::resolve(request, now)?.grained(metric.pinned_grain());
         let compiled = metric
             .compile_over(self.metrics.people(), &window, over)
@@ -431,10 +480,12 @@ impl<'a> MetricRuns<'a> {
             .await?;
         result.clock = EffectiveClock::of(metric, declaration);
         result.reached_limit |= reached(metric.imposed_limit(), &result);
-        if metric.answers_one_row_per_bucket() {
-            result.periods = periods_of(&window, now, &result);
-        }
-        label_opening_bucket(&window, &mut result);
+        bucketed(
+            &window,
+            now,
+            &mut result,
+            metric.answers_one_row_per_bucket(),
+        );
 
         Ok(result)
     }
@@ -444,7 +495,7 @@ impl<'a> MetricRuns<'a> {
             let unranged = WindowRequest::parse(None, None)
                 .map_err(|error| CustomError::Compile(error.into()))?;
 
-            return self.run_over_table(metric, &unranged).await;
+            return self.run_over_table(metric, &unranged, Utc::now()).await;
         };
         let (declaration, table) = self.ready_dataset(named).await?;
 
@@ -567,7 +618,18 @@ fn missing_metric(id: &DefinitionId) -> CustomError {
     }
 }
 
-fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option<Vec<Period>> {
+// INVARIANT: periods find their rows by the bucket each row holds, so they read the buckets before the opening one takes its label.
+fn bucketed(window: &Window, now: DateTime<Utc>, result: &mut RunResult, one_row_per_period: bool) {
+    result.periods = periods_of(window, now, result, one_row_per_period);
+    label_opening_bucket(window, result);
+}
+
+fn periods_of(
+    window: &Window,
+    now: DateTime<Utc>,
+    result: &RunResult,
+    one_row_per_period: bool,
+) -> Option<RunPeriods> {
     let at = result
         .columns
         .iter()
@@ -578,7 +640,9 @@ fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option
         .map(|row| row.get(at)?.as_str().and_then(moment))
         .collect();
 
-    window.periods(now, &buckets)
+    let periods = window.periods(now, &buckets)?;
+
+    Some(RunPeriods::of(periods, one_row_per_period))
 }
 
 fn label_opening_bucket(window: &Window, result: &mut RunResult) {
