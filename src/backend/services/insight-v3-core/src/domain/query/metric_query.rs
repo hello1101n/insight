@@ -13,14 +13,14 @@ mod top;
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
 use crate::domain::kinds::dataset::declaration::{
     BUCKET_COLUMN, Declaration, FieldType as DeclaredType,
 };
 use crate::domain::personal::SettingsError;
-use crate::domain::query::time_window::MaximumRange;
+use crate::domain::query::time_window::{Grain, MaximumRange};
 
 pub(crate) use agg::Agg;
 pub(crate) use compiler::{
@@ -98,9 +98,10 @@ pub(crate) struct MetricQuery {
     #[serde(default)]
     table: String,
     #[serde(default)]
-    time: Option<TimeField>,
+    time: Option<Box<TimeField>>,
     #[serde(default)]
     max_range: Option<String>,
+    #[serde(deserialize_with = "named_fields")]
     fields: Vec<Field>,
     #[serde(default)]
     group_by: Vec<String>,
@@ -112,6 +113,10 @@ pub(crate) struct MetricQuery {
     limit: Option<u32>,
     #[serde(default)]
     top: Option<Box<Top>>,
+    #[serde(default)]
+    grain: Option<PinnedGrain>,
+    #[serde(default)]
+    fill_to: FillTo,
     #[serde(skip)]
     cap: Option<u32>,
 }
@@ -123,9 +128,65 @@ pub(crate) struct Ranking<'a> {
     pub(crate) other: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FillTo {
+    #[default]
+    Window,
+    Data,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PinnedGrain {
+    Hour,
+    Day,
+    Week,
+    Month,
+}
+
+impl From<PinnedGrain> for Grain {
+    fn from(pinned: PinnedGrain) -> Self {
+        match pinned {
+            PinnedGrain::Hour => Self::Hour,
+            PinnedGrain::Day => Self::Day,
+            PinnedGrain::Week => Self::Week,
+            PinnedGrain::Month => Self::Month,
+        }
+    }
+}
+
+// INVARIANT: a refused field names its place and its `as_name`, which a bare serde error leaves out.
+fn named_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
+    let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
+
+    written
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let at = match value.get("as_name").and_then(serde_json::Value::as_str) {
+                Some(name) => format!("fields[{index}] `{name}`"),
+                None => format!("fields[{index}]"),
+            };
+            if value.get("divide").is_some() && value.get("type").is_none() {
+                return Err(de::Error::custom(format!(
+                    "{at} has no `type`; a `divide` answers a number, so give it \
+                     \"type\": \"float\""
+                )));
+            }
+
+            Field::deserialize(value).map_err(|error| de::Error::custom(format!("{at}: {error}")))
+        })
+        .collect()
+}
+
 impl MetricQuery {
     pub(crate) fn dataset(&self) -> Option<&str> {
         self.dataset.as_deref()
+    }
+
+    pub(crate) fn pinned_grain(&self) -> Option<Grain> {
+        self.grain.map(Grain::from)
     }
 
     pub(crate) fn addresses_a_relation(&self) -> bool {
@@ -148,7 +209,7 @@ impl MetricQuery {
             filter.physical_keys(&format!("filters[{index}]"), &mut reached);
         }
 
-        if let Some(time) = self.time.as_ref() {
+        if let Some(time) = self.time.as_deref() {
             time.physical_keys("time", &mut reached);
         }
 
@@ -187,7 +248,7 @@ impl MetricQuery {
             }
         }
 
-        if let Some(read) = self.time.as_ref().and_then(TimeField::reads) {
+        if let Some(read) = self.time.as_deref().and_then(TimeField::reads) {
             named.push(Reference {
                 at: "time.field".to_owned(),
                 field: read,
@@ -262,7 +323,7 @@ impl MetricQuery {
     }
 
     pub(crate) fn own_clock(&self) -> Option<&str> {
-        self.time.as_ref().and_then(TimeField::reads)
+        self.time.as_deref().and_then(TimeField::reads)
     }
     pub(crate) fn database(&self) -> Option<&str> {
         self.split().0
@@ -273,7 +334,7 @@ impl MetricQuery {
     }
 
     pub(crate) fn table_clock(&self) -> Option<&str> {
-        let time = self.time.as_ref()?;
+        let time = self.time.as_deref()?;
 
         time.column.as_deref().or(time.json.as_deref())
     }
@@ -313,11 +374,9 @@ impl MetricQuery {
     }
 
     pub(crate) fn adds_up(&self, column: &str) -> bool {
-        self.fields.iter().any(|field| {
-            field.as_name == column
-                && field.divide.is_none()
-                && field.agg.is_some_and(Agg::zero_without_rows)
-        })
+        self.fields
+            .iter()
+            .any(|field| field.as_name == column && field.zero_when_empty())
     }
 
     pub(crate) fn unit_of(&self, column: &str) -> Option<Unit> {
@@ -402,7 +461,7 @@ impl MetricQuery {
     pub(crate) fn has_clock(&self) -> Result<bool, MetricQueryError> {
         Ok(self
             .time
-            .as_ref()
+            .as_deref()
             .map(TimeField::source)
             .transpose()?
             .is_some())
@@ -442,7 +501,7 @@ pub(crate) struct Output<'a> {
     declaration: Option<&'a Declaration>,
 }
 
-impl<'a> Output<'a> {
+impl Output<'_> {
     pub(crate) fn carries_a_person(self) -> bool {
         match self.declaration {
             Some(declaration) => self
@@ -473,10 +532,6 @@ impl<'a> Output<'a> {
     pub(crate) fn unit(self) -> Option<Unit> {
         self.field.unit
     }
-
-    pub(crate) fn money(self) -> Option<&'a Money> {
-        self.field.money.as_ref()
-    }
 }
 
 #[derive(Debug)]
@@ -497,6 +552,7 @@ pub(crate) struct CompiledQuery {
     hidden: Vec<String>,
     numbered: bool,
     unfilled: bool,
+    grain: Option<Grain>,
 }
 
 impl CompiledQuery {
@@ -525,7 +581,16 @@ impl CompiledQuery {
             hidden: Vec::new(),
             numbered: false,
             unfilled,
+            grain: None,
         }
+    }
+
+    pub(crate) fn pinned(self, grain: Option<Grain>) -> Self {
+        Self { grain, ..self }
+    }
+
+    pub(crate) fn grain(&self) -> Option<Grain> {
+        self.grain
     }
 
     pub(crate) fn sql(&self) -> &str {
@@ -609,12 +674,19 @@ pub(crate) enum MetricQueryError {
     ClockSource,
     #[error("time type `{0}` is not datetime")]
     ClockType(String),
-    #[error("time source `{0}` cannot also be a metric filter")]
-    ClockFilter(String),
     #[error("`bucket` is reserved for a metric's time bucket")]
     BucketAlias,
-    #[error("a requested time range needs a metric time source")]
+    #[error(
+        "a requested time range needs a metric time source: add `time` naming the column that \
+         dates each row, such as {{\"time\": {{\"column\": \"created_at\"}}}}, or over a \
+         dataset a datetime `field`"
+    )]
     ClocklessWindow,
+    #[error(
+        "`{0}` reads `agg: last`, the value of the latest row by the metric's time, and this \
+         metric has no time source"
+    )]
+    LastWithoutClock(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     UnitOnText(String),
     #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]

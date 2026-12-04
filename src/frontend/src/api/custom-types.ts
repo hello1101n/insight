@@ -229,6 +229,7 @@ export interface DashboardWidget {
   records?: boolean;
   top?: MetricTop;
   orders_by_measure?: boolean;
+  grain?: "hour" | "day" | "week" | "month";
   groups?: string[];
   series_names?: SeriesNames;
 }

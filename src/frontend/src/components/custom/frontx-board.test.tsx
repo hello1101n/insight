@@ -259,6 +259,7 @@ describe("FrontxBoard", () => {
       shownRows: [[{ text: "1 Oct 2026", value: "2026-10-01" }, 3]],
       xOrder: [],
       yOrder: [],
+      grain: "day",
     });
   });
 

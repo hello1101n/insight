@@ -22,7 +22,7 @@ use crate::domain::drilldown::{
 };
 use crate::domain::kinds::widget::Role;
 use crate::domain::query::metric_query::{ColumnKind, MetricQueryError, Unit};
-use crate::domain::query::time_window::WindowRequest;
+use crate::domain::query::time_window::{Grain, WindowRequest};
 use crate::domain::surfaces::CustomError;
 
 pub(crate) const MAX_CONCURRENT_PAGES: usize = 8;
@@ -186,7 +186,13 @@ async fn page_metric(
     let name = DefinitionId::parse(&id)
         .map_err(|_| DrilldownApiError::malformed_id(DefinitionKind::Metric, &id))?;
 
-    read_page(&state, caller, &name, body, &[]).await
+    let grain = state
+        .metric_runs()
+        .grain_of(&name)
+        .await
+        .map_err(|error| drilldown_error(caller, DrilldownError::Custom(error), &name))?;
+
+    read_page(&state, caller, &name, body, &[], grain).await
 }
 
 pub(super) async fn read_page(
@@ -195,8 +201,9 @@ pub(super) async fn read_page(
     name: &DefinitionId,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
     roles: &[(Role, String)],
+    grain: Option<Grain>,
 ) -> Result<Response, CanonicalError> {
-    let asked = asked(body, roles)?;
+    let asked = asked(body, roles, grain)?;
 
     // INVARIANT: held across the read. The permit is this request's share of
     // MAX_CONCURRENT_PAGES, and the read is what it bounds.
@@ -213,6 +220,7 @@ pub(super) async fn read_page(
 fn asked(
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
     roles: &[(Role, String)],
+    grain: Option<Grain>,
 ) -> Result<Asked, CanonicalError> {
     let body = body.map_err(|error| DrilldownApiError::unreadable_body(&error))?;
     let written = match body {
@@ -227,6 +235,7 @@ fn asked(
 
     Ok(Asked {
         window,
+        grain,
         range: written.range,
         bucket: written.bucket,
         sort: written.sort.map(|sort| Sort {

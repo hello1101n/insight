@@ -12,6 +12,7 @@ use crate::domain::kinds::widget::{Role, SeriesNames};
 use crate::domain::metric_run::RowCap;
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{CompiledQuery, Currency, FieldLabel, Unit};
+use crate::domain::query::time_window::Grain;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct DrawnWidget {
@@ -33,6 +34,8 @@ pub(crate) struct DrawnWidget {
     top: Option<Top>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     orders_by_measure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grain: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     groups: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -98,13 +101,14 @@ impl Surfaces<'_> {
                 None => false,
             };
             let records = self.has_records(&stored.body).await?;
-            let (percents, units, currencies) = reading
+            let (percents, units, currencies, grain) = reading
                 .compiled
                 .map(|compiled| {
                     (
                         compiled.percents().to_vec(),
                         compiled.units().clone(),
                         compiled.currencies().clone(),
+                        compiled.grain().map(Grain::name),
                     )
                 })
                 .unwrap_or_default();
@@ -123,6 +127,7 @@ impl Surfaces<'_> {
                 records,
                 top: reading.top,
                 orders_by_measure: reading.orders_by_measure,
+                grain,
                 groups: reading.groups,
                 series_names,
             });
