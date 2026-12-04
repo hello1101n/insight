@@ -3768,3 +3768,28 @@ fn over_a_dataset_a_bucketed_run_fills_whole_series() {
         "the fill binds come last, after the window and any filter"
     );
 }
+
+#[test]
+fn a_chain_of_divides_that_each_reuse_one_result_compiles_in_one_pass() {
+    let mut fields = vec![json!({ "agg": "count", "type": "int", "as_name": "f0" })];
+    for step in 1..=40 {
+        let previous = format!("f{}", step - 1);
+        fields.push(json!({
+            "as_name": format!("f{step}"), "type": "float", "divide": [previous, previous]
+        }));
+    }
+    let metric = query(json!({ "table": "events", "fields": fields }));
+    let (sent, received) = std::sync::mpsc::channel();
+
+    std::thread::spawn(move || {
+        let compiled = metric.compile(&people());
+        let _ = sent.send(compiled.map(|_| ()).map_err(|error| error.to_string()));
+    });
+
+    let compiled = received
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap_or_else(|error| {
+            panic!("a lookup that visits each earlier field again per divide never ends: {error}")
+        });
+    assert!(compiled.is_ok(), "{compiled:?}");
+}

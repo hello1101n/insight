@@ -178,21 +178,22 @@ impl MetricQuery {
     fn currencies(&self) -> BTreeMap<String, Currency> {
         self.fields
             .iter()
-            .enumerate()
-            .filter_map(|(index, field)| {
-                let currency = self.held_currency(index)?;
-                Some((field.as_name.clone(), currency.clone()))
-            })
+            .zip(self.held_currencies())
+            .filter_map(|(field, currency)| Some((field.as_name.clone(), currency?.clone())))
             .collect()
     }
 
-    fn money_over_parts(&self, field: &Field) -> Result<(), MetricQueryError> {
+    fn money_over_parts(
+        &self,
+        field: &Field,
+        held: &[Option<&Currency>],
+    ) -> Result<(), MetricQueryError> {
         let (Some(money), Some((numerator, denominator))) = (&field.money, field.divided()?) else {
             return Ok(());
         };
         let read = [numerator, denominator]
             .into_iter()
-            .filter_map(|name| self.currency_of(name));
+            .filter_map(|name| self.currency_in(held, name));
 
         money
             .fits_over(read)
@@ -203,38 +204,50 @@ impl MetricQuery {
     }
 
     pub(crate) fn currency_of(&self, as_name: &str) -> Option<&Currency> {
+        self.currency_in(&self.held_currencies(), as_name)
+    }
+
+    fn currency_in<'a>(
+        &self,
+        held: &[Option<&'a Currency>],
+        as_name: &str,
+    ) -> Option<&'a Currency> {
         let index = self
             .fields
             .iter()
             .position(|field| field.as_name == as_name)?;
 
-        self.held_currency(index)
+        held.get(index).copied().flatten()
     }
 
     // INVARIANT: an amount of money divided by a value that is not money is money of the same
     // currency; money divided by money is a plain ratio.
-    fn held_currency(&self, index: usize) -> Option<&Currency> {
-        let field = self.fields.get(index)?;
-        if let Some(money) = &field.money {
-            return Some(money.currency());
-        }
-        if field.percent || field.unit.is_some() {
-            return None;
-        }
-        let Ok(Some((numerator, denominator))) = field.divided() else {
-            return None;
-        };
+    fn held_currencies(&self) -> Vec<Option<&Currency>> {
+        let mut held: Vec<Option<&Currency>> = Vec::with_capacity(self.fields.len());
 
-        let earlier = |name: &str| {
-            self.fields[..index]
-                .iter()
-                .rposition(|earlier| earlier.as_name == name)
-                .and_then(|at| self.held_currency(at))
-        };
-        match (earlier(numerator), earlier(denominator)) {
-            (Some(currency), None) => Some(currency),
-            (Some(_) | None, Some(_)) | (None, None) => None,
+        for (index, field) in self.fields.iter().enumerate() {
+            let earlier = |name: &str| {
+                self.fields[..index]
+                    .iter()
+                    .rposition(|earlier| earlier.as_name == name)
+                    .and_then(|at| held[at])
+            };
+            let currency = if let Some(money) = &field.money {
+                Some(money.currency())
+            } else if field.percent || field.unit.is_some() {
+                None
+            } else if let Ok(Some((numerator, denominator))) = field.divided() {
+                match (earlier(numerator), earlier(denominator)) {
+                    (Some(currency), None) => Some(currency),
+                    (Some(_) | None, Some(_)) | (None, None) => None,
+                }
+            } else {
+                None
+            };
+            held.push(currency);
         }
+
+        held
     }
 
     fn check_grouping(&self, as_names: &HashSet<&str>) -> Result<(), MetricQueryError> {
@@ -275,6 +288,7 @@ impl MetricQuery {
             handles: Vec::new(),
             binds: Vec::new(),
         };
+        let held = self.held_currencies();
 
         for (index, field) in self.fields.iter().enumerate() {
             check_name(&field.as_name)?;
@@ -299,7 +313,7 @@ impl MetricQuery {
                 .insert(field.as_name.clone(), result_type);
 
             if let Some(ratio) = field.ratio(&selection.as_names)? {
-                self.money_over_parts(field)?;
+                self.money_over_parts(field, &held)?;
                 selection.as_names.insert(field.as_name.as_str());
                 selection.parts.push(format!(
                     "{} AS `{}`",
