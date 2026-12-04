@@ -19,6 +19,7 @@ import {
   type DashboardRead,
   type DashboardWidget,
   type MetricResult,
+  type SeriesNames,
   type TableWidget,
   type Target,
   type Widget,
@@ -296,29 +297,36 @@ type Render = Record<string, unknown> & {
   series_tones?: Record<string, string>;
 };
 
-const PREVIOUS = "Previous period";
-
 // INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
-const PREVIOUS_SERIES = {
-  name: PREVIOUS,
+const previousSeries = (previous: string) => ({
+  name: previous,
   type: "line",
   line_style: "dashed",
   point_labels: "never",
-};
+});
 
 // INVARIANT: the host adds `previousRows` only to the answer of a compared chart whose previous run answered.
-const previousSeries = (point: PointOf) =>
-  `(has(response.previousRows) ? [{'name': ${cel(PREVIOUS)}, 'points': response.previousRows.map(c, ${point("c", "0", "1")})}] : [])`;
+const previousPoints = (previous: string, point: PointOf) =>
+  `(has(response.previousRows) ? [{'name': ${cel(previous)}, 'points': response.previousRows.map(c, ${point("c", "0", "1")})}] : [])`;
+
+// INVARIANT: the service names each series of a line, bar or area, so the legend shows the names it checked for repeats.
+const shownName = (
+  names: SeriesNames | undefined,
+  at: number,
+  column: string,
+  name: NameOf
+) => names?.values[at] ?? name(column);
 
 function oneSeries(
   widget: { x: string; y: string; compare?: boolean },
+  names: SeriesNames | undefined,
   name: NameOf,
   kind: string,
   format: ValueFormat | undefined,
   render: Render = {}
 ): Drawn {
-  const drawn = { name: name(widget.y), type: kind };
-  const compared = widget.compare === true;
+  const drawn = { name: shownName(names, 0, widget.y, name), type: kind };
+  const previous = widget.compare === true ? names?.previous : undefined;
 
   return chart(
     widget.x,
@@ -327,17 +335,19 @@ function oneSeries(
     format,
     {
       ...render,
-      ...(compared
+      ...(previous !== undefined
         ? {
-            series: [drawn, PREVIOUS_SERIES],
-            series_tones: { ...render.series_tones, [PREVIOUS]: "neutral" },
+            series: [drawn, previousSeries(previous)],
+            series_tones: { ...render.series_tones, [previous]: "neutral" },
             legend_position: "bottom",
           }
         : { series: [drawn], legend_position: "none" }),
     },
-    (point, value) => {
-      const current = `[{'name': ${value}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`;
-      return compared ? `${current} + ${previousSeries(point)}` : current;
+    (point) => {
+      const current = `[{'name': ${cel(drawn.name)}, 'points': response.rows.map(r, ${point("r", "x", "y")})}]`;
+      return previous !== undefined
+        ? `${current} + ${previousPoints(previous, point)}`
+        : current;
     }
   );
 }
@@ -345,13 +355,15 @@ function oneSeries(
 // INVARIANT: the columns share one y axis, so the axis takes the title of no column, and the legend names each series.
 function severalSeries(
   widget: { x: string; y: string[] },
+  names: SeriesNames | undefined,
   name: NameOf,
   kind: string,
   format: ValueFormat | undefined,
   render: Render
 ): Drawn {
-  const line = (read: string, point: PointOf) =>
-    `{'name': ${cel(name(read))}, 'points': response.rows.map(r, ${point("r", "x", column(read))})}`;
+  const named = widget.y.map((read, at) => shownName(names, at, read, name));
+  const line = (read: string, at: number, point: PointOf) =>
+    `{'name': ${cel(named[at])}, 'points': response.rows.map(r, ${point("r", "x", column(read))})}`;
 
   return chart(
     widget.x,
@@ -361,10 +373,11 @@ function severalSeries(
     {
       ...render,
       y_axis: { type: "value" },
-      series: widget.y.map((read) => ({ name: name(read), type: kind })),
+      series: named.map((shown) => ({ name: shown, type: kind })),
       legend_position: "bottom",
     },
-    (point) => `[${widget.y.map((read) => line(read, point)).join(", ")}]`
+    (point) =>
+      `[${widget.y.map((read, at) => line(read, at, point)).join(", ")}]`
   );
 }
 
@@ -477,10 +490,14 @@ function heatmap(
     };
   }
   if (!daily) {
-    return oneSeries({ x: widget.x, y: widget.value }, name, "bar", format, {
-      ...BARS,
-      value_labels: labels ? "always" : "never",
-    });
+    return oneSeries(
+      { x: widget.x, y: widget.value },
+      undefined,
+      name,
+      "bar",
+      format,
+      { ...BARS, value_labels: labels ? "always" : "never" }
+    );
   }
 
   return {
@@ -654,6 +671,7 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
 
 function drawn(
   widget: Widget,
+  names: SeriesNames | undefined,
   format: FormatOf,
   name: NameOf,
   daily: boolean,
@@ -674,6 +692,7 @@ function drawn(
       if (typeof widget.y !== "string") {
         return severalSeries(
           { x: widget.x, y: widget.y },
+          names,
           name,
           widget.type,
           shown,
@@ -683,6 +702,7 @@ function drawn(
       if (!widget.series) {
         return oneSeries(
           { x: widget.x, y: widget.y, compare: widget.compare },
+          names,
           name,
           widget.type,
           shown,
@@ -715,6 +735,7 @@ function drawn(
       if (typeof widget.y !== "string") {
         return severalSeries(
           { x: widget.x, y: widget.y },
+          names,
           name,
           "bar",
           shown,
@@ -737,6 +758,7 @@ function drawn(
       }
       return oneSeries(
         { x: widget.x, y: widget.y, compare: widget.compare },
+        names,
         name,
         "bar",
         shown,
@@ -956,6 +978,7 @@ export function frontxBoard(
 
     const shape = drawn(
       widget.body,
+      widget.series_names,
       formatOf(widget),
       nameOf(widget),
       daily,

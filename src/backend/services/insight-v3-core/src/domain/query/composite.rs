@@ -55,6 +55,7 @@ pub(crate) struct Composite {
     fields: Vec<Field>,
     order_by: Option<OrderBy>,
     limit: Option<u32>,
+    cap: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,6 +98,7 @@ impl TryFrom<RawComposite> for Composite {
             fields: raw.fields,
             order_by: raw.order_by,
             limit: raw.limit,
+            cap: None,
         })
     }
 }
@@ -197,7 +199,7 @@ impl Composite {
     }
 
     pub(crate) fn imposed_limit(&self) -> Option<u32> {
-        imposed_limit(self.limit)
+        imposed_limit(self.limit, self.cap)
     }
 
     pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
@@ -215,8 +217,12 @@ impl Composite {
         self.limit.is_some()
     }
 
-    pub(crate) fn limit(&self) -> Option<u32> {
-        self.limit
+    pub(crate) fn row_limit(&self) -> Option<u32> {
+        self.limit.or(self.cap)
+    }
+
+    pub(crate) fn read_up_to(&mut self, rows: u32) {
+        self.cap = Some(rows);
     }
 
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {

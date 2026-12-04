@@ -1,7 +1,7 @@
 import type {
   DashboardWidget,
   MetricResult,
-  RunPeriod,
+  RunPeriodRows,
   RunOptions,
   StatWidget,
 } from "@/api/custom-client";
@@ -17,8 +17,6 @@ import { rangeLabel, toRangeToken } from "@/lib/custom/time-range";
 const NO_PERIODS = "The run answered rows without their periods.";
 
 const MIDNIGHT = "T00:00:00Z";
-
-const BUCKET = "bucket";
 
 // INVARIANT: a FrontX sparkline holds at most 60 points.
 const SPARKLINE_POINTS = 60;
@@ -118,13 +116,6 @@ const numberOf = (value: unknown): number | null => {
   return Number.isFinite(read) ? read : null;
 };
 
-// INVARIANT: a service without `one_row_per_period` lists periods only for a run that answers one row per period.
-const periodsOfRows = ({
-  periods,
-  one_row_per_period,
-}: MetricResult): RunPeriod[] | undefined =>
-  one_row_per_period === false ? undefined : periods;
-
 // INVARIANT: the n-th period of the range lines up with the n-th period before it, and only two complete periods cover equal spans.
 function previousRows(
   drawn: MetricResult,
@@ -133,8 +124,8 @@ function previousRows(
 ): unknown[][] | undefined {
   const xAt = drawn.columns.indexOf(chart.x);
   const yAt = previous.columns.indexOf(chart.y);
-  const before = periodsOfRows(previous);
-  const current = periodsOfRows(drawn);
+  const before = previous.periods;
+  const current = drawn.periods;
   if (!before || !current) return undefined;
 
   const placeOf = new Map(
@@ -156,9 +147,11 @@ function previousRows(
   });
 }
 
-function completePeriods(result: MetricResult): unknown[][] | undefined {
-  const { columns, rows } = result;
-  const periods = periodsOfRows(result);
+function completePeriods({
+  columns,
+  rows,
+  periods,
+}: MetricResult): unknown[][] | undefined {
   if (rows.length === 0) return [];
   if (!periods) return undefined;
 
@@ -186,44 +179,47 @@ function pointOf(value: unknown, percent: boolean): number | null {
   return percent ? amount / 100 : amount;
 }
 
-// INVARIANT: a period names the first row of its bucket, and every row of one bucket holds the same bucket text, so that text places each row.
+const rowsOfPeriods = ({
+  periods,
+  period_rows,
+}: MetricResult): RunPeriodRows[] | undefined =>
+  period_rows ??
+  periods?.map(({ row, ...period }) => ({
+    ...period,
+    rows: row === null ? [] : [row],
+  }));
+
 function trendsByRow(
   series: MetricResult | null | undefined,
   widget: DashboardWidget,
   trended: string[]
 ): Map<string, Trend[]> {
   const trends = new Map<string, Trend[]>();
-  const bucketAt = series?.columns.indexOf(BUCKET) ?? -1;
+  const listed = series && rowsOfPeriods(series);
   const key = series && keyOf(series.columns, widget.groups ?? []);
-  if (!series?.periods || series.reached_limit || bucketAt < 0 || !key)
-    return trends;
+  if (!series || !listed || series.reached_limit || !key) return trends;
 
-  const shown = series.periods
+  const shown = listed
     .filter((period) => period.complete)
     .slice(-SPARKLINE_POINTS);
-  const positionOf = new Map(
-    shown.flatMap((period, position) =>
-      period.row === null ? [] : [[series.rows[period.row][bucketAt], position]]
-    )
-  );
   const valueAt = trended.map((column) => series.columns.indexOf(column));
   const percents = widget.percents ?? [];
 
-  for (const row of series.rows) {
-    const position = positionOf.get(row[bucketAt]);
-    if (position === undefined) continue;
-
-    const lines =
-      trends.get(key(row)) ??
-      trended.map((): Trend => Array.from(shown, () => null));
-    trends.set(key(row), lines);
-    trended.forEach((column, index) => {
-      lines[index][position] = pointOf(
-        row[valueAt[index]],
-        percents.includes(column)
-      );
-    });
-  }
+  shown.forEach((period, position) => {
+    for (const at of period.rows) {
+      const row = series.rows[at];
+      const lines =
+        trends.get(key(row)) ??
+        trended.map((): Trend => Array.from(shown, () => null));
+      trends.set(key(row), lines);
+      trended.forEach((column, index) => {
+        lines[index][position] = pointOf(
+          row[valueAt[index]],
+          percents.includes(column)
+        );
+      });
+    }
+  });
 
   return trends;
 }

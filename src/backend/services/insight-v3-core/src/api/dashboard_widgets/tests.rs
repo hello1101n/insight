@@ -16,6 +16,7 @@ use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
 mod point;
+mod trends;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -332,6 +333,73 @@ async fn each_listed_widget_says_whether_the_detail_metric_its_drilldown_reads_t
         assert_eq!(
             drawn["detail_windowed"],
             json!(windowed),
+            "{widget}: {drawn}"
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_listed_chart_names_its_series_as_the_service_checks_them() -> R {
+    let harness = Harness::new();
+    let daily = json!({
+        "dataset": "commits",
+        "time": { "field": "occurred_at" },
+        "fields": [
+            { "agg": "count", "type": "int", "as_name": "total" },
+            { "field": "lines", "type": "int", "agg": "sum", "as_name": "lines_added", "label": "Lines" }
+        ]
+    });
+    harness
+        .stored(DefinitionKind::Metric, "daily", &daily)
+        .await?;
+    let cases = [
+        (
+            "several",
+            json!({ "type": "line", "metric": "daily", "x": "bucket", "y": ["total", "lines_added"] }),
+            Some(json!({ "values": ["Total", "Lines"] })),
+        ),
+        (
+            "compared",
+            json!({ "type": "bar", "metric": "daily", "x": "bucket", "y": "lines_added", "compare": true }),
+            Some(json!({ "values": ["Lines"], "previous": "Previous period" })),
+        ),
+        (
+            "split",
+            json!({ "type": "area", "metric": "daily", "x": "bucket", "y": "total", "series": "lines_added" }),
+            None,
+        ),
+        (
+            "tabled",
+            json!({ "type": "table", "metric": "daily", "columns": ["total"] }),
+            None,
+        ),
+    ];
+    for (widget, body, _) in &cases {
+        harness.stored(DefinitionKind::Widget, widget, body).await?;
+    }
+    let items: Vec<Value> = cases
+        .iter()
+        .map(|(widget, ..)| json!({ "widget": widget }))
+        .collect();
+    harness
+        .stored(
+            DefinitionKind::Dashboard,
+            BOARD,
+            &json!({ "title": "Board", "items": items }),
+        )
+        .await?;
+
+    let (status, listed) = harness.listed().await?;
+
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let widgets = listed["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(widgets.len(), cases.len(), "{listed}");
+    for ((widget, _, names), drawn) in cases.iter().zip(&widgets) {
+        assert_eq!(
+            drawn.get("series_names"),
+            names.as_ref(),
             "{widget}: {drawn}"
         );
     }

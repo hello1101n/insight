@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::WidgetError;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
@@ -9,7 +9,6 @@ use crate::domain::query::metric_query::{ColumnKind, FieldLabel};
 const FEWEST_VALUES: usize = 2;
 // INVARIANT: the FrontX palette holds 8 colours, and a ninth series takes the colour of the first.
 const MOST_VALUES: usize = 8;
-// INVARIANT: this is PREVIOUS in frontx-board.ts, the name of the dashed series of a compared chart.
 const PREVIOUS_SERIES: &str = "Previous period";
 
 #[derive(Debug, Deserialize)]
@@ -26,6 +25,13 @@ impl Values {
             Self::Several(columns) => columns.iter().map(String::as_str).collect(),
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SeriesNames {
+    values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<&'static str>,
 }
 
 #[derive(Debug)]
@@ -58,23 +64,39 @@ impl Chart<'_> {
         Ok(())
     }
 
+    pub(super) fn names(&self, labels: &BTreeMap<String, FieldLabel>) -> Option<SeriesNames> {
+        if self.series.is_some() {
+            return None;
+        }
+
+        Some(SeriesNames {
+            values: self
+                .y
+                .columns()
+                .into_iter()
+                .map(|column| shown_name(column, labels))
+                .collect(),
+            previous: self.compare.then_some(PREVIOUS_SERIES),
+        })
+    }
+
     pub(super) fn check_names(
         &self,
         labels: &BTreeMap<String, FieldLabel>,
     ) -> Result<(), WidgetError> {
-        let mut names: Vec<String> = self
-            .y
-            .columns()
-            .into_iter()
-            .map(|column| shown_name(column, labels))
+        let Some(shown) = self.names(labels) else {
+            return Ok(());
+        };
+        let names: Vec<&str> = shown
+            .values
+            .iter()
+            .map(String::as_str)
+            .chain(shown.previous)
             .collect();
-        if self.compare {
-            names.push(PREVIOUS_SERIES.to_owned());
-        }
 
         for (index, name) in names.iter().enumerate() {
             if names[..index].contains(name) {
-                return Err(WidgetError::RepeatedSeriesName(name.clone()));
+                return Err(WidgetError::RepeatedSeriesName((*name).to_owned()));
             }
         }
 
@@ -106,7 +128,6 @@ impl Chart<'_> {
     }
 }
 
-// INVARIANT: this is nameOf in frontx-board.ts, which names each series of a chart.
 fn shown_name(column: &str, labels: &BTreeMap<String, FieldLabel>) -> String {
     if let Some(label) = labels.get(column) {
         return label.as_str().to_owned();

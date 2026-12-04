@@ -339,8 +339,7 @@ async fn a_ranged_run_buckets_its_rows_lists_its_periods_and_says_how_many_had_n
                 { "start": "2026-09-09T00:00:00Z", "end": "2026-09-10T00:00:00Z", "complete": true, "row": null },
                 { "start": "2026-09-10T00:00:00Z", "end": "2026-09-11T00:00:00Z", "complete": true, "row": 0 },
                 { "start": "2026-09-11T00:00:00Z", "end": "2026-09-12T00:00:00Z", "complete": true, "row": null }
-            ],
-            "one_row_per_period": true
+            ]
         })
     );
 
@@ -349,7 +348,7 @@ async fn a_ranged_run_buckets_its_rows_lists_its_periods_and_says_how_many_had_n
 }
 
 #[tokio::test]
-async fn a_run_that_can_answer_many_rows_a_period_names_the_first_row_of_each_and_says_so() -> R {
+async fn a_run_that_can_answer_many_rows_a_period_lists_every_row_of_each_and_no_single_row() -> R {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let upstream = Router::new().route(
@@ -393,14 +392,14 @@ async fn a_run_that_can_answer_many_rows_a_period_names_the_first_row_of_each_an
     assert_eq!(response.status(), StatusCode::OK);
     let answer = response.json().await;
     assert_eq!(
-        answer["periods"],
+        answer["period_rows"],
         json!([
-            { "start": "2026-09-09T00:00:00Z", "end": "2026-09-10T00:00:00Z", "complete": true, "row": 1 },
-            { "start": "2026-09-10T00:00:00Z", "end": "2026-09-11T00:00:00Z", "complete": true, "row": null },
-            { "start": "2026-09-11T00:00:00Z", "end": "2026-09-12T00:00:00Z", "complete": true, "row": 0 }
+            { "start": "2026-09-09T00:00:00Z", "end": "2026-09-10T00:00:00Z", "complete": true, "rows": [1] },
+            { "start": "2026-09-10T00:00:00Z", "end": "2026-09-11T00:00:00Z", "complete": true, "rows": [] },
+            { "start": "2026-09-11T00:00:00Z", "end": "2026-09-12T00:00:00Z", "complete": true, "rows": [0, 2] }
         ])
     );
-    assert_eq!(answer["one_row_per_period"], json!(false));
+    assert_eq!(answer.get("periods"), None, "{answer}");
 
     server.abort();
     Ok(())

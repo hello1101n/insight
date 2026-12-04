@@ -16,8 +16,9 @@ use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::metric::answerable::effective_clock;
 use crate::domain::kinds::metric::composite;
 use crate::domain::query::metric::Metric;
-use crate::domain::query::metric_query::{ColumnKind, MetricQuery};
+use crate::domain::query::metric_query::{ColumnKind, FieldLabel, MetricQuery};
 
+pub(crate) use chart::SeriesNames;
 use chart::{Chart, Values};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
 use table::TableColumn;
@@ -804,6 +805,23 @@ pub(crate) fn roles(body: &Value) -> Vec<(Role, String)> {
         .into_iter()
         .map(|(role, column)| (role, column.to_owned()))
         .collect()
+}
+
+pub(crate) fn series_names(
+    body: &Value,
+    labels: &BTreeMap<String, FieldLabel>,
+) -> Option<SeriesNames> {
+    let widget = Widget::deserialize(body).ok()?;
+
+    widget.chart()?.names(labels)
+}
+
+pub(crate) fn draws_trends(body: &Value) -> bool {
+    let Ok(Widget::Table { columns, .. }) = Widget::deserialize(body) else {
+        return false;
+    };
+
+    columns.iter().any(TableColumn::draws_a_sparkline)
 }
 
 pub(crate) fn drilled_metric(body: &Value) -> Option<&str> {

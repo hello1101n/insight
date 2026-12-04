@@ -24,7 +24,7 @@ use crate::domain::query::time_window::MaximumRange;
 
 pub(crate) use agg::Agg;
 pub(crate) use compiler::{
-    Bound, bound_by, imposed_limit, series_by_name, series_kept, whole_series,
+    Bound, bound_by, imposed_limit, rows_each_period, series_by_name, series_kept, whole_series,
 };
 
 use compiler::ROWS_COLUMN;
@@ -112,6 +112,8 @@ pub(crate) struct MetricQuery {
     limit: Option<u32>,
     #[serde(default)]
     top: Option<Box<Top>>,
+    #[serde(skip)]
+    cap: Option<u32>,
 }
 
 impl MetricQuery {
@@ -277,6 +279,10 @@ impl MetricQuery {
 
     pub(crate) fn names_a_limit(&self) -> bool {
         self.limit.is_some()
+    }
+
+    pub(crate) fn read_up_to(&mut self, rows: u32) {
+        self.cap = Some(rows);
     }
 
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {

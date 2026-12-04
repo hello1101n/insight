@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -14,6 +15,7 @@ use super::filter::FilterBind;
 use super::people::People;
 use super::{CompiledQuery, UndatedQuery};
 use crate::domain::access::PersonId;
+use crate::domain::query::time_window::Period;
 use crate::domain::query::undated::UndatedCount;
 
 const READ_ENGINE: &str = "SELECT engine FROM system.tables
@@ -41,10 +43,56 @@ pub(crate) struct RunResult {
     pub(crate) reached_limit: bool,
 }
 
+// INVARIANT: a client that reads `row` as the value of its period never meets a period of many rows.
 #[derive(Debug, Serialize)]
-pub(crate) struct RunPeriods {
-    pub(crate) periods: Vec<crate::domain::query::time_window::Period>,
-    pub(crate) one_row_per_period: bool,
+#[serde(untagged)]
+pub(crate) enum RunPeriods {
+    OneRowEach { periods: Vec<PeriodRow> },
+    ManyRowsEach { period_rows: Vec<PeriodRows> },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRow {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    row: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRows {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    rows: Vec<usize>,
+}
+
+impl RunPeriods {
+    pub(crate) fn of(periods: Vec<Period>, one_row_per_period: bool) -> Self {
+        if one_row_per_period {
+            let periods = periods
+                .into_iter()
+                .map(|period| PeriodRow {
+                    row: period.row(),
+                    start: period.start,
+                    end: period.end,
+                    complete: period.complete,
+                })
+                .collect();
+            return Self::OneRowEach { periods };
+        }
+
+        let period_rows = periods
+            .into_iter()
+            .map(|period| PeriodRows {
+                start: period.start,
+                end: period.end,
+                complete: period.complete,
+                rows: period.rows,
+            })
+            .collect();
+        Self::ManyRowsEach { period_rows }
+    }
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]

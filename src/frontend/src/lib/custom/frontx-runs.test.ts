@@ -96,13 +96,16 @@ function days(...listed: Day[]): MetricResult {
     };
   });
 
-  return {
-    columns: ["bucket", "n"],
-    rows,
-    periods,
-    one_row_per_period: true,
-  };
+  return { columns: ["bucket", "n"], rows, periods };
 }
+
+const manyRows = ({ periods, ...result }: MetricResult): MetricResult => ({
+  ...result,
+  period_rows: periods?.map(({ row, ...period }) => ({
+    ...period,
+    rows: row === null ? [] : [row],
+  })),
+});
 
 const WEEK_DAYS: Day[] = [
   ["2026-11-11", false, 4],
@@ -183,7 +186,7 @@ describe("a stat card over its range", () => {
       {
         drawn: one(53),
         previous: one(40),
-        periods: { ...WEEK, one_row_per_period: false },
+        periods: manyRows(WEEK),
       },
     ],
   ])("draws no sparkline when %s", (_, widget, results) => {
@@ -301,12 +304,6 @@ describe("a stat card over its last period", () => {
 
   it("shows the empty state when no period has rows", () => {
     expect(card(LAST, "P7D", { drawn: QUIET_WEEK })).toEqual({});
-  });
-
-  it("reads periods without one_row_per_period as one row a period, since an older service lists periods only for such runs", () => {
-    expect(
-      card(LAST, "P7D", { drawn: { ...WEEK, one_row_per_period: undefined } })
-    ).toEqual({ value: 16, reference_value: 8, sparkline: WEEK_LINE });
   });
 
   it("fails, rather than shows the empty state, when the run answers rows without their periods", () => {
@@ -460,13 +457,13 @@ describe("a table with sparkline columns", () => {
       ["Cobalt", 1, 10],
     ],
   };
-  const period = (day: string, complete: boolean, row: number | null) => {
+  const period = (day: string, complete: boolean, rows: number[]) => {
     const start = Date.parse(day);
     return {
       start: instant(start),
       end: instant(start + DAY_MS),
       complete,
-      row,
+      rows,
     };
   };
   const BUCKETS: MetricResult = {
@@ -478,14 +475,13 @@ describe("a table with sparkline columns", () => {
       ["2026-11-11 00:00:00", "Atlas", 7, 70],
       ["2026-11-12 00:00:00", "Borealis", 1, 20],
     ],
-    periods: [
-      period("2026-11-11", false, 3),
-      period("2026-11-12", true, 1),
-      period("2026-11-13", true, null),
-      period("2026-11-14", true, 0),
-      period("2026-11-15", false, null),
+    period_rows: [
+      period("2026-11-11", false, [3]),
+      period("2026-11-12", true, [1, 4]),
+      period("2026-11-13", true, []),
+      period("2026-11-14", true, [0, 2]),
+      period("2026-11-15", false, []),
     ],
-    one_row_per_period: false,
   };
 
   const grid = (results: CellResults) => {
@@ -504,6 +500,34 @@ describe("a table with sparkline columns", () => {
       ["Atlas", 9, [4, null, 5], [0.4, null, 0.6]],
       ["Borealis", 4, [1, null, 3], [0.2, null, 0.3]],
       ["Cobalt", 1, null, null],
+    ]);
+  });
+
+  it("reads the buckets of a run that answers one row a period from its periods", () => {
+    const total: DashboardWidget = { ...TRENDS, groups: [] };
+    const onePeriod = (day: string, row: number | null) => {
+      const { start, end, complete } = period(day, true, []);
+      return { start, end, complete, row };
+    };
+
+    const answer = cellAnswer(total, {
+      drawn: { columns: DRAWN.columns, rows: [DRAWN.rows[0]] },
+      periods: {
+        columns: ["bucket", "commits", "share"],
+        rows: [
+          ["2026-11-12 00:00:00", 4, 40],
+          ["2026-11-14 00:00:00", 5, 60],
+        ],
+        periods: [
+          onePeriod("2026-11-12", 0),
+          onePeriod("2026-11-13", null),
+          onePeriod("2026-11-14", 1),
+        ],
+      },
+    });
+
+    expect(answer.shownRows).toEqual([
+      ["Atlas", 9, 50, [4, null, 5], [0.4, null, 0.6]],
     ]);
   });
 
@@ -533,7 +557,7 @@ describe("a table with sparkline columns", () => {
     const long: MetricResult = {
       columns: BUCKETS.columns,
       rows: days.map((day, index) => [`${day} 00:00:00`, "Atlas", index, 0]),
-      periods: days.map((day, index) => period(day, true, index)),
+      period_rows: days.map((day, index) => period(day, true, [index])),
     };
 
     const [atlas] = grid({ drawn: DRAWN, periods: long }).rows;

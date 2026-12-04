@@ -75,6 +75,14 @@ const ACTIVITY: MetricResult = {
   ],
 };
 
+const manyRows = ({ periods, ...result }: MetricResult): MetricResult => ({
+  ...result,
+  period_rows: periods?.map(({ row, ...period }) => ({
+    ...period,
+    rows: row === null ? [] : [row],
+  })),
+});
+
 type ChartType = "line" | "area" | "bar";
 
 const chartOf = (type: ChartType, plotted: Record<string, unknown>) =>
@@ -85,10 +93,10 @@ describe("a chart of several y columns", () => {
     chartOf(type, { y: ["commits", "reviews"] });
 
   it.each(["line", "area", "bar"] as const)(
-    "draws each column of a %s as one series named by its label, with a legend and an untitled y axis",
+    "draws each column of a %s as one series named as the service names it, with a legend and an untitled y axis",
     (type) => {
       const widget = listed(several(type), {
-        labels: { commits: "Commits" },
+        series_names: { values: ["Commits", "Reviews"] },
       });
 
       expect(cellOf(widget).render).toMatchObject({
@@ -120,6 +128,16 @@ describe("a chart of several y columns", () => {
       });
     }
   );
+
+  it("takes the name of each series from the service, not from the name of its column", () => {
+    const widget = listed(several("line"), {
+      series_names: { values: ["Authored", "Reviewed"] },
+    });
+
+    expect(
+      drawn(widget, { drawn: ACTIVITY }).series.map(({ name }) => name)
+    ).toEqual(["Authored", "Reviewed"]);
+  });
 
   it("writes the values of several bars, and none over several lines, which can meet at one x", () => {
     expect(cellOf(listed(several("bar"))).render).toMatchObject({
@@ -157,6 +175,11 @@ describe("a chart of several y columns", () => {
 describe("a chart compared with the period before", () => {
   const compared = (type: ChartType, compare = true) =>
     chartOf(type, { y: "commits", compare });
+  const NAMES = { values: ["Commits"], previous: "Previous period" };
+  const shown = (
+    body: Widget,
+    extra: Partial<DashboardWidget> = {}
+  ): DashboardWidget => listed(body, { series_names: NAMES, ...extra });
 
   const WITH_A_GAP: MetricResult = {
     columns: ["bucket", "commits"],
@@ -169,7 +192,6 @@ describe("a chart compared with the period before", () => {
       day("2026-11-02", null),
       day("2026-11-03", 1),
     ],
-    one_row_per_period: true,
   };
   const BEFORE: MetricResult = {
     columns: ["bucket", "commits"],
@@ -179,13 +201,12 @@ describe("a chart compared with the period before", () => {
       ["2026-10-04", 7],
     ],
     periods: [day("2026-10-02", 0), day("2026-10-03", 1), day("2026-10-04", 2)],
-    one_row_per_period: true,
   };
 
   it.each(["line", "area", "bar"] as const)(
     "draws the period before beside a %s as a dashed grey line with no values, named in the legend",
     (type) => {
-      expect(cellOf(listed(compared(type))).render).toMatchObject({
+      expect(cellOf(shown(compared(type))).render).toMatchObject({
         series: [
           { name: "Commits", type },
           {
@@ -203,7 +224,7 @@ describe("a chart compared with the period before", () => {
 
   it("draws each value of the period before at the x of the period of the range it lines up with", () => {
     expect(
-      drawn(listed(compared("line")), { drawn: WITH_A_GAP, previous: BEFORE })
+      drawn(shown(compared("line")), { drawn: WITH_A_GAP, previous: BEFORE })
     ).toEqual({
       series: [
         {
@@ -234,7 +255,7 @@ describe("a chart compared with the period before", () => {
         day("2026-10-04", null),
       ],
     };
-    const shares = listed(compared("line"), { percents: ["commits"] });
+    const shares = shown(compared("line"), { percents: ["commits"] });
 
     expect(
       drawn(shares, { drawn: WITH_A_GAP, previous: sparse }).series[1]
@@ -264,11 +285,10 @@ describe("a chart compared with the period before", () => {
           complete: index > 0 && index < starts.length - 1,
           row: index,
         })),
-        one_row_per_period: true,
       };
     };
 
-    const points = drawn(listed(compared("line")), {
+    const points = drawn(shown(compared("line")), {
       drawn: quarter("2026-09-28", 10),
       previous: quarter("2026-06-29", 20),
     }).series[1].points;
@@ -307,7 +327,7 @@ describe("a chart compared with the period before", () => {
     ],
   ])("draws no point of the period before where %s", (_, range, before) => {
     expect(
-      drawn(listed(compared("line")), { drawn: range, previous: before })
+      drawn(shown(compared("line")), { drawn: range, previous: before })
         .series[1].points
     ).toEqual([
       { x: "Nov 1", y: 5 },
@@ -317,7 +337,7 @@ describe("a chart compared with the period before", () => {
 
   it("draws the range alone when the run of the period before fails", () => {
     expect(
-      drawn(listed(compared("bar")), { drawn: WITH_A_GAP, previous: null })
+      drawn(shown(compared("bar")), { drawn: WITH_A_GAP, previous: null })
         .series
     ).toHaveLength(1);
   });
@@ -325,17 +345,11 @@ describe("a chart compared with the period before", () => {
   it.each<[string, CellResults]>([
     [
       "the range can answer many rows a period",
-      {
-        drawn: { ...WITH_A_GAP, one_row_per_period: false },
-        previous: BEFORE,
-      },
+      { drawn: manyRows(WITH_A_GAP), previous: BEFORE },
     ],
     [
       "the period before can answer many rows a period",
-      {
-        drawn: WITH_A_GAP,
-        previous: { ...BEFORE, one_row_per_period: false },
-      },
+      { drawn: WITH_A_GAP, previous: manyRows(BEFORE) },
     ],
     [
       "the period before lists no periods",
@@ -343,12 +357,12 @@ describe("a chart compared with the period before", () => {
     ],
   ])("draws the range alone when %s", (_, results) => {
     expect(
-      drawn(listed(compared("line")), results).series.map(({ name }) => name)
+      drawn(shown(compared("line")), results).series.map(({ name }) => name)
     ).toEqual(["Commits"]);
   });
 
   it("keeps the colour a bar widget gives its series beside the grey of the period before", () => {
-    const toned = listed({
+    const toned = shown({
       type: "bar",
       metric: "m",
       x: "bucket",
@@ -364,7 +378,7 @@ describe("a chart compared with the period before", () => {
   });
 
   it("runs the window before a bounded range, and none over all time or on the current renderer", () => {
-    const widget = listed(compared("line"));
+    const widget = shown(compared("line"));
     const bounded = { range: RANGE, bucket: true };
 
     expect(cellRuns(widget, bounded).previous).toEqual({
@@ -376,12 +390,12 @@ describe("a chart compared with the period before", () => {
     ).toBeUndefined();
     expect(previousOptions(widget.body, bounded)).toBeUndefined();
     expect(
-      cellRuns(listed(compared("line", false)), bounded).previous
+      cellRuns(shown(compared("line", false)), bounded).previous
     ).toBeUndefined();
   });
 
   it("opens the rows of the range at the x of a picked mark", () => {
-    const answer = cellAnswer(listed(compared("line")), {
+    const answer = cellAnswer(shown(compared("line")), {
       drawn: WITH_A_GAP,
       previous: BEFORE,
     });

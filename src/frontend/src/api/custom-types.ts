@@ -227,6 +227,12 @@ export interface DashboardWidget {
   labels?: Partial<Record<string, string>>;
   currencies?: Partial<Record<string, string>>;
   groups?: string[];
+  series_names?: SeriesNames;
+}
+
+export interface SeriesNames {
+  values: string[];
+  previous?: string;
 }
 
 export type GrantLevel = "viewer" | "editor";
@@ -356,13 +362,20 @@ export interface RunPeriod {
   row: number | null;
 }
 
+export interface RunPeriodRows {
+  start: string;
+  end: string;
+  complete: boolean;
+  rows: number[];
+}
+
 export interface MetricResult {
   columns: string[];
   rows: unknown[][];
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
   periods?: RunPeriod[];
-  one_row_per_period?: boolean;
+  period_rows?: RunPeriodRows[];
   reached_limit?: boolean;
 }
 

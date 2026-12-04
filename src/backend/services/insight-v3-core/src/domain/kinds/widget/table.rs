@@ -41,7 +41,7 @@ impl TableColumn {
         }
     }
 
-    fn draws_a_sparkline(&self) -> bool {
+    pub(super) fn draws_a_sparkline(&self) -> bool {
         self.sparkline().is_some()
     }
 
