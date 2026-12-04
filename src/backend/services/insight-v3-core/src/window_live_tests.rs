@@ -895,6 +895,52 @@ async fn a_conditional_sum_of_a_nullable_column_reads_zero_when_no_row_of_a_buck
 }
 
 #[tokio::test]
+async fn a_last_value_reads_the_latest_row_and_a_sum_without_zero_fill_leaves_an_empty_day_empty() {
+    let Some(stand) =
+        stand_or_skip("(snapshot_at DateTime, used Int64) ENGINE = MergeTree ORDER BY snapshot_at")
+            .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "snapshot_at, used",
+            &[
+                "('2026-09-01 20:00:00', 15)",
+                "('2026-09-01 08:00:00', 10)",
+                "('2026-09-03 09:00:00', 30)",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "snapshot_at" },
+        "fields": [
+            { "column": "used", "type": "int", "agg": "last", "as_name": "latest" },
+            { "column": "used", "type": "int", "agg": "sum", "as_name": "total", "zero_fill": false }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-04", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", 15, 25]),
+            json!(["2026-09-02 00:00:00", null, null]),
+            json!(["2026-09-03 00:00:00", 30, 30]),
+        ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

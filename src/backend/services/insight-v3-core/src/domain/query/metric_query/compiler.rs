@@ -141,6 +141,13 @@ impl MetricQuery {
             .transpose()
     }
 
+    fn named(&self) -> HashSet<&str> {
+        self.fields
+            .iter()
+            .map(|field| field.as_name.as_str())
+            .collect()
+    }
+
     pub(crate) fn groups_its_rows(&self) -> bool {
         !self.group_by.is_empty() || self.fields.iter().any(|field| field.agg.is_some())
     }
@@ -250,6 +257,7 @@ impl MetricQuery {
         &self,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
+        clock: Option<&str>,
     ) -> Result<Selection<'_>, MetricQueryError> {
         let mut selection = Selection {
             parts: Vec::with_capacity(self.fields.len()),
@@ -309,9 +317,9 @@ impl MetricQuery {
                     };
                     let condition = field.condition(over, qualifier, &mut selection.binds)?;
 
-                    field.aggregated_if(resolved, condition.as_deref())
+                    field.aggregated_if(resolved, condition.as_deref(), clock)?
                 }
-                None => field.expression(over, qualifier, &mut selection.binds)?,
+                None => field.expression(over, qualifier, clock, &mut selection.binds)?,
             };
             selection.parts.push(format!(
                 "{} AS `{}`",
@@ -398,6 +406,7 @@ impl MetricQuery {
             .iter()
             .any(|field| handle_of(field, over).is_some());
         let qualifier = joins_a_person.then_some(FACT_ALIAS);
+        let time_expression = self.time_expression(window, over, qualifier, &self.named())?;
         let Selection {
             mut parts,
             as_names,
@@ -405,9 +414,8 @@ impl MetricQuery {
             joins,
             handles,
             mut binds,
-        } = self.selection(over, qualifier)?;
+        } = self.selection(over, qualifier, time_expression.as_deref())?;
 
-        let time_expression = self.time_expression(window, over, qualifier, &as_names)?;
         let bucket = window.grain().zip(time_expression.as_deref());
         let mut as_names = as_names;
         if let Some((grain, clock)) = bucket {
@@ -945,15 +953,15 @@ impl MetricQuery {
         let qualifier = Some(FACT_ALIAS);
         let window = window.clone().unbucketed();
         let alias = person_alias(personal.person);
+        let time = self.time_expression(&window, over, qualifier, &HashSet::new())?;
         let Selection {
             parts: inner,
             joins,
             handles,
             mut binds,
             ..
-        } = self.valued_selection(personal, spread, over, qualifier)?;
+        } = self.valued_selection(personal, spread, over, qualifier, time.as_deref())?;
 
-        let time = self.time_expression(&window, over, qualifier, &HashSet::new())?;
         let mut where_parts = Vec::with_capacity(self.filters.len() + 3);
         add_window_predicates(&window, time.as_deref(), &mut where_parts, &mut binds)?;
         self.add_filters(over, qualifier, &mut where_parts, &mut binds)?;
@@ -1028,6 +1036,7 @@ impl MetricQuery {
         spread: Spread,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
+        clock: Option<&str>,
     ) -> Result<Selection<'_>, MetricQueryError> {
         let mut selection = Selection {
             parts: Vec::with_capacity(self.fields.len() + 1),
@@ -1066,9 +1075,9 @@ impl MetricQuery {
                     let condition = field.condition(over, qualifier, &mut selection.binds)?;
                     let person = distinct_person(field, &joined, handle, over, qualifier)?;
 
-                    field.aggregated_if(person, condition.as_deref())
+                    field.aggregated_if(person, condition.as_deref(), clock)?
                 }
-                (None, None) => field.expression(over, qualifier, &mut selection.binds)?,
+                (None, None) => field.expression(over, qualifier, clock, &mut selection.binds)?,
             };
             let expression = field.in_whole_units(expression);
             selection.as_names.insert(field.as_name.as_str());
@@ -1201,11 +1210,10 @@ fn named_value(flag: bool) -> Vec<String> {
 // `__rows` = 0.
 fn filled_column(field: &Field) -> String {
     let name = &field.as_name;
-    let empty = match (&field.divide, field.agg) {
-        (None, None) => return format!("`{name}`"),
-        (None, Some(agg)) if agg.zero_without_rows() => "0",
-        (Some(_), _) | (None, Some(_)) => "NULL",
-    };
+    if field.divide.is_none() && field.agg.is_none() {
+        return format!("`{name}`");
+    }
+    let empty = if field.zero_when_empty() { "0" } else { "NULL" };
 
     format!("if(`{ROWS_COLUMN}` = 0, {empty}, `{name}`) AS `{name}`")
 }

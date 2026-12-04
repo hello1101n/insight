@@ -2775,6 +2775,89 @@ fn money_on_text_a_duration_or_a_percent_is_refused() {
     }
 }
 
+fn seats_snapshot(fields: &serde_json::Value) -> MetricQuery {
+    query(json!({
+        "table": "silver.seat_snapshots",
+        "time": { "column": "snapshot_date" },
+        "fields": fields
+    }))
+}
+
+#[test]
+fn a_last_value_reads_the_latest_row_of_each_bucket_by_the_metric_time() {
+    let metric = seats_snapshot(&json!([
+        { "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used" },
+        { "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used_by_a",
+          "when": [{ "column": "org", "type": "string", "op": "eq", "value": "a" }] }
+    ]));
+
+    let compiled = compiled(
+        &metric,
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    let sql = &compiled.sql;
+    assert!(
+        sql.contains("argMax(`used_to_date`, `snapshot_date`) AS `used`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("argMaxIf(`used_to_date`, `snapshot_date`, `org` = ?) AS `used_by_a`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("if(`__rows` = 0, NULL, `used`) AS `used`"),
+        "a bucket with no snapshot has no last value: {sql}"
+    );
+    assert_eq!(compiled.column_type("used"), Some(FieldType::Int));
+}
+
+#[test]
+fn a_last_value_needs_a_time_source() {
+    let metric = query(json!({
+        "table": "silver.seat_snapshots",
+        "fields": [{ "column": "used_to_date", "type": "int", "agg": "last", "as_name": "used" }]
+    }));
+
+    assert!(
+        matches!(
+            metric.compile(&people()),
+            Err(MetricQueryError::LastWithoutClock(ref name)) if name == "used"
+        ),
+        "{:?}",
+        metric.compile(&people())
+    );
+}
+
+#[test]
+fn a_count_or_a_sum_without_zero_fill_leaves_a_bucket_with_no_row_empty() {
+    let metric = seats_snapshot(&json!([
+        { "column": "used_to_date", "type": "int", "agg": "sum", "as_name": "used", "zero_fill": false },
+        { "agg": "count", "type": "int", "as_name": "members", "zero_fill": false },
+        { "agg": "count", "type": "int", "as_name": "rows" }
+    ]));
+
+    let compiled = compiled(
+        &metric,
+        "2026-09-01/2026-09-08",
+        true,
+        TableEngine::MergeTree,
+    );
+
+    let sql = &compiled.sql;
+    for (column, empty) in [("used", "NULL"), ("members", "NULL"), ("rows", "0")] {
+        assert!(
+            sql.contains(&format!(
+                "if(`__rows` = 0, {empty}, `{column}`) AS `{column}`"
+            )),
+            "`{column}` reads {empty} in a bucket with no row: {sql}"
+        );
+    }
+    assert!(!metric.adds_up("used") && !metric.adds_up("members") && metric.adds_up("rows"));
+}
+
 fn runs_per_repo() -> MetricQuery {
     query(runs_per_repo_body())
 }

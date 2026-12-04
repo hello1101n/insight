@@ -288,11 +288,9 @@ impl MetricQuery {
     }
 
     pub(crate) fn adds_up(&self, column: &str) -> bool {
-        self.fields.iter().any(|field| {
-            field.as_name == column
-                && field.divide.is_none()
-                && field.agg.is_some_and(Agg::zero_without_rows)
-        })
+        self.fields
+            .iter()
+            .any(|field| field.as_name == column && field.zero_when_empty())
     }
 
     pub(crate) fn unit_of(&self, column: &str) -> Option<Unit> {
@@ -574,6 +572,11 @@ pub(crate) enum MetricQueryError {
     BucketAlias,
     #[error("a requested time range needs a metric time source")]
     ClocklessWindow,
+    #[error(
+        "`{0}` reads `agg: last`, the value of the latest row by the metric's time, and this \
+         metric has no time source"
+    )]
+    LastWithoutClock(String),
     #[error("`{0}` is not a number, so it cannot be a duration with a `unit`")]
     UnitOnText(String),
     #[error("`{0}` is an amount of `money`, so it is a number with no `unit` and no `percent`")]

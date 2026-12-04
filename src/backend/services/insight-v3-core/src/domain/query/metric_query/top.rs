@@ -250,7 +250,7 @@ fn folded(field: &Field) -> Result<String, MetricQueryError> {
         Some(Agg::Count | Agg::Sum) => "sum",
         Some(Agg::Min) => "min",
         Some(Agg::Max) => "max",
-        Some(Agg::Avg | Agg::CountDistinct | Agg::Percentile(_)) | None => {
+        Some(Agg::Avg | Agg::CountDistinct | Agg::Last | Agg::Percentile(_)) | None => {
             return Err(MetricQueryError::TopUnfolded(field.as_name.clone()));
         }
     };
