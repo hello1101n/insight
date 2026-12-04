@@ -344,7 +344,7 @@ impl MetricQuery {
 }
 
 fn column_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
-    let counted = field.agg == Some(Agg::Count)
+    let counted = matches!(field.agg, Some(Agg::Count | Agg::CountDistinct))
         || field.agg.is_some_and(Agg::arithmetic)
         || field.divide.is_some();
     if counted {

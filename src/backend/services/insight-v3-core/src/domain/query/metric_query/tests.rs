@@ -1231,9 +1231,63 @@ fn an_in_filter_compares_against_each_listed_value() {
 }
 
 #[test]
+fn an_in_filter_takes_up_to_100_values() {
+    let metric = query(json!({
+        "table": "events",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "entries" }],
+        "group_by": [],
+        "filters": [{ "column": "kind", "type": "string", "op": "in", "value": vec!["a"; 100] }]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert_eq!(compiled.binds.len(), 100);
+}
+
+#[test]
+fn count_distinct_counts_each_value_once_under_its_own_condition() {
+    let metric = query(json!({
+        "database": "insight",
+        "table": "task_status_entries",
+        "fields": [
+            { "column": "entity_id", "type": "string", "as_name": "person" },
+            { "column": "issue_id", "type": "string", "agg": "count_distinct", "as_name": "issues" },
+            { "column": "issue_id", "type": "string", "agg": "count_distinct", "as_name": "merged",
+              "when": [{ "column": "status_name", "type": "string", "op": "eq", "value": "Merged" }] }
+        ],
+        "group_by": ["person"],
+        "filters": []
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled.sql.contains("uniqExact(`issue_id`) AS `issues`"),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        compiled
+            .sql
+            .contains("uniqExactIf(`issue_id`, `status_name` = ?) AS `merged`"),
+        "{}",
+        compiled.sql
+    );
+    assert!(
+        !metric.adds_up("issues"),
+        "distinct counts of two buckets do not add up to the count of both"
+    );
+}
+
+#[test]
 fn an_in_filter_needs_a_non_empty_list_of_its_type() {
     let cases = [
         ("an empty list", json!([])),
+        ("a list longer than 100 values", json!(vec!["a"; 101])),
         ("a single value", json!("User Story")),
         (
             "a list with a value of another type",

@@ -6,7 +6,14 @@ export type PersonalFormat = "number" | "percent" | "duration" | "currency";
 export type PersonalDirection =
   "higher_is_better" | "lower_is_better" | "neutral";
 export type PersonalCalculation =
-  "sum" | "count" | "avg" | "min" | "max" | "ratio" | "percent";
+  | "sum"
+  | "count"
+  | "count_distinct"
+  | "avg"
+  | "min"
+  | "max"
+  | "ratio"
+  | "percent";
 
 export interface PersonalSharedBy {
   person_id: string;

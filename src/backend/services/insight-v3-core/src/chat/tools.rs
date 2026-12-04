@@ -86,7 +86,7 @@ fn metric_field_schema() -> Value {
                 "description": "The declared field of the dataset this reads. Leave it out only for `count` over the rows.",
             },
             "type": field_type,
-            "agg": { "enum": ["count", "sum", "avg", "min", "max"] },
+            "agg": { "enum": ["count", "count_distinct", "sum", "avg", "min", "max"] },
             "as_name": plain,
             "when": {
                 "type": "array",

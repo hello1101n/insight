@@ -22,6 +22,7 @@ export function isPersonalKey(key: string): boolean {
 export const CALCULATION_LABEL: Record<PersonalCalculation, string> = {
   sum: "Total",
   count: "Total",
+  count_distinct: "Distinct total",
   avg: "Average",
   min: "Minimum",
   max: "Maximum",

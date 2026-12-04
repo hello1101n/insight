@@ -6,6 +6,8 @@ use super::over::Over;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
 use crate::domain::kinds::dataset::read::Form;
 
+const MAX_IN_VALUES: usize = 100;
+
 fn placeholder(declared: DeclaredType) -> &'static str {
     match declared {
         DeclaredType::Datetime => "parseDateTime64BestEffortOrNull(?, 3, 'UTC')",
@@ -80,7 +82,7 @@ impl Filter {
     fn operands(&self, named: &str) -> Result<&[serde_json::Value], MetricQueryError> {
         match self.op {
             FilterOp::In => match self.value.as_array() {
-                Some(list) if !list.is_empty() => Ok(list),
+                Some(list) if !list.is_empty() && list.len() <= MAX_IN_VALUES => Ok(list),
                 Some(_) | None => Err(MetricQueryError::FilterValue(named.to_owned())),
             },
             FilterOp::Eq
