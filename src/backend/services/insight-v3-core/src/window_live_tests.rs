@@ -985,6 +985,52 @@ async fn a_last_value_is_null_when_the_latest_row_holds_null_or_no_row_meets_its
 }
 
 #[tokio::test]
+async fn an_hourly_metric_over_a_year_answers_its_newest_hours_oldest_first() {
+    let Some(stand) =
+        stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
+    else {
+        return;
+    };
+    execute(
+        &stand.client,
+        &format!(
+            "INSERT INTO {} SELECT toDateTime('2025-12-31 23:00:00', 'UTC') - INTERVAL number HOUR \
+             FROM numbers(1200)",
+            stand.table
+        ),
+    )
+    .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "grain": "hour",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "runs" }]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2025-01-01/2026-01-01", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    let buckets = pairs(&result);
+    assert_eq!(buckets.len(), 1000, "the default limit");
+    assert_eq!(
+        buckets.first().map(|(bucket, _)| bucket.as_str()),
+        Some("2025-11-20 08:00:00")
+    );
+    assert_eq!(
+        buckets.last().map(|(bucket, _)| bucket.as_str()),
+        Some("2025-12-31 23:00:00"),
+        "the last hour of the range stays under the limit"
+    );
+    assert!(result.reached_limit);
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn a_metric_that_fills_to_its_data_answers_no_bucket_after_its_last_row() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

@@ -417,7 +417,7 @@ impl MetricQuery {
         let time_expression = self.time_expression(window, over, qualifier, &self.named())?;
         let Selection {
             mut parts,
-            as_names,
+            mut as_names,
             column_types,
             joins,
             handles,
@@ -425,7 +425,6 @@ impl MetricQuery {
         } = self.selection(over, qualifier, time_expression.as_deref())?;
 
         let bucket = window.grain().zip(time_expression.as_deref());
-        let mut as_names = as_names;
         if let Some((grain, clock)) = bucket {
             parts.insert(
                 0,
@@ -492,7 +491,8 @@ impl MetricQuery {
         } else {
             let carried: &[String] = if numbered { &[] } else { &hidden };
             let ordered = self.shown_columns(bucketed, carried);
-            bound_by(&mut sql, bound, limit, ordering, &groups, &ordered);
+            let cut = fill.is_none();
+            bound_by(&mut sql, bound, limit, ordering, &groups, &ordered, cut);
         }
         sql.insert_str(0, &prelude);
 
@@ -1388,6 +1388,7 @@ pub(crate) fn bound_by(
     ordering: Option<&OrderBy>,
     groups: &[String],
     columns: &[String],
+    cut: bool,
 ) {
     let limit = match bound {
         Bound::Whole => Some(limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT)),
@@ -1413,6 +1414,23 @@ pub(crate) fn bound_by(
                 .filter(|column| !named.contains(&column.as_str()))
                 .map(|column| format!("`{column}`")),
         );
+    }
+
+    // INVARIANT: a run that fills no grid and groups by its bucket first can lose buckets to its
+    // limit. It keeps the newest, which its periods and a last-period card read, oldest first.
+    let newest = cut
+        && bound == Bound::Whole
+        && ordering.is_none()
+        && groups.first().is_some_and(|group| group == BUCKET_COLUMN);
+    if newest {
+        let mut kept = terms.clone();
+        kept[0] = format!("`{BUCKET_COLUMN}` DESC");
+        *sql = format!(
+            "SELECT * FROM ({sql} ORDER BY {} LIMIT {limit}) ORDER BY {}",
+            kept.join(", "),
+            terms.join(", ")
+        );
+        return;
     }
     if !terms.is_empty() {
         sql.push_str(" ORDER BY ");

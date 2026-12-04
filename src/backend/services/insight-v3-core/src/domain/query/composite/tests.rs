@@ -264,7 +264,7 @@ fn a_windowed_composite_with_more_buckets_than_its_limit_answers_only_the_bucket
     assert!(
         compiled
             .sql()
-            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket`, `team` LIMIT 5"),
+            .ends_with(" GROUP BY `bucket`, `team` ORDER BY `bucket` DESC, `team` LIMIT 5) ORDER BY `bucket`, `team`"),
         "{}",
         compiled.sql()
     );

@@ -123,6 +123,7 @@ impl Composite {
             self.ordering(bucketed),
             &keys,
             &[],
+            kept.is_none(),
         );
 
         Ok(CompiledQuery::composed(

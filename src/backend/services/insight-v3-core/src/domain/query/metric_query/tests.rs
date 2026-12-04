@@ -3184,10 +3184,11 @@ fn an_unbounded_window_answers_only_the_buckets_that_hold_a_row() {
         compiled.sql
     );
     assert!(
-        compiled
-            .sql
-            .ends_with("GROUP BY `bucket`, `repo` ORDER BY `bucket`, `repo` LIMIT 1000"),
-        "{}",
+        compiled.sql.ends_with(
+            "GROUP BY `bucket`, `repo` ORDER BY `bucket` DESC, `repo` LIMIT 1000) \
+             ORDER BY `bucket`, `repo`"
+        ),
+        "the limit keeps the newest buckets: {}",
         compiled.sql
     );
 }
@@ -3615,9 +3616,30 @@ fn a_window_with_more_buckets_than_the_limit_answers_only_the_buckets_that_hold_
         "30 day buckets do not fit a limit of 5 rows: {sql}"
     );
     assert!(
-        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` LIMIT 5"),
-        "{sql}"
+        sql.ends_with("GROUP BY `bucket` ORDER BY `bucket` DESC LIMIT 5) ORDER BY `bucket`"),
+        "the limit keeps the newest buckets: {sql}"
     );
+}
+
+#[test]
+fn an_hourly_metric_over_a_year_keeps_its_newest_hours_under_the_default_limit() {
+    let metric = query(json!({
+        "table": "silver.ci_runs",
+        "time": { "column": "started_at" },
+        "grain": "hour",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "runs" }]
+    }));
+
+    let compiled = compiled(&metric, "P1Y", true, TableEngine::MergeTree);
+
+    assert!(
+        compiled
+            .sql
+            .ends_with("GROUP BY `bucket` ORDER BY `bucket` DESC LIMIT 1000) ORDER BY `bucket`"),
+        "8760 hours do not fit 1000 rows, and the last complete hour must stay: {}",
+        compiled.sql
+    );
+    assert!(compiled.unfilled, "{}", compiled.sql);
 }
 
 #[test]
