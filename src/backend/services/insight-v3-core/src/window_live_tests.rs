@@ -961,6 +961,7 @@ async fn a_last_value_is_null_when_the_latest_row_holds_null_or_no_row_meets_its
 
     let metric = stand.metric(&json!({
         "time": { "column": "snapshot_at" },
+        "grain": "day",
         "fields": [
             { "column": "used", "type": "int", "agg": "last", "as_name": "latest" },
             { "column": "used", "type": "int", "agg": "last", "as_name": "latest_of_b",
