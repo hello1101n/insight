@@ -269,8 +269,8 @@ export function Heatmap({
       style: mix === null ? at : ({ ...at, '--heat-mix': `${mix}%` } as CSSProperties),
     };
     const content = render.show_cell_values === true && value !== null ? <span data-heat-value="">{shown(value)}</span> : null;
-    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on.
-    if (onPick && row !== null)
+    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on, as a tile with no value does under empty_tile_drill_down false.
+    if (onPick && row !== null && (value !== null || render.empty_tile_drill_down !== false))
       return (
         <button key={key} type="button" {...common} className={`${common.className} ${styles.heatButton}`} onClick={() => onPick(row)}>
           {content}

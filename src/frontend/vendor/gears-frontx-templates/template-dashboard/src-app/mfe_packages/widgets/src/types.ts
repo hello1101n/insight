@@ -266,6 +266,8 @@ export interface HeatmapRender {
   week_start?: 'monday' | 'sunday';
   /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
+  /** With `drill_down`, whether a tile whose value is null opens it too; false keeps such a tile an image. True when absent. */
+  empty_tile_drill_down?: boolean;
 }
 
 export interface HeatmapData {

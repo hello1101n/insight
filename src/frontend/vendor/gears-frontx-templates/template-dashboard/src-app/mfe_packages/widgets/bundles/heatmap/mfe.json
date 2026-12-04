@@ -168,6 +168,11 @@
               ],
               "default": false,
               "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
+            },
+            "empty_tile_drill_down": {
+              "type": "boolean",
+              "default": true,
+              "description": "With drill_down, whether a tile whose value is null opens the drill-down too. With false, such a tile stays an image, as a tile without a delivered row does, and keeps its place in the calendar or the matrix. Without it, true."
             }
           }
         }
