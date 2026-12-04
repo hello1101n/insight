@@ -189,6 +189,8 @@ export type Tones = Record<string, Tone>;
 /** The `metric_card` render: an optional caption of the headline value; without it, no caption shows. */
 export interface MetricCardRender {
   value_label?: string;
+  /** How a caption too long for its line draws: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
+  value_label_overflow?: 'wrap' | 'truncate';
   /** The direction of an improvement, for the trend's colour: `higher` when absent; `neutral` paints no change as better or worse. */
   better?: 'higher' | 'lower' | 'neutral';
   /** What `reference_value` is, such as last week; under `reference_display: change`, the words after the change, such as since last week. */
@@ -272,6 +274,8 @@ export interface HeatmapRender {
   mode?: 'matrix' | 'calendar';
   /** Calendar mode only: the weekday each week column starts on; Monday when absent. */
   week_start?: 'monday' | 'sunday';
+  /** Calendar mode only: `alternate` (when absent) names every second weekday beside the rows, `all` names all seven. */
+  weekday_labels?: 'alternate' | 'all';
   /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
   /** With `drill_down`, whether a tile whose value is null opens it too; false keeps such a tile an image. True when absent. */

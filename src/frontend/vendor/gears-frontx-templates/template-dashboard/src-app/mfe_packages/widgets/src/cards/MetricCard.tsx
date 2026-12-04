@@ -204,6 +204,7 @@ export function MetricCard({
   const besideNumber = render.change_position === 'headline' && (trendBadge || (asChange && comparison));
   const metaTrend = besideNumber ? null : trendBadge;
   const metaComparison = besideNumber && asChange ? null : comparison;
+  const truncatedCaption = render.value_label_overflow === 'truncate';
   return (
     <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
@@ -218,10 +219,16 @@ export function MetricCard({
         )}
         {/* The trend, the caption and the reference share one line that wraps, so a low card keeps room for its foot. */}
         {metaTrend || render.value_label || metaComparison ? (
-          <div className={styles.metricMeta}>
+          <div className={truncatedCaption ? `${styles.metricMeta} ${styles.metricMetaTruncated}` : styles.metricMeta}>
             {metaTrend}
             {render.value_label ? (
-              <Text typography="meta" tone="muted" render={<span />}>
+              <Text
+                typography="meta"
+                tone="muted"
+                render={<span />}
+                className={truncatedCaption ? styles.metricCaptionTruncated : undefined}
+                title={truncatedCaption ? render.value_label : undefined}
+              >
                 {render.value_label}
               </Text>
             ) : null}
