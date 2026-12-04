@@ -2915,7 +2915,8 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
              if(`__rows` = 0, NULL, `mean`) AS `mean`, \
              if(`__rows` = 0, NULL, `longest`) AS `longest`, \
              if(`__rows` = 0, NULL, `per_run`) AS `per_run`, `__cut` \
-             FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT "
+             FROM (SELECT *, max(`__rows`) OVER () AS `__seen`, \
+             maxIf(`bucket`, `__rows` > 0) OVER () AS `__latest` FROM (SELECT "
         ),
         "{}",
         compiled.sql
@@ -2929,7 +2930,8 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
     );
     assert!(
         compiled.sql.contains(
-            "FROM (SELECT *, max(`__rows`) OVER () AS `__seen` FROM (SELECT * EXCEPT (`__series`) \
+            "FROM (SELECT *, max(`__rows`) OVER () AS `__seen`, \
+             maxIf(`bucket`, `__rows` > 0) OVER () AS `__latest` FROM (SELECT * EXCEPT (`__series`) \
              FROM (SELECT *, max(`__series`) OVER () > 142 AS `__cut` \
              FROM (SELECT *, dense_rank() OVER (ORDER BY `repo`) AS `__series` FROM (SELECT "
         ),
@@ -2940,7 +2942,7 @@ fn a_bucketed_run_answers_every_bucket_of_its_window_for_each_series() {
         compiled.sql.ends_with(&format!(
             "GROUP BY `bucket`, `repo`))) WHERE `__series` <= 142 ORDER BY `repo`, `bucket` \
              WITH FILL FROM {day} TO {day} + INTERVAL 1 DAY STEP INTERVAL 1 DAY)) \
-             WHERE `__seen` > 0 ORDER BY `bucket`, `repo` LIMIT 1000"
+             WHERE `__seen` > 0 AND `bucket` <= `__latest` ORDER BY `bucket`, `repo` LIMIT 1000"
         )),
         "7 buckets in the default limit of 1000 rows keep 142 whole series: {}",
         compiled.sql

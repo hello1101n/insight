@@ -27,6 +27,7 @@ const MAX_LIMIT: u32 = 10000;
 const PERSON_COLUMN: &str = "__person_id";
 pub(super) const ROWS_COLUMN: &str = "__rows";
 const SEEN_COLUMN: &str = "__seen";
+const LATEST_COLUMN: &str = "__latest";
 const SERIES_COLUMN: &str = "__series";
 const SCORE_COLUMN: &str = "__score";
 pub(super) const CUT_COLUMN: &str = "__cut";
@@ -570,10 +571,14 @@ impl MetricQuery {
         }
 
         // INVARIANT: `WITH FILL` makes rows also for a window with no row, with a default in each
-        // series column. The filter on `__seen` removes these rows.
+        // series column. The filter on `__seen` removes these rows. The filter on `__latest`
+        // removes the buckets after the last bucket that holds a row, which the source has not
+        // read yet.
         Ok(format!(
-            "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}` \
-             FROM ({whole} ORDER BY {}{fill})) WHERE `{SEEN_COLUMN}` > 0",
+            "SELECT {} FROM (SELECT *, max(`{ROWS_COLUMN}`) OVER () AS `{SEEN_COLUMN}`, \
+             maxIf(`{BUCKET_COLUMN}`, `{ROWS_COLUMN}` > 0) OVER () AS `{LATEST_COLUMN}` \
+             FROM ({whole} ORDER BY {}{fill})) \
+             WHERE `{SEEN_COLUMN}` > 0 AND `{BUCKET_COLUMN}` <= `{LATEST_COLUMN}`",
             shown.join(", "),
             sorting.join(", ")
         ))

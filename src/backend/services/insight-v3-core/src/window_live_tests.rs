@@ -700,19 +700,19 @@ async fn a_date_column_buckets_at_every_grain() {
             range: "2026-08-03/2026-08-04",
             grain: "hour",
             buckets: &[("2026-08-03 00:00:00", "2")],
-            filled: 24,
+            filled: 1,
         },
         GrainCase {
             range: "2026-08-01/2026-09-01",
             grain: "day",
             buckets: &[("2026-08-03 00:00:00", "2"), ("2026-08-04 00:00:00", "1")],
-            filled: 31,
+            filled: 4,
         },
         GrainCase {
             range: "2026-06-01/2026-09-01",
             grain: "week",
             buckets: &[("2026-08-03", "3")],
-            filled: 14,
+            filled: 10,
         },
         GrainCase {
             range: "2026-01-01/2026-09-01",
@@ -757,7 +757,7 @@ async fn a_date_column_buckets_at_every_grain() {
             assert_eq!(
                 result.rows.len(),
                 case.filled,
-                "{column_type} at {} answers every bucket of the window",
+                "{column_type} at {} answers every bucket of the window up to the last that holds a row",
                 case.grain
             );
 
@@ -830,7 +830,7 @@ async fn an_empty_day_reads_zero_for_a_count_or_a_sum_and_null_for_an_average() 
     let (result, _) = stand
         .answer(
             &metric,
-            &request("2026-09-01/2026-09-05", None),
+            &request("2026-09-01/2026-09-04", None),
             TableEngine::MergeTree,
         )
         .await;
@@ -841,7 +841,6 @@ async fn an_empty_day_reads_zero_for_a_count_or_a_sum_and_null_for_an_average() 
             json!(["2026-09-01 00:00:00", 2, 30, 15]),
             json!(["2026-09-02 00:00:00", 0, 0, null]),
             json!(["2026-09-03 00:00:00", 1, 30, 30]),
-            json!(["2026-09-04 00:00:00", 0, 0, null]),
         ]
     );
 
@@ -935,6 +934,55 @@ async fn a_last_value_reads_the_latest_row_and_a_sum_without_zero_fill_leaves_an
             json!(["2026-09-02 00:00:00", null, null]),
             json!(["2026-09-03 00:00:00", 30, 30]),
         ]
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn the_buckets_after_the_last_bucket_that_holds_a_row_are_not_answered() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, repo",
+            &[
+                "('2026-09-01 10:00:00', 'a')",
+                "('2026-09-02 10:00:00', 'b')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "agg": "count", "type": "int", "as_name": "runs" }
+        ],
+        "group_by": ["repo"]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-06", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![
+            json!(["2026-09-01 00:00:00", "a", 1]),
+            json!(["2026-09-01 00:00:00", "b", 0]),
+            json!(["2026-09-02 00:00:00", "a", 0]),
+            json!(["2026-09-02 00:00:00", "b", 1]),
+        ],
+        "the days after the last row are unread, not zero"
     );
 
     stand.drop_table().await;
