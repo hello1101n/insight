@@ -1422,7 +1422,13 @@ describe("FrontxBoard compared stat", () => {
   const STAT: DashboardWidget = {
     id: "w1",
     name: "Deploys",
-    body: { type: "stat", metric: "m", value: "n", compare: {} },
+    body: {
+      type: "stat",
+      metric: "m",
+      value: "n",
+      compare: {},
+      sparkline: true,
+    },
     clock: { field: "day", from: "metric" },
   };
   const STAT_READ: DashboardRead = {
@@ -1478,6 +1484,22 @@ describe("FrontxBoard compared stat", () => {
       rows: [[125]],
       previous: { columns: ["n"], rows: [[100]], at: { n: 0 } },
     });
+  });
+
+  it("runs no periods for a stat without a sparkline", async () => {
+    const plain: DashboardWidget = {
+      ...STAT,
+      body: { type: "stat", metric: "m", value: "n", compare: {} },
+    };
+    answering(() => json({ columns: ["n"], rows: [[100]] }), undefined, plain);
+    const host = await hostOf("board-c6", STAT_READ, "P30D");
+
+    await ask(host, "board-c6", "P30D");
+
+    expect(bodies()).toEqual([
+      { bucket: false, range: "P30D" },
+      { bucket: false, range: "P30D", previous: true },
+    ]);
   });
 
   it("runs no previous period over all time, and reads the periods over all time", async () => {

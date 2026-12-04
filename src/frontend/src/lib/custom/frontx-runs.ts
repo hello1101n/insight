@@ -7,6 +7,7 @@ import type {
 } from "@/api/custom-client";
 import {
   comparedChart,
+  drawsSparkline,
   readsLastPeriod,
   type ComparedChart,
 } from "@/lib/custom/board-range";
@@ -58,12 +59,14 @@ export function cellAnswer(
     return {
       ...period(periods.at(-1)),
       ...(body.compare ? { previous: period(periods.at(-2)) } : {}),
-      ...sparkline(periods, results.drawn, body),
+      ...(drawsSparkline(widget)
+        ? sparkline(periods, results.drawn, body)
+        : {}),
     };
   }
 
   const { previous, periods } = results;
-  const line = periods && completePeriods(periods);
+  const line = drawsSparkline(widget) && periods && completePeriods(periods);
   return {
     ...answer(results.drawn),
     ...(previous === undefined

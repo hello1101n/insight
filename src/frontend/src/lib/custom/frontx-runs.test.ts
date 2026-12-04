@@ -127,7 +127,7 @@ const QUIET_WEEK = days(
 const WEEK_LINE = [10, 12, null, null, 8, 16];
 
 describe("a stat card over its range", () => {
-  const COMPARED = stat({ label: "runs", compare: {} });
+  const COMPARED = stat({ label: "runs", compare: {}, sparkline: true });
 
   it("draws the complete periods of the range oldest first, with a gap for a period without a value", () => {
     expect(
@@ -148,8 +148,13 @@ describe("a stat card over its range", () => {
 
   it.each<[string, DashboardWidget, CellResults]>([
     [
+      "its widget asks for none",
+      stat({ compare: {} }),
+      { drawn: one(53), previous: one(40), periods: WEEK },
+    ],
+    [
       "its metric has no clock",
-      stat({ compare: {} }, { clock: null }),
+      stat({ compare: {}, sparkline: true }, { clock: null }),
       { drawn: one(53), previous: one(40) },
     ],
     [
@@ -198,7 +203,12 @@ describe("a stat card over its range", () => {
 });
 
 describe("a stat card over its last period", () => {
-  const LAST = stat({ label: "runs", value_of: "last_period", compare: {} });
+  const LAST = stat({
+    label: "runs",
+    value_of: "last_period",
+    compare: {},
+    sparkline: true,
+  });
 
   it("shows the last complete period, its change from the period before, and the periods of the range", () => {
     expect(card(LAST, "P7D", { drawn: WEEK })).toEqual({
@@ -206,6 +216,14 @@ describe("a stat card over its last period", () => {
       reference_value: 8,
       sparkline: WEEK_LINE,
     });
+  });
+
+  it("draws no sparkline when its widget asks for none", () => {
+    expect(
+      card(stat({ value_of: "last_period", compare: {} }), "P7D", {
+        drawn: WEEK,
+      })
+    ).toEqual({ value: 16, reference_value: 8 });
   });
 
   it.each<[string, DashboardWidget, string, Record<string, unknown>]>([
@@ -417,7 +435,10 @@ describe("a ratio stat card", () => {
     columns: ["bucket", "rate"],
   };
   const ratio = (body: Partial<StatWidget>) =>
-    stat({ value: "rate", compare: {}, ...body }, { percents: ["rate"] });
+    stat(
+      { value: "rate", compare: {}, sparkline: true, ...body },
+      { percents: ["rate"] }
+    );
 
   it("shows the ratio the warehouse computes over the range, not a sum or a mean of its periods", () => {
     expect(

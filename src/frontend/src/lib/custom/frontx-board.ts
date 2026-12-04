@@ -30,6 +30,7 @@ import {
 import { BAR_MAX_PX } from "@/components/chart-series";
 import {
   ALL_TIME,
+  drawsSparkline,
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
@@ -974,8 +975,7 @@ function tallStats(
       return;
     }
     run.push(index);
-    // INVARIANT: cellRuns in board-range.ts reads the periods of a sparkline for every stat with a clock.
-    sparkline ||= Boolean(widget.clock);
+    sparkline ||= drawsSparkline(widget);
   });
   close();
 
