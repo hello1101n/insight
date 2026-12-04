@@ -59,18 +59,19 @@ impl Filter {
             let named = self.declared.as_deref().unwrap_or("a filter");
             let bound = self.declared_bind(declared, named)?;
 
-            return Ok((self.compare(&read, placeholder(declared)), bound));
+            return Ok((self.compare(&read, placeholder(declared), &bound), bound));
         }
 
         let source = self.source()?;
         let read = source.sql(self.r#type, qualifier)?;
+        let bound = self.bind(source)?;
 
-        Ok((self.compare(&read, "?"), self.bind(source)?))
+        Ok((self.compare(&read, "?", &bound), bound))
     }
 
-    pub(super) fn compare(&self, read: &str, placeholder: &str) -> String {
+    pub(super) fn compare(&self, read: &str, placeholder: &str, bound: &FilterBind) -> String {
         let operator = match self.op {
-            FilterOp::In => return format!("has({placeholder}, {read})"),
+            FilterOp::In => return listed(read, placeholder, bound),
             FilterOp::Eq => "=",
             FilterOp::Ne => "!=",
             FilterOp::Gt => ">",
@@ -131,6 +132,26 @@ impl Filter {
 
         values.map(FilterBind::List)
     }
+}
+
+// SAFETY: ClickHouse types an array literal by its values, and `has` refuses an element type
+// with no common type with the column. Both sides convert to the type of the listed values.
+fn listed(read: &str, placeholder: &str, bound: &FilterBind) -> String {
+    let first = match bound {
+        FilterBind::List(values) => values.first(),
+        FilterBind::Str(_) | FilterBind::Int(_) | FilterBind::Float(_) | FilterBind::Bool(_) => {
+            None
+        }
+    };
+    let (element, convert) = match first {
+        Some(FilterBind::Int(_)) => ("Int64", "toInt64"),
+        Some(FilterBind::Float(_)) => ("Float64", "toFloat64"),
+        Some(FilterBind::Str(_) | FilterBind::Bool(_) | FilterBind::List(_)) | None => {
+            ("String", "toString")
+        }
+    };
+
+    format!("has(CAST({placeholder} AS Array({element})), {convert}({read}))")
 }
 
 #[derive(Debug, Clone, Copy)]

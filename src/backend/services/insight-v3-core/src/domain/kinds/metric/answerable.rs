@@ -111,6 +111,20 @@ fn check_reference(
                 ),
             ));
         }
+        Used::Compared(value)
+            if value.is_array()
+                && matches!(declared.r#type, FieldType::Datetime | FieldType::Bool) =>
+        {
+            into.push(Violation::new(
+                reference.at.clone(),
+                Reason::NotAdmissible,
+                format!(
+                    "`{}` is declared {} and `in` compares a string, an int or a float",
+                    reference.field,
+                    declared.r#type.as_str()
+                ),
+            ));
+        }
         Used::Compared(value) if !holds(declared.r#type, value) => {
             into.push(Violation::new(
                 reference.at.clone(),

@@ -1283,7 +1283,8 @@ fn an_in_filter_keeps_the_rows_whose_value_is_one_of_a_list() {
         "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
         "filters": [
             { "column": "author", "type": "string", "op": "in", "value": ["bot-a", "bot-b"] },
-            { "column": "lines", "type": "int", "op": "in", "value": [1, 2] }
+            { "column": "lines", "type": "int", "op": "in", "value": [-1, 2] },
+            { "column": "ratio", "type": "float", "op": "in", "value": [1.5] }
         ]
     }));
 
@@ -1292,15 +1293,21 @@ fn an_in_filter_keeps_the_rows_whose_value_is_one_of_a_list() {
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
     assert!(
-        compiled
-            .sql
-            .contains("WHERE has(?, `author`) AND has(?, `lines`)"),
+        compiled.sql.contains(
+            "WHERE has(CAST(? AS Array(String)), toString(`author`)) \
+                 AND has(CAST(? AS Array(Int64)), toInt64(`lines`)) \
+                 AND has(CAST(? AS Array(Float64)), toFloat64(`ratio`))"
+        ),
         "{}",
         compiled.sql
     );
     assert_eq!(
         compiled.binds,
-        vec!["[bot-a, bot-b]".to_owned(), "[1, 2]".to_owned()]
+        vec![
+            "[bot-a, bot-b]".to_owned(),
+            "[-1, 2]".to_owned(),
+            "[1.5]".to_owned()
+        ]
     );
 }
 

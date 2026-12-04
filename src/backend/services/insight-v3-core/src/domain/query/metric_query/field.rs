@@ -255,13 +255,14 @@ impl Field {
         };
 
         let matched = selector.r#type.extract("x", key)?;
-        binds.push(selector.bind(selected)?);
+        let bound = selector.bind(selected)?;
+        let compared = selector.compare(&matched, "?", &bound);
+        binds.push(bound);
 
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an
         // ingested JSON column may be declared `Nullable(String)`.
         let element = format!(
-            "arrayFirst(x -> {}, JSONExtractArrayRaw(ifNull({}, '')))",
-            selector.compare(&matched, "?"),
+            "arrayFirst(x -> {compared}, JSONExtractArrayRaw(ifNull({}, '')))",
             source.payload_sql(qualifier)?
         );
 

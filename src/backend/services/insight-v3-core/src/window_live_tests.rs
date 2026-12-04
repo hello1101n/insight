@@ -1076,6 +1076,63 @@ async fn an_in_filter_keeps_the_rows_whose_value_is_listed() {
 }
 
 #[tokio::test]
+async fn an_in_filter_reads_an_enum_an_unsigned_and_a_decimal_column() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, kind Enum8('push' = 1, 'pull' = 2), size UInt64, \
+         ratio Decimal(10, 2), team LowCardinality(String)) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, kind, size, ratio, team",
+            &[
+                "('2026-09-01 10:00:00', 'push', 2, 1.5, 'core')",
+                "('2026-09-01 11:00:00', 'pull', 3, 2.25, 'web')",
+            ],
+        )
+        .await;
+
+    for (filter, kept) in [
+        (
+            json!({ "column": "kind", "type": "string", "op": "in", "value": ["push"] }),
+            "1",
+        ),
+        (
+            json!({ "column": "size", "type": "int", "op": "in", "value": [-1, 2, 3] }),
+            "2",
+        ),
+        (
+            json!({ "column": "ratio", "type": "float", "op": "in", "value": [1.5] }),
+            "1",
+        ),
+        (
+            json!({ "column": "team", "type": "string", "op": "in", "value": ["web"] }),
+            "1",
+        ),
+    ] {
+        let metric = stand.metric(&counted(&json!({
+            "time": { "column": "occurred_at" },
+            "filters": [filter]
+        })));
+
+        let (result, _) = stand
+            .answer(
+                &metric,
+                &request("2026-09-01/2026-09-02", Some(false)),
+                TableEngine::MergeTree,
+            )
+            .await;
+
+        assert_eq!(totals(&result), vec![kept.to_owned()], "{filter}");
+    }
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",
