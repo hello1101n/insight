@@ -203,7 +203,8 @@ const datedX = `response.rows.filter(r, ${isDate("r[x]")}).map(r, r[x])`;
 
 const spansYears = `cel.bind(ys, ${datedX}.map(d, d.substring(0, 4)), ys.exists(yr, yr != ys[0]))`;
 
-const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01'))`;
+// INVARIANT: the service labels a bucket that starts before the range with the day the range starts, so only the first date of three or more can fall on another day.
+const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8, 10) == '01' || (size(ds) > 2 && d == ds[0])))`;
 
 const clocked = (date: string) => `size(${date}) >= 16`;
 
@@ -211,7 +212,7 @@ const hourly = `cel.bind(ds, ${datedX}, ds.exists(d, ${clocked("d")} && d.substr
 
 const oneDay = `cel.bind(ds, ${datedX}, ds.all(d, d.substring(0, 10) == ds[0].substring(0, 10)))`;
 
-// INVARIANT: `w` tells whether the x dates span more than one year, `m` whether two or more fall each on a first of the month, `h` whether one falls after midnight, and `o` whether all fall on one day.
+// INVARIANT: `w` tells whether the x dates span more than one year, `m` whether two or more fall each on a first of the month, the first of three or more excepted, `h` whether one falls after midnight, and `o` whether all fall on one day.
 const dated = (body: string) =>
   `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, cel.bind(h, ${hourly}, cel.bind(o, ${oneDay}, ${body}))))`;
 

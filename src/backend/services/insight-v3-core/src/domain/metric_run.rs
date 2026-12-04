@@ -17,6 +17,8 @@ use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 use crate::domain::query::metric_query::TableEngine;
 
+const DATE_CHARS: usize = 10;
+
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub(crate) compiled: CompiledQuery,
@@ -336,6 +338,7 @@ impl<'a> MetricRuns<'a> {
         if composite.answers_one_row_per_bucket() {
             result.periods = periods_of(&window, now, &result);
         }
+        label_opening_bucket(&window, &mut result);
 
         Ok(result)
     }
@@ -366,6 +369,7 @@ impl<'a> MetricRuns<'a> {
         if metric.answers_one_row_per_bucket() {
             result.periods = periods_of(&window, now, &result);
         }
+        label_opening_bucket(&window, &mut result);
 
         Ok(result)
     }
@@ -430,6 +434,7 @@ impl<'a> MetricRuns<'a> {
         if metric.answers_one_row_per_bucket() {
             result.periods = periods_of(&window, now, &result);
         }
+        label_opening_bucket(&window, &mut result);
 
         Ok(result)
     }
@@ -576,6 +581,29 @@ fn periods_of(window: &Window, now: DateTime<Utc>, result: &RunResult) -> Option
     window.periods(now, &buckets)
 }
 
+fn label_opening_bucket(window: &Window, result: &mut RunResult) {
+    let Some(at) = result
+        .columns
+        .iter()
+        .position(|column| column == BUCKET_COLUMN)
+    else {
+        return;
+    };
+
+    for row in &mut result.rows {
+        let Some(serde_json::Value::String(text)) = row.get_mut(at) else {
+            continue;
+        };
+        let Some(bucket) = moment(text) else {
+            continue;
+        };
+        let label = window.label_of(bucket);
+        if label != bucket && text.is_char_boundary(DATE_CHARS) {
+            text.replace_range(..DATE_CHARS, &label.format("%Y-%m-%d").to_string());
+        }
+    }
+}
+
 fn reached(imposed_limit: Option<u32>, result: &RunResult) -> bool {
     imposed_limit
         .and_then(|limit| usize::try_from(limit).ok())
@@ -591,3 +619,6 @@ fn columns_of(metric: &Metric, kinds: Vec<(String, ColumnKind)>) -> Columns {
             .and_then(|limit| usize::try_from(limit).ok()),
     }
 }
+
+#[cfg(test)]
+mod tests;

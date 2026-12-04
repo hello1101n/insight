@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::metric_query::{MetricQuery, MetricRunner, People, RunResult};
-use crate::domain::query::time_window::{WindowRequest, moment};
+use crate::domain::query::time_window::{Grain, WindowRequest, moment};
 use crate::domain::query::undated::UndatedCount;
 
 const URL_VAR: &str = "INTEGRATION_TESTS_CLICKHOUSE_URL";
@@ -1355,6 +1355,63 @@ async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() 
         Some(&(format!("{} 00:00:00", start.date_naive()), "1".to_owned())),
         "the day the range starts part way through answers the rows the range holds: {answered:?}"
     );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
+async fn a_pinned_coarse_grain_on_a_rolling_range_answers_its_buckets() {
+    let Some(stand) =
+        stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
+    else {
+        return;
+    };
+    let now = Utc::now();
+    let rows: Vec<String> = [
+        now - chrono::TimeDelta::days(6),
+        now - chrono::TimeDelta::minutes(1),
+    ]
+    .into_iter()
+    .map(stamp)
+    .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    stand.insert("occurred_at", &rows).await;
+
+    for (pinned, grain, range) in [
+        ("week", Grain::Week, "P7D"),
+        ("month", Grain::Month, "P30D"),
+    ] {
+        let metric = stand.metric(&counted(&json!({
+            "time": { "column": "occurred_at" }, "grain": pinned
+        })));
+
+        let (result, _) = stand
+            .answer(&metric, &request(range, None), TableEngine::MergeTree)
+            .await;
+
+        let answered = pairs(&result);
+        let summed: u64 = answered
+            .iter()
+            .map(|(_, count)| count.parse::<u64>().unwrap_or_default())
+            .sum();
+        let starts: Vec<_> = answered.iter().map(|(bucket, _)| moment(bucket)).collect();
+        assert_eq!(summed, 2, "{range} by {pinned}: {answered:?}");
+        assert!(
+            starts
+                .iter()
+                .all(|start| start.is_some_and(|start| grain.starts(start))),
+            "{range} by {pinned} answers whole {pinned} buckets: {answered:?}"
+        );
+        assert!(
+            starts
+                .last()
+                .copied()
+                .flatten()
+                .and_then(|last| grain.end(last))
+                .is_some_and(|end| end > now),
+            "{range} by {pinned} answers the {pinned} of now: {answered:?}"
+        );
+    }
 
     stand.drop_table().await;
 }

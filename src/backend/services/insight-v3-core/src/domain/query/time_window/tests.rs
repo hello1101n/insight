@@ -522,6 +522,45 @@ fn a_grid_starts_at_the_first_bucket_its_window_holds_whole() {
 }
 
 #[test]
+fn a_bucket_that_starts_before_the_range_is_labelled_with_the_day_the_range_starts() {
+    let now = utc(2026, 9, 10, 15);
+    let cases = [
+        ("P7D", Grain::Week, utc(2026, 8, 31, 0), utc(2026, 9, 3, 0)),
+        ("P7D", Grain::Week, utc(2026, 9, 7, 0), utc(2026, 9, 7, 0)),
+        (
+            "P30D",
+            Grain::Month,
+            utc(2026, 8, 1, 0),
+            utc(2026, 8, 11, 0),
+        ),
+        ("P7D", Grain::Day, utc(2026, 9, 3, 0), utc(2026, 9, 3, 0)),
+        ("P7D", Grain::Hour, utc(2026, 9, 3, 15), utc(2026, 9, 3, 15)),
+    ];
+
+    for (token, grain, bucket, label) in cases {
+        let window = resolve(token, now).grained(Some(grain));
+
+        assert_eq!(window.label_of(bucket), label, "{token} by {grain:?}");
+        assert_eq!(
+            window.bucket_at(label),
+            Some(bucket),
+            "{token} by {grain:?}: a point on the label reads its bucket"
+        );
+    }
+    assert_eq!(
+        resolve("inf", now).label_of(utc(2026, 8, 31, 0)),
+        utc(2026, 8, 31, 0)
+    );
+    assert_eq!(
+        resolve("P7D", now)
+            .grained(Some(Grain::Week))
+            .bucket_at(utc(2026, 9, 4, 0)),
+        None,
+        "a day that starts no week and no range labels no bucket"
+    );
+}
+
+#[test]
 fn only_a_bounded_bucketed_window_has_a_grid() {
     let now = utc(2026, 9, 10, 15);
 

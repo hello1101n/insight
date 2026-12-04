@@ -132,7 +132,7 @@ impl Point {
                     .value
                     .as_str()
                     .and_then(moment)
-                    .filter(|start| grain.starts(*start))
+                    .and_then(|label| window.bucket_at(label))
                     .ok_or_else(|| pointed.refused(&format!("the start of a {}", grain.name())))?;
                 let outside = || PointError::Outside {
                     role: pointed.role,

@@ -1384,6 +1384,14 @@ describe("frontxBoard x values", () => {
         "May 8",
       ]);
       expect(xs(body, ["2023-05-01"]), kind).toEqual(["May 1"]);
+      expect(
+        xs(body, ["2023-04-20", "2023-05-01", "2023-06-01 00:00:00"]),
+        kind
+      ).toEqual(["Apr 2023", "May 2023", "Jun 2023"]);
+      expect(xs(body, ["2023-04-30", "2023-05-01"]), kind).toEqual([
+        "Apr 30",
+        "May 1",
+      ]);
     }
   );
 

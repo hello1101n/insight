@@ -183,6 +183,34 @@ impl Window {
         }))
     }
 
+    pub(crate) fn label_of(&self, bucket: DateTime<Utc>) -> DateTime<Utc> {
+        self.opening_day().map_or(bucket, |day| bucket.max(day))
+    }
+
+    pub(crate) fn bucket_at(&self, label: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let grain = self.grain()?;
+        if grain.starts(label) {
+            return Some(label);
+        }
+
+        (self.opening_day() == Some(label))
+            .then(|| grain.start_of(label))
+            .flatten()
+    }
+
+    fn opening_day(&self) -> Option<DateTime<Utc>> {
+        let Self::Requested {
+            bounds: Bounds::Finite { from, .. },
+            grain: Some(_),
+            ..
+        } = *self
+        else {
+            return None;
+        };
+
+        Grain::Day.start_of(from)
+    }
+
     pub(crate) fn within(self, start: DateTime<Utc>, end: DateTime<Utc>) -> Option<Self> {
         let Self::Requested { bounds, grain, .. } = self else {
             return Some(self);

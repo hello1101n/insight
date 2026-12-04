@@ -2969,6 +2969,37 @@ fn a_metric_that_pins_its_grain_buckets_by_it_whatever_the_range() {
 }
 
 #[test]
+fn a_pinned_coarse_grain_on_a_rolling_range_reads_the_range_and_fills_from_its_first_whole_bucket()
+{
+    let cases = [
+        ("week", "P7D", "1788447600000", "1788739200000", "WEEK"),
+        ("month", "P30D", "1786460400000", "1788220800000", "MONTH"),
+    ];
+
+    for (grain, token, from, first_whole, unit) in cases {
+        let mut body = runs_per_repo_body();
+        body["grain"] = json!(grain);
+        let compiled = compiled(&query(body), token, true, TableEngine::MergeTree);
+
+        assert_eq!(
+            compiled.binds[..3],
+            [from, "1789052400000", first_whole].map(str::to_owned),
+            "{token} by {grain} reads the whole range at 2026-09-10T15:00Z and fills from the \
+             first {grain} it holds whole: {:?}",
+            compiled.binds
+        );
+        assert!(
+            compiled.sql.contains(&format!("STEP INTERVAL 1 {unit}"))
+                && compiled
+                    .sql
+                    .contains("max(`__series`) OVER () > 500 AS `__cut`"),
+            "{token} by {grain} answers the part {grain} at the start and the {grain} of now: {}",
+            compiled.sql
+        );
+    }
+}
+
+#[test]
 fn a_grain_is_hour_day_week_or_month() {
     let mut body = runs_per_repo_body();
     body["grain"] = json!("year");
