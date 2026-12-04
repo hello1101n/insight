@@ -810,7 +810,9 @@ function drawn(
         type: "metric_card",
         ...formatted(shown),
         render: {
-          ...(caption ? { value_label: caption } : {}),
+          ...(caption
+            ? { value_label: caption, value_label_overflow: "truncate" }
+            : {}),
           null_value: "dash",
           change_position: "headline",
           ...(widget.compare
@@ -902,7 +904,11 @@ function widgetCell(
   });
 
   if (widget.body.type === "stat") {
-    return { size, height: tall ? "high" : "low", widget: instance("cell") };
+    return {
+      size,
+      height: tall ? "high" : "low",
+      widget: { ...instance("cell"), title_overflow: "truncate" },
+    };
   }
   return {
     size,

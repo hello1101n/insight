@@ -450,11 +450,13 @@ describe("frontxBoard", () => {
     expect(bound(bar).data.request).toMatchObject({ body: { bucket: false } });
   });
 
-  it("gives a stat cell a low frame and every other widget a larger view", () => {
+  it("gives a stat cell a low frame with a one-line title and every other widget a larger view with its title whole", () => {
     const [stat] = cells([{ widget: "figure" }]);
     const [line] = cells([{ widget: "line" }]);
 
     expect(stat).toMatchObject({ size: "medium", height: "low" });
+    expect(stat.widget.title_overflow).toBe("truncate");
+    expect(line.widget).not.toHaveProperty("title_overflow");
     expect(stat).not.toHaveProperty("larger_view");
     expect(line).toMatchObject({ size: "medium", height: "high" });
     expect(line.larger_view).toMatchObject({
@@ -906,6 +908,7 @@ describe("frontxBoard", () => {
 
     expect(labelled.widget.render).toEqual({
       value_label: "runs",
+      value_label_overflow: "truncate",
       null_value: "dash",
       change_position: "headline",
     });
@@ -2019,6 +2022,7 @@ describe("frontxBoard options", () => {
     (_, body, render) => {
       expect(renderOf(body)).toEqual({
         value_label: "runs",
+        value_label_overflow: "truncate",
         null_value: "dash",
         change_position: "headline",
         reference_display: "badge",
@@ -2031,6 +2035,7 @@ describe("frontxBoard options", () => {
   it("leaves a stat that does not compare without a reference", () => {
     expect(renderOf(STAT)).toEqual({
       value_label: "runs",
+      value_label_overflow: "truncate",
       null_value: "dash",
       change_position: "headline",
     });
