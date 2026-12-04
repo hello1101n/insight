@@ -70,7 +70,7 @@ impl Top {
 }
 
 impl MetricQuery {
-    fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
+    pub(super) fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
         let groups: Vec<&str> = self
             .group_by
             .iter()

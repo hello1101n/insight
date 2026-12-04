@@ -200,6 +200,10 @@ impl Composite {
         imposed_limit(self.limit)
     }
 
+    pub(crate) fn order_field(&self) -> Option<&str> {
+        self.order_by.as_ref().map(|order| order.field.as_str())
+    }
+
     pub(crate) fn labels(&self) -> BTreeMap<String, FieldLabel> {
         self.fields
             .iter()

@@ -116,6 +116,7 @@ pub(crate) struct MetricQuery {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ranking<'a> {
+    pub(crate) column: &'a str,
     pub(crate) by: &'a str,
     pub(crate) other: Option<&'a str>,
 }
@@ -196,7 +197,11 @@ impl MetricQuery {
     }
 
     pub(crate) fn ranking(&self) -> Option<Ranking<'_>> {
-        self.top.as_deref().map(|top| Ranking {
+        let top = self.top.as_deref()?;
+        let (column, _) = self.ranked_groups().ok()?;
+
+        Some(Ranking {
+            column,
             by: top.by(),
             other: top.folded_label(),
         })

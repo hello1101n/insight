@@ -29,10 +29,13 @@ pub(crate) struct DrawnWidget {
     records: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     top: Option<Top>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    orders_by_measure: bool,
 }
 
 #[derive(Debug, Serialize)]
 struct Top {
+    column: String,
     by: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     other: Option<String>,
@@ -45,6 +48,7 @@ struct DrawnReading {
     labels: BTreeMap<String, FieldLabel>,
     combines: bool,
     top: Option<Top>,
+    orders_by_measure: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +117,7 @@ impl Surfaces<'_> {
                 currencies,
                 records,
                 top: reading.top,
+                orders_by_measure: reading.orders_by_measure,
             });
         }
 
@@ -223,9 +228,11 @@ impl Surfaces<'_> {
             .as_ref()
             .and_then(Metric::ranking)
             .map(|ranking| Top {
+                column: ranking.column.to_owned(),
                 by: ranking.by.to_owned(),
                 other: ranking.other.map(str::to_owned),
             });
+        let orders_by_measure = parsed.as_ref().is_some_and(Metric::orders_by_measure);
 
         Ok(DrawnReading {
             clock,
@@ -233,6 +240,7 @@ impl Surfaces<'_> {
             labels,
             combines,
             top,
+            orders_by_measure,
         })
     }
 }

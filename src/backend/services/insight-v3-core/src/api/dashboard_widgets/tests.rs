@@ -340,6 +340,21 @@ impl Harness {
         .await?;
         self.stored(DefinitionKind::Metric, "dropped", &ranked(json!(false)))
             .await?;
+        let ordered = |field: &str| {
+            json!({
+                "table": "merges",
+                "fields": [
+                    { "column": "repo", "type": "string", "as_name": "repo" },
+                    { "agg": "count", "type": "int", "as_name": "merged" }
+                ],
+                "group_by": ["repo"],
+                "order_by": { "field": field, "direction": "desc" }
+            })
+        };
+        self.stored(DefinitionKind::Metric, "by-measure", &ordered("merged"))
+            .await?;
+        self.stored(DefinitionKind::Metric, "by-group", &ordered("repo"))
+            .await?;
         self.stored(
             DefinitionKind::Metric,
             "combined",
@@ -375,11 +390,11 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn each_listed_widget_says_whether_its_drilldown_has_records_and_how_its_metric_ranks() -> R {
+async fn each_listed_widget_says_if_it_has_records_and_how_its_metric_ranks_and_orders() -> R {
     let harness = Harness::new();
     harness.ranked_metrics().await?;
-    let folded = json!({ "by": "merged", "other": "All other repos" });
-    let dropped = json!({ "by": "merged" });
+    let folded = json!({ "column": "repo", "by": "merged", "other": "All other repos" });
+    let dropped = json!({ "column": "repo", "by": "merged" });
     let cases = [
         (("folded-widget", "folded", None), true, folded),
         (("dropped-widget", "dropped", None), true, dropped.clone()),
@@ -394,7 +409,10 @@ async fn each_listed_widget_says_whether_its_drilldown_has_records_and_how_its_m
             false,
             dropped,
         ),
+        (("by-measure-widget", "by-measure", None), true, Value::Null),
+        (("by-group-widget", "by-group", None), true, Value::Null),
     ];
+    let orders_by_measure = |widget: &str| widget == "by-measure-widget";
     let widgets: Vec<_> = cases.iter().map(|(widget, ..)| *widget).collect();
     harness.board_drawing(&widgets).await?;
 
@@ -409,6 +427,14 @@ async fn each_listed_widget_says_whether_its_drilldown_has_records_and_how_its_m
         assert_eq!(
             drawn.get("top").cloned().unwrap_or(Value::Null),
             *top,
+            "{widget}: {drawn}"
+        );
+        assert_eq!(
+            drawn
+                .get("orders_by_measure")
+                .cloned()
+                .unwrap_or(json!(false)),
+            json!(orders_by_measure(widget)),
             "{widget}: {drawn}"
         );
     }
