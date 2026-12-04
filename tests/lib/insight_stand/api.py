@@ -64,13 +64,17 @@ type QueryValue = str | int | float | bool | None
 type QueryParams = Mapping[str, QueryValue | Sequence[QueryValue]]
 
 ANALYTICS_PREFIX = "/api/analytics"
+AUTHENTICATOR_PREFIX = "/api/authenticator"
 CONNECTORS_PREFIX = "/api/connectors"
 IDENTITY_PREFIX = "/api/identity"
+SQL_PREFIX = "/api/sql"
 V3_PREFIX = "/api/v3"
 GATEWAY_API_PREFIXES: tuple[str, ...] = (
     ANALYTICS_PREFIX,
+    AUTHENTICATOR_PREFIX,
     CONNECTORS_PREFIX,
     IDENTITY_PREFIX,
+    SQL_PREFIX,
     V3_PREFIX,
 )
 
@@ -83,6 +87,11 @@ EDGE_PATH_PREFIXES: tuple[str, ...] = ("/auth/", "/widgets/")
 def analytics_path(suffix: str) -> str:
     """`analytics_path("/v1/metrics") -> "/api/analytics/v1/metrics"`."""
     return f"{ANALYTICS_PREFIX}/{suffix.lstrip('/')}"
+
+
+def authenticator_path(suffix: str) -> str:
+    """`authenticator_path("/v1/api-tokens") -> "/api/authenticator/v1/api-tokens"`."""
+    return f"{AUTHENTICATOR_PREFIX}/{suffix.lstrip('/')}"
 
 
 def connectors_path(suffix: str) -> str:
@@ -340,15 +349,18 @@ class ApiClient:
 
 __all__: Sequence[str] = (
     "ANALYTICS_PREFIX",
+    "AUTHENTICATOR_PREFIX",
     "CONNECTORS_PREFIX",
     "EDGE_PATH_PREFIXES",
     "GATEWAY_API_PREFIXES",
     "IDENTITY_PREFIX",
+    "SQL_PREFIX",
     "V3_PREFIX",
     "ApiClient",
     "ApiResponse",
     "StandSession",
     "analytics_path",
+    "authenticator_path",
     "connectors_path",
     "identity_path",
     "v3_path",
