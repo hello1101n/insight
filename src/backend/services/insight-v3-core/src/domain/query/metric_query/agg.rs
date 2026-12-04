@@ -73,8 +73,10 @@ impl Agg {
             Self::Last => ("argMax", "", String::new()),
             Self::Percentile(level) => ("quantileExactInclusive", "OrNull", format!("({level})")),
         };
+        // WORKAROUND: `argMax` skips a null value and gives the default of its type for no row.
+        // A tuple is never null, and the default of a nullable element is null.
         let read = match self {
-            Self::Last => format!("{read}, {}", clock?),
+            Self::Last => format!("tuple(toNullable({read})), {}", clock?),
             Self::Count
             | Self::CountDistinct
             | Self::Sum
@@ -84,7 +86,7 @@ impl Agg {
             | Self::Percentile(_) => read.to_owned(),
         };
 
-        Some(match condition {
+        let called = match condition {
             // WORKAROUND: `sumIf` over a nullable read gives NULL when no row meets the
             // condition. A sum of no row is 0.
             Some(condition) if self == Self::Sum => {
@@ -92,6 +94,12 @@ impl Agg {
             }
             Some(condition) => format!("{function}If{combinator}{level}({read}, {condition})"),
             None => format!("{function}{combinator}{level}({read})"),
+        };
+
+        Some(if self == Self::Last {
+            format!("tupleElement({called}, 1)")
+        } else {
+            called
         })
     }
 }

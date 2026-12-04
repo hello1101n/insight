@@ -941,6 +941,50 @@ async fn a_last_value_reads_the_latest_row_and_a_sum_without_zero_fill_leaves_an
 }
 
 #[tokio::test]
+async fn a_last_value_is_null_when_the_latest_row_holds_null_or_no_row_meets_its_condition() {
+    let Some(stand) = stand_or_skip(
+        "(snapshot_at DateTime, used Nullable(Int64), org String) ENGINE = MergeTree ORDER BY snapshot_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "snapshot_at, used, org",
+            &[
+                "('2026-09-01 08:00:00', 10, 'a')",
+                "('2026-09-01 20:00:00', NULL, 'a')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&json!({
+        "time": { "column": "snapshot_at" },
+        "fields": [
+            { "column": "used", "type": "int", "agg": "last", "as_name": "latest" },
+            { "column": "used", "type": "int", "agg": "last", "as_name": "latest_of_b",
+              "when": [{ "column": "org", "type": "string", "op": "eq", "value": "b" }] }
+        ]
+    }));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-02", None),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(
+        arrays(&result),
+        vec![json!(["2026-09-01 00:00:00", null, null])],
+        "the latest snapshot holds null, and no row is of org b"
+    );
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn a_metric_that_fills_to_its_data_answers_no_bucket_after_its_last_row() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

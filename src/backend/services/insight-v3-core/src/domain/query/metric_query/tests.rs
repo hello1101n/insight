@@ -2886,11 +2886,15 @@ fn a_last_value_reads_the_latest_row_of_each_bucket_by_the_metric_time() {
 
     let sql = &compiled.sql;
     assert!(
-        sql.contains("argMax(`used_to_date`, `snapshot_date`) AS `used`"),
-        "{sql}"
+        sql.contains(
+            "tupleElement(argMax(tuple(toNullable(`used_to_date`)), `snapshot_date`), 1) AS `used`"
+        ),
+        "the latest row keeps its null, and no row reads null: {sql}"
     );
     assert!(
-        sql.contains("argMaxIf(`used_to_date`, `snapshot_date`, `org` = ?) AS `used_by_a`"),
+        sql.contains(
+            "tupleElement(argMaxIf(tuple(toNullable(`used_to_date`)), `snapshot_date`, `org` = ?), 1) AS `used_by_a`"
+        ),
         "{sql}"
     );
     assert!(
