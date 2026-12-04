@@ -8,6 +8,7 @@ import type {
   StatWidget,
 } from "@/api/custom-client";
 import { frontxBoard } from "@/lib/custom/frontx-board";
+import { bucketGrain, type Grain } from "@/lib/custom/time-range";
 import {
   cellAnswer,
   lastPeriodRows,
@@ -67,8 +68,9 @@ function cellOf(widget: DashboardWidget, range: string): StatCell {
 }
 
 function card(widget: DashboardWidget, range: string, results: CellResults) {
+  const grain = widget.grain ?? bucketGrain(range);
   return compileTransform(cellOf(widget, range).data.transform).evaluate({
-    response: cellAnswer(widget, results),
+    response: cellAnswer(widget, results, grain),
   });
 }
 
@@ -126,17 +128,76 @@ const QUIET_WEEK = days(
 
 const WEEK_LINE = [10, 12, null, null, 8, 16];
 
+const WEEK_NAMES = ["Nov 12", "Nov 13", "Nov 14", "Nov 15", "Nov 16", "Nov 17"];
+
 describe("a stat card over its range", () => {
   const COMPARED = stat({ label: "runs", compare: {}, sparkline: true });
 
-  it("draws the complete periods of the range oldest first, with a gap for a period without a value", () => {
+  it("draws the complete periods of the range oldest first, each named, with a gap for a period without a value", () => {
     expect(
       card(COMPARED, "P7D", {
         drawn: one(53),
         previous: one(40),
         periods: WEEK,
       })
-    ).toEqual({ value: 53, reference_value: 40, sparkline: WEEK_LINE });
+    ).toEqual({
+      value: 53,
+      reference_value: 40,
+      sparkline: WEEK_LINE,
+      sparkline_labels: WEEK_NAMES,
+    });
+  });
+
+  it("rounds each point of a sparkline as it rounds the headline", () => {
+    expect(
+      card(COMPARED, "P7D", {
+        drawn: one(53.04),
+        previous: one(40),
+        periods: days(["2026-11-12", true, 12.34], ["2026-11-13", true, 1.234]),
+      })
+    ).toMatchObject({ value: 53, sparkline: [12.3, 1.23] });
+  });
+
+  it.each<[string, MetricResult, string, Grain | undefined, string[]]>([
+    [
+      "an hour by its day and time",
+      days(
+        ["2026-11-12T13:00:00Z", true, 1],
+        ["2026-11-12T14:00:00Z", true, 2]
+      ),
+      "PDC",
+      undefined,
+      ["Nov 12, 13:00", "Nov 12, 14:00"],
+    ],
+    [
+      "a week of a metric that fixes its grain by its first day",
+      days(["2026-11-02", true, 1], ["2026-11-09", true, 2]),
+      "P30D",
+      "week",
+      ["Week of Nov 2", "Week of Nov 9"],
+    ],
+    [
+      "a day by its day and year in a range across years",
+      days(["2025-12-31", true, 1], ["2026-01-01", true, 2]),
+      "P30D",
+      undefined,
+      ["Dec 31, 2025", "Jan 1, 2026"],
+    ],
+    [
+      "a month by its month and year",
+      days(["2026-10-01", true, 1], ["2026-11-01", true, 2]),
+      "P1Y",
+      undefined,
+      ["Oct 2026", "Nov 2026"],
+    ],
+  ])("names %s", (_, periods, range, grain, names) => {
+    expect(
+      card({ ...COMPARED, grain }, range, {
+        drawn: one(53),
+        previous: one(40),
+        periods,
+      })
+    ).toMatchObject({ sparkline_labels: names });
   });
 
   it("keeps its caption and compares with the previous period", () => {
@@ -215,6 +276,7 @@ describe("a stat card over its last period", () => {
       value: 16,
       reference_value: 8,
       sparkline: WEEK_LINE,
+      sparkline_labels: WEEK_NAMES,
     });
   });
 
@@ -440,7 +502,7 @@ describe("a ratio stat card", () => {
       { percents: ["rate"] }
     );
 
-  it("shows the ratio the warehouse computes over the range, not a sum or a mean of its periods", () => {
+  it("shows the ratio the warehouse computes over the range, not a sum or a mean of its periods, and its periods as fractions", () => {
     expect(
       card(ratio({}), "P7D", {
         drawn: { columns: ["rate"], rows: [[20]] },
@@ -450,7 +512,8 @@ describe("a ratio stat card", () => {
     ).toEqual({
       value: 0.2,
       reference_value: 0.25,
-      sparkline: [null, null, null, null, 50, 10],
+      sparkline: [null, null, null, null, 0.5, 0.1],
+      sparkline_labels: WEEK_NAMES,
     });
   });
 

@@ -59,6 +59,7 @@ export interface FrontxAnswer extends MetricResult {
   previous?: FrontxAnswer | null;
   previousRows?: unknown[][];
   sparkline?: (number | null)[];
+  sparkline_labels?: string[];
   grain?: Grain;
 }
 
@@ -100,10 +101,13 @@ type Rounding = (value: string) => string;
 
 // WORKAROUND: CEL types both ternary branches alike, so a nullable number goes through dyn.
 // INVARIANT: an Insight percent column holds 0 to 100, and a FrontX percent format reads a fraction.
-const number = (row: string, at: string, percent = false, round?: Rounding) => {
-  const value = `double(${row}[${at}])`;
-  return `(${row}[${at}] == null ? dyn(null) : dyn(${round ? round(value) : value}${percent ? " / 100.0" : ""}))`;
+const numeric = (read: string, percent = false, round?: Rounding) => {
+  const value = `double(${read})`;
+  return `(${read} == null ? dyn(null) : dyn(${round ? round(value) : value}${percent ? " / 100.0" : ""}))`;
 };
+
+const number = (row: string, at: string, percent = false, round?: Rounding) =>
+  numeric(`${row}[${at}]`, percent, round);
 
 type ValueFormat = NonNullable<WidgetInstance["value_format"]>;
 
@@ -797,8 +801,10 @@ function drawn(
       const reference = widget.compare
         ? `, 'reference_value': ${previousFigure(widget.value, percent, round)}`
         : "";
+      const rounding = round ? rounded : undefined;
       const card = (sparkline: string) =>
-        `dyn({'value': ${number("response.rows[0]", "v", percent, round ? rounded : undefined)}${reference}${sparkline}})`;
+        `dyn({'value': ${number("response.rows[0]", "v", percent, rounding)}${reference}${sparkline}})`;
+      const spark = `, 'sparkline': response.sparkline.map(p, ${numeric("p", percent, rounding)}), 'sparkline_labels': response.sparkline_labels`;
       const caption = statCaption(widget.label, period);
       return {
         type: "metric_card",
@@ -816,7 +822,7 @@ function drawn(
               }
             : {}),
         },
-        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, has(response.sparkline) ? ${card(", 'sparkline': response.sparkline")} : ${card("")}))`,
+        transform: `size(response.rows) == 0 ? dyn({}) : dyn(cel.bind(v, ${column(widget.value)}, has(response.sparkline) ? ${card(spark)} : ${card("")}))`,
       };
     }
     case "pie": {

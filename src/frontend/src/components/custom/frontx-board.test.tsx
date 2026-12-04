@@ -1502,6 +1502,39 @@ describe("FrontxBoard compared stat", () => {
     ]);
   });
 
+  it("names the sparkline points by the grain the metric fixes", async () => {
+    const week = (start: string, end: string, row: number) => ({
+      start: `${start}T00:00:00Z`,
+      end: `${end}T00:00:00Z`,
+      complete: true,
+      row,
+    });
+    answering(
+      () => json({ columns: ["n"], rows: [[100]] }),
+      () =>
+        json({
+          columns: ["bucket", "n"],
+          rows: [
+            ["2026-11-02", 3],
+            ["2026-11-09", 5],
+          ],
+          periods: [
+            week("2026-11-02", "2026-11-09", 0),
+            week("2026-11-09", "2026-11-16", 1),
+          ],
+        }),
+      { ...STAT, grain: "week" }
+    );
+    const host = await hostOf("board-c7", STAT_READ, "P30D");
+
+    const answer = await ask(host, "board-c7", "P30D");
+
+    expect(answer).toMatchObject({
+      sparkline: [3, 5],
+      sparkline_labels: ["Week of Nov 2", "Week of Nov 9"],
+    });
+  });
+
   it("runs no previous period over all time, and reads the periods over all time", async () => {
     answering(() => json({ columns: ["n"], rows: [[100]] }));
     const host = await hostOf("board-c2", STAT_READ, "inf");
