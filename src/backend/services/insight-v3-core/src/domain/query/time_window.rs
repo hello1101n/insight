@@ -187,17 +187,6 @@ impl Window {
         self.opening_day().map_or(bucket, |day| bucket.max(day))
     }
 
-    pub(crate) fn bucket_at(&self, label: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let grain = self.grain()?;
-        if grain.starts(label) {
-            return Some(label);
-        }
-
-        (self.opening_day() == Some(label))
-            .then(|| grain.start_of(label))
-            .flatten()
-    }
-
     fn opening_day(&self) -> Option<DateTime<Utc>> {
         let Self::Requested {
             bounds: Bounds::Finite { from, .. },
