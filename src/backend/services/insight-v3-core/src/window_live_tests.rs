@@ -1268,7 +1268,7 @@ async fn a_distinct_count_reads_zero_and_a_percentile_null_in_a_bucket_with_no_r
 }
 
 #[tokio::test]
-async fn a_rolling_range_over_a_date_clock_answers_only_the_days_it_holds_whole() {
+async fn a_rolling_range_over_a_date_clock_starts_at_the_first_day_it_holds_whole() {
     let Some(stand) = stand_or_skip("(day Date) ENGINE = MergeTree ORDER BY day").await else {
         return;
     };
@@ -1278,7 +1278,7 @@ async fn a_rolling_range_over_a_date_clock_answers_only_the_days_it_holds_whole(
             .checked_sub_days(chrono::Days::new(back))
             .unwrap_or_else(|| panic!("{back} days before today is a date"))
     };
-    let rows: Vec<String> = [7, 7, 6, 1, 0]
+    let rows: Vec<String> = [7, 7, 6, 0]
         .into_iter()
         .map(|back| format!("('{}')", day(back)))
         .collect();
@@ -1291,7 +1291,7 @@ async fn a_rolling_range_over_a_date_clock_answers_only_the_days_it_holds_whole(
         .await;
     let answered = pairs(&result);
 
-    assert_eq!(answered.len(), 6, "{answered:?}");
+    assert_eq!(answered.len(), 7, "{answered:?}");
     assert_eq!(
         answered.first(),
         Some(&(format!("{} 00:00:00", day(6)), "1".to_owned())),
@@ -1299,15 +1299,15 @@ async fn a_rolling_range_over_a_date_clock_answers_only_the_days_it_holds_whole(
     );
     assert_eq!(
         answered.last(),
-        Some(&(format!("{} 00:00:00", day(1)), "1".to_owned())),
-        "today is still in progress, so it is left out: {answered:?}"
+        Some(&(format!("{today} 00:00:00"), "1".to_owned())),
+        "{answered:?}"
     );
 
     stand.drop_table().await;
 }
 
 #[tokio::test]
-async fn a_bucketed_rolling_range_leaves_out_the_part_days_its_unbucketed_range_totals() {
+async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() {
     let Some(stand) =
         stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
     else {
@@ -1317,9 +1317,9 @@ async fn a_bucketed_rolling_range_leaves_out_the_part_days_its_unbucketed_range_
     let start = now - chrono::TimeDelta::days(7);
     let rows: Vec<String> = [
         start - chrono::TimeDelta::hours(1),
-        start + chrono::TimeDelta::seconds(1),
+        start + chrono::TimeDelta::minutes(1),
         now - chrono::TimeDelta::days(3),
-        now - chrono::TimeDelta::seconds(1),
+        now - chrono::TimeDelta::hours(1),
     ]
     .into_iter()
     .map(stamp)
@@ -1349,9 +1349,11 @@ async fn a_bucketed_rolling_range_leaves_out_the_part_days_its_unbucketed_range_
         .sum();
 
     assert_eq!(totals(&total), vec!["3".to_owned()]);
+    assert_eq!(summed, 3, "{answered:?}");
     assert_eq!(
-        summed, 1,
-        "the first day and today are in the range only in part: {answered:?}"
+        answered.first(),
+        Some(&(format!("{} 00:00:00", start.date_naive()), "1".to_owned())),
+        "the day the range starts part way through answers the rows the range holds: {answered:?}"
     );
 
     stand.drop_table().await;

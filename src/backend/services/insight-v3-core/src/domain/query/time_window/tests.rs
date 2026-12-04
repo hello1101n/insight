@@ -494,18 +494,18 @@ fn the_browser_reads_the_grain_the_service_buckets_each_range_by() {
 }
 
 #[test]
-fn a_grid_holds_only_the_buckets_its_window_holds_whole() {
+fn a_grid_starts_at_the_first_bucket_its_window_holds_whole() {
     let now = utc(2026, 9, 10, 15);
     let cases = [
-        ("PDC", utc(2026, 9, 9, 0), utc(2026, 9, 10, 0), 24),
-        ("P7D", utc(2026, 9, 4, 0), utc(2026, 9, 10, 0), 6),
-        ("P30D", utc(2026, 8, 12, 0), utc(2026, 9, 10, 0), 29),
-        ("PMC", utc(2026, 8, 1, 0), utc(2026, 9, 1, 0), 31),
-        ("PQC", utc(2026, 4, 6, 0), utc(2026, 6, 29, 0), 12),
-        ("P1Y", utc(2025, 10, 1, 0), utc(2026, 9, 1, 0), 11),
+        ("PDC", utc(2026, 9, 9, 0), 24, 24),
+        ("P7D", utc(2026, 9, 4, 0), 7, 8),
+        ("P30D", utc(2026, 8, 12, 0), 30, 31),
+        ("PMC", utc(2026, 8, 1, 0), 31, 31),
+        ("PQC", utc(2026, 4, 6, 0), 13, 14),
+        ("P1Y", utc(2025, 10, 1, 0), 12, 13),
     ];
 
-    for (token, from, to, buckets) in cases {
+    for (token, from, buckets, rows_per_series) in cases {
         let resolved = resolve(token, now);
         let grid = resolved
             .grid()
@@ -513,28 +513,12 @@ fn a_grid_holds_only_the_buckets_its_window_holds_whole() {
             .unwrap_or_else(|| panic!("`{token}` is bounded and bucketed"));
 
         assert_eq!(grid.from, from, "{token} starts at its first whole bucket");
-        assert_eq!(grid.to, to, "{token} ends with its last whole bucket");
         assert_eq!(grid.buckets, buckets, "{token}");
         assert_eq!(
-            resolved.read_bounds(),
-            Ok(Some(Bounds::Finite { from, to })),
-            "{token} reads the rows of its whole buckets only"
+            grid.rows_per_series, rows_per_series,
+            "{token} counts a first bucket that the range holds only in part"
         );
     }
-}
-
-#[test]
-fn an_unbucketed_window_reads_its_whole_range() {
-    let now = utc(2026, 9, 10, 15);
-    let window = resolve("P7D", now).unbucketed();
-
-    assert_eq!(
-        window.read_bounds(),
-        Ok(Some(Bounds::Finite {
-            from: utc(2026, 9, 3, 15),
-            to: now
-        }))
-    );
 }
 
 #[test]
@@ -562,7 +546,12 @@ fn a_filled_answer_gives_each_period_of_its_window_its_own_row() {
         else {
             panic!("`{token}` is bounded and bucketed");
         };
-        let mut start = Some(grid.from);
+        let partial = grid.rows_per_series > grid.buckets;
+        let mut start = if partial {
+            grid.grain.back(grid.from, 1)
+        } else {
+            Some(grid.from)
+        };
         let mut buckets = Vec::new();
         while let Some(at) = start.filter(|at| *at < grid.to) {
             buckets.push(Some(at));
@@ -575,7 +564,7 @@ fn a_filled_answer_gives_each_period_of_its_window_its_own_row() {
 
         assert_eq!(
             u32::try_from(buckets.len()).ok(),
-            Some(grid.buckets),
+            Some(grid.rows_per_series),
             "{token}"
         );
         let rows: Vec<Option<usize>> = periods.iter().map(|period| period.row).collect();

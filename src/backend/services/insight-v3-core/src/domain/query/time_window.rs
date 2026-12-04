@@ -44,6 +44,7 @@ pub(crate) struct Grid {
     pub(crate) to: DateTime<Utc>,
     pub(crate) grain: Grain,
     pub(crate) buckets: u32,
+    pub(crate) rows_per_series: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -146,48 +147,39 @@ impl Window {
         }
     }
 
-    // INVARIANT: a bucketed window reads only the buckets it holds whole, so a bucket that the
-    // range starts or ends part way through, or one still in progress, reads no row.
-    pub(crate) fn read_bounds(&self) -> Result<Option<Bounds>, WindowError> {
-        let Self::Requested { bounds, grain, .. } = *self else {
-            return Ok(None);
-        };
-        let (Bounds::Finite { from, to }, Some(grain)) = (bounds, grain) else {
-            return Ok(Some(bounds));
-        };
-
-        let start = grain.start_of(from).ok_or(WindowError::Overflow)?;
-        let first = if start == from {
-            from
-        } else {
-            grain.end(start).ok_or(WindowError::Overflow)?
-        };
-        let last = grain.start_of(to).ok_or(WindowError::Overflow)?;
-
-        Ok(Some(Bounds::Finite {
-            from: first,
-            to: last.max(first),
-        }))
-    }
-
     pub(crate) fn grid(&self) -> Result<Option<Grid>, WindowError> {
         let Self::Requested {
-            grain: Some(grain), ..
+            bounds: Bounds::Finite { from, to },
+            grain: Some(grain),
+            ..
         } = *self
         else {
             return Ok(None);
         };
-        let Some(Bounds::Finite { from, to }) = self.read_bounds()? else {
-            return Ok(None);
+
+        let start = grain.start_of(from).ok_or(WindowError::Overflow)?;
+        let partial = start != from;
+        let first = if partial {
+            grain.end(start).ok_or(WindowError::Overflow)?
+        } else {
+            from
+        };
+        let last_instant = DateTime::from_timestamp_millis(to.timestamp_millis().saturating_sub(1))
+            .ok_or(WindowError::Overflow)?;
+        let last = grain.start_of(last_instant).ok_or(WindowError::Overflow)?;
+        let buckets = if last < first {
+            0
+        } else {
+            u32::try_from(grain.steps(first, last).saturating_add(1))
+                .map_err(|_| WindowError::Overflow)?
         };
 
-        let buckets = u32::try_from(grain.steps(from, to)).map_err(|_| WindowError::Overflow)?;
-
         Ok(Some(Grid {
-            from,
+            from: first,
             to,
             grain,
             buckets,
+            rows_per_series: buckets.saturating_add(u32::from(partial)),
         }))
     }
 

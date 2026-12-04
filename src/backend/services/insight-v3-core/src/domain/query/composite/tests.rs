@@ -217,7 +217,7 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
     assert_eq!(
         compiled.sql(),
         format!(
-            "SELECT * EXCEPT (`__series`) FROM (SELECT *, max(`__series`) OVER () > 8 AS `__cut` \
+            "SELECT * EXCEPT (`__series`) FROM (SELECT *, max(`__series`) OVER () > 6 AS `__cut` \
              FROM (SELECT *, dense_rank() OVER (ORDER BY `team`) \
              AS `__series` FROM (SELECT `bucket`, `team`, coalesce(any(`__c0`), 0) AS `incidents`, \
              coalesce(any(`__c1`), 0) AS `deploys`, \
@@ -225,11 +225,11 @@ fn a_windowed_composite_folds_by_the_bucket_each_child_carries() {
              FROM (SELECT `bucket`, `team`, NULL AS `__c0`, `count` AS `__c1` FROM ({deploys_sql}) \
              UNION ALL SELECT `bucket`, `team`, `count` AS `__c0`, NULL AS `__c1` \
              FROM ({incidents_sql})) \
-             GROUP BY `bucket`, `team`))) WHERE `__series` <= 8 \
+             GROUP BY `bucket`, `team`))) WHERE `__series` <= 6 \
              ORDER BY `incidents_per_deploy` DESC LIMIT 50"
         ),
-        "the 6 days the range holds whole make 6 rows a team, so a limit of 50 rows keeps 8 \
-         whole teams"
+        "7 whole days and the part of the first day make 8 rows a team, so a limit of 50 rows \
+         keeps 6 whole teams"
     );
 }
 

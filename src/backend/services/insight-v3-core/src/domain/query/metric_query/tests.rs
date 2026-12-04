@@ -2943,7 +2943,7 @@ fn a_metric_that_pins_its_grain_buckets_by_it_whatever_the_range() {
     body["grain"] = json!("month");
     let pinned = query(body);
 
-    for (token, buckets) in [("PQC", 3), ("P1Y", 11), ("PMC", 1)] {
+    for (token, rows) in [("PQC", 3), ("P1Y", 13), ("PMC", 1)] {
         let compiled = compiled(&pinned, token, true, TableEngine::MergeTree);
 
         let sql = &compiled.sql;
@@ -2959,9 +2959,9 @@ fn a_metric_that_pins_its_grain_buckets_by_it_whatever_the_range() {
         assert!(
             sql.contains(&format!(
                 "max(`__series`) OVER () > {} AS `__cut`",
-                1000 / buckets
+                1000 / rows
             )),
-            "{token} holds {buckets} whole months: {sql}"
+            "{token} makes {rows} rows a series, a part month included: {sql}"
         );
     }
     let total = compiled(&pinned, "PQC", false, TableEngine::MergeTree);
@@ -3510,31 +3510,29 @@ fn a_plain_metric_refuses_an_as_name_the_service_writes_itself() {
 }
 
 #[test]
-fn a_bucketed_rolling_range_reads_only_the_days_it_holds_whole() {
+fn a_rolling_range_reads_every_row_of_its_range_and_fills_from_the_first_day_it_holds_whole() {
     let bucketed = compiled(&runs_per_repo(), "P7D", true, TableEngine::MergeTree);
     let total = compiled(&runs_per_repo(), "P7D", false, TableEngine::MergeTree);
     let range = ["1788447600000".to_owned(), "1789052400000".to_owned()];
-    let whole_days = ["1788480000000".to_owned(), "1788998400000".to_owned()];
+    let first_whole_day = "1788480000000".to_owned();
 
+    for (run, binds) in [("bucketed", &bucketed.binds), ("total", &total.binds)] {
+        assert_eq!(
+            binds[..2],
+            range,
+            "the {run} run reads P7D at 2026-09-10T15:00Z from 2026-09-03T15:00Z: {binds:?}"
+        );
+    }
     assert_eq!(
-        total.binds[..2],
-        range,
-        "the total reads P7D at 2026-09-10T15:00Z from 2026-09-03T15:00Z: {:?}",
-        total.binds
-    );
-    assert_eq!(
-        bucketed.binds[..2],
-        whole_days,
-        "the buckets read 2026-09-04T00:00Z to 2026-09-10T00:00Z, the days the range holds \
-         whole: {:?}",
+        bucketed.binds[2], first_whole_day,
+        "the fill starts at 2026-09-04T00:00Z, the first day the range holds whole: {:?}",
         bucketed.binds
     );
-    assert_eq!(bucketed.binds[2], whole_days[0], "{:?}", bucketed.binds);
     assert!(
         bucketed
             .sql
-            .contains("WHERE `__series` <= 166 ORDER BY `repo`, `bucket` WITH FILL"),
-        "6 whole days make 6 rows a series in a limit of 1000: {}",
+            .contains("WHERE `__series` <= 125 ORDER BY `repo`, `bucket` WITH FILL"),
+        "7 whole days and the part of 2026-09-03 make 8 rows a series in a limit of 1000: {}",
         bucketed.sql
     );
 }

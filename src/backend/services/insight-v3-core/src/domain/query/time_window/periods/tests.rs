@@ -25,7 +25,7 @@ fn periods_at(window: &Window, now: DateTime<Utc>, buckets: &[&str]) -> Vec<Peri
 }
 
 #[test]
-fn the_periods_of_a_range_cover_its_whole_buckets_without_a_gap() {
+fn the_periods_of_a_range_cover_it_in_whole_buckets_without_a_gap() {
     let tokens = [
         "PDC",
         "P7D",
@@ -51,8 +51,11 @@ fn the_periods_of_a_range_cover_its_whole_buckets_without_a_gap() {
     for token in tokens {
         for now in nows.map(at) {
             let window = resolve(token, now);
-            let (Ok(Some(Bounds::Finite { from, to })), Some(grain)) =
-                (window.read_bounds(), window.grain())
+            let Window::Requested {
+                bounds: Bounds::Finite { from, to },
+                grain: Some(grain),
+                ..
+            } = window
             else {
                 panic!("`{token}` resolves to a bounded, bucketed window");
             };
@@ -62,13 +65,13 @@ fn the_periods_of_a_range_cover_its_whole_buckets_without_a_gap() {
             let (Some(first), Some(last)) = (periods.first(), periods.last()) else {
                 panic!("{case}: a bounded range has periods");
             };
-            assert_eq!(
-                first.start, from,
-                "{case}: the first period starts the first bucket the range holds whole"
+            assert!(
+                first.start <= from && from < first.end,
+                "{case}: the first period holds the start"
             );
-            assert_eq!(
-                last.end, to,
-                "{case}: the last period ends the last bucket the range holds whole"
+            assert!(
+                last.start < to && to <= last.end,
+                "{case}: the last period holds the end"
             );
             for pair in periods.windows(2) {
                 assert_eq!(
@@ -97,10 +100,10 @@ fn each_range_has_its_complete_periods_at_a_pinned_now() {
             "2026-11-18T00:00:00Z",
             24,
         ),
-        ("P7D", 6, "2026-11-12T00:00:00Z", "2026-11-18T00:00:00Z", 6),
+        ("P7D", 8, "2026-11-12T00:00:00Z", "2026-11-18T00:00:00Z", 6),
         (
             "P30D",
-            29,
+            31,
             "2026-10-20T00:00:00Z",
             "2026-11-18T00:00:00Z",
             29,
@@ -114,14 +117,14 @@ fn each_range_has_its_complete_periods_at_a_pinned_now() {
         ),
         (
             "PQC",
-            12,
+            14,
             "2026-07-06T00:00:00Z",
             "2026-09-28T00:00:00Z",
             12,
         ),
         (
             "P1Y",
-            11,
+            13,
             "2025-12-01T00:00:00Z",
             "2026-11-01T00:00:00Z",
             11,
