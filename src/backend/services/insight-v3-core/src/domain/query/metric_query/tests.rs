@@ -191,13 +191,35 @@ fn an_unbucketed_window_keeps_its_half_open_predicates() {
 }
 
 #[test]
-fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
+fn a_filter_or_a_condition_on_the_clock_narrows_the_rows_inside_the_window() {
     let filtered = query(json!({
         "table": "events",
-        "time": { "json": "occurred_at" },
-        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
-        "filters": [{ "json": "occurred_at", "type": "string", "op": "gte", "value": "synthetic" }]
+        "time": { "column": "occurred_at" },
+        "fields": [
+            { "agg": "count", "type": "int", "as_name": "total" },
+            { "agg": "count", "type": "int", "as_name": "late",
+              "when": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "2026-09-08" }] }
+        ],
+        "filters": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "2026-09-05" }]
     }));
+
+    let compiled = compiled(&filtered, "P7D", true, TableEngine::MergeTree);
+
+    let sql = &compiled.sql;
+    assert!(
+        sql.contains("countIf(`occurred_at` >= ?) AS `late`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(
+            "`occurred_at` < fromUnixTimestamp64Milli(?, 'UTC') AND `occurred_at` >= ? GROUP BY"
+        ),
+        "{sql}"
+    );
+}
+
+#[test]
+fn bucket_is_reserved_for_the_bucket_of_a_windowed_run() {
     let colliding = query(json!({
         "table": "events",
         "time": { "column": "occurred_at" },
@@ -206,15 +228,6 @@ fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
     }));
 
     assert!(matches!(
-        filtered.compile_window(
-            &people(),
-            &window("P7D", true),
-            TableEngine::MergeTree,
-            None
-        ),
-        Err(MetricQueryError::ClockFilter(_))
-    ));
-    assert!(matches!(
         colliding.compile_window(
             &people(),
             &window("P7D", true),
@@ -222,28 +235,6 @@ fn a_clock_cannot_also_be_a_filter_and_bucket_is_reserved() {
             None
         ),
         Err(MetricQueryError::BucketAlias)
-    ));
-}
-
-#[test]
-fn a_clock_cannot_be_reused_by_an_aggregate_condition() {
-    let metric = query(json!({
-        "table": "events",
-        "time": { "column": "occurred_at" },
-        "fields": [{
-            "agg": "count", "type": "int", "as_name": "total",
-            "when": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "synthetic" }]
-        }]
-    }));
-
-    assert!(matches!(
-        metric.compile_window(
-            &people(),
-            &window("P7D", true),
-            TableEngine::MergeTree,
-            None
-        ),
-        Err(MetricQueryError::ClockFilter(_))
     ));
 }
 

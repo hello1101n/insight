@@ -83,17 +83,6 @@ impl MetricQuery {
 
         self.check_maximum(window)?;
 
-        if let Some(clock) = clock {
-            let filters = self
-                .filters
-                .iter()
-                .chain(self.fields.iter().flat_map(|field| &field.when));
-            for filter in filters {
-                if filter.source()? == clock {
-                    return Err(MetricQueryError::ClockFilter(clock.name().to_owned()));
-                }
-            }
-        }
         if window.grain().is_some() && as_names.contains("bucket") {
             return Err(MetricQueryError::BucketAlias);
         }

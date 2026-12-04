@@ -989,6 +989,41 @@ async fn the_buckets_after_the_last_bucket_that_holds_a_row_are_not_answered() {
 }
 
 #[tokio::test]
+async fn a_filter_on_the_clock_column_narrows_the_rows_inside_the_window() {
+    let Some(stand) =
+        stand_or_skip("(occurred_at DateTime) ENGINE = MergeTree ORDER BY occurred_at").await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at",
+            &[
+                "('2026-09-01 10:00:00')",
+                "('2026-09-02 10:00:00')",
+                "('2026-09-03 10:00:00')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&counted(&json!({
+        "time": { "column": "occurred_at" },
+        "filters": [{ "column": "occurred_at", "type": "string", "op": "gte", "value": "2026-09-02" }]
+    })));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-04", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(totals(&result), vec!["2".to_owned()]);
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

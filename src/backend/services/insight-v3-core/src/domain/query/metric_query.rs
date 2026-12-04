@@ -627,8 +627,6 @@ pub(crate) enum MetricQueryError {
     ClockSource,
     #[error("time type `{0}` is not datetime")]
     ClockType(String),
-    #[error("time source `{0}` cannot also be a metric filter")]
-    ClockFilter(String),
     #[error("`bucket` is reserved for a metric's time bucket")]
     BucketAlias,
     #[error(
