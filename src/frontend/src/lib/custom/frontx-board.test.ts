@@ -1387,6 +1387,21 @@ describe("frontxBoard x values", () => {
     }
   );
 
+  it.each<[string, Widget]>([
+    ["line over buckets", LINE],
+    ["bar", BAR],
+    ["bar with a series column", STACKED],
+  ])("writes the hour for hourly buckets of a %s", (kind, body) => {
+    expect(
+      xs(body, ["2026-11-03 00:00:00", "2026-11-03 01:00:00", "2026-11-03 23:00:00"]),
+      kind
+    ).toEqual(["00:00", "01:00", "23:00"]);
+    expect(xs(body, ["2026-11-03 23:00:00", "2026-11-04 00:00:00"]), kind).toEqual([
+      "Nov 3 23:00",
+      "Nov 4 00:00",
+    ]);
+  });
+
   it("leaves a string that only starts like a date with no real month as it is", () => {
     expect(xs(BAR, ["2026-13-01", "2026-00-10"])).toEqual([
       "2026-13-01",
