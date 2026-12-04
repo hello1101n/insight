@@ -127,6 +127,10 @@ fn check_reference(
 }
 
 fn holds(declared: FieldType, value: &serde_json::Value) -> bool {
+    if let Some(listed) = value.as_array() {
+        return !listed.is_empty() && listed.iter().all(|one| holds(declared, one));
+    }
+
     match declared {
         FieldType::String | FieldType::Datetime => value.is_string(),
         FieldType::Int => value.is_i64() || value.is_u64(),

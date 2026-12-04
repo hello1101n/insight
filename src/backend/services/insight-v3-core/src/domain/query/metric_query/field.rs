@@ -260,8 +260,8 @@ impl Field {
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an
         // ingested JSON column may be declared `Nullable(String)`.
         let element = format!(
-            "arrayFirst(x -> {matched} {} ?, JSONExtractArrayRaw(ifNull({}, '')))",
-            selector.op.sql(),
+            "arrayFirst(x -> {}, JSONExtractArrayRaw(ifNull({}, '')))",
+            selector.compare(&matched, "?"),
             source.payload_sql(qualifier)?
         );
 

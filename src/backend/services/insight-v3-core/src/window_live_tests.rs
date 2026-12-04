@@ -1024,6 +1024,43 @@ async fn a_filter_on_the_clock_column_narrows_the_rows_inside_the_window() {
 }
 
 #[tokio::test]
+async fn an_in_filter_keeps_the_rows_whose_value_is_listed() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, author String) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, author",
+            &[
+                "('2026-09-01 10:00:00', 'ann')",
+                "('2026-09-01 11:00:00', 'bot-a')",
+                "('2026-09-01 12:00:00', 'bot-b')",
+            ],
+        )
+        .await;
+
+    let metric = stand.metric(&counted(&json!({
+        "time": { "column": "occurred_at" },
+        "filters": [{ "column": "author", "type": "string", "op": "in", "value": ["bot-a", "bot-b"] }]
+    })));
+    let (result, _) = stand
+        .answer(
+            &metric,
+            &request("2026-09-01/2026-09-02", Some(false)),
+            TableEngine::MergeTree,
+        )
+        .await;
+
+    assert_eq!(totals(&result), vec!["2".to_owned()]);
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

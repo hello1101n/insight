@@ -1277,6 +1277,53 @@ fn a_filter_value_that_does_not_match_its_declared_type_is_refused() {
 }
 
 #[test]
+fn an_in_filter_keeps_the_rows_whose_value_is_one_of_a_list() {
+    let metric = query(json!({
+        "table": "events",
+        "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
+        "filters": [
+            { "column": "author", "type": "string", "op": "in", "value": ["bot-a", "bot-b"] },
+            { "column": "lines", "type": "int", "op": "in", "value": [1, 2] }
+        ]
+    }));
+
+    let compiled = metric
+        .compile(&people())
+        .unwrap_or_else(|error| panic!("compiles: {error}"));
+
+    assert!(
+        compiled
+            .sql
+            .contains("WHERE has(?, `author`) AND has(?, `lines`)"),
+        "{}",
+        compiled.sql
+    );
+    assert_eq!(
+        compiled.binds,
+        vec!["[bot-a, bot-b]".to_owned(), "[1, 2]".to_owned()]
+    );
+}
+
+#[test]
+fn an_in_filter_needs_a_list_of_values_of_its_type() {
+    for value in [json!([]), json!("bot-a"), json!(["bot-a", 7])] {
+        let metric = query(json!({
+            "table": "events",
+            "fields": [{ "agg": "count", "type": "int", "as_name": "total" }],
+            "filters": [{ "column": "author", "type": "string", "op": "in", "value": value }]
+        }));
+
+        assert!(
+            matches!(
+                metric.compile(&people()),
+                Err(MetricQueryError::FilterValue(_))
+            ),
+            "should refuse: {value}"
+        );
+    }
+}
+
+#[test]
 fn coerces_string_typed_clickhouse_numbers_to_json_numbers() {
     let cases = [
         ("a 64-bit count", json!("132"), FieldType::Int, json!(132)),
