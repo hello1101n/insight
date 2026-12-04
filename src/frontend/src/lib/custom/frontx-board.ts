@@ -515,6 +515,7 @@ function heatmap(
     type: "heatmap",
     render: {
       mode: "calendar",
+      weekday_labels: "all",
       ...values,
       ...scale,
       empty_tile_drill_down: false,

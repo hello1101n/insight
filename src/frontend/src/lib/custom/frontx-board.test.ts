@@ -673,7 +673,7 @@ describe("frontxBoard", () => {
     }
   );
 
-  it("writes the values of a calendar heatmap by default, and none with labels false", () => {
+  it("names all seven weekdays of a calendar heatmap, and writes its values by default and none with labels false", () => {
     const body: Widget = {
       type: "heatmap",
       metric: "m",
@@ -690,12 +690,14 @@ describe("frontxBoard", () => {
 
     expect(on.widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       show_cell_values: true,
       empty_tile_drill_down: false,
       drill_down: "host",
     });
     expect(off.widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       empty_tile_drill_down: false,
       drill_down: "host",
     });
@@ -2656,6 +2658,7 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(CALENDAR, "P30D").widget.render).toEqual({
       mode: "calendar",
+      weekday_labels: "all",
       show_cell_values: true,
       empty_tile_drill_down: false,
       drill_down: "host",
