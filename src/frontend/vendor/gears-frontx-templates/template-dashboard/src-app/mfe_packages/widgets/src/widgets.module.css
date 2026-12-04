@@ -264,6 +264,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Under change_position headline: the number and its change badges share a line, and a badge wraps under the number when the card is too narrow for both. */
+.metricHeadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+
 .metricMeta {
   display: flex;
   flex-wrap: wrap;
