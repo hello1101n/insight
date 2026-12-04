@@ -327,6 +327,18 @@ impl MetricQuery {
             .and_then(|field| field.unit)
     }
 
+    pub(crate) fn orders_by_measure(&self) -> bool {
+        self.order_by
+            .as_ref()
+            .is_some_and(|order| self.measure(&order.field).is_some())
+    }
+
+    fn measure(&self, name: &str) -> Option<&Field> {
+        self.fields
+            .iter()
+            .find(|field| field.as_name == name && field.measures())
+    }
+
     pub(crate) fn own_order(&self) -> Option<(&str, bool)> {
         self.order_by
             .as_ref()

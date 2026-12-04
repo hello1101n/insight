@@ -34,12 +34,10 @@ impl Metric {
     }
 
     pub(crate) fn orders_by_measure(&self) -> bool {
-        let (order, groups) = match self {
-            Self::Query(query) => (query.own_order().map(|(field, _)| field), query.groups()),
-            Self::Composite(composite) => (composite.order_field(), composite.groups()),
-        };
-
-        order.is_some_and(|field| !groups.iter().any(|group| group == field))
+        match self {
+            Self::Query(query) => query.orders_by_measure(),
+            Self::Composite(composite) => composite.orders_by_measure(),
+        }
     }
 
     pub(crate) fn column_names(&self, clocked: bool) -> Vec<String> {

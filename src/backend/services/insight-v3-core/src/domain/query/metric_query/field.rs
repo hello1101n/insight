@@ -103,6 +103,10 @@ pub(super) struct Field {
 }
 
 impl Field {
+    pub(super) fn measures(&self) -> bool {
+        self.agg.is_some() || self.divide.is_some()
+    }
+
     pub(super) fn reads(&self) -> Option<&str> {
         self.declared.as_deref()
     }
