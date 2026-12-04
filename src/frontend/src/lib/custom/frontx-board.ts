@@ -54,6 +54,7 @@ export interface FrontxAnswer extends MetricResult {
   previous?: FrontxAnswer | null;
   previousRows?: unknown[][];
   sparkline?: (number | null)[];
+  grain?: Grain;
 }
 
 // INVARIANT: FrontX grid data holds at most 500 rows, and a longer list fails the cell.
@@ -215,11 +216,11 @@ const monthly = `cel.bind(ds, ${datedX}, size(ds) > 1 && ds.all(d, d.substring(8
 
 const clocked = (date: string) => `size(${date}) >= 16`;
 
-const hourly = `cel.bind(ds, ${datedX}, ds.exists(d, ${clocked("d")} && d.substring(11, 16) != '00:00'))`;
+const hourly = "(has(response.grain) && response.grain == 'hour')";
 
 const oneDay = `cel.bind(ds, ${datedX}, ds.all(d, d.substring(0, 10) == ds[0].substring(0, 10)))`;
 
-// INVARIANT: `w` tells whether the x dates span more than one year, `m` whether two or more fall each on a first of the month, the first of three or more excepted, `h` whether one falls after midnight, and `o` whether all fall on one day.
+// INVARIANT: `w` tells whether the x dates span more than one year, `m` whether two or more fall each on a first of the month, the first of three or more excepted, `h` whether the run buckets by hour, and `o` whether all fall on one day.
 const dated = (body: string) =>
   `cel.bind(w, ${spansYears}, cel.bind(m, ${monthly}, cel.bind(h, ${hourly}, cel.bind(o, ${oneDay}, ${body}))))`;
 
@@ -229,7 +230,7 @@ const shortDate = (value: string) => {
   const year = `${value}.substring(0, 4)`;
   const day = `string(int(${value}.substring(8, 10))) + (w ? ', ' + ${year} : '')`;
   const time = `${value}.substring(11, 16)`;
-  const hour = `(o ? ${time} : ${month} + string(int(${value}.substring(8, 10))) + ' ' + ${time})`;
+  const hour = `(o ? ${time} : ${month} + ${day} + ' ' + ${time})`;
   return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
 
