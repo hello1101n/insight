@@ -455,3 +455,31 @@ async fn a_stat_is_not_judged_by_type_while_its_dataset_is_not_ready() {
 
     assert!(outcome.is_ok(), "got {outcome:?}");
 }
+
+#[tokio::test]
+async fn a_person_on_a_dataset_field_says_that_the_dataset_resolves_its_people() {
+    let datasets = datasets();
+    let store = seeded(&[]).await;
+    let people = nowhere();
+    let over = metric::CompileAgainst {
+        database: "insight_datasets",
+        people: &people,
+    };
+    let body = json!({
+        "dataset": "members",
+        "fields": [{ "field": "email", "type": "string", "as_name": "member", "person": "email" }]
+    });
+
+    let outcome = check(DefinitionKind::Metric, &body, &store, &datasets, over).await;
+
+    let Err(KindError::Unanswerable(found)) = outcome else {
+        panic!("a person read past the declaration is refused: {outcome:?}");
+    };
+    assert!(
+        found
+            .iter()
+            .any(|violation| violation.field == "fields[0].person"
+                && violation.detail.contains("leave out `person`")),
+        "{found:?}"
+    );
+}

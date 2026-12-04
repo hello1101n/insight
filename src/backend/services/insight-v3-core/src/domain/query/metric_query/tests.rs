@@ -267,6 +267,47 @@ fn a_direct_window_on_a_clockless_metric_is_refused() {
 }
 
 #[test]
+fn a_refused_field_names_its_place_and_a_divide_with_no_type_says_what_to_add() {
+    let cases = [
+        (
+            json!({ "divide": ["spend", "runs"], "as_name": "per_run" }),
+            "fields[2] `per_run` has no `type`; a `divide` answers a number",
+        ),
+        (
+            json!({ "column": "cost", "type": "number", "as_name": "cost" }),
+            "fields[2] `cost`: unknown variant `number`",
+        ),
+    ];
+
+    for (field, said) in cases {
+        let body = json!({
+            "table": "silver.runs",
+            "fields": [
+                { "column": "cost", "type": "float", "agg": "sum", "as_name": "spend" },
+                { "agg": "count", "type": "int", "as_name": "runs" },
+                field
+            ]
+        });
+
+        let refusal = serde_json::from_value::<MetricQuery>(body)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+
+        assert!(refusal.contains(said), "should say `{said}`: {refusal}");
+    }
+}
+
+#[test]
+fn a_window_on_a_metric_with_no_time_source_says_how_to_add_one() {
+    assert!(
+        MetricQueryError::ClocklessWindow
+            .to_string()
+            .contains("add `time` naming the column that dates each row")
+    );
+}
+
+#[test]
 fn finite_metric_caps_reject_wider_and_unbounded_windows() {
     let metric = query(json!({
         "table": "events",

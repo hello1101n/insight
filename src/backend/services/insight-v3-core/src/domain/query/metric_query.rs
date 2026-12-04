@@ -13,7 +13,7 @@ mod top;
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
 use crate::domain::kinds::dataset::declaration::{
@@ -101,6 +101,7 @@ pub(crate) struct MetricQuery {
     time: Option<Box<TimeField>>,
     #[serde(default)]
     max_range: Option<String>,
+    #[serde(deserialize_with = "named_fields")]
     fields: Vec<Field>,
     #[serde(default)]
     group_by: Vec<String>,
@@ -134,6 +135,30 @@ impl From<PinnedGrain> for Grain {
             PinnedGrain::Month => Self::Month,
         }
     }
+}
+
+// INVARIANT: a refused field names its place and its `as_name`, which a bare serde error leaves out.
+fn named_fields<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
+    let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
+
+    written
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let at = match value.get("as_name").and_then(serde_json::Value::as_str) {
+                Some(name) => format!("fields[{index}] `{name}`"),
+                None => format!("fields[{index}]"),
+            };
+            if value.get("divide").is_some() && value.get("type").is_none() {
+                return Err(de::Error::custom(format!(
+                    "{at} has no `type`; a `divide` answers a number, so give it \
+                     \"type\": \"float\""
+                )));
+            }
+
+            Field::deserialize(value).map_err(|error| de::Error::custom(format!("{at}: {error}")))
+        })
+        .collect()
 }
 
 impl MetricQuery {
@@ -606,7 +631,11 @@ pub(crate) enum MetricQueryError {
     ClockFilter(String),
     #[error("`bucket` is reserved for a metric's time bucket")]
     BucketAlias,
-    #[error("a requested time range needs a metric time source")]
+    #[error(
+        "a requested time range needs a metric time source: add `time` naming the column that \
+         dates each row, such as {{\"time\": {{\"column\": \"created_at\"}}}}, or over a \
+         dataset a datetime `field`"
+    )]
     ClocklessWindow,
     #[error(
         "`{0}` reads `agg: last`, the value of the latest row by the metric's time, and this \
