@@ -314,7 +314,7 @@ describe("markPoint against the delivered data", () => {
     ]);
   });
 
-  it("delivers no calendar day without a value, and names the day of each one it delivers", () => {
+  it("delivers every dated calendar day, also one without a value, and names the day of each one it delivers", () => {
     const calendar: Widget = {
       type: "heatmap",
       metric: "m",
@@ -333,7 +333,11 @@ describe("markPoint against the delivered data", () => {
       rows: { x: string }[];
     };
 
-    expect(rows.map(({ x }) => x)).toEqual(["2026-10-02", "2026-10-03"]);
+    expect(rows.map(({ x }) => x)).toEqual([
+      "2026-10-01",
+      "2026-10-02",
+      "2026-10-03",
+    ]);
     rows.forEach(({ x }, row) =>
       expect(pointOf(calendar, answer, row, { range: "P7D" }).x).toBe(x)
     );

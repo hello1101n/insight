@@ -681,10 +681,12 @@ describe("frontxBoard", () => {
     expect(on.widget.render).toEqual({
       mode: "calendar",
       show_cell_values: true,
+      empty_tile_drill_down: false,
       drill_down: "host",
     });
     expect(off.widget.render).toEqual({
       mode: "calendar",
+      empty_tile_drill_down: false,
       drill_down: "host",
     });
   });
@@ -2586,6 +2588,7 @@ describe("frontxBoard new types", () => {
     expect(cellOf(CALENDAR, "P30D").widget.render).toEqual({
       mode: "calendar",
       show_cell_values: true,
+      empty_tile_drill_down: false,
       drill_down: "host",
     });
     expect(drawnData(CALENDAR, ["n"], answer, "P30D")).toEqual({
@@ -2597,6 +2600,33 @@ describe("frontxBoard new types", () => {
         ],
       },
     });
+  });
+
+  it("keeps the days with no value at the ends of a calendar heatmap, as tiles with no button, and draws no day when none holds a value", () => {
+    const answer = {
+      columns: ["bucket", "n"],
+      rows: [
+        ["2026-11-02", null],
+        ["2026-11-03", null],
+        ["2026-11-10", 4],
+        ["2026-11-17", null],
+      ],
+    };
+    const empty = { columns: ["bucket", "n"], rows: [["2026-11-02", null]] };
+
+    expect(cellOf(CALENDAR, "P30D").widget.render).toMatchObject({
+      drill_down: "host",
+      empty_tile_drill_down: false,
+    });
+    expect(drawnData(CALENDAR, [], answer, "P30D").data).toEqual({
+      rows: [
+        { x: "2026-11-02", value: null },
+        { x: "2026-11-03", value: null },
+        { x: "2026-11-10", value: 4 },
+        { x: "2026-11-17", value: null },
+      ],
+    });
+    expect(drawnData(CALENDAR, [], empty, "P30D").data).toEqual({ rows: [] });
   });
 
   it.each([11.9166, 1484.2667, 0.12345, -3.14159, 40])(

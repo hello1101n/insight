@@ -35,16 +35,17 @@ export function markPoint(
     case "bar":
       if (widget.series === undefined) return picked(rows, { x: widget.x });
       return seriesPoint(answer, rows, mark, widget.x, widget.series);
-    case "heatmap": {
-      const valued = rows.filter((row) => row[widget.value] != null);
+    case "heatmap":
       if (widget.y !== undefined)
-        return picked(valued, { x: widget.x, y: widget.y });
+        return picked(
+          rows.filter((row) => row[widget.value] != null),
+          { x: widget.x, y: widget.y }
+        );
       if (!dailyBuckets(range)) return picked(rows, { x: widget.x });
       return picked(
-        valued.filter((row) => isDate(row[widget.x])),
+        rows.filter((row) => isDate(row[widget.x])),
         { x: widget.x }
       );
-    }
     case "pie":
       return picked(rows, { label: widget.label });
     case "treemap":

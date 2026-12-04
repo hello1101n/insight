@@ -470,7 +470,7 @@ function heatmap(
     exact(format) ? undefined : rounded
   );
 
-  // INVARIANT: a tile with no value has no row, so it is no button: markPoint in mark-point.ts drops the same rows.
+  // INVARIANT: markPoint in mark-point.ts reads the rows each heatmap delivers. A matrix tile with no value has no row, and a calendar day with no value is a row with no button.
   if (widget.y !== undefined) {
     return {
       ...formatted(format),
@@ -498,8 +498,13 @@ function heatmap(
   return {
     ...formatted(format),
     type: "heatmap",
-    render: { mode: "calendar", ...values, ...scale },
-    transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, {'rows': response.rows.filter(r, ${isDate("r[x]")} && r[v] != null).map(r, {'x': r[x].substring(0, 10), 'value': ${value}})}))`,
+    render: {
+      mode: "calendar",
+      ...values,
+      ...scale,
+      empty_tile_drill_down: false,
+    },
+    transform: `cel.bind(x, ${column(widget.x)}, cel.bind(v, ${column(widget.value)}, cel.bind(days, response.rows.filter(r, ${isDate("r[x]")}), {'rows': days.exists(r, r[v] != null) ? days.map(r, {'x': r[x].substring(0, 10), 'value': ${value}}) : []})))`,
   };
 }
 
