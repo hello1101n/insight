@@ -1293,11 +1293,9 @@ fn an_in_filter_keeps_the_rows_whose_value_is_one_of_a_list() {
         .unwrap_or_else(|error| panic!("compiles: {error}"));
 
     assert!(
-        compiled.sql.contains(
-            "WHERE has(CAST(? AS Array(String)), toString(`author`)) \
-                 AND has(CAST(? AS Array(Int64)), toInt64(`lines`)) \
-                 AND has(CAST(? AS Array(Float64)), toFloat64(`ratio`))"
-        ),
+        compiled
+            .sql
+            .contains("WHERE `author` IN ? AND `lines` IN ? AND `ratio` IN ?"),
         "{}",
         compiled.sql
     );

@@ -1177,6 +1177,51 @@ async fn an_in_filter_reads_an_enum_an_unsigned_and_a_decimal_column() {
 }
 
 #[tokio::test]
+async fn an_in_filter_of_one_value_keeps_the_rows_that_eq_keeps() {
+    let Some(stand) = stand_or_skip(
+        "(occurred_at DateTime, measured Float64, size UInt64) ENGINE = MergeTree ORDER BY occurred_at",
+    )
+    .await
+    else {
+        return;
+    };
+    stand
+        .insert(
+            "occurred_at, measured, size",
+            &[
+                "('2026-09-01 10:00:00', 1.9, 18446744073709551615)",
+                "('2026-09-01 11:00:00', 1.0, 2)",
+            ],
+        )
+        .await;
+
+    for (column, value, kept) in [("measured", 1, "1"), ("size", -1, "0"), ("size", 2, "1")] {
+        for (op, listed) in [("eq", json!(value)), ("in", json!([value]))] {
+            let metric = stand.metric(&counted(&json!({
+                "time": { "column": "occurred_at" },
+                "filters": [{ "column": column, "type": "int", "op": op, "value": listed }]
+            })));
+
+            let (result, _) = stand
+                .answer(
+                    &metric,
+                    &request("2026-09-01/2026-09-02", Some(false)),
+                    TableEngine::MergeTree,
+                )
+                .await;
+
+            assert_eq!(
+                totals(&result),
+                vec![kept.to_owned()],
+                "{column} {op} {listed}"
+            );
+        }
+    }
+
+    stand.drop_table().await;
+}
+
+#[tokio::test]
 async fn each_series_answers_every_bucket_and_an_empty_window_answers_nothing() {
     let Some(stand) = stand_or_skip(
         "(occurred_at DateTime, repo String) ENGINE = MergeTree ORDER BY occurred_at",

@@ -256,7 +256,7 @@ impl Field {
 
         let matched = selector.r#type.extract("x", key)?;
         let bound = selector.bind(selected)?;
-        let compared = selector.compare(&matched, "?", &bound);
+        let compared = selector.compare(&matched, "?");
         binds.push(bound);
 
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an

@@ -59,19 +59,21 @@ impl Filter {
             let named = self.declared.as_deref().unwrap_or("a filter");
             let bound = self.declared_bind(declared, named)?;
 
-            return Ok((self.compare(&read, placeholder(declared), &bound), bound));
+            return Ok((self.compare(&read, placeholder(declared)), bound));
         }
 
         let source = self.source()?;
         let read = source.sql(self.r#type, qualifier)?;
         let bound = self.bind(source)?;
 
-        Ok((self.compare(&read, "?", &bound), bound))
+        Ok((self.compare(&read, "?"), bound))
     }
 
-    pub(super) fn compare(&self, read: &str, placeholder: &str, bound: &FilterBind) -> String {
+    pub(super) fn compare(&self, read: &str, placeholder: &str) -> String {
         let operator = match self.op {
-            FilterOp::In => return listed(read, placeholder, bound),
+            // INVARIANT: ClickHouse converts each listed value to the type of `read` and drops
+            // a value it cannot hold exactly, so a list of one value keeps the rows of `eq`.
+            FilterOp::In => "IN",
             FilterOp::Eq => "=",
             FilterOp::Ne => "!=",
             FilterOp::Gt => ">",
@@ -132,26 +134,6 @@ impl Filter {
 
         values.map(FilterBind::List)
     }
-}
-
-// SAFETY: ClickHouse types an array literal by its values, and `has` refuses an element type
-// with no common type with the column. Both sides convert to the type of the listed values.
-fn listed(read: &str, placeholder: &str, bound: &FilterBind) -> String {
-    let first = match bound {
-        FilterBind::List(values) => values.first(),
-        FilterBind::Str(_) | FilterBind::Int(_) | FilterBind::Float(_) | FilterBind::Bool(_) => {
-            None
-        }
-    };
-    let (element, convert) = match first {
-        Some(FilterBind::Int(_)) => ("Int64", "toInt64"),
-        Some(FilterBind::Float(_)) => ("Float64", "toFloat64"),
-        Some(FilterBind::Str(_) | FilterBind::Bool(_) | FilterBind::List(_)) | None => {
-            ("String", "toString")
-        }
-    };
-
-    format!("has(CAST({placeholder} AS Array({element})), {convert}({read}))")
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -218,7 +200,7 @@ impl FilterBind {
     }
 }
 
-// INVARIANT: the driver writes a sequence as an array literal, which `has` reads.
+// INVARIANT: the driver writes a sequence as an array literal, which `IN` reads.
 struct Listed<'a>(&'a [FilterBind]);
 
 impl Serialize for Listed<'_> {
