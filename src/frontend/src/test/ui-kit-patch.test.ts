@@ -16,6 +16,8 @@ const SURFACES = ["--card", "--background"];
 
 const HEX_DECLARATION = /(?<![\w-])(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g;
 const PRESSED_RULE = /\[data-pressed\][^{]*\{([^}]*)\}/g;
+const FILL_TOKEN = /(?:^|;)background-color:var\((--[\w-]+)\)/;
+const LABEL_TOKEN = /(?:^|;)color:var\((--[\w-]+)\)/;
 
 const theme = readFileSync(path.join(KIT, "theme.css"), "utf8");
 
@@ -24,12 +26,8 @@ const valuesOf = (token: string) =>
     .filter((match) => match[1] === token)
     .map((match) => match[2].toLowerCase());
 
-const tokenOf = (declarations: string, property: string) =>
-  String(
-    new RegExp(`(?:^|;)${property}:var\\((--[\\w-]+)\\)`).exec(
-      declarations
-    )?.[1]
-  );
+const tokenOf = (declarations: string, declaration: RegExp) =>
+  String(declaration.exec(declarations)?.[1]);
 
 function readChunk(component: string): string {
   const name = readdirSync(path.join(KIT, "chunks")).find(
@@ -70,7 +68,7 @@ function expectContrast(
 }
 
 it("paints the kit skeleton so it stands out from a card and from the page, in the light and the dark theme", () => {
-  const paint = valuesOf(tokenOf(readChunk("skeleton"), "background-color"));
+  const paint = valuesOf(tokenOf(readChunk("skeleton"), FILL_TOKEN));
 
   for (const surface of SURFACES) {
     expectContrast(
@@ -89,8 +87,8 @@ it("fills a pressed toggle so it stands out from a card and from the page, with 
   expect(pressed.length).toBeGreaterThan(0);
 
   for (const declarations of pressed) {
-    const fill = valuesOf(tokenOf(declarations, "background-color"));
-    const label = valuesOf(tokenOf(declarations, "color"));
+    const fill = valuesOf(tokenOf(declarations, FILL_TOKEN));
+    const label = valuesOf(tokenOf(declarations, LABEL_TOKEN));
 
     for (const surface of SURFACES) {
       expectContrast(
