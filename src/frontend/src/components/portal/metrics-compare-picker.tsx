@@ -90,6 +90,7 @@ export function MetricsComparePicker({
       <PopoverContent align={align} className="w-80">
         <ToggleGroup
           spacing={0}
+          variant="outline"
           value={[mode]}
           onValueChange={(values) => {
             const next = Array.isArray(values) ? values[0] : values;

@@ -42,6 +42,7 @@ export function MetricsChangeDatePanel({
       </h2>
       <ToggleGroup
         spacing={0}
+        variant="outline"
         value={[String(weeks)]}
         onValueChange={(values) => {
           const next = asTeamTimeWeeks(Array.isArray(values) ? values[0] : values);
