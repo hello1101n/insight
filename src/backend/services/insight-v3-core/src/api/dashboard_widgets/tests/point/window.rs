@@ -90,6 +90,29 @@ async fn a_bucket_point_of_a_metric_that_pins_its_grain_reads_one_bucket_of_that
 }
 
 #[tokio::test]
+async fn a_day_point_reads_its_day_through_a_detail_that_pins_a_month() {
+    let harness = Harness::new(true).await;
+    let asked = json!({
+        "range": "2026-09-01/2026-09-15", "bucket": true, "point": { "x": "2026-09-03 00:00:00" }
+    });
+
+    let (status, body) = harness.drill("daily-detailed-monthly", &asked).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sql = harness.last_read();
+    assert!(
+        sql.contains(&format!(
+            ">= fromUnixTimestamp64Milli({}, 'UTC')",
+            millis(2026, 9, 3)
+        )) && sql.contains(&format!(
+            "< fromUnixTimestamp64Milli({}, 'UTC')",
+            millis(2026, 9, 4)
+        )),
+        "the detail reads the day of the point, which its month holds only in part: {sql}"
+    );
+}
+
+#[tokio::test]
 async fn the_next_page_keeps_the_point_and_its_cursor_refuses_a_wider_read() {
     let harness = Harness::new(true).await;
     let point = json!({ "x": "core", "series": "pass" });

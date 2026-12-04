@@ -130,7 +130,7 @@ fn metrics() -> [(&'static str, Value); 7] {
     ]
 }
 
-fn widgets() -> [(&'static str, Value); 9] {
+fn widgets() -> [(&'static str, Value); 10] {
     [
         (
             "by-team",
@@ -166,6 +166,13 @@ fn widgets() -> [(&'static str, Value); 9] {
             json!({
                 "type": "bar", "metric": "per-month", "x": "bucket", "y": "total",
                 "detail": "per-day"
+            }),
+        ),
+        (
+            "daily-detailed-monthly",
+            json!({
+                "type": "bar", "metric": "per-day", "x": "bucket", "y": "total",
+                "detail": "per-month"
             }),
         ),
         (
