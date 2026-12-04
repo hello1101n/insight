@@ -2374,52 +2374,53 @@ describe("frontxBoard new types", () => {
     expect(result.distinct.repo).toEqual(["api", "web", "Other"]);
   });
 
-  it.each([
-    [
-      "a date",
-      {
-        columns: ["team", "day", "merged"],
-        rows: [
-          ["Atlas", "2026-11-05", 1],
-          ["Borealis", "2026-11-03", 9],
-          ["Atlas", "2026-11-04", 5],
-        ],
-      },
-      { type: "heatmap", metric: "m", x: "team", y: "day", value: "merged" },
-      ["2026-11-05", "2026-11-03", "2026-11-04"],
-      "day",
-    ],
-    [
-      "a column the top does not rank",
-      {
-        columns: ["kind", "repo", "merged"],
-        rows: [
-          ["fix", "api", 1],
-          ["feat", "web", 9],
-          ["chore", "api", 5],
-        ],
-      },
-      { type: "heatmap", metric: "m", x: "repo", y: "kind", value: "merged" },
-      ["fix", "feat", "chore"],
-      "repo",
-    ],
-  ] as const)(
-    "keeps the rows of a heatmap whose y is %s in the order they come",
-    (_, answer, heat, order, column) => {
-      const top: MetricTop = { column, by: "merged" };
+  it("keeps the y of a heatmap that the top does not rank in the order its rows come", () => {
+    const answer = {
+      columns: ["kind", "repo", "merged"],
+      rows: [
+        ["fix", "api", 1],
+        ["feat", "web", 9],
+        ["chore", "api", 5],
+      ],
+    };
+    const heat: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "repo",
+      y: "kind",
+      value: "merged",
+    };
 
-      expect(
-        frontxAnswer(
-          {
-            columns: [...answer.columns],
-            rows: answer.rows.map((row) => [...row]),
-          },
-          heat as Widget,
-          { top }
-        ).yOrder
-      ).toEqual(order);
-    }
-  );
+    expect(
+      frontxAnswer(answer, heat, { top: { column: "repo", by: "merged" } })
+        .yOrder
+    ).toEqual(["fix", "feat", "chore"]);
+  });
+
+  it("draws the dates on both axes of a heatmap in calendar order when the metric sorts its rows by a measure", () => {
+    const answer = {
+      columns: ["day", "week", "merged"],
+      rows: [
+        ["2026-11-05", "2026-11-09", 9],
+        ["2026-11-03", "2026-11-02", 5],
+        ["2026-11-04", "2026-11-16", 1],
+      ],
+    };
+    const heat: Widget = {
+      type: "heatmap",
+      metric: "m",
+      x: "day",
+      y: "week",
+      value: "merged",
+    };
+
+    const { xOrder, yOrder } = frontxAnswer(answer, heat, {
+      orders_by_measure: true,
+    });
+
+    expect(xOrder).toEqual(["2026-11-03", "2026-11-04", "2026-11-05"]);
+    expect(yOrder).toEqual(["2026-11-02", "2026-11-09", "2026-11-16"]);
+  });
 
   it("keeps every category of a matrix heatmap on its axes, also one whose tiles all hold no value", () => {
     const heat: Widget = {

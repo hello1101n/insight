@@ -1209,7 +1209,7 @@ function orderedRows(
 const distinctAt = (rows: unknown[][], at: number) =>
   at < 0 ? [] : [...new Set(rows.map((row) => row[at]))];
 
-// INVARIANT: a heatmap lists every x and y of its rows, also one whose tiles hold no value, its days in calendar order, and its y in row order. The warehouse returns the rows of a metric's top in the order of its rank, which it takes over all rows before its limit.
+// INVARIANT: a heatmap lists every x and y of its rows, also one whose tiles hold no value, its dates in calendar order on both axes, and its other categories in row order. The warehouse returns the rows of a metric's top in the order of its rank, which it takes over all rows before its limit.
 function heatmapOrder(
   result: MetricResult,
   widget: Widget,
@@ -1218,15 +1218,14 @@ function heatmapOrder(
   if (widget.type !== "heatmap" || widget.y === undefined)
     return { xOrder: [], yOrder: [] };
 
-  const xAt = result.columns.indexOf(widget.x);
-  const xs = distinctAt(result.rows, xAt);
-  const xOrder = datedAt(result.rows, xAt) ? xs.toSorted(earlier) : xs;
+  const axis = (column: string) => {
+    const at = result.columns.indexOf(column);
+    const values = distinctAt(result.rows, at);
+    if (datedAt(result.rows, at)) return values.toSorted(earlier);
+    return otherLast(values, column === top?.column ? top.other : undefined);
+  };
 
-  const yAt = result.columns.indexOf(widget.y);
-  const ys = distinctAt(result.rows, yAt);
-  const ranked = top?.column === widget.y && !datedAt(result.rows, yAt);
-
-  return { xOrder, yOrder: otherLast(ys, ranked ? top.other : undefined) };
+  return { xOrder: axis(widget.x), yOrder: axis(widget.y) };
 }
 
 // WORKAROUND: a FrontX category axis orders its categories as the series first deliver them, and CEL has no sum,
