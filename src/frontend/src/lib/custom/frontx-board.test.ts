@@ -907,8 +907,12 @@ describe("frontxBoard", () => {
     expect(labelled.widget.render).toEqual({
       value_label: "runs",
       null_value: "dash",
+      change_position: "headline",
     });
-    expect(bare.widget.render).toEqual({ null_value: "dash" });
+    expect(bare.widget.render).toEqual({
+      null_value: "dash",
+      change_position: "headline",
+    });
   });
 
   it("titles the board and each widget, and falls back to their names", () => {
@@ -2016,6 +2020,7 @@ describe("frontxBoard options", () => {
       expect(renderOf(body)).toEqual({
         value_label: "runs",
         null_value: "dash",
+        change_position: "headline",
         reference_display: "badge",
         reference_label: "since the previous period",
         ...render,
@@ -2024,7 +2029,11 @@ describe("frontxBoard options", () => {
   );
 
   it("leaves a stat that does not compare without a reference", () => {
-    expect(renderOf(STAT)).toEqual({ value_label: "runs", null_value: "dash" });
+    expect(renderOf(STAT)).toEqual({
+      value_label: "runs",
+      null_value: "dash",
+      change_position: "headline",
+    });
     expect(
       compared(STAT, [], frontxAnswer({ columns: ["n"], rows: [[100]] }, STAT))
     ).toEqual({

@@ -812,6 +812,7 @@ function drawn(
         render: {
           ...(caption ? { value_label: caption } : {}),
           null_value: "dash",
+          change_position: "headline",
           ...(widget.compare
             ? {
                 better: widget.compare.better ?? "higher",
