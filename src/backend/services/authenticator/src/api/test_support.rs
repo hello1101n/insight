@@ -10,9 +10,15 @@ use crate::session::{NewSession, SessionManager, SessionRecord};
 
 pub(crate) async fn state(cfg: AuthenticatorConfig) -> anyhow::Result<Arc<AppState>> {
     let url = std::env::var("E2E_REDIS_URL").context("E2E_REDIS_URL must point at a Redis")?;
-    AppState::for_test(&url, "http://127.0.0.1:9", cfg, AuditEmitter::disabled(), None)
-        .await
-        .map_err(|error| anyhow::anyhow!("{error}"))
+    AppState::for_test(
+        &url,
+        "http://127.0.0.1:9",
+        cfg,
+        AuditEmitter::disabled(),
+        None,
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!("{error}"))
 }
 
 pub(crate) async fn seed_session(
