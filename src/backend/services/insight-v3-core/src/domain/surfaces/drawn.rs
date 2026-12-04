@@ -6,8 +6,10 @@ use serde_json::Value;
 use super::{CustomError, Surfaces, not_found};
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::kinds;
+use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
-use crate::domain::kinds::widget::Role;
+use crate::domain::kinds::widget::{Role, SeriesNames};
+use crate::domain::metric_run::RowCap;
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{CompiledQuery, Currency, FieldLabel, Unit};
 
@@ -31,6 +33,10 @@ pub(crate) struct DrawnWidget {
     top: Option<Top>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     orders_by_measure: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series_names: Option<SeriesNames>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +55,7 @@ struct DrawnReading {
     combines: bool,
     top: Option<Top>,
     orders_by_measure: bool,
+    groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +68,7 @@ pub(crate) enum Reading {
 pub(crate) struct Drawn {
     pub(crate) metric: DefinitionId,
     pub(crate) roles: Vec<(Role, String)>,
+    pub(crate) rows: RowCap,
 }
 
 impl Surfaces<'_> {
@@ -104,6 +112,7 @@ impl Surfaces<'_> {
                     )
                 })
                 .unwrap_or_default();
+            let series_names = kinds::widget::series_names(&stored.body, &reading.labels);
 
             drawn.push(DrawnWidget {
                 id: named,
@@ -118,6 +127,8 @@ impl Surfaces<'_> {
                 records,
                 top: reading.top,
                 orders_by_measure: reading.orders_by_measure,
+                groups: reading.groups,
+                series_names,
             });
         }
 
@@ -157,9 +168,16 @@ impl Surfaces<'_> {
                 id: named.unwrap_or_default().to_owned(),
             })?;
 
+        let rows = if kinds::widget::draws_trends(&stored) {
+            RowCap::EachPeriod
+        } else {
+            RowCap::Default
+        };
+
         Ok(Drawn {
             metric,
             roles: kinds::widget::roles(&stored),
+            rows,
         })
     }
 
@@ -233,6 +251,17 @@ impl Surfaces<'_> {
                 other: ranking.other.map(str::to_owned),
             });
         let orders_by_measure = parsed.as_ref().is_some_and(Metric::orders_by_measure);
+        let groups = parsed
+            .as_ref()
+            .map(|metric| {
+                metric
+                    .groups()
+                    .iter()
+                    .filter(|group| *group != BUCKET_COLUMN)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
 
         Ok(DrawnReading {
             clock,
@@ -241,6 +270,7 @@ impl Surfaces<'_> {
             combines,
             top,
             orders_by_measure,
+            groups,
         })
     }
 }
