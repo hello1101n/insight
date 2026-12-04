@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use super::field::Combine;
 use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
@@ -217,7 +218,10 @@ impl Composite {
                     ratio_sql(numerator, denominator, *percent)
                 }
                 Field::Total {
-                    as_name, addends, ..
+                    as_name,
+                    addends,
+                    combine,
+                    ..
                 } => {
                     folded.total(
                         as_name,
@@ -226,7 +230,7 @@ impl Composite {
                         admitted.held_currency(as_name),
                     );
 
-                    total_sql(addends)
+                    total_sql(addends, *combine)
                 }
             };
             if let Some(unit) = field.unit() {
@@ -263,10 +267,14 @@ fn picked(index: usize, adds_up: bool) -> String {
     }
 }
 
-fn total_sql(addends: &[String]) -> String {
+fn total_sql(addends: &[String], combine: Combine) -> String {
     let terms: Vec<String> = addends.iter().map(|name| format!("`{name}`")).collect();
+    let operator = match combine {
+        Combine::Add => " + ",
+        Combine::Subtract => " - ",
+    };
 
-    format!("({})", terms.join(" + "))
+    format!("({})", terms.join(operator))
 }
 
 fn slot(index: usize) -> String {

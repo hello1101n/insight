@@ -255,13 +255,15 @@ pub(crate) enum CompositeError {
     Key(String),
     #[error("a composite must have at least one field")]
     NoFields,
-    #[error("`{0}` must name exactly one of `field`, `divide` or `add`")]
+    #[error("`{0}` must name exactly one of `field`, `divide`, `add` or `subtract`")]
     FieldShape(String),
     #[error("`{0}` is not a `divide`; only a `divide` is a percentage")]
     Percent(String),
     #[error("`{0}` must add two or more earlier fields")]
     Addends(String),
-    #[error("`{as_name}` adds `{name}` more than once; an `add` names each field once")]
+    #[error(
+        "`{as_name}` names `{name}` more than once; an `add` or a `subtract` names each field once"
+    )]
     AddedTwice { as_name: String, name: String },
     #[error("`{0}` must read a combined metric's column as `<alias>.<column>`")]
     Pick(String),
@@ -283,13 +285,14 @@ pub(crate) enum CompositeError {
     UnknownAlias { as_name: String, alias: String },
     #[error("`{as_name}` divides `{name}`, which no earlier field of this composite produces")]
     Divide { as_name: String, name: String },
-    #[error("`{as_name}` adds `{name}`, which no earlier field of this composite produces")]
+    #[error("`{as_name}` combines `{name}`, which no earlier field of this composite produces")]
     Add { as_name: String, name: String },
-    #[error("`{as_name}` adds `{name}`, which is not a number")]
+    #[error("`{as_name}` combines `{name}`, which is not a number")]
     NotANumber { as_name: String, name: String },
     #[error(
-        "`{as_name}` adds `{first}` ({first_unit}) and `{other}` ({other_unit}); every field it \
-         adds must hold the same unit, and a `unit` on a field changes its label, not its value"
+        "`{as_name}` combines `{first}` ({first_unit}) and `{other}` ({other_unit}); every field \
+         it adds or subtracts must hold the same unit, and a `unit` on a field changes its label, \
+         not its value"
     )]
     Units {
         as_name: String,
@@ -299,9 +302,9 @@ pub(crate) enum CompositeError {
         other_unit: &'static str,
     },
     #[error(
-        "`{as_name}` adds `{first}` ({first_currency}) and `{other}` ({other_currency}); every \
-         field it adds must hold the same currency, and `money` on a field changes its label, not \
-         its value"
+        "`{as_name}` combines `{first}` ({first_currency}) and `{other}` ({other_currency}); \
+         every field it adds or subtracts must hold the same currency, and `money` on a field \
+         changes its label, not its value"
     )]
     Currencies {
         as_name: String,
