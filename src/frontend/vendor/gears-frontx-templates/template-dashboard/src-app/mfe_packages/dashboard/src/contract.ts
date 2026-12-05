@@ -48,6 +48,8 @@ export interface WidgetInstance {
   subtitle?: string;
   /** How the frame draws a title too long for one line: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
   title_overflow?: 'wrap' | 'truncate';
+  /** How the frame draws a subtitle too long for its lines: `clamp` (when absent) on at most two lines with a control that shows the rest; `truncate` on one line cut with an ellipsis. */
+  subtitle_overflow?: 'clamp' | 'truncate';
   render: Record<string, unknown>;
   /** Data widgets only. */
   value_format?: ValueFormat;

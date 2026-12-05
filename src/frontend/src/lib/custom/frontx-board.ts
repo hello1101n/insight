@@ -922,7 +922,11 @@ function widgetCell(
     return {
       size,
       height: tall ? "high" : "low",
-      widget: { ...instance("cell"), title_overflow: "truncate" },
+      widget: {
+        ...instance("cell"),
+        title_overflow: "truncate",
+        subtitle_overflow: "truncate",
+      },
     };
   }
   return {

@@ -450,13 +450,15 @@ describe("frontxBoard", () => {
     expect(bound(bar).data.request).toMatchObject({ body: { bucket: false } });
   });
 
-  it("gives a stat cell a low frame with a one-line title and every other widget a larger view with its title whole", () => {
+  it("gives a stat cell a low frame with a one-line title and description, and every other widget a larger view with its title whole", () => {
     const [stat] = cells([{ widget: "figure" }]);
     const [line] = cells([{ widget: "line" }]);
 
     expect(stat).toMatchObject({ size: "medium", height: "low" });
     expect(stat.widget.title_overflow).toBe("truncate");
+    expect(stat.widget.subtitle_overflow).toBe("truncate");
     expect(line.widget).not.toHaveProperty("title_overflow");
+    expect(line.widget).not.toHaveProperty("subtitle_overflow");
     expect(stat).not.toHaveProperty("larger_view");
     expect(line).toMatchObject({ size: "medium", height: "high" });
     expect(line.larger_view).toMatchObject({

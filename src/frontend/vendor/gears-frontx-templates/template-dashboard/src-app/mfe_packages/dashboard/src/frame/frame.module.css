@@ -50,6 +50,14 @@
   line-clamp: 2;
 }
 
+/* A subtitle under subtitle_overflow truncate: one line, ended in an ellipsis, so it never overflows into a button. */
+.subtitleTruncated {
+  display: block;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Set only on a subtitle that overflows its two lines: the line is then a button that shows the full text. */
 .subtitle[role='button'] {
   cursor: pointer;
