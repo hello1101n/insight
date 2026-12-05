@@ -1018,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn normalize_strips_trailing_terminator() {
+    fn strips_trailing_terminators_and_surrounding_whitespace() {
         assert_eq!(strip_statement_terminators("SELECT 1;"), "SELECT 1");
         assert_eq!(strip_statement_terminators("  SELECT 1 ;  "), "SELECT 1");
         assert_eq!(strip_statement_terminators("SELECT 1"), "SELECT 1");
