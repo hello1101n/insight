@@ -7,50 +7,6 @@ use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
 
-const REDACTED_SECRET: &str = "<redacted>";
-
-const SECRET_KEY_SUFFIXES: [&str; 6] =
-    ["password", "secret", "token", "key", "dsn", "authorization"];
-
-pub(crate) fn redacted_yaml(config: &toolkit::bootstrap::AppConfig) -> anyhow::Result<String> {
-    let mut tree = serde_json::to_value(config)?;
-    redact_secrets("", &mut tree);
-    Ok(serde_yaml::to_string(&tree)?)
-}
-
-fn redact_secrets(key: &str, value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(fields) => {
-            for (key, field) in fields {
-                redact_secrets(key, field);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                redact_secrets(key, item);
-            }
-        }
-        serde_json::Value::Null => {}
-        scalar => {
-            if names_a_secret(key) || scalar.as_str().is_some_and(carries_url_credentials) {
-                *scalar = serde_json::Value::String(REDACTED_SECRET.to_owned());
-            }
-        }
-    }
-}
-
-fn names_a_secret(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    SECRET_KEY_SUFFIXES
-        .iter()
-        .any(|suffix| key.ends_with(suffix))
-}
-
-fn carries_url_credentials(text: &str) -> bool {
-    text.split_once("://")
-        .is_some_and(|(_, rest)| rest.contains('@'))
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityPolicy {
@@ -288,52 +244,56 @@ fn default_clickhouse_database() -> String {
 #[cfg(test)]
 mod tests {
     use insight_external_sources::ExternalSourceProvider;
+    use secrecy::ExposeSecret;
 
     use super::*;
 
     #[test]
-    fn printed_config_never_shows_a_secret() -> anyhow::Result<()> {
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        let gear = serde_json::json!({
+            "database_url": "mysql://insight:sentinel-database-url@mariadb:3306/analytics",
+            "clickhouse_url": "http://clickhouse:8123",
+            "clickhouse_password": "sentinel-clickhouse-password",
+            "redis_url": "redis://:sentinel-redis-url@redis:6379",
+            "ai_assist": {
+                "token_encryption_key": "sentinel-token-encryption-key",
+                "api_key": "sentinel-api-key"
+            },
+            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
+            "sql_api": { "token": "sentinel-sql-api-token" }
+        });
+        let typed: GearConfig = serde_json::from_value(gear.clone())?;
+        let secret_fields = [
+            typed.database_url.as_str(),
+            typed.clickhouse_password.as_deref().unwrap_or_default(),
+            typed.redis_url.as_str(),
+            typed.ai_assist.token_encryption_key.as_str(),
+            typed.ai_assist.api_key.as_str(),
+            typed.mcp.clickhouse_password.expose_secret(),
+            typed.sql_api.token.expose_secret(),
+        ];
+        assert!(
+            secret_fields.iter().all(|field| field.contains("sentinel")),
+            "the fixture should fill every secret field: {secret_fields:?}"
+        );
+
         let mut config = toolkit::bootstrap::AppConfig::default();
         config.gears.insert(
             "analytics".to_owned(),
-            serde_json::json!({
-                "config": {
-                    "database_url": "mysql://insight:synthetic-db-password@mariadb:3306/analytics",
-                    "clickhouse_url": "http://clickhouse:8123",
-                    "clickhouse_password": "synthetic-ch-password",
-                    "ai_assist": {
-                        "api_key": "synthetic-ai-key",
-                        "token_encryption_key": "synthetic-encryption-key"
-                    },
-                    "mcp": { "clickhouse_password": "synthetic-mcp-password" },
-                    "sql_api": { "token": 9_876_543_210_u64 }
-                }
-            }),
+            serde_json::json!({ "config": gear }),
         );
         config.database = Some(serde_json::from_value(serde_json::json!({
             "servers": { "main": {
-                "dsn": "mysql://insight:synthetic-dsn-password@mariadb:3306/main",
-                "password": "synthetic-main-password"
+                "dsn": "mysql://insight:sentinel-dsn@mariadb:3306/main",
+                "password": "sentinel-database-password"
             } }
         }))?);
+        let printed = insight_print_config::redacted_yaml(&config)?;
 
-        let printed = redacted_yaml(&config)?;
-
-        let leaked: Vec<&str> = [
-            ("database_url", "synthetic-db-password"),
-            ("clickhouse_password", "synthetic-ch-password"),
-            ("ai_assist.api_key", "synthetic-ai-key"),
-            ("ai_assist.token_encryption_key", "synthetic-encryption-key"),
-            ("mcp.clickhouse_password", "synthetic-mcp-password"),
-            ("sql_api.token", "9876543210"),
-            ("database.servers.main.dsn", "synthetic-dsn-password"),
-            ("database.servers.main.password", "synthetic-main-password"),
-        ]
-        .into_iter()
-        .filter(|(_, secret)| printed.contains(secret))
-        .map(|(key, _)| key)
-        .collect();
-        assert!(leaked.is_empty(), "printed in clear: {leaked:?}");
+        assert!(
+            !printed.contains("sentinel"),
+            "a secret printed in clear:\n{printed}"
+        );
         assert!(
             printed.contains("http://clickhouse:8123"),
             "a value that is not a secret should still print:\n{printed}"

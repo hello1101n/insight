@@ -18,6 +18,7 @@ insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
+insight-print-config = { workspace = true }
 insight-migration = { workspace = true }
 clickhouse = { workspace = true }
 
