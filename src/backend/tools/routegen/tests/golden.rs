@@ -198,6 +198,27 @@ fn rejects_mcp_public_url_with_a_path() {
     );
 }
 
+#[test]
+fn rejects_a_front_url_with_no_host() {
+    for front_url in ["insight-front:8080", "unix:/run/insight-front.sock"] {
+        let result = generate(
+            &fixture("full.routes.yaml"),
+            &Settings {
+                front_url: front_url.to_owned(),
+                ..Settings::default()
+            },
+        );
+        let error = format!(
+            "{:#}",
+            result.expect_err("a host-less front url must be rejected")
+        );
+        assert!(
+            error.contains("front url") && error.contains("has no host"),
+            "should name the front url: {front_url:?} gave {error}"
+        );
+    }
+}
+
 fn reject(yaml: &str) -> String {
     let err = generate(yaml, &Settings::default())
         .expect_err("expected validation to reject this config");
