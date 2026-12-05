@@ -53,6 +53,8 @@ function row(
     band_label: score >= 70 ? "Strong" : score >= 50 ? "Solid" : "Developing",
     rank,
     delta,
+    job_title: null,
+    job_title_source: null,
     pillars: ids.map((pillar, index) => ({
       id: pillar,
       points: points[index] ?? 0,

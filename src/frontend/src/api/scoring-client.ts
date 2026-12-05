@@ -24,6 +24,8 @@ export interface ScoreRow {
   band_label: string | null;
   rank: number | null;
   delta: number | null;
+  job_title: string | null;
+  job_title_source: string | null;
   pillars: ScorePillarPoints[];
 }
 
