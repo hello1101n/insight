@@ -1,4 +1,4 @@
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useYAxisScale, type LabelProps } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps } from 'recharts';
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
@@ -31,6 +31,8 @@ const VALUE_TICK_GAP = 8;
 const VALUE_LABEL_HEIGHT = 12;
 const END_LABEL_HEIGHT = 12;
 const VALUE_LABEL_OFFSET = 4;
+// The height of a value label's text above its baseline.
+const VALUE_LABEL_ASCENT = 10;
 // The least room between two value labels side by side, so neither touches the other.
 const VALUE_LABEL_GAP = 4;
 // The room an axis title takes beside its ticks: one micro text line with a gap.
@@ -188,17 +190,76 @@ function EndLabel(props: LabelProps & { text?: string; last?: number; tops?: Lab
   );
 }
 
-// A value over a line or area point. A label that would run past an edge of the plot ends at that edge instead. One
-// component type for every render; LabelList clones the element with the point's props.
-function PointLabel(props: LabelProps & { text?: (value: number) => string }) {
+/** A drawn point of a line or area, in pixels. */
+interface DrawnPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * The line that a point label keeps clear of, row by row: the y axis it is drawn on, each row's x, and the value it is
+ * drawn at. On a category axis, `steps` is the number of category steps across the plot.
+ */
+interface LabelLine {
+  axis: 'primary' | 'secondary';
+  xs: readonly (string | number | null)[];
+  values: readonly (number | undefined)[];
+  steps?: number;
+}
+
+/**
+ * The highest and the lowest y of a line between the x values left and right, with its points joined by straight
+ * segments and the point at y included. A missing point is a gap in the line.
+ */
+function spanOf(line: readonly (DrawnPoint | undefined)[], left: number, right: number, y: number) {
+  let top = y;
+  let bottom = y;
+  for (let at = 1; at < line.length; at += 1) {
+    const from = line[at - 1];
+    const to = line[at];
+    // INVARIANT: the rows are in axis order, so a segment runs from left to right.
+    if (!from || !to || to.x < left || from.x > right) continue;
+    for (const edge of [Math.max(left, from.x), Math.min(right, to.x)]) {
+      const edgeY = to.x === from.x ? to.y : from.y + ((edge - from.x) / (to.x - from.x)) * (to.y - from.y);
+      top = Math.min(top, edgeY);
+      bottom = Math.max(bottom, edgeY);
+    }
+  }
+  return { top, bottom };
+}
+
+/** A point label's halo in the card colour: a line or grid line that crosses the label stops at its text. */
+const LABEL_HALO = { stroke: 'var(--card)', strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
+
+// A value by a line or area point, on the side its own line leaves free: above a peak, below a trough, and at a rise or
+// fall on the side where the line climbs less under the label. It moves at most one label height off its point, or it
+// reads as another point's; there the halo keeps it readable. A label below stays inside the plot, and a label at an
+// edge of the plot ends at that edge. One component type for every render; LabelList clones it with the point's props.
+function PointLabel(props: LabelProps & { text?: (value: number) => string; line?: LabelLine }) {
   const plot = usePlotArea();
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale(props.line?.axis);
   if (typeof props.value !== 'number' || !props.text) return null;
   const text = props.text(props.value);
   const x = Number(props.x);
-  const half = (text.length * LABEL_CHAR_WIDTH) / 2;
-  const anchor = plot && x - half < plot.x ? 'start' : plot && x + half > plot.x + plot.width ? 'end' : 'middle';
+  const y = Number(props.y);
+  const width = text.length * LABEL_CHAR_WIDTH;
+  const anchor = plot && x - width / 2 < plot.x ? 'start' : plot && x + width / 2 > plot.x + plot.width ? 'end' : 'middle';
+  const left = anchor === 'start' ? x : anchor === 'end' ? x - width : x - width / 2;
+  const row = Number(props.index);
+  const line = props.line;
+  // A category's rows stand evenly across the plot; a time or value axis places a row at its x.
+  const xOf = (at: number) => (line?.steps ? x + ((at - row) * (plot?.width ?? NaN)) / line.steps : x + Number(xScale?.(line?.xs[at])) - Number(xScale?.(line?.xs[row])));
+  const drawn = (line?.values ?? []).map((value, at): DrawnPoint | undefined => {
+    const point = { x: xOf(at), y: Number(value === undefined ? NaN : yScale?.(value)) };
+    return Number.isFinite(point.x) && Number.isFinite(point.y) ? point : undefined;
+  });
+  const { top, bottom } = spanOf(drawn, left - VALUE_LABEL_GAP, left + width + VALUE_LABEL_GAP, y);
+  const rise = Math.min(y - top, VALUE_LABEL_HEIGHT);
+  const fall = Math.min(bottom - y, VALUE_LABEL_HEIGHT);
+  const below = bottom - y < y - top && (!plot || y + fall + VALUE_LABEL_OFFSET + VALUE_LABEL_HEIGHT <= plot.y + plot.height);
   return (
-    <text x={x} y={Number(props.y) - VALUE_LABEL_OFFSET} textAnchor={anchor} className={styles.valueLabel}>
+    <text x={x} y={below ? y + fall + VALUE_LABEL_OFFSET + VALUE_LABEL_ASCENT : y - rise - VALUE_LABEL_OFFSET} textAnchor={anchor} className={styles.valueLabel} {...LABEL_HALO}>
       {text}
     </text>
   );
@@ -904,6 +965,23 @@ export function CartesianChart({
   const pointPitch = onEdges ? plotWidth / Math.max(1, rows.length - 1) : slot;
   const pointRoom = horizontal ? VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP : longestPoint * LABEL_CHAR_WIDTH * (onEdges ? 1.5 : 1) + VALUE_LABEL_GAP;
   const pointStep = pointPitch > 0 ? Math.max(1, Math.ceil(pointRoom / pointPitch)) : 1;
+  // The line that the point labels of a series keep clear of: the series' drawn values, or for a stacked area the top of
+  // its stack, where its labels stand. A category's rows are steps apart: as many steps as rows with bands, one fewer
+  // from edge to edge. A horizontal chart's labels stay above their points.
+  const areaStackOf = (index: number) => {
+    const option = optionOf(data.series[index].name);
+    return typeOf(data.series[index].name) === 'area' && option?.stack_group !== undefined ? `${option.y_axis === 'secondary' ? 'secondary' : 'primary'}:${option.stack_group}` : undefined;
+  };
+  const labelLineOf = (index: number): LabelLine | undefined => {
+    if (horizontal) return undefined;
+    const stack = areaStackOf(index);
+    const members = stack === undefined ? [index] : data.series.flatMap((_, other) => (areaStackOf(other) === stack ? [other] : []));
+    const values = rows.map((row) => {
+      const drawn = members.flatMap((member) => (typeof row[`s${member}`] === 'number' ? [row[`s${member}`] as number] : []));
+      return drawn.length > 0 ? drawn.reduce((sum, value) => sum + value, 0) : undefined;
+    });
+    return { axis: onSecondary(index) ? 'secondary' : 'primary', xs: rows.map((row) => row.x ?? null), values, steps: axis === 'category' ? (bands > 0 ? rows.length : rows.length - 1) : undefined };
+  };
   // WORKAROUND: Recharts' default interval, preserveEnd, can skip the first category; `auto` keeps the first and the last labelled.
   const categoryInterval = every ? tickStep - 1 : 'preserveStartEnd';
   // The row of a series' last drawn point, where its name goes; not the last row, which may hold only other series.
@@ -1125,7 +1203,7 @@ export function CartesianChart({
                     />
                   ) : null;
                 const points = pointLabels ? (
-                  <LabelList valueAccessor={(entry: { payload?: Row }, row: number) => (row % pointStep === 0 ? entry.payload?.[`l${index}`] : undefined)} content={<PointLabel text={labelSeries(index)} />} />
+                  <LabelList valueAccessor={(entry: { payload?: Row }, row: number) => (row % pointStep === 0 ? entry.payload?.[`l${index}`] : undefined)} content={<PointLabel text={labelSeries(index)} line={labelLineOf(index)} />} />
                 ) : null;
                 // The hover dot marks a delivered point only, never a drawn-only value between a line's points.
                 const activeDot = (dot: { cx?: number; cy?: number; payload?: Row }) =>
