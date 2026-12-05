@@ -1346,6 +1346,56 @@ describe("a row expands to its recent syncs", () => {
     expect(rowFor("alpha")).toHaveAttribute("aria-expanded", "false");
   });
 
+  describe("on a small screen", () => {
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+      scrolled.mockReset();
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: true,
+        media: query,
+      }));
+      vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+        run(0);
+        return 0;
+      });
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        value: scrolled,
+        configurable: true,
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    });
+
+    it.each(["click", "Enter"] as const)(
+      "brings a connector opened by %s to the top of the screen",
+      async (gesture) => {
+        mocks.summary.data = summary({
+          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+        });
+        render(<ConnectorHealthPane />);
+
+        if (gesture === "click") {
+          await userEvent.click(rowFor("alpha"));
+        } else {
+          rowFor("alpha").focus();
+          await userEvent.keyboard("{Enter}");
+        }
+
+        expect(scrolled).toHaveBeenCalledWith({
+          block: "start",
+          inline: "nearest",
+        });
+        expect(scrolled.mock.contexts[0]).toBe(
+          screen.getByRole("cell", { name: "alpha" })
+        );
+      }
+    );
+  });
+
   it("does not open the connector when a selection was dragged across it", async () => {
     mocks.summary.data = summary({
       connectors: [{ connector: "alpha", configured: true, last_sync: null }],
