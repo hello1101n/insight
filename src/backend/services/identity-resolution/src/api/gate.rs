@@ -97,6 +97,22 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_without_a_tenant_is_refused_as_unresolved() -> anyhow::Result<()> {
+        assert!(
+            require_caller(&ctx_in("user", Uuid::from_u128(2))?).is_ok(),
+            "a caller under a named tenant must be admitted"
+        );
+
+        let Err(refusal) = require_caller(&ctx_in("user", Uuid::nil())?) else {
+            anyhow::bail!("a caller without a tenant was admitted");
+        };
+        let problem =
+            serde_json::to_string(&toolkit_canonical_errors::problem::Problem::from(refusal))?;
+        assert!(problem.contains("tenant_unresolved"), "{problem}");
+        Ok(())
+    }
+
+    #[test]
     fn require_service_allows_only_service_principals() -> anyhow::Result<()> {
         assert!(require_service(&ctx("service")?).is_ok(), "service allowed");
         assert!(require_service(&ctx("user")?).is_err(), "user rejected");

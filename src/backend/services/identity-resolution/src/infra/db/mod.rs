@@ -35,6 +35,8 @@ mod person_roles_live_tests;
 #[cfg(test)]
 mod profile_resolve_live_tests;
 #[cfg(test)]
+mod roles_live_tests;
+#[cfg(test)]
 mod roster_email_live_tests;
 #[cfg(test)]
 mod roster_live_tests;

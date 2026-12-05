@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::error::PersonSearchError;
 use super::gate::require_admin;
-use super::listing::{self, CursorRejected};
+use super::listing::{self, CursorKind, CursorRejected, PageLimit};
 use super::resolution::PersonSummaryResponse;
 use crate::domain::person_card;
 use crate::infra::db::person_listing::{self, After, PersonListRow};
@@ -24,7 +24,7 @@ const MAX_LIMIT: u64 = 100;
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
     pub q: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -35,7 +35,7 @@ struct PageKey {
 }
 
 impl listing::PagePosition for PageKey {
-    const KIND: &'static str = "persons";
+    const KIND: CursorKind = CursorKind::Persons;
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -56,7 +56,7 @@ pub async fn search_persons(
     let tenant = ctx.subject_tenant_id();
 
     let terms = search_terms(params.q.as_deref())?;
-    let limit = listing::clamp_limit(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    let limit = params.limit.clamp(DEFAULT_LIMIT, MAX_LIMIT);
     let (named, values) = listing::partition_person_terms(&terms);
 
     let query = terms.join(" ");

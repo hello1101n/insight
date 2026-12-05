@@ -16,6 +16,7 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
 use super::gate::require_admin;
+use super::listing::PageLimit;
 use crate::infra::db::visibility_repo::{self, Visibility};
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
@@ -92,7 +93,7 @@ pub struct ListParams {
     pub viewer: Option<Uuid>,
     pub viewed: Option<Uuid>,
     pub active: Option<bool>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 pub async fn create_visibility(
@@ -162,7 +163,7 @@ pub async fn list_visibility(
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
 
-    let limit = super::listing::clamp_limit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = visibility_repo::list(
         &state.db,
         &ctx,
@@ -251,25 +252,25 @@ mod tests {
     #[test]
     fn limit_clamping() {
         assert_eq!(
-            crate::api::listing::clamp_limit(None, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(None).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_DEFAULT_LIMIT
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(10), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(10)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             10
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(0), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(0)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "zero → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(-5), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(-5)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             1,
             "negative → 1"
         );
         assert_eq!(
-            crate::api::listing::clamp_limit(Some(9999), LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+            PageLimit(Some(9999)).clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
             LIST_MAX_LIMIT,
             "over cap → 500"
         );

@@ -6,6 +6,7 @@ mod gate;
 mod handlers;
 #[cfg(test)]
 mod http_live_tests;
+mod internal_s2s;
 mod listing;
 pub mod me;
 pub mod people;
@@ -84,26 +85,7 @@ pub fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
 
 #[expect(clippy::too_many_lines)] // one flat block per route — readability over splitting
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
-    let router = router.route(
-        "/internal/persons/by-external-id",
-        axum::routing::get(handlers::internal_person_by_external_id),
-    );
-    let router = router.route(
-        "/internal/persons/by-roster-email",
-        axum::routing::get(handlers::internal_person_by_roster_email),
-    );
-    let router = router.route(
-        "/internal/persons/by-email-override",
-        axum::routing::get(handlers::internal_person_by_email_override),
-    );
-    let router = router.route(
-        "/internal/persons/provision",
-        axum::routing::post(handlers::internal_provision_person),
-    );
-    let router = router.route(
-        "/internal/persons/active-roles",
-        axum::routing::get(handlers::internal_person_active_roles),
-    );
+    let router = internal_s2s::register_routes(router);
 
     let router = OperationBuilder::post("/v1/profiles")
         .operation_id("identity_resolution.profiles.resolve")

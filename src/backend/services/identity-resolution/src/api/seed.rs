@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::error::PersonsSeedError;
 use super::gate::require_admin;
+use super::listing::PageLimit;
 use crate::infra::db::ops_repo::{self, Operation, OperationStatus, PERSONS_SEED_OP};
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
@@ -75,7 +76,7 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonsSeedListResponse {}
 #[derive(Debug, Deserialize)]
 pub struct ListParams {
     pub status: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
 }
 
 pub async fn get_persons_seed(
@@ -106,9 +107,7 @@ pub async fn list_persons_seed(
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state.db, &ctx).await?;
     let status = status_filter(params.status.as_deref());
-    let limit = params.limit.map_or(LIST_DEFAULT_LIMIT, |l| {
-        u64::try_from(l).unwrap_or(1).clamp(1, LIST_MAX_LIMIT)
-    });
+    let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let ops = ops_repo::list(&state.db, &ctx, Some(PERSONS_SEED_OP), status, limit)
         .await
         .map_err(|e| {

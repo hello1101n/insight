@@ -15,7 +15,7 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::RoleError;
 use super::gate::require_admin;
-use crate::infra::db::roles_repo::{self, Role};
+use crate::infra::db::roles_repo::{self, InsertRoleError, Role};
 
 const MAX_ROLE_NAME_LEN: usize = 64;
 
@@ -80,16 +80,14 @@ pub async fn create_role(
     }
 
     let role_id = Uuid::now_v7();
-    if let Err(e) = roles_repo::insert_role(&state.db, role_id, &name).await {
-        if roles_repo::get_by_name(&state.db, &name)
-            .await
-            .map_err(read_err)?
-            .is_some()
-        {
-            return Err(already_exists(&name));
+    match roles_repo::insert_role(&state.db, role_id, &name).await {
+        Ok(()) => {}
+        Err(InsertRoleError::NameTaken) => return Err(already_exists(&name)),
+        Err(InsertRoleError::Reread(e)) => return Err(read_err(e)),
+        Err(InsertRoleError::Insert(e)) => {
+            tracing::error!(error = %e, "insert role failed");
+            return Err(CanonicalError::internal("failed to create role").create());
         }
-        tracing::error!(error = %e, "insert role failed");
-        return Err(CanonicalError::internal("failed to create role").create());
     }
     tracing::info!(%role_id, %name, author_person_id = %author, "roles.create");
 
