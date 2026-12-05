@@ -124,6 +124,9 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
     if let Ok(address) = host.parse::<IpAddr>() {
         return is_public_address(address);
     }
+    if is_address_ipaddr_cannot_parse(&host) {
+        return false;
+    }
 
     // A name with no dot is a cluster-internal service; the reserved suffixes
     // are the ones Kubernetes and mDNS put on the pod's own resolver path.
@@ -133,6 +136,13 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
     !INTERNAL_SUFFIXES
         .iter()
         .any(|suffix| host.ends_with(suffix))
+}
+
+// SAFETY: curl connects to an IPv6 literal with a zone id, to IPv4 shorthand
+// (`127.1`, `0x7f.0.0.1`, `0177.0.0.1`) and to a percent-encoded host.
+fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
+    let last_label = host.rsplit('.').next().unwrap_or(host);
+    host.contains([':', '%']) || last_label.starts_with(|c: char| c.is_ascii_digit())
 }
 
 fn is_public_address(address: IpAddr) -> bool {
@@ -234,6 +244,36 @@ mod tests {
             ("local-use NAT64", "http://[64:ff9b:1::808:808]/a.git"),
             ("6to4 private", "http://[2002:a00:1::1]/a.git"),
             ("6to4 metadata", "http://[2002:a9fe:a9fe::1]/a.git"),
+        ];
+        let accepted: Vec<_> = cases
+            .iter()
+            .filter(|(_, raw)| {
+                !matches!(
+                    CloneUrl::parse(raw, CloneUrlPolicy::http_only()),
+                    Err(CloneUrlError::ForbiddenHost(_))
+                )
+            })
+            .collect();
+        assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+    }
+
+    #[test]
+    fn refuses_an_address_spelled_in_a_form_only_curl_reads() {
+        let cases = [
+            ("zone id", "http://[::ffff:127.0.0.1%250]/a.git"),
+            (
+                "zone id with a dot",
+                "http://[::ffff:169.254.169.254%25a.b]/a.git",
+            ),
+            ("IPv4 shorthand", "http://127.1/a.git"),
+            ("IPv4 hex", "http://0x7f.0.0.1/a.git"),
+            ("IPv4 octal", "http://0177.0.0.1/a.git"),
+            ("metadata shorthand", "http://169.254.43518/a.git"),
+            ("percent-encoded dot", "http://127.0.0%2E1/a.git"),
+            (
+                "percent-encoded suffix",
+                "http://a.svc%2Ecluster%2Elocal/a.git",
+            ),
         ];
         let accepted: Vec<_> = cases
             .iter()
