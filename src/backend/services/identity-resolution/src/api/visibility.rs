@@ -99,7 +99,7 @@ pub struct ListParams {
 pub async fn create_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreateVisibilityRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     if req.viewer_person_id.is_nil() {
@@ -132,7 +132,7 @@ pub async fn create_visibility(
         req.viewer_person_id,
         req.viewed_person_id,
         req.valid_from,
-        author,
+        author.person_id(),
         req.reason.as_deref(),
     )
     .await
@@ -140,7 +140,7 @@ pub async fn create_visibility(
         tracing::error!(error = %e, "insert visibility failed");
         CanonicalError::internal("failed to create grant").create()
     })?;
-    tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author, "visibility.create");
+    tracing::info!(%visibility_id, viewer = %req.viewer_person_id, author_person_id = %author.person_id(), "visibility.create");
 
     let created = visibility_repo::get_by_id(&state.db, &ctx, visibility_id)
         .await
@@ -182,7 +182,7 @@ pub async fn list_visibility(
 pub async fn delete_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
@@ -207,7 +207,7 @@ pub async fn delete_visibility(
             tracing::error!(error = %e, "revoke visibility failed");
             CanonicalError::internal("failed to revoke grant").create()
         })?;
-    tracing::info!(visibility_id = %id, rows_affected = rows, author_person_id = %author, "visibility.revoke");
+    tracing::info!(visibility_id = %id, rows_affected = rows, author_person_id = %author.person_id(), "visibility.revoke");
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -54,7 +54,7 @@ impl toolkit::api::api_dto::ResponseApiDto for RoleListResponse {}
 
 pub async fn create_role(
     Extension(state): Extension<Arc<AppState>>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreateRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let name = req.name.trim().to_owned();
@@ -86,7 +86,7 @@ pub async fn create_role(
             return Err(CanonicalError::internal("failed to create role").create());
         }
     }
-    tracing::info!(%role_id, %name, author_person_id = %author, "roles.create");
+    tracing::info!(%role_id, %name, author_person_id = %author.person_id(), "roles.create");
 
     let location = format!("/v1/roles/{role_id}");
     let body = RoleResponse { role_id, name };
@@ -107,7 +107,7 @@ pub async fn list_roles(
 
 pub async fn delete_role(
     Extension(state): Extension<Arc<AppState>>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let existing = roles_repo::get_by_id(&state.db, id)
@@ -122,7 +122,7 @@ pub async fn delete_role(
             CanonicalError::internal("failed to delete role").create()
         })?;
     if deleted == 1 {
-        tracing::info!(role_id = %id, name = %existing.name, author_person_id = %author, "roles.delete");
+        tracing::info!(role_id = %id, name = %existing.name, author_person_id = %author.person_id(), "roles.delete");
         return Ok(StatusCode::NO_CONTENT);
     }
 

@@ -131,7 +131,7 @@ impl toolkit::api::api_dto::ResponseApiDto for CorrectionResponse {}
 pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(operator)): Extension<Operator>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -161,7 +161,7 @@ pub async fn bind(
     let response = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Bind,
@@ -177,7 +177,7 @@ pub async fn bind(
 pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(operator)): Extension<Operator>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -206,7 +206,7 @@ pub async fn merge(
     let outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Merge,
@@ -222,7 +222,7 @@ pub async fn merge(
 pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(operator)): Extension<Operator>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -238,7 +238,7 @@ pub async fn detach(
     let mut outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Detach,
@@ -258,7 +258,7 @@ pub async fn detach(
 pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(operator)): Extension<Operator>,
+    Extension(operator): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -274,7 +274,7 @@ pub async fn exclude(
     let outcome = apply_correction(
         &state,
         &ctx,
-        operator,
+        operator.person_id(),
         targets,
         Decision {
             verb: Verb::Exclude,

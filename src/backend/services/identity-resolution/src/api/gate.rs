@@ -32,7 +32,13 @@ pub(crate) fn require_caller(ctx: &SecurityContext) -> Result<Uuid, CanonicalErr
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Operator(pub(crate) Uuid);
+pub(crate) struct Operator(Uuid);
+
+impl Operator {
+    pub(crate) fn person_id(self) -> Uuid {
+        self.0
+    }
+}
 
 pub(crate) async fn require_admin(
     Extension(state): Extension<Arc<AppState>>,

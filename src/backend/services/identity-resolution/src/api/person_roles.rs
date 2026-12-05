@@ -98,7 +98,7 @@ pub struct ListParams {
 pub async fn create_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     if req.person_id.is_nil() {
@@ -127,7 +127,7 @@ pub async fn create_person_role(
         req.person_id,
         req.role_id,
         req.valid_from,
-        author,
+        author.person_id(),
         req.reason.as_deref(),
     )
     .await
@@ -135,7 +135,7 @@ pub async fn create_person_role(
         tracing::error!(error = %e, "insert person_role failed");
         CanonicalError::internal("failed to create assignment").create()
     })?;
-    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author, "person_roles.create");
+    tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
 
     let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
         .await
@@ -177,7 +177,7 @@ pub async fn list_person_roles(
 pub async fn delete_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Extension(Operator(author)): Extension<Operator>,
+    Extension(author): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
@@ -211,7 +211,7 @@ pub async fn delete_person_role(
         CanonicalError::internal("failed to revoke assignment").create()
     })?;
     if revoked == 1 {
-        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author, "person_roles.revoke");
+        tracing::info!(person_role_id = %id, person_id = %existing.person_id, role_id = %existing.role_id, author_person_id = %author.person_id(), "person_roles.revoke");
         return Ok(StatusCode::NO_CONTENT);
     }
 
