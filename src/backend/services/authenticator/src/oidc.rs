@@ -11,6 +11,8 @@ use uuid::Uuid;
 use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
 use crate::identity::IdpIdentity;
 
+pub(crate) const IDP_HTTP_TIMEOUT_SECS: u64 = 10;
+
 pub struct AuthorizeStart {
     pub url: String,
     pub state: String,
@@ -56,7 +58,7 @@ pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
     // Do not follow redirects: SSRF-safety guidance from the openidconnect docs.
     builder
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(IDP_HTTP_TIMEOUT_SECS))
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .context("build OIDC HTTP client")

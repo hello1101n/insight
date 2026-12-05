@@ -15,6 +15,7 @@ const LEADER_KEY: &str = "{asm}:leader:idp_refresher";
 const SESSION_LOCK_TTL_MS: u64 = 30_000;
 const LOCK_HOLD_BUDGET_MS: u64 = SESSION_LOCK_TTL_MS - 5_000;
 const STORE_RETRY_ATTEMPTS: u32 = 6;
+const STORE_FIRST_BACKOFF_MS: u64 = 200;
 const BACKOFF_BASE_SECONDS: u64 = 15;
 const BACKOFF_MAX_SECONDS: u64 = 300;
 const BATCH_LIMIT: usize = 512;
@@ -218,38 +219,22 @@ async fn do_refresh(
                 state.cfg.idp.refresh_safety_margin_seconds,
                 state.cfg.idp.refresh_due_jitter_seconds,
             );
-            let mut stored = false;
-            for attempt in 0..STORE_RETRY_ATTEMPTS {
-                match sessions
-                    .store_idp_refresh(
-                        session_id,
-                        new_refresh_token.as_deref(),
-                        access_expires_at,
-                        next_due,
-                    )
-                    .await
-                {
-                    Ok(true) => {
-                        stored = true;
-                        break;
-                    }
-                    Ok(false) => {
-                        sessions.unschedule_refresh(session_id).await.ok();
-                        stored = true;
-                        break;
-                    }
-                    Err(e) if attempt == STORE_RETRY_ATTEMPTS - 1 => {
-                        tracing::error!(error = %e, session_id, "idp refresh: store failed after retries — the rotated token is lost, session will be logged out on the next attempt");
-                    }
-                    Err(e) => {
-                        let backoff_ms = 200u64 << attempt;
-                        tracing::warn!(error = %e, session_id, attempt, backoff_ms, "idp refresh store failed, retrying");
-                        tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-                    }
+            let persisted = persist_rotated_grant_with_retry(session_id, || {
+                sessions.store_idp_refresh(
+                    session_id,
+                    new_refresh_token.as_deref(),
+                    access_expires_at,
+                    next_due,
+                )
+            })
+            .await;
+            match persisted {
+                Persisted::Stored => tracing::debug!(session_id, next_due, "idp refresh ok"),
+                Persisted::SessionGone => {
+                    sessions.unschedule_refresh(session_id).await.ok();
+                    tracing::debug!(session_id, next_due, "idp refresh ok");
                 }
-            }
-            if stored {
-                tracing::debug!(session_id, next_due, "idp refresh ok");
+                Persisted::Lost => {}
             }
         }
         RefreshOutcome::InvalidGrant(detail) => {
@@ -292,6 +277,35 @@ async fn do_refresh(
         }
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Persisted {
+    Stored,
+    SessionGone,
+    Lost,
+}
+
+async fn persist_rotated_grant_with_retry<F, Fut>(session_id: &str, mut store: F) -> Persisted
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = anyhow::Result<bool>>,
+{
+    for attempt in 0..STORE_RETRY_ATTEMPTS {
+        match store().await {
+            Ok(true) => return Persisted::Stored,
+            Ok(false) => return Persisted::SessionGone,
+            Err(e) if attempt == STORE_RETRY_ATTEMPTS - 1 => {
+                tracing::error!(error = %e, session_id, "idp refresh: store failed after retries — the rotated token is lost, session will be logged out on the next attempt");
+            }
+            Err(e) => {
+                let backoff_ms = STORE_FIRST_BACKOFF_MS << attempt;
+                tracing::warn!(error = %e, session_id, attempt, backoff_ms, "idp refresh store failed, retrying");
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+            }
+        }
+    }
+    Persisted::Lost
 }
 
 fn next_due_at(now: u64, expires_in: Option<u64>, margin: u64, jitter_window: u64) -> u64 {
@@ -338,6 +352,46 @@ mod tests {
     fn unknown_lifetime_rechecks_after_one_margin() {
         let due = next_due_at(1_000, None, 60, 0);
         assert_eq!(due, 1_060);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rotated_grant_is_retried_until_stored_or_the_session_is_gone() {
+        let failing_store = || Err(anyhow::anyhow!("store unavailable"));
+        let always_failing: Vec<anyhow::Result<bool>> =
+            (0..STORE_RETRY_ATTEMPTS).map(|_| failing_store()).collect();
+        for (case, answers, expected, attempts) in [
+            ("first write lands", vec![Ok(true)], Persisted::Stored, 1),
+            (
+                "revoked session",
+                vec![Ok(false)],
+                Persisted::SessionGone,
+                1,
+            ),
+            (
+                "store blip ridden out",
+                vec![failing_store(), failing_store(), Ok(true)],
+                Persisted::Stored,
+                3,
+            ),
+            (
+                "store never back",
+                always_failing,
+                Persisted::Lost,
+                STORE_RETRY_ATTEMPTS,
+            ),
+        ] {
+            let mut answers: std::collections::VecDeque<anyhow::Result<bool>> = answers.into();
+            let mut calls = 0u32;
+
+            let persisted = persist_rotated_grant_with_retry("s-1", || {
+                calls += 1;
+                std::future::ready(answers.pop_front().unwrap_or(Ok(true)))
+            })
+            .await;
+
+            assert_eq!(persisted, expected, "{case}");
+            assert_eq!(calls, attempts, "store attempts for: {case}");
+        }
     }
 
     #[test]
