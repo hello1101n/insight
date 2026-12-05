@@ -128,7 +128,7 @@ pub(crate) struct Ranking<'a> {
     pub(crate) other: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum GroupKey<'a> {
     Bucket,
     Column(&'a str),
