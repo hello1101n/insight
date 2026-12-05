@@ -549,6 +549,16 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
+pub(crate) const SCORING_COHORTS_V2: bool = false;
+
+pub(crate) fn cohort_selection_required(
+    plan: &ScoringPlan,
+    cohort_id: Option<&str>,
+    enabled: bool,
+) -> bool {
+    enabled && plan.cohorts.len() > 1 && cohort_id.is_none()
+}
+
 pub(crate) fn is_v2_document(document: &Value) -> bool {
     document.get("schema_version").and_then(Value::as_u64) == Some(2)
 }
@@ -826,5 +836,14 @@ mod tests {
         assert_ne!(first.scoring_compat_id, second.scoring_compat_id);
         let again = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(first.scoring_compat_id, again.scoring_compat_id);
+    }
+
+    #[test]
+    fn a_mixed_plan_needs_a_cohort_when_v2_scoring_is_on() {
+        let plan = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+
+        assert!(cohort_selection_required(&plan, None, true));
+        assert!(!cohort_selection_required(&plan, Some("developer"), true));
+        assert!(!cohort_selection_required(&plan, None, false));
     }
 }

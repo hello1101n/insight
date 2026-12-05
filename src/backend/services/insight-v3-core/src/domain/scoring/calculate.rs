@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::plan::ScoringPlan;
 use super::{Direction, FactorSource, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -231,6 +232,176 @@ fn factor_medians(people: &[PersonReport]) -> HashMap<String, f64> {
             (id, median_of(&values))
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlanPerson {
+    pub(crate) person: InputPerson,
+    pub(crate) cohort_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CohortRunStatus {
+    Scored,
+    TooSmall,
+    Empty,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CohortRun {
+    pub(crate) id: String,
+    pub(crate) status: CohortRunStatus,
+    pub(crate) report: Option<Report>,
+}
+
+pub(crate) fn available_weight(
+    config: &ScoringConfig,
+    person: &InputPerson,
+    cohort: &[InputPerson],
+) -> u32 {
+    let prepared = prepare(config, cohort);
+    let mut sum = 0u32;
+    for pillar in &config.pillars {
+        for factor in &pillar.factors {
+            if !prepared.scales.contains_key(&factor.id) || metric_is_constant(cohort, &factor.id) {
+                continue;
+            }
+            let Some(value) = person.factors.get(&factor.id).copied() else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            sum += u32::from(pillar.weight) * u32::from(factor.weight);
+        }
+    }
+    sum / 100
+}
+
+pub(crate) fn metric_is_constant(people: &[InputPerson], factor: &str) -> bool {
+    let mut seen: Option<f64> = None;
+    let mut count = 0usize;
+    for person in people {
+        let Some(value) = person
+            .factors
+            .get(factor)
+            .copied()
+            .filter(|value| value.is_finite())
+        else {
+            continue;
+        };
+        count += 1;
+        match seen {
+            None => seen = Some(value),
+            Some(previous) if previous.total_cmp(&value).is_ne() => return false,
+            Some(_) => {}
+        }
+    }
+    count > 0
+}
+
+pub(crate) fn score_plan(
+    plan: &ScoringPlan,
+    now: &[PlanPerson],
+    prior: &[PlanPerson],
+) -> Vec<CohortRun> {
+    plan.cohorts
+        .iter()
+        .map(|cohort| {
+            let current: Vec<InputPerson> = now
+                .iter()
+                .filter(|person| person.cohort_id.as_deref() == Some(cohort.id.as_str()))
+                .map(|person| person.person.clone())
+                .collect();
+            let earlier: Vec<InputPerson> = prior
+                .iter()
+                .filter(|person| person.cohort_id.as_deref() == Some(cohort.id.as_str()))
+                .map(|person| person.person.clone())
+                .collect();
+            if current.is_empty() {
+                return CohortRun {
+                    id: cohort.id.clone(),
+                    status: CohortRunStatus::Empty,
+                    report: None,
+                };
+            }
+            if current.len() < usize::try_from(plan.min_cohort_size).unwrap_or(usize::MAX) {
+                return CohortRun {
+                    id: cohort.id.clone(),
+                    status: CohortRunStatus::TooSmall,
+                    report: None,
+                };
+            }
+            let mut report = score(&cohort.formula, &current, &earlier);
+            "cohort_relative".clone_into(&mut report.normalization);
+            for person in &mut report.people {
+                let weight =
+                    available_weight(&cohort.formula, &find_input(&current, &person.id), &current);
+                let metrics =
+                    counted_metrics(&cohort.formula, &find_input(&current, &person.id), &current);
+                if weight < plan.min_available_weight
+                    || metrics < usize::try_from(cohort.formula.min_factors).unwrap_or(usize::MAX)
+                {
+                    person.scored = false;
+                    person.score = None;
+                    person.band_id = None;
+                    person.band_label = None;
+                    person.pillars.clear();
+                    person.change = None;
+                    person.rank = None;
+                    person.ahead = None;
+                }
+            }
+            assign_ranks(&mut report.people);
+            report.scored = count_scored(&report.people);
+            report.median = median_score(&report.people);
+            CohortRun {
+                id: cohort.id.clone(),
+                status: CohortRunStatus::Scored,
+                report: Some(report),
+            }
+        })
+        .collect()
+}
+
+fn find_input(people: &[InputPerson], id: &str) -> InputPerson {
+    people
+        .iter()
+        .find(|person| person.id == id)
+        .cloned()
+        .unwrap_or_else(|| InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors: std::collections::BTreeMap::new(),
+            context: std::collections::BTreeMap::new(),
+        })
+}
+
+fn counted_metrics(config: &ScoringConfig, person: &InputPerson, cohort: &[InputPerson]) -> usize {
+    let prepared = prepare(config, cohort);
+    config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .filter(|factor| {
+            prepared.scales.contains_key(&factor.id)
+                && !metric_is_constant(cohort, &factor.id)
+                && person
+                    .factors
+                    .get(&factor.id)
+                    .is_some_and(|value| value.is_finite())
+        })
+        .count()
+}
+
+pub(crate) fn score_cohorts_when_enabled(
+    plan: &ScoringPlan,
+    enabled: bool,
+) -> Option<Vec<CohortRun>> {
+    if !enabled {
+        return None;
+    }
+    Some(score_plan(plan, &[], &[]))
 }
 
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
