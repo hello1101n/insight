@@ -92,6 +92,8 @@ impl Gear for AnalyticsApiGear {
             ai_calls,
             report_generations,
             report_artifacts,
+            drilldown_queries: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_QUERIES)),
+            drilldown_exports: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_EXPORTS)),
             config: cfg,
             external_links,
         };

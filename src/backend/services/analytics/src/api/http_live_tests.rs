@@ -70,6 +70,12 @@ fn build_state_with_ch(
         ai_calls: Arc::new(tokio::sync::Semaphore::new(1)),
         report_generations: Arc::new(tokio::sync::Semaphore::new(1)),
         report_artifacts: Arc::new(tokio::sync::Semaphore::new(1)),
+        drilldown_queries: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_QUERIES,
+        )),
+        drilldown_exports: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_EXPORTS,
+        )),
         config: GearConfig::default(),
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
     }
@@ -1306,6 +1312,12 @@ fn app_with_usage_collection_off(db: DatabaseConnection, tenant: Uuid) -> Router
         ai_calls: Arc::new(tokio::sync::Semaphore::new(1)),
         report_generations: Arc::new(tokio::sync::Semaphore::new(1)),
         report_artifacts: Arc::new(tokio::sync::Semaphore::new(1)),
+        drilldown_queries: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_QUERIES,
+        )),
+        drilldown_exports: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_EXPORTS,
+        )),
         config,
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
     });
