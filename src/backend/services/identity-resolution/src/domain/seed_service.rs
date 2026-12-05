@@ -50,10 +50,34 @@ pub trait SeedStore {
     ) -> anyhow::Result<ApplyCounts>;
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgChartRefresh {
+    Rebuilt {
+        rows: u64,
+    },
+    /// No `persons` row of the tenant changed after the last rebuild.
+    Skipped,
+}
+
+impl OrgChartRefresh {
+    #[must_use]
+    pub fn rows_rebuilt(self) -> u64 {
+        match self {
+            Self::Rebuilt { rows } => rows,
+            Self::Skipped => 0,
+        }
+    }
+
+    #[must_use]
+    pub fn skipped(self) -> bool {
+        matches!(self, Self::Skipped)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApplyCounts {
     pub observations_inserted: u64,
-    pub org_chart_rows_rebuilt: u64,
+    pub org_chart: OrgChartRefresh,
     pub people_opened: u64,
     pub people_closed: u64,
     pub people_unchanged: u64,
@@ -81,6 +105,7 @@ pub struct SeedSummary {
     pub skipped_no_source_id: usize,
     pub observations_inserted: u64,
     pub org_chart_rows_rebuilt: u64,
+    pub org_chart_skipped: bool,
     pub known_binding_conflicts: usize,
     pub operator_settled_groups: usize,
     pub skipped_contested_email: usize,
@@ -144,7 +169,8 @@ where
         .await?;
     tracing::info!(
         observations_inserted = counts.observations_inserted,
-        org_chart_rows_rebuilt = counts.org_chart_rows_rebuilt,
+        org_chart_rows_rebuilt = counts.org_chart.rows_rebuilt(),
+        org_chart_skipped = counts.org_chart.skipped(),
         "persons-seed: applied"
     );
 
@@ -161,7 +187,8 @@ where
         skipped_no_email: outcome.skipped_no_email,
         skipped_no_source_id: outcome.skipped_no_source_id,
         observations_inserted: counts.observations_inserted,
-        org_chart_rows_rebuilt: counts.org_chart_rows_rebuilt,
+        org_chart_rows_rebuilt: counts.org_chart.rows_rebuilt(),
+        org_chart_skipped: counts.org_chart.skipped(),
         known_binding_conflicts: outcome.known_binding_conflicts,
         operator_settled_groups: outcome.operator_settled_groups,
         skipped_contested_email: outcome.skipped_contested_email,
@@ -289,7 +316,7 @@ mod tests {
         ) -> anyhow::Result<ApplyCounts> {
             Ok(ApplyCounts {
                 observations_inserted: rows.len() as u64,
-                org_chart_rows_rebuilt: 0,
+                org_chart: OrgChartRefresh::Rebuilt { rows: 0 },
                 people_opened: people
                     .iter()
                     .filter(|change| matches!(change, PersonChange::Upsert(_)))

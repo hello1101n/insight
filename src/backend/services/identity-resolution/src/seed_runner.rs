@@ -72,14 +72,17 @@ pub async fn run(
         return Err(SeedRunError::LockBusy);
     };
 
-    let result = tokio::time::timeout(RUN_TIMEOUT, run_locked(&db, config, &ctx, mode, force))
-        .await
-        .unwrap_or_else(|_| {
-            Err(SeedRunError::Failed(anyhow::anyhow!(
-                "persons-seed run timed out after {}s inside the lock-held critical section",
-                RUN_TIMEOUT.as_secs()
-            )))
-        });
+    let result = tokio::time::timeout(
+        RUN_TIMEOUT,
+        run_locked(&db, &lock, config, &ctx, mode, force),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(SeedRunError::Failed(anyhow::anyhow!(
+            "persons-seed run timed out after {}s inside the lock-held critical section",
+            RUN_TIMEOUT.as_secs()
+        )))
+    });
 
     lock.release().await;
     result
@@ -87,6 +90,7 @@ pub async fn run(
 
 async fn run_locked(
     db: &sea_orm::DatabaseConnection,
+    lock: &db::SeedLockGuard,
     config: &GearConfig,
     ctx: &SecurityContext,
     mode: &str,
@@ -121,7 +125,7 @@ async fn run_locked(
     );
 
     let started = std::time::Instant::now();
-    let seed_result = guarded_seed(db, config, ctx, force).await;
+    let seed_result = guarded_seed(db, lock, config, ctx, force).await;
     let run_outcome = match &seed_result {
         Ok(_) => metrics::RunOutcome::Success,
         Err(_) => metrics::RunOutcome::Error,
@@ -167,6 +171,7 @@ fn roster_source(config: &GearConfig) -> Option<RosterSource> {
 
 async fn guarded_seed(
     db: &sea_orm::DatabaseConnection,
+    lock: &db::SeedLockGuard,
     config: &GearConfig,
     ctx: &SecurityContext,
     force: bool,
@@ -178,7 +183,7 @@ async fn guarded_seed(
         &config.clickhouse_user,
         &config.clickhouse_password,
     );
-    let store = seed_repo::MariaDbSeedStore::new(db);
+    let store = seed_repo::MariaDbSeedStore::new(db, lock);
     let roster = roster_source(config);
     if let Some(roster) = roster.as_ref() {
         tracing::info!(

@@ -1,6 +1,7 @@
 mod m20261014_000019_drop_dbup_ledger_lowercase;
 mod m20261030_000001_baseline;
 mod m20261124_000020_drop_previews_admin_role;
+mod m20261205_000021_org_chart_watermark;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
         migrations.push(Box::new(
             m20261124_000020_drop_previews_admin_role::Migration,
         ));
+        migrations.push(Box::new(m20261205_000021_org_chart_watermark::Migration));
         migrations
     }
 }
@@ -95,6 +97,11 @@ mod tests {
                 include_str!("sql/020_drop_previews_admin_role.sql"),
                 2,
             ),
+            (
+                "021_org_chart_watermark",
+                include_str!("sql/021_org_chart_watermark.sql"),
+                1,
+            ),
         ];
         for (name, script, expected) in cases {
             let stmts = split_statements(script);
@@ -143,6 +150,7 @@ mod tests {
         expected.extend(SQUASHED.iter().map(|name| (*name).to_owned()));
         expected.push("m20261014_000019_drop_dbup_ledger_lowercase".to_owned());
         expected.push("m20261124_000020_drop_previews_admin_role".to_owned());
+        expected.push("m20261205_000021_org_chart_watermark".to_owned());
         assert_eq!(names, expected);
     }
 
