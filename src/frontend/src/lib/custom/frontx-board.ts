@@ -153,6 +153,9 @@ const EVERY_X_LABEL = {
   tick_angle: "auto",
 } as const;
 
+const xAxisOf = (x: string) =>
+  x === BUCKET ? { ...EVERY_X_LABEL, tick_angle: 0 } : EVERY_X_LABEL;
+
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
 function formatOf({
   percents = [],
@@ -294,7 +297,7 @@ function chart(
     ...formatted(format),
     type: "cartesian_chart",
     render: {
-      x_axis: { ...EVERY_X_LABEL, label: name(x) },
+      x_axis: { ...xAxisOf(x), label: name(x) },
       y_axis: { type: "value", label: name(y), ...tickSteps(format) },
       ...render,
     },

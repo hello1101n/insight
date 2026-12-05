@@ -808,21 +808,6 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("labels every x of a line, an area and a bar, and lets FrontX turn the labels only when they do not fit level", () => {
-    const [line, area, bar, stacked] = cells([
-      { widget: "line" },
-      { widget: "area" },
-      { widget: "bar" },
-      { widget: "stacked" },
-    ]);
-
-    for (const cell of [line, area, bar, stacked]) {
-      expect(cell.widget.render, cell.widget.title).toMatchObject({
-        x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
-      });
-    }
-  });
-
   it("sends the picked marks of a chart cell and its larger view to the host, and of no other cell", () => {
     const heatmap = widget("heatmap", {
       type: "heatmap",
@@ -889,6 +874,45 @@ describe("frontxBoard", () => {
         y_axis: { type: "value", label: "Deploys" },
       });
     }
+  });
+
+  it("labels every x of a line, an area and a bar, keeps the labels of a time-bucket axis level, and lets FrontX turn category labels that do not fit", () => {
+    const byDay: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "bucket",
+      y: "deploys",
+    };
+    const board = frontxBoard(
+      "board",
+      read([
+        { widget: "line" },
+        { widget: "area" },
+        { widget: "byDay" },
+        { widget: "bar" },
+        { widget: "sideways" },
+      ]),
+      [
+        WIDGETS.line,
+        WIDGETS.area,
+        widget("byDay", byDay),
+        WIDGETS.bar,
+        widget("sideways", { ...byDay, horizontal: true } as Widget),
+      ]
+    );
+    const [line, area, bars, teams, sideways] = dashboardOf(board).layout.cells;
+
+    for (const cell of [line, area, bars]) {
+      expect(cell.widget.render, cell.widget.title).toMatchObject({
+        x_axis: { type: "category", tick_labels: "every", tick_angle: 0 },
+      });
+    }
+    expect(teams.widget.render).toMatchObject({
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
+    });
+    expect(sideways.widget.render).toMatchObject({
+      x_axis: { tick_labels: "all", tick_angle: "auto" },
+    });
   });
 
   it("sizes each table column to its widest value, numbers its rows, and shows every row a table gets on one page", () => {
