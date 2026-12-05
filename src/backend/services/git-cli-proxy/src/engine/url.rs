@@ -139,10 +139,12 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
 }
 
 // SAFETY: curl connects to an IPv6 literal with a zone id, to IPv4 shorthand
-// (`127.1`, `0x7f.0.0.1`, `0177.0.0.1`) and to a percent-encoded host.
+// (`127.1`, `0x7f.0.0.1`), to a percent-encoded host, and IDNA maps `１` to `1`.
 fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
     let last_label = host.rsplit('.').next().unwrap_or(host);
-    host.contains([':', '%']) || last_label.starts_with(|c: char| c.is_ascii_digit())
+    !host.is_ascii()
+        || host.contains([':', '%'])
+        || last_label.starts_with(|c: char| c.is_ascii_digit())
 }
 
 fn is_public_address(address: IpAddr) -> bool {
@@ -274,6 +276,7 @@ mod tests {
                 "percent-encoded suffix",
                 "http://a.svc%2Ecluster%2Elocal/a.git",
             ),
+            ("fullwidth digit", "http://127.0.0.\u{ff11}/a.git"),
         ];
         let accepted: Vec<_> = cases
             .iter()
@@ -285,6 +288,19 @@ mod tests {
             })
             .collect();
         assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+    }
+
+    #[test]
+    fn a_name_with_digits_before_its_last_label_stays_reachable() {
+        for raw in [
+            "https://123.example.com/a.git",
+            "https://git.example.com:8443/a.git",
+        ] {
+            assert!(
+                CloneUrl::parse(raw, CloneUrlPolicy::http_only()).is_ok(),
+                "should accept: {raw:?}"
+            );
+        }
     }
 
     #[test]
