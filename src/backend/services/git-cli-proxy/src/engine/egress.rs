@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Instant;
 
+use crate::engine::runner::HEAVY_OP_TIMEOUT;
 use crate::engine::url::{is_allowlisted, is_public_address, permitted_host};
 
 const SOCKS_VERSION: u8 = 5;
@@ -21,6 +23,7 @@ const NOT_ALLOWED: u8 = 2;
 const HOST_UNREACHABLE: u8 = 4;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
@@ -96,10 +99,13 @@ async fn relay<R: Resolve>(
     allowed: &[String],
     resolver: &R,
 ) -> io::Result<()> {
+    let retired_at = Instant::now() + HEAVY_OP_TIMEOUT;
     let destination =
         tokio::time::timeout(HANDSHAKE_TIMEOUT, read_destination(&mut client)).await??;
 
-    let Ok(answer) = resolve(&destination.host, resolver).await else {
+    let dial_deadline = Instant::now() + DIAL_TIMEOUT;
+    let resolving = resolve(&destination.host, resolver);
+    let Ok(Ok(answer)) = tokio::time::timeout_at(dial_deadline, resolving).await else {
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     let Some(addresses) = judge(&destination.host, answer, allowed) else {
@@ -112,12 +118,27 @@ async fn relay<R: Resolve>(
         .into_iter()
         .map(|address| SocketAddr::new(address, destination.port))
         .collect();
-    let Ok(mut origin) = TcpStream::connect(targets.as_slice()).await else {
+    let connecting = TcpStream::connect(targets.as_slice());
+    let Ok(Ok(origin)) = tokio::time::timeout_at(dial_deadline, connecting).await else {
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     reply(&mut client, SUCCEEDED).await?;
-    tokio::io::copy_bidirectional(&mut client, &mut origin).await?;
-    Ok(())
+    tokio::time::timeout_at(retired_at, splice(client, origin)).await?
+}
+
+// INVARIANT: only git closing its side ends the relay, so an origin that never
+// closes cannot hold it, and an origin that closes first loses git no bytes.
+async fn splice(mut client: TcpStream, mut origin: TcpStream) -> io::Result<()> {
+    let (mut client_read, mut client_write) = client.split();
+    let (mut origin_read, mut origin_write) = origin.split();
+    let download = async {
+        tokio::io::copy(&mut origin_read, &mut client_write).await?;
+        client_write.shutdown().await
+    };
+    tokio::select! {
+        uploaded = tokio::io::copy(&mut client_read, &mut origin_write) => uploaded.map(drop),
+        Err(e) = download => Err(e),
+    }
 }
 
 async fn resolve<R: Resolve>(host: &str, resolver: &R) -> io::Result<Vec<IpAddr>> {
@@ -198,6 +219,9 @@ fn malformed(reason: &'static str) -> io::Error {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use tokio::sync::Notify;
+    use tokio::task::JoinHandle;
+
     use super::*;
     use crate::engine::runner::GitRunner;
 
@@ -224,6 +248,15 @@ mod tests {
         }
     }
 
+    struct Unanswered(Arc<Notify>);
+
+    impl Resolve for Unanswered {
+        async fn lookup(&self, _name: &str) -> io::Result<Vec<IpAddr>> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
     fn ip(raw: &str) -> IpAddr {
         raw.parse()
             .unwrap_or_else(|e| panic!("test address {raw:?}: {e}"))
@@ -243,6 +276,59 @@ mod tests {
             }
         });
         Ok((port, reached))
+    }
+
+    async fn silent_origin() -> io::Result<u16> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut request = Vec::new();
+            let _ = stream.read_to_end(&mut request).await;
+            std::future::pending::<()>().await;
+        });
+        Ok(port)
+    }
+
+    async fn open_relay(
+        allowed: &[&str],
+        resolver: impl Resolve,
+    ) -> io::Result<(TcpStream, JoinHandle<io::Result<()>>)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let git = TcpStream::connect(listener.local_addr()?).await?;
+        let (accepted, _) = listener.accept().await?;
+        let allowed: Vec<String> = allowed.iter().map(|host| (*host).to_owned()).collect();
+        let relay = tokio::spawn(async move { relay(accepted, &allowed, &resolver).await });
+        Ok((git, relay))
+    }
+
+    async fn request(git: &mut TcpStream, address: &[u8], port: u16) -> io::Result<()> {
+        git.write_all(&[SOCKS_VERSION, 1, NO_AUTHENTICATION])
+            .await?;
+        let mut method = [0u8; 2];
+        git.read_exact(&mut method).await?;
+        git.write_all(&connect_request(address, port)).await
+    }
+
+    fn connect_request(address: &[u8], port: u16) -> Vec<u8> {
+        [&[SOCKS_VERSION, CONNECT, 0], address, &port.to_be_bytes()].concat()
+    }
+
+    async fn reply_status(git: &mut TcpStream) -> io::Result<u8> {
+        let mut reply = [0u8; 10];
+        git.read_exact(&mut reply).await?;
+        Ok(reply[1])
+    }
+
+    fn by_name(name: &str) -> Vec<u8> {
+        let length = u8::try_from(name.len()).unwrap_or_else(|e| panic!("test name {name:?}: {e}"));
+        [&[ADDRESS_NAME, length], name.as_bytes()].concat()
+    }
+
+    fn origin_stub() -> Stub {
+        Stub(vec![("origin.example", ip("127.0.0.1"))])
     }
 
     #[test]
@@ -373,6 +459,71 @@ mod tests {
             internal.load(Ordering::SeqCst),
             0,
             "git followed the redirect to a loopback address"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_relay_ends_when_git_closes_its_side() -> R {
+        let origin_port = silent_origin().await?;
+        let (mut git, relay) = open_relay(&["origin.example"], origin_stub()).await?;
+        request(&mut git, &by_name("origin.example"), origin_port).await?;
+        assert_eq!(reply_status(&mut git).await?, SUCCEEDED);
+
+        git.write_all(b"GET /a.git/info/refs HTTP/1.1\r\n\r\n")
+            .await?;
+        drop(git);
+
+        let ended = tokio::time::timeout(Duration::from_secs(5), relay).await;
+        assert!(
+            ended.is_ok(),
+            "the relay outlived git's side of it while the origin stayed open"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_relay_outlives_the_heavy_git_budget() -> R {
+        let origin_port = silent_origin().await?;
+        let (mut git, relay) = open_relay(&["origin.example"], origin_stub()).await?;
+        request(&mut git, &by_name("origin.example"), origin_port).await?;
+        assert_eq!(reply_status(&mut git).await?, SUCCEEDED);
+
+        tokio::time::pause();
+        let ended = tokio::time::timeout(HEAVY_OP_TIMEOUT + Duration::from_mins(1), relay).await;
+        assert!(
+            ended.is_ok(),
+            "a relay neither side closes must end with the heavy git budget"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_never_answers_is_given_up() -> R {
+        let asked = Arc::new(Notify::new());
+        let (mut git, relay) = open_relay(&[], Unanswered(Arc::clone(&asked))).await?;
+        request(&mut git, &by_name("slow.example"), 443).await?;
+        asked.notified().await;
+
+        tokio::time::pause();
+        let ended = tokio::time::timeout(DIAL_TIMEOUT + Duration::from_mins(1), relay).await;
+        assert!(
+            ended.is_ok(),
+            "the guard waited on a lookup past its dial budget"
+        );
+        assert_eq!(reply_status(&mut git).await?, HOST_UNREACHABLE);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_client_that_never_speaks_is_let_go() -> R {
+        let (_git, relay) = open_relay(&[], Stub(Vec::new())).await?;
+
+        tokio::time::pause();
+        let ended = tokio::time::timeout(HANDSHAKE_TIMEOUT + Duration::from_mins(1), relay).await;
+        assert!(
+            ended.is_ok(),
+            "a client that sends no SOCKS request held the guard"
         );
         Ok(())
     }
