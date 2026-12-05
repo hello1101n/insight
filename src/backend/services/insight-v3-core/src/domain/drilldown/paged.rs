@@ -7,6 +7,7 @@ use super::point::Equality;
 use crate::domain::query::metric_query::{CompiledQuery, FilterBind, TWIN_COLUMN};
 
 const INNERMOST: &str = "__i";
+const NEXT_PAGE_PROBE_ROWS: usize = 1;
 
 pub(super) fn wrap(
     inner: &CompiledQuery,
@@ -38,7 +39,7 @@ pub(super) fn wrap(
         sql,
         " ORDER BY {} LIMIT {}",
         order.order_by(),
-        limit.saturating_add(1)
+        limit.saturating_add(NEXT_PAGE_PROBE_ROWS)
     );
 
     (sql, binds)
