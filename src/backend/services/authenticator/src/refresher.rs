@@ -18,7 +18,9 @@ const LOCK_HOLD_BUDGET_MS: u64 = SESSION_LOCK_TTL_MS - 5_000;
 const STORE_RETRY_ATTEMPTS: u32 = 6;
 const STORE_ATTEMPT_TIMEOUT_MS: u64 = 1_000;
 const STORE_FIRST_BACKOFF_MS: u64 = 200;
-const ROTATION_WINDOW_MS: u64 = IDP_HTTP_TIMEOUT_SECS * 1_000 + slowest_persist_ms();
+const SEND_BY_SLACK_MS: u64 = 500;
+const ROTATION_WINDOW_MS: u64 =
+    IDP_HTTP_TIMEOUT_SECS * 1_000 + slowest_persist_ms() + SEND_BY_SLACK_MS;
 const BACKOFF_BASE_SECONDS: u64 = 15;
 const BACKOFF_MAX_SECONDS: u64 = 300;
 const BATCH_LIMIT: usize = 512;
@@ -162,6 +164,7 @@ async fn run(state: Arc<AppState>, cancel: CancellationToken) {
 
 async fn refresh_one(state: &Arc<AppState>, metrics: &Metrics, session_id: &str) {
     let sessions = &state.sessions;
+    let lock_requested_at = Instant::now();
     let owner_token = match sessions
         .lock_session_refresh(session_id, SESSION_LOCK_TTL_MS)
         .await
@@ -174,7 +177,7 @@ async fn refresh_one(state: &Arc<AppState>, metrics: &Metrics, session_id: &str)
         }
     };
 
-    let lock_deadline = Instant::now() + Duration::from_millis(LOCK_HOLD_BUDGET_MS);
+    let lock_deadline = lock_requested_at + Duration::from_millis(LOCK_HOLD_BUDGET_MS);
     match tokio::time::timeout_at(
         lock_deadline,
         do_refresh(state, metrics, session_id, token_send_by(lock_deadline)),
@@ -263,7 +266,6 @@ async fn do_refresh(
                 Persisted::Stored => tracing::debug!(session_id, next_due, "idp refresh ok"),
                 Persisted::SessionGone => {
                     sessions.unschedule_refresh(session_id).await.ok();
-                    tracing::debug!(session_id, next_due, "idp refresh ok");
                 }
                 Persisted::Lost => {}
             }
