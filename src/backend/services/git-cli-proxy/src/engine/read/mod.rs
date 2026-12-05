@@ -5,6 +5,8 @@ pub mod commits;
 pub mod numstat;
 pub mod patches;
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use super::page::PageToken;
@@ -13,6 +15,12 @@ use super::page::PageToken;
 pub struct Page<T> {
     pub items: Vec<T>,
     pub next_page_token: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CappedRead<T> {
+    pub by_sha: HashMap<String, T>,
+    pub shas_read: usize,
 }
 
 pub fn slice_page<T, K>(
@@ -131,6 +139,7 @@ mod live_tests {
     use crate::engine::store::tests::{always_fetch, creds, fixture, key, open_until_ready, sh};
 
     use super::{authors, blobs, branches, commits, numstat, patches, slice_page};
+    use crate::engine::index::{Merges, PageQuery};
     use crate::engine::page::PageToken;
     use crate::engine::read::commits::CommitKey;
 
@@ -190,7 +199,7 @@ mod live_tests {
         assert!(fetched > 0, "a blobless clone needs its blobs fetched");
 
         let stats = match numstat::read(runner, git_dir, &shas, usize::MAX, &creds()).await {
-            Ok(s) => s,
+            Ok(s) => s.by_sha,
             Err(e) => panic!("numstat::read: {e}"),
         };
         let second = &headers[1];
@@ -207,7 +216,7 @@ mod live_tests {
 
         let texts =
             match patches::read(runner, git_dir, &shas, 64 * 1024, usize::MAX, &creds()).await {
-                Ok(t) => t,
+                Ok(t) => t.by_sha,
                 Err(e) => panic!("patches::read: {e}"),
             };
         let Some(patch) = texts.get(&second.sha).and_then(|per| per.get("b.txt")) else {
@@ -355,7 +364,7 @@ mod live_tests {
             panic!("blobs::prefetch: {e}");
         }
         let stats = match numstat::read(runner, git_dir, &shas, usize::MAX, &creds()).await {
-            Ok(s) => s,
+            Ok(s) => s.by_sha,
             Err(e) => panic!("numstat::read: {e}"),
         };
 
@@ -411,9 +420,14 @@ mod live_tests {
             Err(e) => panic!("numstat::read: {e}"),
         };
         assert_eq!(
-            clipped.len(),
+            clipped.by_sha.len(),
             numstat::STAT_BATCH,
             "retention must stop at the first batch that meets the budget"
+        );
+        assert_eq!(
+            clipped.shas_read,
+            numstat::STAT_BATCH,
+            "the read must say it stopped after the first batch"
         );
 
         let all = match numstat::totals(runner, git_dir, &shas, &creds()).await {
@@ -426,7 +440,7 @@ mod live_tests {
             "every commit in the window gets its totals, however wide it is"
         );
         let detailed = match numstat::read(runner, git_dir, &shas, usize::MAX, &creds()).await {
-            Ok(t) => t,
+            Ok(t) => t.by_sha,
             Err(e) => panic!("numstat::read: {e}"),
         };
         for (sha, files) in &detailed {
@@ -477,10 +491,20 @@ mod live_tests {
         let prefix = all[0].sha[..8].to_owned();
 
         let scenarios: Vec<ParityScenario> = vec![
-            ("everything", None, true, None),
-            ("no merges", None, false, None),
-            ("since mid-walk", Some("2026-08-03T00:00:00Z"), true, None),
-            ("sha filter", None, true, Some(vec![prefix.clone()])),
+            ("everything", None, Merges::Include, None),
+            ("no merges", None, Merges::Exclude, None),
+            (
+                "since mid-walk",
+                Some("2026-08-03T00:00:00Z"),
+                Merges::Include,
+                None,
+            ),
+            (
+                "sha filter",
+                None,
+                Merges::Include,
+                Some(vec![prefix.clone()]),
+            ),
         ];
 
         for (name, since, merges, prefixes) in scenarios {
@@ -509,7 +533,7 @@ mod live_tests {
             since_epoch: None,
             after: None,
             page_size: usize::MAX,
-            merges: true,
+            merges: Merges::Include,
             sha_prefixes: None,
         };
         let Ok(Some((rows, _))) =
@@ -527,30 +551,34 @@ mod live_tests {
     type ParityScenario = (
         &'static str,
         Option<&'static str>,
-        bool,
+        Merges,
         Option<Vec<String>>,
     );
 
     fn page_all_by_walk(
         all: &[CommitKey],
         since: Option<&str>,
-        merges: bool,
+        merges: Merges,
         prefixes: Option<&Vec<String>>,
     ) -> Vec<CommitKey> {
+        let bound = since.and_then(commits::parse_instant);
         let mut collected: Vec<CommitKey> = Vec::new();
         let mut cursor: Option<PageToken> = None;
         loop {
-            let filtered = commits::retain_keys_since(all.to_vec(), since);
-            let filtered: Vec<CommitKey> = filtered
-                .into_iter()
-                .filter(|key| merges || !key.is_merge())
+            let filtered: Vec<CommitKey> = all
+                .iter()
+                .filter(|key| {
+                    bound.is_none_or(|bound| {
+                        commits::parse_instant(&key.committed_date).is_none_or(|at| at >= bound)
+                    })
+                })
+                .filter(|key| merges == Merges::Include || !key.is_merge())
                 .filter(|key| {
                     prefixes.is_none_or(|list| list.iter().any(|p| key.sha.starts_with(p.as_str())))
                 })
+                .cloned()
                 .collect();
-            let (page, next) = slice_page(filtered, cursor.as_ref(), 2, |key: &CommitKey| {
-                (key.ordinal.clone(), key.sha.clone())
-            });
+            let (page, next) = slice_page(filtered, cursor.as_ref(), 2, CommitKey::cursor);
             collected.extend(page);
             match next {
                 Some((primary, secondary)) => cursor = Some(token_at(&primary, &secondary)),
@@ -563,7 +591,7 @@ mod live_tests {
         git_dir: &std::path::Path,
         generation: u64,
         since: Option<&str>,
-        merges: bool,
+        merges: Merges,
         prefixes: Option<&Vec<String>>,
     ) -> Vec<CommitKey> {
         let mut collected: Vec<CommitKey> = Vec::new();
@@ -630,16 +658,26 @@ mod live_tests {
             Ok(t) => t,
             Err(e) => panic!("patches::read: {e}"),
         };
-        assert_eq!(all.len(), shas.len(), "every commit is read when unbounded");
+        assert_eq!(
+            all.by_sha.len(),
+            shas.len(),
+            "every commit is read when unbounded"
+        );
+        assert_eq!(all.shas_read, shas.len(), "and the read says so");
 
         let clipped = match patches::read(runner, git_dir, &shas, 64 * 1024, 0, &creds()).await {
             Ok(t) => t,
             Err(e) => panic!("patches::read: {e}"),
         };
         assert_eq!(
-            clipped.len(),
+            clipped.by_sha.len(),
             patches::PATCH_BATCH,
             "retention must stop at the first batch that meets the budget"
+        );
+        assert_eq!(
+            clipped.shas_read,
+            patches::PATCH_BATCH,
+            "the read must say it stopped after the first batch"
         );
     }
 
@@ -663,12 +701,23 @@ mod live_tests {
         };
         assert_eq!(all.len(), 2);
 
-        let recent = commits::retain_keys_since(all.clone(), Some("2026-08-02T00:00:00Z"));
-        assert_eq!(recent.len(), 1, "only the newer commit survives the bound");
-
-        let all_utc = commits::retain_keys_since(all.clone(), Some("2026-08-02T00:00:00+00:00"));
+        let admitted_since = |bound: &str| {
+            let query = PageQuery {
+                since_epoch: commits::parse_instant(bound),
+                after: None,
+                page_size: usize::MAX,
+                merges: Merges::Include,
+                sha_prefixes: None,
+            };
+            all.iter().filter(|key| query.admits(key)).count()
+        };
         assert_eq!(
-            all_utc.len(),
+            admitted_since("2026-08-02T00:00:00Z"),
+            1,
+            "only the newer commit survives the bound"
+        );
+        assert_eq!(
+            admitted_since("2026-08-02T00:00:00+00:00"),
             1,
             "an equivalent offset form bounds the same"
         );
@@ -691,14 +740,14 @@ mod live_tests {
             numstat::read(runner, guard.git_dir(), &none, usize::MAX, &creds())
                 .await
                 .ok()
-                .map(|m| m.len()),
+                .map(|read| read.by_sha.len()),
             Some(0)
         );
         assert_eq!(
             patches::read(runner, guard.git_dir(), &none, 1024, usize::MAX, &creds())
                 .await
                 .ok()
-                .map(|m| m.len()),
+                .map(|read| read.by_sha.len()),
             Some(0)
         );
         assert_eq!(

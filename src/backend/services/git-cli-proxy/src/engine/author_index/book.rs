@@ -46,7 +46,13 @@ pub(crate) struct Observation {
     pub(crate) incarnation: String,
     pub(crate) generation: u64,
     pub(crate) fingerprints: Vec<String>,
-    pub(crate) authors: Option<Vec<AuthorRow>>,
+    pub(crate) fold: Fold,
+}
+
+#[derive(Debug)]
+pub(crate) enum Fold {
+    Rows(Vec<AuthorRow>),
+    CredentialsOnly,
 }
 
 #[derive(Debug, Default)]
@@ -114,13 +120,13 @@ impl Book {
             previous.is_none_or(|record| !record.fingerprints.contains(fingerprint))
         });
 
-        let (authors, incarnation, generation) = match observation.authors {
-            Some(rows) => (
+        let (authors, incarnation, generation) = match observation.fold {
+            Fold::Rows(rows) => (
                 fold_rows(rows),
                 observation.incarnation,
                 observation.generation,
             ),
-            None => match previous {
+            Fold::CredentialsOnly => match previous {
                 Some(record) => (
                     record.authors.clone(),
                     record.incarnation.clone(),
@@ -340,7 +346,7 @@ mod tests {
             incarnation: "inc".to_owned(),
             generation,
             fingerprints: fingerprints.iter().map(|fp| (*fp).to_owned()).collect(),
-            authors: Some(rows),
+            fold: Fold::Rows(rows),
         }
     }
 
@@ -594,7 +600,7 @@ mod tests {
 
         let applied = book.apply(
             Observation {
-                authors: None,
+                fold: Fold::CredentialsOnly,
                 ..folded("app", 1, &[OTHER_FP, FP], Vec::new())
             },
             2_000,
