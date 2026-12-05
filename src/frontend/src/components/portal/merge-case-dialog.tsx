@@ -5,8 +5,8 @@ import { Button, Checkbox } from "@gears-frontx/ui-kit";
 import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonCell } from "@/components/portal/person-cell";
-import { useCorrectionSequence } from "@/hooks/use-correction-sequence";
 import { personDisplayName } from "@/lib/identities/person-display";
+import { useCorrectionSequence } from "@/lib/identities/use-correction-sequence";
 import {
   useMergePersons,
   usePersonAccountsMany,

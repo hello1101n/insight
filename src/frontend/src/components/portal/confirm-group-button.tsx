@@ -9,7 +9,7 @@ import {
   type WireBinding,
 } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { useCorrectionSequence } from "@/hooks/use-correction-sequence";
+import { useCorrectionSequence } from "@/lib/identities/use-correction-sequence";
 import { useBindAccounts } from "@/queries/identity-resolution";
 
 function chunk(bindings: WireBinding[]): WireBinding[][] {
