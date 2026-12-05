@@ -529,6 +529,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_malformed_socks_request_is_never_relayed() -> R {
+        let greeting = [SOCKS_VERSION, 1, NO_AUTHENTICATION];
+        let after_greeting = |request: &[u8]| [greeting.as_slice(), request].concat();
+        let cases = [
+            ("SOCKS4 greeting", vec![4, 1, NO_AUTHENTICATION]),
+            ("no method the guard speaks", vec![SOCKS_VERSION, 1, 2]),
+            (
+                "BIND instead of CONNECT",
+                after_greeting(&[SOCKS_VERSION, 2, 0, ADDRESS_V4, 127, 0, 0, 1, 0, 80]),
+            ),
+            (
+                "unknown address type",
+                after_greeting(&connect_request(&[9], 80)),
+            ),
+            (
+                "name that is not UTF-8",
+                after_greeting(&connect_request(&[ADDRESS_NAME, 2, 0xff, 0xfe], 80)),
+            ),
+        ];
+
+        let mut relayed = Vec::new();
+        for (name, bytes) in cases {
+            let (mut git, relay) = open_relay(&[], Stub(Vec::new())).await?;
+            git.write_all(&bytes).await?;
+            let refused = matches!(relay.await?, Err(e) if e.kind() == io::ErrorKind::InvalidData);
+            if !refused {
+                relayed.push(name);
+            }
+        }
+        assert!(
+            relayed.is_empty(),
+            "must be refused as malformed: {relayed:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_literal_to_an_internal_address_is_refused() -> R {
+        let (port, reached) = http_origin(NOT_FOUND.to_owned()).await?;
+
+        let mut granted = Vec::new();
+        for literal in [Ipv6Addr::LOCALHOST, "::ffff:127.0.0.1".parse()?] {
+            let (mut git, _relay) = open_relay(&[], Stub(Vec::new())).await?;
+            let address = [[ADDRESS_V6].as_slice(), &literal.octets()].concat();
+            request(&mut git, &address, port).await?;
+            if reply_status(&mut git).await? != NOT_ALLOWED {
+                granted.push(literal);
+            }
+        }
+        assert!(granted.is_empty(), "must be refused: {granted:?}");
+        assert_eq!(
+            reached.load(Ordering::SeqCst),
+            0,
+            "the guard dialed an internal IPv6 literal"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     #[ignore = "reaches github.com, gitlab.com and bitbucket.org over the internet"]
     async fn public_vendors_stay_reachable_through_the_guard() -> R {
         let guard = EgressGuard::start(Vec::new()).await?;
