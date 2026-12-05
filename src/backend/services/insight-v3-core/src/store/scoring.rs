@@ -51,6 +51,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
+    async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
 }
@@ -59,6 +60,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
 struct MemoryState {
     configs: Vec<StoredConfig>,
     runs: Vec<StoredRun>,
+    active: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -109,7 +111,22 @@ impl ScoringStore for MemoryScoring {
     }
 
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
-        Ok(self.lock().configs.last().cloned())
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .rev()
+            .find(|config| !crate::domain::scoring::plan::is_v2_document(&config.document))
+            .cloned())
+    }
+
+    async fn activate(&self, version: u64, _by: &str) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        if !state.configs.iter().any(|config| config.version == version) {
+            return Err(StoreError::Failed);
+        }
+        state.active = Some(version);
+        Ok(())
     }
 
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
@@ -244,7 +261,10 @@ impl ScoringStore for MariaScoring {
         let row = ConfigRow::find_by_statement(Statement::from_string(
             DatabaseBackend::MySql,
             "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_config_version ORDER BY version DESC LIMIT 1"
+             FROM scoring_config_version
+             WHERE JSON_EXTRACT(document, '$.schema_version') IS NULL
+                OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.schema_version')) <> '2'
+             ORDER BY version DESC LIMIT 1"
                 .to_owned(),
         ))
         .one(&self.db)
@@ -272,6 +292,24 @@ impl ScoringStore for MariaScoring {
                 })
             })
             .collect()
+    }
+
+    async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError> {
+        if self.config(version).await?.is_none() {
+            return Err(StoreError::Failed);
+        }
+        self.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "INSERT INTO scoring_active_plan (id, plan_version, activated_at, activated_by)
+                 VALUES (1, ?, UTC_TIMESTAMP(6), ?)
+                 ON DUPLICATE KEY UPDATE plan_version = VALUES(plan_version),
+                   activated_at = UTC_TIMESTAMP(6), activated_by = VALUES(activated_by)",
+                [version.into(), by.into()],
+            ))
+            .await
+            .map_err(failed)?;
+        Ok(())
     }
 
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {

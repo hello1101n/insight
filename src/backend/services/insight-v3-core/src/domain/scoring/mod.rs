@@ -9,6 +9,7 @@ use crate::domain::definition::DefinitionId;
 
 pub(crate) mod assemble;
 pub(crate) mod calculate;
+pub(crate) mod plan;
 
 #[cfg(test)]
 mod tests;
@@ -51,12 +52,13 @@ pub(crate) struct ScoringConfig {
     pub(crate) context: Vec<ContextMetric>,
 }
 
-// INVARIANT: org_relative is the only scale. A score is a winsorised percentile of the tenant.
-// A second scale needs its own variant, its own test, and a stored-config migration.
+// INVARIANT: org_relative scores the whole tenant. cohort_relative scores one scoring cohort.
+// A stored v1 config stays org_relative. A v2 formula uses cohort_relative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Normalization {
     OrgRelative,
+    CohortRelative,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -360,7 +362,7 @@ fn claim(ids: &mut HashSet<String>, id: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn slug(value: &str, field: &str) -> Result<String, ConfigError> {
+pub(super) fn slug(value: &str, field: &str) -> Result<String, ConfigError> {
     let trimmed = value.trim();
     if trimmed.len() > 32 || !slug_ok(trimmed) {
         return Err(invalid(&format!("{field} is a short lowercase id")));
