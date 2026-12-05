@@ -20,6 +20,7 @@ import {
   type DashboardWidget,
   type MetricResult,
   type MetricTop,
+  type SeriesColor,
   type SeriesNames,
   type TableWidget,
   type Target,
@@ -78,7 +79,7 @@ const TREEMAP_GROUP = 40;
 // INVARIANT: a FrontX funnel stage label holds 1 to 80 characters.
 const FUNNEL_LABEL = 80;
 
-// INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
+// INVARIANT: a FrontX series_tones or series_colors name holds 1 to 64 characters, and one other name fails the cell.
 const TONE_NAME = 64;
 
 const NO_NAME = "—";
@@ -302,6 +303,7 @@ function chart(
 
 type Render = Record<string, unknown> & {
   series_tones?: Record<string, string>;
+  series_colors?: Record<string, string>;
 };
 
 // INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
@@ -334,6 +336,11 @@ function oneSeries(
 ): Drawn {
   const drawn = { name: shownName(names, 0, widget.y, name), type: kind };
   const previous = widget.compare === true ? names?.previous : undefined;
+  // INVARIANT: the period before stays neutral, and FrontX draws a series colour over a series tone.
+  const { series_colors: colors, ...rest } = render;
+  const kept = Object.entries(colors ?? {}).filter(
+    ([series]) => series !== previous
+  );
 
   return chart(
     widget.x,
@@ -341,7 +348,8 @@ function oneSeries(
     name,
     format,
     {
-      ...render,
+      ...rest,
+      ...(kept.length > 0 ? { series_colors: Object.fromEntries(kept) } : {}),
       ...(previous !== undefined
         ? {
             series: [drawn, previousSeries(previous)],
@@ -392,12 +400,17 @@ function severalSeries(
 const seriesName = `(v == null || string(v) == '' ? ${cel(NO_NAME)} : string(v))`;
 
 // INVARIANT: a blank series value draws as the dash, so its tone goes by the dash too.
-function seriesTones(colors: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(colors)
-      .map(([name, tone]) => [name === "" ? NO_NAME : name, tone])
-      .filter(([name]) => [...name].length <= TONE_NAME)
-  );
+function seriesColors(colors: Record<string, SeriesColor>): Render {
+  const named = Object.entries(colors)
+    .map(([name, color]) => [name === "" ? NO_NAME : name, color] as const)
+    .filter(([name]) => [...name].length <= TONE_NAME);
+  const tones = named.filter(([, color]) => !color.startsWith("#"));
+  const hex = named.filter(([, color]) => color.startsWith("#"));
+
+  return {
+    ...(tones.length > 0 ? { series_tones: Object.fromEntries(tones) } : {}),
+    ...(hex.length > 0 ? { series_colors: Object.fromEntries(hex) } : {}),
+  };
 }
 
 function seriesPerValue(
@@ -759,7 +772,7 @@ function drawn(
       const render: Render = {
         ...width,
         ...(shown ? {} : ONE_DECIMAL_LABELS),
-        ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
+        ...(widget.colors ? seriesColors(widget.colors) : {}),
         ...across,
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),

@@ -197,6 +197,18 @@
               "$ref": "gts://gts.frontx.dashboard.widget.tones.v1~",
               "description": "Optional tone of each data series by its name, drawn in place of its palette colour: its bars, line, area or points, and its marks in the legend and the tooltip. A series with no tone keeps its palette colour."
             },
+            "series_colors": {
+              "type": "object",
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "description": "Optional colour of each data series by its name, # and six hex digits, drawn in place of its tone and its palette colour: its bars, line, area or points, and its marks in the legend and the tooltip. A series with no colour here keeps its tone or palette colour. The colour is the same in both themes, so it must stand out on the card in each."
+            },
             "unlisted_stack_group": {
               "type": "string",
               "description": "The stack group of each data series without an entry in series, such as a series whose name comes only with the data. Such a series draws as if it had an entry of type unlisted_type (bar without it) on the primary y axis with this stack_group, so it stacks by the same rules. An entry in series keeps its own stack_group or none. Without it, a series without an entry is in no stack group."

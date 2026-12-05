@@ -43,11 +43,13 @@ export type SeriesWidget = ChartBase & { type: "line" | "area" } & Plotted;
 
 export type SeriesTone = "success" | "danger" | "warning" | "info" | "neutral";
 
+export type SeriesColor = SeriesTone | `#${string}`;
+
 export type BarWidget = ChartBase & {
   type: "bar";
   horizontal?: boolean;
   stack?: "percent";
-  colors?: Record<string, SeriesTone>;
+  colors?: Record<string, SeriesColor>;
 } & Plotted;
 
 export type Better = "higher" | "lower" | "neutral";

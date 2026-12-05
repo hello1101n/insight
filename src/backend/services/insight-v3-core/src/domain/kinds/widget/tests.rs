@@ -131,13 +131,13 @@ fn a_table_turns_off_its_row_numbers_with_a_flag_only() {
 }
 
 #[test]
-fn a_bar_colours_its_series_values_with_named_tones() {
+fn a_bar_colours_its_series_values_with_named_tones_or_hex_colours() {
     let drawn = widget(json!({
         "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
         "series": "outcome",
         "colors": {
             "completed": "success", "gate_refused": "danger", "error": "warning",
-            "submitted": "info", "aborted": "neutral"
+            "submitted": "info", "aborted": "neutral", "queued": "#D97757", "skipped": "#00ff0a"
         }
     }));
 
@@ -145,13 +145,29 @@ fn a_bar_colours_its_series_values_with_named_tones() {
 }
 
 #[test]
-fn a_bar_colour_outside_the_named_tones_is_refused() {
-    let refused: Result<Widget, _> = serde_json::from_value(json!({
-        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
-        "series": "outcome", "colors": { "completed": "#00ff00" }
-    }));
+fn a_bar_colour_that_is_neither_a_named_tone_nor_a_hex_colour_is_refused() {
+    for color in [
+        "green", "#00ff0", "#00ff000", "00ff00a", "#00fg00", "#0f0", " #00ff00",
+    ] {
+        let drawn = widget(json!({
+            "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
+            "series": "outcome", "colors": { "completed": color }
+        }));
 
-    assert!(refused.is_err());
+        assert!(
+            matches!(
+                drawn.check_against(&stacked_metric(), CLOCKED),
+                Err(WidgetError::SeriesColor)
+            ),
+            "should refuse: {color:?}"
+        );
+    }
+
+    let not_text: Result<Widget, _> = serde_json::from_value(json!({
+        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
+        "series": "outcome", "colors": { "completed": 3 }
+    }));
+    assert!(not_text.is_err());
 }
 
 #[test]

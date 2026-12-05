@@ -325,6 +325,7 @@ fn put_widget_tells_a_client_how_to_stack_a_bar_and_turn_off_its_labels() {
     assert!(description.contains("\"series\""), "{description}");
     assert!(description.contains("\"labels\": false"), "{description}");
     assert!(description.contains("\"colors\""), "{description}");
+    assert!(description.contains("\"#2F80ED\""), "{description}");
 }
 
 #[test]

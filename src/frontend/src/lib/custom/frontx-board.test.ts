@@ -1951,21 +1951,24 @@ describe("frontxBoard options", () => {
     return cell.widget.render;
   }
 
-  it("gives each series value the tone its bar widget names, and no tone without colors", () => {
+  it("gives each series value the tone or the hex colour its bar widget names, and neither without colors", () => {
     const toned: Widget = {
       type: "bar",
       metric: "m",
       x: "team",
       y: "n",
       series: "outcome",
-      colors: { failed: "danger", ok: "success" },
+      colors: { failed: "danger", ok: "success", queued: "#2F80ED" },
     };
     const plain: Widget = { ...toned, colors: undefined };
 
     expect(renderOf(toned)).toMatchObject({
       series_tones: { failed: "danger", ok: "success" },
+      series_colors: { queued: "#2F80ED" },
     });
+    expect(renderOf(toned).series_tones).not.toHaveProperty("queued");
     expect(renderOf(plain)).not.toHaveProperty("series_tones");
+    expect(renderOf(plain)).not.toHaveProperty("series_colors");
   });
 
   it("names a blank series value and its colour with a dash, and leaves out a colour FrontX cannot name, so the bar still draws", () => {

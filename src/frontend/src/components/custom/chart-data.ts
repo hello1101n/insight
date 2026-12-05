@@ -1,7 +1,11 @@
 import type { ChartConfig } from "@gears-frontx/ui-kit";
 import type { MouseHandlerDataParam } from "recharts";
 
-import type { MetricResult, SeriesTone } from "@/api/custom-client";
+import type {
+  MetricResult,
+  SeriesColor,
+  SeriesTone,
+} from "@/api/custom-client";
 import { chartColor } from "@/lib/chart-palette";
 
 export function points(
@@ -34,8 +38,8 @@ const TONE_COLORS: ReadonlyMap<string, string> = new Map<SeriesTone, string>([
   ["neutral", "var(--muted-foreground)"],
 ]);
 
-export function stackColor(index: number, tone?: SeriesTone): string {
-  return TONE_COLORS.get(tone ?? "") ?? chartColor(index);
+export function stackColor(index: number, color?: SeriesColor): string {
+  return TONE_COLORS.get(color ?? "") ?? chartColor(index);
 }
 
 // WORKAROUND: Recharts reads a dotted `dataKey` as a path, so a series value is never a key.
@@ -107,7 +111,7 @@ export function drawnSeries(
   {
     gaps = false,
     colors,
-  }: { gaps?: boolean; colors?: Record<string, SeriesTone> } = {}
+  }: { gaps?: boolean; colors?: Record<string, SeriesColor> } = {}
 ): DrawnSeries {
   if (!series) {
     return {
