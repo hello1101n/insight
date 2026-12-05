@@ -427,11 +427,7 @@ impl MetricQuery {
         }
         let window = &window.clone().grained(self.pinned_grain());
 
-        let joins_a_person = self
-            .fields
-            .iter()
-            .any(|field| handle_of(field, over).is_some());
-        let qualifier = joins_a_person.then_some(FACT_ALIAS);
+        let qualifier = self.qualifier_for(over);
         let time_expression = self.time_expression(window, over, qualifier, &self.named())?;
         let Selection {
             mut parts,
@@ -522,6 +518,15 @@ impl MetricQuery {
             unfilled: grid.is_some() && fill.is_none(),
             grain: self.pinned_grain(),
         })
+    }
+
+    fn qualifier_for(&self, over: Option<Over<'_>>) -> Option<&'static str> {
+        let joins_a_person = self
+            .fields
+            .iter()
+            .any(|field| handle_of(field, over).is_some());
+
+        joins_a_person.then_some(FACT_ALIAS)
     }
 
     fn grouping(&self, bucketed: bool) -> Vec<String> {
