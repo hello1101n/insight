@@ -233,8 +233,7 @@ fn service_jti_key(service: &str, jti: &str) -> String {
 }
 const REFRESH_DUE_KEY: &str = "{asm}:idp_refresh_due";
 
-// INVARIANT: an index outlives every member: NX seeds a TTL (GT reads none as infinite), GT only extends.
-// INVARIANT: NX runs first because EXPIREAT GT treats a key without a TTL as infinite.
+// INVARIANT: an index outlives every member: NX first seeds a TTL (GT reads none as infinite), then GT only extends.
 fn expire_at_least(pipe: &mut redis::Pipeline, key: &str, at: i64) {
     pipe.cmd("EXPIREAT").arg(key).arg(at).arg("NX").ignore();
     pipe.cmd("EXPIREAT").arg(key).arg(at).arg("GT").ignore();

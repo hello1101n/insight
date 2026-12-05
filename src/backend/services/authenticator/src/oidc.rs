@@ -47,9 +47,6 @@ pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
     let builder = match &idp.extra_ca_cert_path {
         None => insight_http_client::client_builder()?,
         Some(extra_ca_cert_path) => {
-            // Trust an extra internal/corporate CA for the IdP connection on top
-            // of the system store. The file may carry a full chain (intermediate
-            // + root); a file with no certificate fails loudly at startup.
             let pem = std::fs::read(extra_ca_cert_path)
                 .with_context(|| format!("read extra_ca_cert_path {extra_ca_cert_path:?}"))?;
             insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {

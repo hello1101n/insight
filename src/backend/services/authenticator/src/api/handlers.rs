@@ -602,7 +602,8 @@ async fn mint_and_store_session(
     let exp = (now + cfg.jwt_ttl_seconds).min(absolute_expires_at);
     let claims = GatewayClaims {
         sub: identity.person_id.clone(),
-        tenant_id: signable_tenant(&identity.tenant_id)?,
+        tenant_id: signable_tenant(&identity.tenant_id)
+            .with_context(|| format!("gateway JWT for sub={}", identity.person_id))?,
         roles: roles.clone(),
         sub_type: "user".to_owned(),
         sid: session_id.clone(),
@@ -766,7 +767,8 @@ async fn reissue_jwt(
     let exp = (now + state.cfg.jwt_ttl_seconds).min(record.absolute_expires_at);
     let claims = GatewayClaims {
         sub: record.person_id.clone(),
-        tenant_id: signable_tenant(&record.tenant_id)?,
+        tenant_id: signable_tenant(&record.tenant_id)
+            .with_context(|| format!("gateway JWT for sub={}", record.person_id))?,
         roles: record.roles.clone(),
         sub_type: "user".to_owned(),
         sid: session_id.to_owned(),
