@@ -143,6 +143,8 @@ impl toolkit::api::api_dto::RequestApiDto for RecalculateRequest {}
 #[derive(Debug, Deserialize)]
 struct PersonQuery {
     person: Option<String>,
+    #[serde(default)]
+    cohort_id: Option<String>,
 }
 
 pub(crate) fn register_routes(
@@ -515,6 +517,29 @@ async fn read_scores(
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
     let _caller = caller(&state, &headers).await?;
+    if let Some(stored) = state.scoring().latest_config().await.ok().flatten()
+        && let Ok(plan) = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
+        && {
+            let _ = crate::domain::scoring::calculate::score_cohorts_when_enabled(
+                &plan,
+                crate::domain::scoring::plan::SCORING_COHORTS_V2,
+            );
+            crate::domain::scoring::plan::cohort_selection_required(
+                &plan,
+                query.cohort_id.as_deref(),
+                crate::domain::scoring::plan::SCORING_COHORTS_V2,
+            )
+        }
+    {
+        return Err(ScoringApiError::failed_precondition()
+            .with_precondition_violation(
+                "cohort_id",
+                "Choose one scoring cohort.".to_owned(),
+                "cohort_selection_required",
+            )
+            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+            .create());
+    }
     let stored = state
         .scoring()
         .latest_run()

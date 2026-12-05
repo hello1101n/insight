@@ -885,3 +885,136 @@ fn a_config_without_a_label_still_reads_1_0() {
 
     assert_eq!(config.label(), "1.0");
 }
+
+fn two_metric_pillar(id: &str, heavy: &str, light: &str) -> Pillar {
+    Pillar {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        weight: 50,
+        factors: vec![
+            Factor {
+                id: heavy.to_owned(),
+                label: heavy.to_owned(),
+                source: FactorSource::Builtin {
+                    metric_key: "git.prs_merged".to_owned(),
+                },
+                direction: Direction::HigherIsBetter,
+                weight: 99,
+                unit: None,
+            },
+            Factor {
+                id: light.to_owned(),
+                label: light.to_owned(),
+                source: FactorSource::Builtin {
+                    metric_key: "git.commits".to_owned(),
+                },
+                direction: Direction::HigherIsBetter,
+                weight: 1,
+                unit: None,
+            },
+        ],
+    }
+}
+
+#[test]
+fn coverage_uses_the_original_weights_before_renormalization() {
+    let config = ScoringConfig {
+        pillars: vec![
+            two_metric_pillar("left", "left_heavy", "left_light"),
+            two_metric_pillar("right", "right_heavy", "right_light"),
+        ],
+        min_factors: 1,
+        ..one_factor(2, 100)
+    };
+    let cohort = vec![
+        person("a", &[("left_light", 1.0), ("right_light", 2.0)]),
+        person("b", &[("left_light", 3.0), ("right_light", 4.0)]),
+        person("c", &[("left_light", 5.0), ("right_light", 6.0)]),
+    ];
+
+    let weight = super::calculate::available_weight(&config, &cohort[0], &cohort);
+
+    assert_eq!(weight, 1);
+}
+
+#[test]
+fn a_change_in_one_cohort_does_not_change_another_cohort_score() {
+    let formula = one_factor(2, 100);
+    let mut plan = super::plan::from_v1(formula);
+    plan.min_cohort_size = 2;
+    plan.cohorts[0].id = "developer".to_owned();
+    plan.cohorts.push(plan.cohorts[0].clone());
+    plan.cohorts[1].id = "pm".to_owned();
+    let now = vec![
+        placed("d1", "developer", &[("value", 1.0)]),
+        placed("d2", "developer", &[("value", 3.0)]),
+        placed("p1", "pm", &[("value", 10.0)]),
+        placed("p2", "pm", &[("value", 11.0)]),
+    ];
+    let first = super::calculate::score_plan(&plan, &now, &[]);
+    let mut moved = now.clone();
+    moved[2].person.factors.insert("value".to_owned(), 100.0);
+    let second = super::calculate::score_plan(&plan, &moved, &[]);
+
+    let developer = |runs: &[super::calculate::CohortRun]| {
+        runs.iter()
+            .find(|run| run.id == "developer")
+            .and_then(|run| run.report.as_ref())
+            .map(|report| {
+                report
+                    .people
+                    .iter()
+                    .map(|person| (person.id.clone(), person.score))
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(developer(&first), developer(&second));
+}
+
+#[test]
+fn a_cohort_below_min_cohort_size_is_not_scored() {
+    let plan = super::plan::from_v1(one_factor(2, 100));
+    let now = vec![placed("only", "general", &[("value", 1.0)])];
+
+    let runs = super::calculate::score_plan(&plan, &now, &[]);
+
+    assert_eq!(runs[0].status, super::calculate::CohortRunStatus::TooSmall);
+    assert!(runs[0].report.is_none());
+}
+
+#[test]
+fn a_person_below_the_coverage_limit_is_not_scored() {
+    let mut formula = ScoringConfig {
+        pillars: vec![
+            two_metric_pillar("left", "left_heavy", "left_light"),
+            two_metric_pillar("right", "right_heavy", "right_light"),
+        ],
+        min_factors: 1,
+        min_peers: 2,
+        ..one_factor(2, 100)
+    };
+    formula.normalization = Normalization::CohortRelative;
+    let mut plan = super::plan::from_v1(formula);
+    plan.min_cohort_size = 2;
+    plan.min_available_weight = 60;
+    plan.cohorts[0].formula.min_factors = 1;
+    plan.cohorts[0].formula.min_peers = 2;
+    let now = vec![
+        placed("a", "general", &[("left_light", 1.0), ("right_light", 2.0)]),
+        placed("b", "general", &[("left_light", 3.0), ("right_light", 4.0)]),
+    ];
+
+    let runs = super::calculate::score_plan(&plan, &now, &[]);
+    let Some(report) = runs[0].report.as_ref() else {
+        panic!("the cohort is large enough");
+    };
+
+    assert!(report.people.iter().all(|person| !person.scored));
+}
+
+fn placed(id: &str, cohort: &str, factors: &[(&str, f64)]) -> super::calculate::PlanPerson {
+    super::calculate::PlanPerson {
+        person: person(id, factors),
+        cohort_id: Some(cohort.to_owned()),
+    }
+}
