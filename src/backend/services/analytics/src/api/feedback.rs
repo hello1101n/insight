@@ -22,7 +22,7 @@ use crate::domain::date_window::{self, Window, WindowError};
 use crate::infra::db::entities::feedback;
 use crate::migration::feedback_schema;
 
-const LIST_LIMIT: u64 = 200;
+const SILENT_LIST_CAP: u64 = 200;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct FeedbackRequest {
@@ -137,7 +137,7 @@ fn listing(tenant: Uuid, window: &Window, direction: SortDirection) -> Select<fe
         .filter(feedback::Column::CreatedAt.lt(day_after(window.until)))
         .order_by(feedback::Column::CreatedAt, order.clone())
         .order_by(feedback::Column::Id, order)
-        .limit(LIST_LIMIT)
+        .limit(SILENT_LIST_CAP)
 }
 
 fn to_row(

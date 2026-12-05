@@ -149,6 +149,7 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
             crate::migration::Migrator::up(&db, None).await?;
             tracing::info!("migrations applied");
 
+            // INVARIANT: migrate only, never at boot: an older image would disable newer builtins.
             crate::domain::metric_definitions::reconcile_builtin_definitions(&db).await?;
 
             infra::db::check_probe::assert_required_checks(&db).await?;

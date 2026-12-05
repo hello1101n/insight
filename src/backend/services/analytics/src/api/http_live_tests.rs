@@ -16,7 +16,7 @@ use toolkit_security::SecurityContext;
 use crate::api::AppState;
 use crate::config::GearConfig;
 use crate::domain::metric_definitions::test_fixture::DrilldownFixture;
-use crate::infra::identity::IdentityClient;
+use crate::infra::identity::{ADMIN_ROLE_ID, IdentityClient};
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 
@@ -123,8 +123,6 @@ async fn spawn_identity(visible: &[Uuid]) -> Result<IdentityClient, Box<dyn std:
     spawn_identity_with_roles(visible, false).await
 }
 
-const ADMIN_ROLE_ID: &str = "a4d11000-0000-4000-8000-000000000001";
-
 async fn spawn_identity_with_roles(
     visible: &[Uuid],
     admin: bool,
@@ -137,7 +135,7 @@ async fn spawn_identity_with_roles(
     );
 
     let roles = if admin {
-        json!([{"role_id": ADMIN_ROLE_ID}])
+        json!([{"role_id": ADMIN_ROLE_ID.to_string()}])
     } else {
         json!([])
     };
@@ -1269,7 +1267,6 @@ async fn metric_drilldown_rejects_invalid_selection_without_clickhouse() -> Test
     Ok(())
 }
 
-const ADMIN_ROLE: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 const SOME_OTHER_ROLE: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0009);
 
 async fn spawn_identity_me(roles: &[Uuid]) -> Result<IdentityClient, Box<dyn std::error::Error>> {
@@ -1436,7 +1433,7 @@ async fn the_usage_summary_admits_an_admin_and_reaches_the_store() -> TestResult
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let identity = spawn_identity_me(&[ADMIN_ROLE]).await?;
+    let identity = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;
     let app = app_with_identity(db, Uuid::now_v7(), identity);
 
     let resp = app
@@ -1452,7 +1449,7 @@ async fn a_malformed_day_is_refused_before_the_store_is_asked() -> TestResult {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let identity = spawn_identity_me(&[ADMIN_ROLE]).await?;
+    let identity = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;
     let app = app_with_identity(db, Uuid::now_v7(), identity);
 
     let req = json_req("GET", "/v1/usage/summary?since=not-a-date", &json!({}))?;
@@ -1486,7 +1483,7 @@ async fn every_usage_list_admits_an_admin_and_reaches_the_store() -> TestResult 
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let identity = spawn_identity_me(&[ADMIN_ROLE]).await?;
+    let identity = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;
 
     for path in USAGE_LISTS {
         let app = app_with_identity(db.clone(), Uuid::now_v7(), identity.clone());
@@ -1503,7 +1500,7 @@ async fn an_order_a_list_cannot_take_is_refused_before_the_store_is_asked() -> T
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
-    let identity = spawn_identity_me(&[ADMIN_ROLE]).await?;
+    let identity = spawn_identity_me(&[ADMIN_ROLE_ID]).await?;
 
     for uri in [
         "/v1/usage/people?sort=views",

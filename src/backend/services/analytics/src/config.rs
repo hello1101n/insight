@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
@@ -189,9 +189,9 @@ impl Default for UsageConfig {
 pub struct AiAssistConfig {
     pub enabled: bool,
 
-    pub token_encryption_key: String,
+    pub token_encryption_key: SecretString,
 
-    pub api_key: String,
+    pub api_key: SecretString,
 
     pub admin_only: bool,
 
@@ -209,7 +209,7 @@ pub struct AiAssistConfig {
 impl AiAssistConfig {
     #[must_use]
     pub fn has_stand_key(&self) -> bool {
-        !self.api_key.trim().is_empty()
+        !self.api_key.expose_secret().trim().is_empty()
     }
 }
 
@@ -219,8 +219,8 @@ impl Default for AiAssistConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            token_encryption_key: String::new(),
-            api_key: String::new(),
+            token_encryption_key: SecretString::from(String::new()),
+            api_key: SecretString::from(String::new()),
             admin_only: true,
             model: default_ai_model(),
             api_base: default_anthropic_api_base(),
@@ -234,7 +234,7 @@ impl Default for AiAssistConfig {
 impl AiAssistConfig {
     pub fn encryption_key(&self) -> anyhow::Result<[u8; KEY_BYTES]> {
         let raw = BASE64
-            .decode(self.token_encryption_key.trim())
+            .decode(self.token_encryption_key.expose_secret().trim())
             .map_err(|e| anyhow::anyhow!("token_encryption_key is not valid base64: {e}"))?;
 
         let len = raw.len();
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn whitespace_is_not_a_stand_key() {
         let config = AiAssistConfig {
-            api_key: "   ".to_owned(),
+            api_key: SecretString::from("   "),
             ..AiAssistConfig::default()
         };
 
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn a_configured_stand_key_is_recognised() {
         let config = AiAssistConfig {
-            api_key: "sk-ant-x".to_owned(),
+            api_key: SecretString::from("sk-ant-x"),
             ..AiAssistConfig::default()
         };
 
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn encryption_key_accepts_32_bytes() -> anyhow::Result<()> {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; KEY_BYTES]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; KEY_BYTES])),
             ..AiAssistConfig::default()
         };
 
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_a_key_of_the_wrong_length() {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; 16]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; 16])),
             ..AiAssistConfig::default()
         };
 
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_non_base64() {
         let config = AiAssistConfig {
-            token_encryption_key: "not base64 !!".to_owned(),
+            token_encryption_key: SecretString::from("not base64 !!"),
             ..AiAssistConfig::default()
         };
 
