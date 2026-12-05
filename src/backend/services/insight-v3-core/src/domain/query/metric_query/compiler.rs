@@ -11,8 +11,8 @@ use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, MetricQuery, MetricQueryError, RECORD_COLUMN,
-    RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
+    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, GroupKey, MetricQuery, MetricQueryError,
+    RECORD_COLUMN, RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
@@ -255,7 +255,11 @@ impl MetricQuery {
             if !is_identifier(group) {
                 return Err(MetricQueryError::Identifier(group.clone()));
             }
-            if group != BUCKET_COLUMN && !as_names.contains(group.as_str()) {
+            let names_an_unselected_column = match GroupKey::of(group) {
+                GroupKey::Bucket => false,
+                GroupKey::Column(column) => !as_names.contains(column),
+            };
+            if names_an_unselected_column {
                 return Err(MetricQueryError::GroupBy(group.clone()));
             }
         }

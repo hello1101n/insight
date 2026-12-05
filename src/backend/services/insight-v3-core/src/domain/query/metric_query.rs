@@ -128,6 +128,22 @@ pub(crate) struct Ranking<'a> {
     pub(crate) other: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum GroupKey<'a> {
+    Bucket,
+    Column(&'a str),
+}
+
+impl<'a> GroupKey<'a> {
+    fn of(group: &'a str) -> Self {
+        if group == BUCKET_COLUMN {
+            Self::Bucket
+        } else {
+            Self::Column(group)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FillTo {
@@ -367,8 +383,10 @@ impl MetricQuery {
     fn column_groups(&self) -> impl Iterator<Item = &str> {
         self.group_by
             .iter()
-            .map(String::as_str)
-            .filter(|group| *group != BUCKET_COLUMN)
+            .filter_map(|group| match GroupKey::of(group) {
+                GroupKey::Bucket => None,
+                GroupKey::Column(column) => Some(column),
+            })
     }
 
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
