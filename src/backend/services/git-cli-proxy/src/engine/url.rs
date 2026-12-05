@@ -140,11 +140,20 @@ pub(crate) fn is_allowlisted(host: &str, allowed: &[String]) -> bool {
     if host.is_empty() {
         return false;
     }
-    let address = host.parse::<IpAddr>().ok();
-    allowed.iter().any(|entry| {
-        entry.eq_ignore_ascii_case(host)
-            || address.is_some_and(|address| entry.parse::<IpAddr>() == Ok(address))
-    })
+    match host.parse::<IpAddr>() {
+        Ok(address) => is_allowlisted_address(address, allowed),
+        Err(_) => allowed.iter().any(|entry| entry.eq_ignore_ascii_case(host)),
+    }
+}
+
+// SAFETY: only an IPv4-mapped address dials the IPv4 it carries; a 6to4 or NAT64
+// one reaches it through a relay, so it never matches an IPv4 entry.
+pub(crate) fn is_allowlisted_address(address: IpAddr, allowed: &[String]) -> bool {
+    let address = address.to_canonical();
+    allowed
+        .iter()
+        .filter_map(|entry| entry.parse::<IpAddr>().ok())
+        .any(|entry| entry.to_canonical() == address)
 }
 
 // SAFETY: curl connects to an IPv6 literal with a zone id, to IPv4 shorthand

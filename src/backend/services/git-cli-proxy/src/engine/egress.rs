@@ -9,7 +9,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
 
 use crate::engine::runner::HEAVY_OP_TIMEOUT;
-use crate::engine::url::{is_allowlisted, is_public_address, permitted_host};
+use crate::engine::url::{
+    is_allowlisted, is_allowlisted_address, is_public_address, permitted_host,
+};
 
 const SOCKS_VERSION: u8 = 5;
 const NO_AUTHENTICATION: u8 = 0;
@@ -175,10 +177,12 @@ fn judge(host: &str, resolved: Vec<IpAddr>, allowed: &[String]) -> Option<Vec<Ip
     if is_allowlisted(host, allowed) {
         return Some(resolved);
     }
-    let public = permitted_host(host, allowed)
+    let dialable =
+        |address: IpAddr| is_public_address(address) || is_allowlisted_address(address, allowed);
+    let permitted = permitted_host(host, allowed)
         && !resolved.is_empty()
-        && resolved.iter().copied().all(is_public_address);
-    public.then_some(resolved)
+        && resolved.iter().copied().all(dialable);
+    permitted.then_some(resolved)
 }
 
 async fn read_destination(client: &mut TcpStream) -> io::Result<Destination> {
@@ -356,7 +360,7 @@ mod tests {
 
     #[test]
     fn dials_only_what_every_resolved_address_permits() {
-        let allowed = vec!["git.corp.example".to_owned(), "fd00:0::1".to_owned()];
+        let allowed = ["git.corp.example", "fd00:0::1", "10.20.0.5"].map(str::to_owned);
         let public = ip("140.82.112.3");
         let cases = [
             (
@@ -390,6 +394,30 @@ mod tests {
                 false,
             ),
             ("public name, no answer", "empty.example", vec![], false),
+            (
+                "public name, every answer an allowlisted address",
+                "git.self-hosted.example",
+                vec![ip("10.20.0.5"), ip("fd00::1")],
+                true,
+            ),
+            (
+                "public name, an allowlisted answer beside another private one",
+                "git.self-hosted.example",
+                vec![ip("10.20.0.5"), ip("10.20.0.6")],
+                false,
+            ),
+            (
+                "public name, an allowlisted answer beside a public one",
+                "git.self-hosted.example",
+                vec![ip("10.20.0.5"), public],
+                true,
+            ),
+            (
+                "public name, an allowlisted address answered IPv4-mapped",
+                "git.self-hosted.example",
+                vec![ip("::ffff:10.20.0.5")],
+                true,
+            ),
             (
                 "cluster service name, public answer",
                 "clickhouse",
