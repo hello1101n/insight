@@ -329,6 +329,24 @@ mod tests {
     }
 
     #[test]
+    fn the_public_neighbours_of_each_refused_ipv4_range_stay_reachable() {
+        let cases = [
+            "http://1.0.0.1/a.git",
+            "http://100.63.255.254/a.git",
+            "http://100.128.0.1/a.git",
+            "http://191.255.255.254/a.git",
+            "http://192.0.1.1/a.git",
+            "http://198.17.255.254/a.git",
+            "http://198.20.0.1/a.git",
+        ];
+        let refused: Vec<_> = cases
+            .iter()
+            .filter(|raw| CloneUrl::parse(raw, CloneUrlPolicy::http_only()).is_err())
+            .collect();
+        assert!(refused.is_empty(), "must stay reachable: {refused:?}");
+    }
+
+    #[test]
     fn the_allowlist_only_ever_widens() {
         let allowed = vec!["gitlab.internal".to_owned(), "10.1.2.3".to_owned()];
         let policy = CloneUrlPolicy {
