@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -549,7 +549,8 @@ async fn read_scores(
             })?;
         return Ok(Json(detail_json(&document, &report, found, &visible)).into_response());
     }
-    Ok(Json(list_json(&document, &report, &visible)).into_response())
+    let titles = job_titles(&state).await;
+    Ok(Json(list_json(&document, &report, &visible, &titles)).into_response())
 }
 
 async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
@@ -623,12 +624,12 @@ async fn readings(
         .map_err(|error| identity_error(&error))?;
     let people: Vec<RosterPerson> = roster
         .iter()
-        .map(|(id, name)| RosterPerson {
-            id: id.to_string(),
-            name: name.clone(),
+        .map(|member| RosterPerson {
+            id: member.person.to_string(),
+            name: member.name.clone(),
         })
         .collect();
-    let ids: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
+    let ids: Vec<PersonId> = roster.iter().map(|member| member.person).collect();
     let now = read_window(
         state,
         caller,
@@ -1001,12 +1002,43 @@ async fn visible_ids(
         .map_err(|error| identity_error(&error))
 }
 
-fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> Value {
+async fn job_titles(state: &AppState) -> HashMap<String, (Option<String>, Option<String>)> {
+    let bearer = match service_bearer(state).await {
+        Ok(bearer) => bearer,
+        Err(error) => {
+            tracing::warn!(%error, "Scoring service token issue failed. The score list omits job titles.");
+            return HashMap::new();
+        }
+    };
+    match state.identity().tenant_people(&bearer).await {
+        Ok(roster) => roster
+            .into_iter()
+            .map(|member| {
+                (
+                    member.person.to_string(),
+                    (member.job_title, member.job_title_source),
+                )
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, "Job title read from identity failed. The score list omits job titles.");
+            HashMap::new()
+        }
+    }
+}
+
+fn list_json(
+    document: &Value,
+    report: &Report,
+    visible: &HashSet<PersonId>,
+    titles: &HashMap<String, (Option<String>, Option<String>)>,
+) -> Value {
     let people: Vec<Value> = report
         .people
         .iter()
         .filter(|person| person_visible(&person.id, visible))
         .map(|person| {
+            let title = titles.get(&person.id);
             json!({
                 "person_id": person.id,
                 "name": person.name,
@@ -1016,6 +1048,8 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
                 "band_label": person.band_label,
                 "rank": shown_rank(report, person.rank),
                 "delta": person.change.as_ref().map(|change| change.total),
+                "job_title": title.and_then(|item| item.0.clone()),
+                "job_title_source": title.and_then(|item| item.1.clone()),
                 "pillars": person.pillars.iter().map(|pillar| json!({
                     "id": pillar.id,
                     "points": pillar.points,

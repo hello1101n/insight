@@ -1331,6 +1331,7 @@
     "all_scores": "All profiles",
     "context_only": "context, not scored",
     "person": "Person",
+    "job_title": "Job title",
     "score": "Score",
     "band": "Band"
   }

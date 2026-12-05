@@ -68,6 +68,8 @@ function row(id: string, name: string, score: number, rank: number, delta: numbe
     band_label: score >= 50 ? "Solid" : "Developing",
     rank,
     delta,
+    job_title: null,
+    job_title_source: null,
     pillars: [{ id: "flow", points: score, level: score, band_id: "solid", band_label: "Solid" }],
   };
 }
@@ -306,6 +308,20 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
+  });
+
+  it("shows each person's job title in the list", () => {
+    const scored = list();
+    scored.people[0] = {
+      ...scored.people[0]!,
+      job_title: "Backend Developer",
+      job_title_source: "bamboohr",
+    };
+    mocks.list = { data: scored, isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("columnheader", { name: "Job title" })).toBeInTheDocument();
+    expect(screen.getByText("Backend Developer")).toBeInTheDocument();
   });
 
   it("does not call a scored person unscored when the run has no comparison", () => {

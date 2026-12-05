@@ -223,3 +223,90 @@ async fn visible_fails_rather_than_hide_everyone_when_identity_refuses() {
         "{result:?}"
     );
 }
+
+#[test]
+fn one_source_supplies_the_score_row_title_and_several_sources_supply_none() {
+    let one = [claim("bamboohr", "  Senior Engineer  ")];
+    let cleared = [claim("bamboohr", "   ")];
+    let two = [
+        claim("bamboohr", "Engineer"),
+        claim("ms-entra", "Account Executive"),
+    ];
+
+    assert_eq!(
+        shown_job_title(&one),
+        Some(("Senior Engineer".to_owned(), "bamboohr".to_owned()))
+    );
+    assert_eq!(shown_job_title(&cleared), None);
+    assert_eq!(shown_job_title(&two), None);
+    assert_eq!(shown_job_title(&[]), None);
+}
+
+fn claim(source: &str, title: &str) -> JobTitleClaim {
+    JobTitleClaim {
+        source_type: source.to_owned(),
+        job_title: title.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn the_roster_keeps_a_single_source_title_and_drops_a_mixed_one() {
+    let ada_id = Uuid::from_u128(1);
+    let bea_id = Uuid::from_u128(2);
+    let app = axum::Router::new().route(
+        "/v1/people",
+        axum::routing::get(move || async move {
+            Json(serde_json::json!({
+                "items": [
+                    {
+                        "person_id": ada_id,
+                        "display_name": "Ada Example",
+                        "email": "ada@example.com",
+                        "job_title_claims": [
+                            {"source_type": "bamboohr", "job_title": "Backend Developer"}
+                        ]
+                    },
+                    {
+                        "person_id": bea_id,
+                        "display_name": "Bea Example",
+                        "email": "bea@example.com",
+                        "job_title_claims": [
+                            {"source_type": "bamboohr", "job_title": "Engineer"},
+                            {"source_type": "ms-entra", "job_title": "Account Executive"}
+                        ]
+                    }
+                ]
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client = IdentityClient::new(&format!("http://{address}"))
+        .unwrap_or_else(|error| panic!("the client builds: {error}"));
+
+    let roster = client
+        .tenant_people(&Bearer::synthetic("Bearer synthetic-token"))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    let ada = roster
+        .iter()
+        .find(|member| member.person == PersonId::new(ada_id))
+        .unwrap_or_else(|| panic!("Ada is on the roster"));
+    assert_eq!(ada.name, "Ada Example");
+    assert_eq!(ada.job_title.as_deref(), Some("Backend Developer"));
+    assert_eq!(ada.job_title_source.as_deref(), Some("bamboohr"));
+    let bea = roster
+        .iter()
+        .find(|member| member.person == PersonId::new(bea_id))
+        .unwrap_or_else(|| panic!("Bea is on the roster"));
+    assert_eq!(bea.job_title, None);
+    assert_eq!(bea.job_title_source, None);
+}
