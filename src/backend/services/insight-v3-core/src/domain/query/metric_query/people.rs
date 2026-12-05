@@ -3,7 +3,7 @@ use serde::Deserialize;
 use super::MetricQueryError;
 use super::field::is_identifier;
 
-const LATEST_NAME_CTE: &str = "__latest_person_name";
+const LATEST_NAME_CTE: &str = "__person_name";
 const EMAIL_CTE: &str = "__people_by_email";
 const ID_CTE: &str = "__people_by_id";
 const IDENTITY_TABLE: &str = "identity_persons";
