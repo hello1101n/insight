@@ -33,6 +33,7 @@ import { matchesAccountSearch } from "@/lib/identities/account-search";
 import { CONSOLE_SEARCH_MATCH_KIND } from "@/lib/identities/cases";
 import { personDisplayName } from "@/lib/identities/person-display";
 import { rowActivation } from "@/lib/identities/row-activation";
+import { searchListState } from "@/lib/identities/search-list";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
@@ -110,10 +111,13 @@ export function AccountSearchView() {
   const items = lists
     ? (search.data?.pages ?? []).flatMap((page) => page.items)
     : [];
-  const loading = search.isFetching && !search.isFetchingNextPage;
   const asked = debounced.trim() !== "" && lists;
-  const answersPreviousTerm = query !== debounced || search.isPlaceholderData;
-  const unreadPage = lists && search.hasNextPage;
+  const { loading, answersPreviousTerm, unreadPage } = searchListState(search, {
+    query,
+    debounced,
+    asked: lists,
+    shown: items.length,
+  });
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
