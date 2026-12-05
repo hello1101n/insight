@@ -807,6 +807,7 @@ transactional apply is the tenant-scoped rebuild of the derived
 
    `author_person_id` is the all-zero sentinel `00000000-0000-0000-0000-000000000000` for auto-minted bindings; the `uq_person_observation` UNIQUE key (on `created_at`, migration 004) dedupes re-runs. `created_at` is taken from each observation's `identity_inputs._synced_at`, not from the seed wall-clock, so chronology in `persons` reflects the source's view of when each value was seen — and re-runs over the same input reproduce the same keys.
 7. **Rebuild `org_chart`** from the parent, status and e-mail observations — tenant-scoped `DELETE` + `INSERT ... SELECT` inside the same transaction as the observation writes. Drift relative to `persons` is impossible by construction.
+   The seed skips the rebuild when no `persons` row of the tenant changed after the last rebuild. The `org_chart_watermark` table records the row count, the maximum `id` and a hash of the rebuild query. A changed query in a release causes a rebuild.
 
 **Re-run semantics**: idempotent on `persons` (UNIQUE key dedupe — same input reproduces the same `created_at` keys), bit-identical on `org_chart` (deterministic rebuild from same `persons` state). Adding a new source between runs creates new accounts; each is linked by e-mail when unambiguous or minted fresh. A consistently-bound account is never re-derived; the divergent-group collapse above is the one remaining path that can override a binding, and closing it is a precondition of ADR-0003 correction durability.
 

@@ -613,6 +613,27 @@ visibility CTE is closed under `org_chart` descent, so once the
 viewer can see the root every descendant is already in their
 visible set.
 
+#### Table: `org_chart_watermark` (MariaDB)
+
+- [ ] `p1` - **ID**: `cpt-insightspec-dbtable-identity-org-chart-watermark`
+
+Defined in `src/migration/sql/021_org_chart_watermark.sql`. The table
+has one row for each tenant. The row records the `persons` extent
+that the last `org_chart` rebuild read: the row count and the
+maximum `id`. The row also records a SHA-256 of the rebuild query and
+the seed author.
+
+The persons-seed reads the current extent in its apply transaction.
+When the extent and the hash agree with the row, the seed does not
+rebuild `org_chart`. The summary then has `org_chart_rows_rebuilt = 0`
+and `org_chart_skipped = true`.
+
+The check is correct because `persons` is append-only. A new row of
+the tenant increases the row count, also when its `id` is lower than
+the maximum. A release that changes the rebuild query changes the
+hash, so the first seed after the deploy rebuilds. To force a rebuild,
+delete the row of the tenant.
+
 #### Table: `seaql_migrations` (MariaDB, SeaORM-managed)
 
 - [ ] `p1` - **ID**: `cpt-insightspec-dbtable-identity-schema-versions`
