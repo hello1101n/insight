@@ -249,7 +249,7 @@
   overflow: hidden;
 }
 
-/* A card with a sparkline keeps a floor height for it: a cell too low for the head and the floor scrolls, and the sparkline never draws at 0 px. */
+/* A card with a sparkline keeps a floor height for it, so the sparkline never draws at 0 px. A card too low for the floor leaves the sparkline out. */
 .metricSpark {
   grid-template-rows: auto minmax(var(--space-8), 1fr) auto;
 }
@@ -282,6 +282,13 @@
   white-space: nowrap;
 }
 
+.metricMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .metricMetaTruncated {
   min-inline-size: 0;
 }
@@ -297,13 +304,6 @@
 
 .metricMetaOneLine > .metricCaptionTruncated {
   flex-shrink: 1;
-}
-
-.metricMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .spark {

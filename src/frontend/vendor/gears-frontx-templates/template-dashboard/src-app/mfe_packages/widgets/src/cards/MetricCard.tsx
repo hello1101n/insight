@@ -25,12 +25,12 @@ type ShedPart = (typeof SHED)[number];
 
 /**
  * Whether a card leaves a part of SHED out. It starts with every part and leaves one more out on each render while its
- * content is taller than its box, so it never scrolls. A new box size starts again with every part. A card whose box
- * follows its content, as in a frameless cell, never overflows and keeps every part.
+ * content is taller than its box, so it never scrolls. A new box size or a new payload starts again with every part.
+ * A card whose box follows its content, as in a frameless cell, never overflows and keeps every part.
  */
-function useShed(element: HTMLElement | null, box: { width: number; height: number }): (part: ShedPart) => boolean {
-  const [shed, setShed] = useState({ box, count: 0 });
-  if (shed.box.width !== box.width || shed.box.height !== box.height) setShed({ box, count: 0 });
+function useShed(element: HTMLElement | null, box: { width: number; height: number }, payload: unknown): (part: ShedPart) => boolean {
+  const [shed, setShed] = useState({ box, payload, count: 0 });
+  if (shed.box.width !== box.width || shed.box.height !== box.height || shed.payload !== payload) setShed({ box, payload, count: 0 });
   useLayoutEffect(() => {
     if (!element || shed.count >= SHED.length) return;
     if (element.scrollHeight > element.clientHeight + 1) setShed((current) => ({ ...current, count: current.count + 1 }));
@@ -178,7 +178,7 @@ export function MetricCard({
   const { render, data, value_format } = payload;
   // The sparkline is drawn only while the card is laid out (`isLaidOut`).
   const [measure, box, element] = useElementSize();
-  const leftOut = useShed(element, box);
+  const leftOut = useShed(element, box, payload);
   if (!data) return <WidgetCannotBeShown texts={texts} problem="metric_card: no data" />;
   const nonFinite = nonFiniteProblemOf('metric_card', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
