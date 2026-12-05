@@ -1,0 +1,400 @@
+use std::future::Future;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::engine::url::{is_allowlisted, is_public_address, permitted_host};
+
+const SOCKS_VERSION: u8 = 5;
+const NO_AUTHENTICATION: u8 = 0;
+const NO_ACCEPTABLE_METHOD: u8 = 0xff;
+const CONNECT: u8 = 1;
+const ADDRESS_V4: u8 = 1;
+const ADDRESS_NAME: u8 = 3;
+const ADDRESS_V6: u8 = 4;
+const SUCCEEDED: u8 = 0;
+const NOT_ALLOWED: u8 = 2;
+const HOST_UNREACHABLE: u8 = 4;
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+#[derive(Debug)]
+pub struct EgressGuard {
+    address: SocketAddr,
+}
+
+impl EgressGuard {
+    pub async fn start(allowed_hosts: Vec<String>) -> io::Result<Self> {
+        Self::start_with(allowed_hosts, SystemResolver).await
+    }
+
+    pub(crate) async fn start_with<R: Resolve>(
+        allowed_hosts: Vec<String>,
+        resolver: R,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(serve(listener, allowed_hosts.into(), Arc::new(resolver)));
+        Ok(Self { address })
+    }
+
+    // SAFETY: `socks5h` hands the guard the name, so git never resolves one
+    // itself and has no second answer a rebinding server could change.
+    #[must_use]
+    pub fn proxy_url(&self) -> String {
+        format!("socks5h://{}", self.address)
+    }
+}
+
+pub(crate) trait Resolve: Send + Sync + 'static {
+    fn lookup(&self, name: &str) -> impl Future<Output = io::Result<Vec<IpAddr>>> + Send;
+}
+
+#[derive(Debug)]
+struct SystemResolver;
+
+impl Resolve for SystemResolver {
+    async fn lookup(&self, name: &str) -> io::Result<Vec<IpAddr>> {
+        let addresses = tokio::net::lookup_host((name, 0)).await?;
+        Ok(addresses.map(|address| address.ip()).collect())
+    }
+}
+
+#[derive(Debug)]
+struct Destination {
+    host: String,
+    port: u16,
+}
+
+async fn serve<R: Resolve>(listener: TcpListener, allowed: Arc<[String]>, resolver: Arc<R>) {
+    loop {
+        let client = match listener.accept().await {
+            Ok((client, _)) => client,
+            Err(e) => {
+                tracing::warn!(error = %e, "the egress guard could not accept a connection");
+                tokio::time::sleep(ACCEPT_BACKOFF).await;
+                continue;
+            }
+        };
+        let allowed = Arc::clone(&allowed);
+        let resolver = Arc::clone(&resolver);
+        tokio::spawn(async move {
+            if let Err(e) = relay(client, &allowed, resolver.as_ref()).await {
+                tracing::debug!(error = %e, "an egress connection ended with an error");
+            }
+        });
+    }
+}
+
+async fn relay<R: Resolve>(
+    mut client: TcpStream,
+    allowed: &[String],
+    resolver: &R,
+) -> io::Result<()> {
+    let destination =
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, read_destination(&mut client)).await??;
+
+    let Ok(answer) = resolve(&destination.host, resolver).await else {
+        return reply(&mut client, HOST_UNREACHABLE).await;
+    };
+    let Some(addresses) = judge(&destination.host, answer, allowed) else {
+        tracing::warn!(host = %destination.host, port = destination.port,
+            "refused a git connection to an internal destination");
+        return reply(&mut client, NOT_ALLOWED).await;
+    };
+
+    let targets: Vec<SocketAddr> = addresses
+        .into_iter()
+        .map(|address| SocketAddr::new(address, destination.port))
+        .collect();
+    let Ok(mut origin) = TcpStream::connect(targets.as_slice()).await else {
+        return reply(&mut client, HOST_UNREACHABLE).await;
+    };
+    reply(&mut client, SUCCEEDED).await?;
+    tokio::io::copy_bidirectional(&mut client, &mut origin).await?;
+    Ok(())
+}
+
+async fn resolve<R: Resolve>(host: &str, resolver: &R) -> io::Result<Vec<IpAddr>> {
+    match host.parse::<IpAddr>() {
+        Ok(address) => Ok(vec![address]),
+        Err(_) => resolver.lookup(host).await,
+    }
+}
+
+fn judge(host: &str, resolved: Vec<IpAddr>, allowed: &[String]) -> Option<Vec<IpAddr>> {
+    if is_allowlisted(host, allowed) {
+        return Some(resolved);
+    }
+    let public = permitted_host(host, allowed)
+        && !resolved.is_empty()
+        && resolved.iter().copied().all(is_public_address);
+    public.then_some(resolved)
+}
+
+async fn read_destination(client: &mut TcpStream) -> io::Result<Destination> {
+    let mut greeting = [0u8; 2];
+    client.read_exact(&mut greeting).await?;
+    let [version, method_count] = greeting;
+    let mut methods = vec![0u8; usize::from(method_count)];
+    client.read_exact(&mut methods).await?;
+    if version != SOCKS_VERSION || !methods.contains(&NO_AUTHENTICATION) {
+        client
+            .write_all(&[SOCKS_VERSION, NO_ACCEPTABLE_METHOD])
+            .await?;
+        return Err(malformed(
+            "the client offers no SOCKS5 method the guard speaks",
+        ));
+    }
+    client
+        .write_all(&[SOCKS_VERSION, NO_AUTHENTICATION])
+        .await?;
+
+    let mut request = [0u8; 4];
+    client.read_exact(&mut request).await?;
+    let [version, command, _reserved, address_type] = request;
+    if version != SOCKS_VERSION || command != CONNECT {
+        return Err(malformed("the guard relays only SOCKS5 CONNECT"));
+    }
+    let host = match address_type {
+        ADDRESS_V4 => {
+            let mut octets = [0u8; 4];
+            client.read_exact(&mut octets).await?;
+            Ipv4Addr::from(octets).to_string()
+        }
+        ADDRESS_V6 => {
+            let mut octets = [0u8; 16];
+            client.read_exact(&mut octets).await?;
+            Ipv6Addr::from(octets).to_string()
+        }
+        ADDRESS_NAME => {
+            let length = client.read_u8().await?;
+            let mut name = vec![0u8; usize::from(length)];
+            client.read_exact(&mut name).await?;
+            String::from_utf8(name).map_err(|_| malformed("the destination name is not UTF-8"))?
+        }
+        _ => return Err(malformed("unknown SOCKS5 address type")),
+    };
+    let port = client.read_u16().await?;
+    Ok(Destination { host, port })
+}
+
+async fn reply(client: &mut TcpStream, status: u8) -> io::Result<()> {
+    client
+        .write_all(&[SOCKS_VERSION, status, 0, ADDRESS_V4, 0, 0, 0, 0, 0, 0])
+        .await
+}
+
+fn malformed(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::engine::runner::GitRunner;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    const NOT_FOUND: &str =
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    struct Stub(Vec<(&'static str, IpAddr)>);
+
+    impl Resolve for Stub {
+        fn lookup(&self, name: &str) -> impl Future<Output = io::Result<Vec<IpAddr>>> + Send {
+            let answer: Vec<IpAddr> = self
+                .0
+                .iter()
+                .filter(|(stubbed, _)| *stubbed == name)
+                .map(|(_, address)| *address)
+                .collect();
+            std::future::ready(if answer.is_empty() {
+                Err(io::ErrorKind::NotFound.into())
+            } else {
+                Ok(answer)
+            })
+        }
+    }
+
+    fn ip(raw: &str) -> IpAddr {
+        raw.parse()
+            .unwrap_or_else(|e| panic!("test address {raw:?}: {e}"))
+    }
+
+    async fn http_origin(response: String) -> io::Result<(u16, Arc<AtomicUsize>)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        let reached = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&reached);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        Ok((port, reached))
+    }
+
+    #[test]
+    fn dials_only_what_every_resolved_address_permits() {
+        let allowed = vec!["git.corp.example".to_owned(), "fd00:0::1".to_owned()];
+        let public = ip("140.82.112.3");
+        let cases = [
+            (
+                "public name, public answer",
+                "github.com",
+                vec![public],
+                true,
+            ),
+            (
+                "public name, loopback answer",
+                "wildcard.example",
+                vec![ip("127.0.0.1")],
+                false,
+            ),
+            (
+                "public name, metadata answer",
+                "metadata.example",
+                vec![ip("169.254.169.254")],
+                false,
+            ),
+            (
+                "public name, one private address among public ones",
+                "mixed.example",
+                vec![public, ip("10.0.0.5")],
+                false,
+            ),
+            (
+                "public name, IPv4-mapped private answer",
+                "mapped.example",
+                vec![ip("::ffff:10.0.0.1")],
+                false,
+            ),
+            ("public name, no answer", "empty.example", vec![], false),
+            (
+                "cluster service name, public answer",
+                "clickhouse",
+                vec![public],
+                false,
+            ),
+            (
+                "allowlisted name in another case, private answer",
+                "GIT.corp.example.",
+                vec![ip("10.0.0.5")],
+                true,
+            ),
+            (
+                "allowlisted IPv6 address in canonical form",
+                "fd00::1",
+                vec![ip("fd00::1")],
+                true,
+            ),
+            (
+                "loopback literal",
+                "127.0.0.1",
+                vec![ip("127.0.0.1")],
+                false,
+            ),
+            ("public literal", "140.82.112.3", vec![public], true),
+        ];
+        let misjudged: Vec<&str> = cases
+            .iter()
+            .filter(|(_, host, resolved, dialed)| {
+                judge(host, resolved.clone(), &allowed).is_some() != *dialed
+            })
+            .map(|(name, ..)| *name)
+            .collect();
+        assert!(misjudged.is_empty(), "misjudged: {misjudged:?}");
+
+        assert_eq!(
+            judge("github.com", vec![public], &[]),
+            Some(vec![public]),
+            "the guard must dial exactly the addresses it judged"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_an_internal_address_is_never_dialed() -> R {
+        let (port, reached) = http_origin(NOT_FOUND.to_owned()).await?;
+        let guard = EgressGuard::start_with(
+            Vec::new(),
+            Stub(vec![("wildcard.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+        let runner = GitRunner::new().with_egress_guard(&guard);
+
+        let url = format!("http://wildcard.example:{port}/a.git");
+        let listed = runner.run(None, &["ls-remote", &url], None).await;
+
+        assert!(listed.is_err(), "ls-remote must fail: {listed:?}");
+        assert_eq!(
+            reached.load(Ordering::SeqCst),
+            0,
+            "git reached a loopback listener through a name that resolves to it"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_an_internal_address_is_never_followed() -> R {
+        let (internal_port, internal) = http_origin(NOT_FOUND.to_owned()).await?;
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\n\
+             Location: http://127.0.0.1:{internal_port}/a.git/info/refs?service=git-upload-pack\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let (origin_port, origin) = http_origin(redirect).await?;
+        let guard = EgressGuard::start_with(
+            vec!["git.allowed.example".to_owned()],
+            Stub(vec![("git.allowed.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+        let runner = GitRunner::new().with_egress_guard(&guard);
+
+        let url = format!("http://git.allowed.example:{origin_port}/a.git");
+        let listed = runner.run(None, &["ls-remote", &url], None).await;
+
+        assert!(listed.is_err(), "ls-remote must fail: {listed:?}");
+        assert!(
+            origin.load(Ordering::SeqCst) > 0,
+            "git must reach the allowlisted origin through the guard, by a name only the guard resolves"
+        );
+        assert_eq!(
+            internal.load(Ordering::SeqCst),
+            0,
+            "git followed the redirect to a loopback address"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "reaches github.com, gitlab.com and bitbucket.org over the internet"]
+    async fn public_vendors_stay_reachable_through_the_guard() -> R {
+        let guard = EgressGuard::start(Vec::new()).await?;
+        let runner = GitRunner::new().with_egress_guard(&guard);
+
+        let mut refused = Vec::new();
+        for url in [
+            "https://github.com/git/git.git",
+            "http://github.com/git/git.git",
+            "https://gitlab.com/gitlab-org/gitlab-foss.git",
+            "https://bitbucket.org/atlassian/aui.git",
+        ] {
+            if let Err(e) = runner.run(None, &["ls-remote", url, "HEAD"], None).await {
+                refused.push(format!("{url}: {e}"));
+            }
+        }
+        assert!(refused.is_empty(), "must stay reachable: {refused:#?}");
+        Ok(())
+    }
+}

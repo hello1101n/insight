@@ -7,6 +7,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use rustix::process::{Pid, Signal, kill_process_group};
 use toolkit_security::crypto::hash::Sha256;
 
+use super::egress::EgressGuard;
+
 #[derive(Clone)]
 pub struct GitCredentials {
     pub username: String,
@@ -88,6 +90,7 @@ pub struct GitRunner {
     timeouts: Timeouts,
     cap_poll: Duration,
     ca_cert_path: Option<String>,
+    egress_proxy: Option<String>,
     git_binary: std::path::PathBuf,
 }
 
@@ -111,6 +114,7 @@ impl Default for GitRunner {
             timeouts: Timeouts::default(),
             cap_poll: CAP_POLL_INTERVAL,
             ca_cert_path: None,
+            egress_proxy: None,
             git_binary: std::path::PathBuf::from("git"),
         }
     }
@@ -143,6 +147,12 @@ impl GitRunner {
     #[must_use]
     pub fn with_ca_cert(mut self, path: Option<String>) -> Self {
         self.ca_cert_path = path.filter(|value| !value.is_empty());
+        self
+    }
+
+    #[must_use]
+    pub fn with_egress_guard(mut self, guard: &EgressGuard) -> Self {
+        self.egress_proxy = Some(guard.proxy_url());
         self
     }
 
@@ -390,6 +400,9 @@ impl GitRunner {
         }
         if let Some(path) = self.ca_cert_path.as_ref() {
             pairs.push(("http.sslCAInfo", path.clone()));
+        }
+        if let Some(proxy) = self.egress_proxy.as_ref() {
+            pairs.push(("http.proxy", proxy.clone()));
         }
         // Since git 2.29 every fetch ends with `maintenance run --auto`; on
         // the per-page prefetch that means a whole-repository gc forking mid

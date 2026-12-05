@@ -14,6 +14,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::api::AppState;
 use crate::config::GearConfig;
 use crate::engine::disk::Budget;
+use crate::engine::egress::EgressGuard;
 use crate::engine::runner::GitRunner;
 use crate::engine::store::RepoStore;
 
@@ -69,7 +70,12 @@ impl Gear for GitCliProxyGear {
         config.validate()?;
         tracing::info!(config = ?config, "starting git-cli-proxy gear");
 
-        let runner = GitRunner::new().with_ca_cert(Some(config.ca_cert_path.clone()));
+        let egress = EgressGuard::start(config.allowed_repo_hosts.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot start the egress guard git dials through: {e}"))?;
+        let runner = GitRunner::new()
+            .with_ca_cert(Some(config.ca_cert_path.clone()))
+            .with_egress_guard(&egress);
         let store = RepoStore::open_cache(
             Path::new(&config.data_dir),
             config.heavy_ops_concurrency,

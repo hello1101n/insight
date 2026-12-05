@@ -109,15 +109,12 @@ fn hostname_of(authority: &str) -> &str {
     authority.split(':').next().unwrap_or(authority)
 }
 
-fn permitted_host(host: &str, allowed: &[String]) -> bool {
+pub(crate) fn permitted_host(host: &str, allowed: &[String]) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {
         return false;
     }
-    if allowed
-        .iter()
-        .any(|entry| entry.eq_ignore_ascii_case(&host))
-    {
+    if is_allowlisted(&host, allowed) {
         return true;
     }
 
@@ -138,6 +135,18 @@ fn permitted_host(host: &str, allowed: &[String]) -> bool {
         .any(|suffix| host.ends_with(suffix))
 }
 
+pub(crate) fn is_allowlisted(host: &str, allowed: &[String]) -> bool {
+    let host = host.trim_end_matches('.');
+    if host.is_empty() {
+        return false;
+    }
+    let address = host.parse::<IpAddr>().ok();
+    allowed.iter().any(|entry| {
+        entry.eq_ignore_ascii_case(host)
+            || address.is_some_and(|address| entry.parse::<IpAddr>() == Ok(address))
+    })
+}
+
 // SAFETY: curl connects to an IPv6 literal with a zone id, to IPv4 shorthand
 // (`127.1`, `0x7f.0.0.1`), to a percent-encoded host, and IDNA maps `１` to `1`.
 fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
@@ -147,7 +156,7 @@ fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
         || last_label.starts_with(|c: char| c.is_ascii_digit())
 }
 
-fn is_public_address(address: IpAddr) -> bool {
+pub(crate) fn is_public_address(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => is_public_v4(v4),
         IpAddr::V6(v6) => {
