@@ -844,7 +844,7 @@ fn the_latest_name_wins_before_anything_joins_to_it() {
 
     assert!(
         compiled.sql.starts_with(
-            "WITH __person_name AS (SELECT `person_id`, argMax(`value_effective`, `created_at`) AS `display_name` FROM `identity`.`identity_persons` WHERE `value_type` = 'display_name' GROUP BY `person_id`)"
+            "WITH __latest_person_name AS (SELECT `person_id`, argMax(`value_effective`, `created_at`) AS `display_name` FROM `identity`.`identity_persons` WHERE `value_type` = 'display_name' GROUP BY `person_id`)"
         ),
         "{}",
         compiled.sql
@@ -3728,8 +3728,8 @@ fn a_fill_over_a_resolved_person_declares_the_people_once_ahead_of_it() {
 
     let sql = compiled(&metric, "2026-09-01/2026-09-08", true, TableEngine::Other).sql;
 
-    assert!(sql.starts_with("WITH __person_name AS ("), "{sql}");
-    assert_eq!(sql.matches("WITH __person_name").count(), 1, "{sql}");
+    assert!(sql.starts_with("WITH __latest_person_name AS ("), "{sql}");
+    assert_eq!(sql.matches("WITH __latest_person_name").count(), 1, "{sql}");
     assert!(
         sql.contains("dense_rank() OVER (ORDER BY `author`) AS `__series`")
             && sql.contains("ORDER BY `author`, `bucket` WITH FILL FROM "),

@@ -90,7 +90,7 @@ fn ordering(declaration: &Declaration, look: &Look) -> Result<String, PreviewErr
 
     Ok(format!(
         "{} {direction} NULLS LAST",
-        read(field, Form::Raw, PAYLOAD_COLUMN)
+        read(field, Form::Recorded, PAYLOAD_COLUMN)
     ))
 }
 

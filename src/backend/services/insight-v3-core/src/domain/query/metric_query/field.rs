@@ -122,7 +122,7 @@ impl Field {
             if agg.arithmetic() {
                 super::Aggregate::Arithmetic
             } else {
-                super::Aggregate::Ordering
+                super::Aggregate::AnyType
             }
         })
     }
