@@ -425,6 +425,10 @@ fn payload(jwt: &str) -> Option<serde_json::Value> {
 }
 
 #[cfg(test)]
+#[path = "oidc_refresh_tests.rs"]
+mod refresh_tests;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
