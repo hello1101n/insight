@@ -195,10 +195,10 @@ function DescriptionBadge({ text }: { text: string }) {
 }
 
 /**
- * The line under a cell title, cut to two lines. Only when the text overflows the cut, the line is a button that shows
- * the full text and cuts it again, so keyboard and touch users can read all of it.
+ * The line under a cell title, cut to two lines, or to one under `truncated`. Only when the text overflows the cut, the
+ * line is a button that shows the full text and cuts it again, so keyboard and touch users can read all of it.
  */
-function Subtitle({ id, text }: { id: string; text: string }) {
+function Subtitle({ id, text, truncated }: { id: string; text: string; truncated: boolean }) {
   const line = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -206,10 +206,12 @@ function Subtitle({ id, text }: { id: string; text: string }) {
     const element = line.current;
     // The full text never overflows, so the line keeps its button until the viewer cuts it again.
     if (!element || expanded) return undefined;
-    const observer = new ResizeObserver(() => setOverflows(element.scrollHeight > element.clientHeight));
+    // One line that does not wrap overflows its width; two clamped lines overflow their height.
+    const overflowing = () => (truncated ? element.scrollWidth > element.clientWidth : element.scrollHeight > element.clientHeight);
+    const observer = new ResizeObserver(() => setOverflows(overflowing()));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [expanded, text]);
+  }, [expanded, text, truncated]);
   const toggle = () => setExpanded((open) => !open);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -219,7 +221,7 @@ function Subtitle({ id, text }: { id: string; text: string }) {
   // A <button> does not take the line clamp in every browser, so the clamped line itself takes the button role.
   const control = overflows ? { role: 'button', tabIndex: 0, 'aria-expanded': expanded, onClick: toggle, onKeyDown } : {};
   return (
-    <CardDescription ref={line} id={id} className={styles.subtitle} title={text} {...control}>
+    <CardDescription ref={line} id={id} className={truncated ? `${styles.subtitle} ${styles.subtitleTruncated}` : styles.subtitle} title={text} {...control}>
       {text}
     </CardDescription>
   );
@@ -267,6 +269,7 @@ export interface LargerView {
 export function CellFrame({
   title,
   titleOverflow = 'wrap',
+  subtitleOverflow = 'clamp',
   description,
   subtitle,
   state,
@@ -275,6 +278,7 @@ export function CellFrame({
   largerView,
   texts = DEFAULT_FRAME_TEXTS,
   frame = true,
+  size = 'default',
   onRetry,
   actions,
 }: {
@@ -282,9 +286,13 @@ export function CellFrame({
   onRetry?: () => void;
   /** `false`: no card, header or larger-view button; the states and the widget sit straight in the grid cell. */
   frame?: boolean;
+  /** The kit Card size: `sm` takes less padding, gap and title size, so a low cell keeps more room for its widget. */
+  size?: 'default' | 'sm';
   title?: string;
   /** `truncate` keeps the title on one line ended in an ellipsis, with the full title as its hover title. */
   titleOverflow?: 'wrap' | 'truncate';
+  /** `truncate` keeps the subtitle on one line ended in an ellipsis, with the full text as its hover title. */
+  subtitleOverflow?: 'clamp' | 'truncate';
   /** A short text in a badge beside the cell's actions, cut with an ellipsis; without it the header shows the title alone. */
   description?: string;
   subtitle?: string;
@@ -320,6 +328,7 @@ export function CellFrame({
       aria-label={title || undefined}
       aria-describedby={subtitle ? subtitleId : undefined}
       data-cell-frame="card"
+      size={size}
       className={styles.cell}
       aria-busy={state === 'loading' || undefined}
     >
@@ -330,7 +339,7 @@ export function CellFrame({
               {title}
             </CardTitle>
           ) : null}
-          {subtitle ? <Subtitle id={subtitleId} text={subtitle} /> : null}
+          {subtitle ? <Subtitle id={subtitleId} text={subtitle} truncated={subtitleOverflow === 'truncate'} /> : null}
           {description || largerView || actions?.length ? (
             <CardAction className={styles.actions}>
               {description ? <DescriptionBadge text={description} /> : null}

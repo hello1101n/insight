@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useState, type CSSProperties } from 'react';
 import { Area, AreaChart } from 'recharts';
 import { Badge, ChartContainer, ChartTooltip, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
 import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
@@ -18,6 +18,25 @@ const SPARK_CONFIG: ChartConfig = { y: { color: 'var(--chart-5)' } };
 
 /** The headline of a null value under `null_value: dash`. */
 const DASH = '\u2014';
+
+/** The parts a card too short for them leaves out, in this order: the sparkline, the caption's second line, the link. The number always stays. */
+const SHED = ['sparkline', 'wrap', 'link'] as const;
+type ShedPart = (typeof SHED)[number];
+
+/**
+ * Whether a card leaves a part of SHED out. It starts with every part and leaves one more out on each render while its
+ * content is taller than its box, so it never scrolls. A new box size starts again with every part. A card whose box
+ * follows its content, as in a frameless cell, never overflows and keeps every part.
+ */
+function useShed(element: HTMLElement | null, box: { width: number; height: number }): (part: ShedPart) => boolean {
+  const [shed, setShed] = useState({ box, count: 0 });
+  if (shed.box.width !== box.width || shed.box.height !== box.height) setShed({ box, count: 0 });
+  useLayoutEffect(() => {
+    if (!element || shed.count >= SHED.length) return;
+    if (element.scrollHeight > element.clientHeight + 1) setShed((current) => ({ ...current, count: current.count + 1 }));
+  });
+  return (part) => SHED.indexOf(part) < shed.count;
+}
 
 /** How the headline sits against `previous_value`: the direction, and the relative change when there is one. */
 interface Trend {
@@ -158,7 +177,8 @@ export function MetricCard({
 }) {
   const { render, data, value_format } = payload;
   // The sparkline is drawn only while the card is laid out (`isLaidOut`).
-  const [measure, box] = useElementSize();
+  const [measure, box, element] = useElementSize();
+  const leftOut = useShed(element, box);
   if (!data) return <WidgetCannotBeShown texts={texts} problem="metric_card: no data" />;
   const nonFinite = nonFiniteProblemOf('metric_card', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -172,7 +192,7 @@ export function MetricCard({
   const reference = value !== null && typeof data.reference_value === 'number' ? data.reference_value : null;
   // One point per step; a single point draws no line.
   const labels = data.sparkline_labels;
-  const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] }));
+  const steps = leftOut('sparkline') ? [] : (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] }));
   const headline = (
     // The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole.
     <Text typography="kpi" render={<strong />}>
@@ -204,7 +224,8 @@ export function MetricCard({
   const besideNumber = render.change_position === 'headline' && (trendBadge || (asChange && comparison));
   const metaTrend = besideNumber ? null : trendBadge;
   const metaComparison = besideNumber && asChange ? null : comparison;
-  const truncatedCaption = render.value_label_overflow === 'truncate';
+  const oneLine = leftOut('wrap');
+  const truncatedCaption = oneLine || render.value_label_overflow === 'truncate';
   return (
     <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
@@ -219,7 +240,7 @@ export function MetricCard({
         )}
         {/* The trend, the caption and the reference share one line that wraps, so a low card keeps room for its foot. */}
         {metaTrend || render.value_label || metaComparison ? (
-          <div className={truncatedCaption ? `${styles.metricMeta} ${styles.metricMetaTruncated}` : styles.metricMeta}>
+          <div className={[styles.metricMeta, truncatedCaption && styles.metricMetaTruncated, oneLine && styles.metricMetaOneLine].filter(Boolean).join(' ')}>
             {metaTrend}
             {render.value_label ? (
               <Text
@@ -257,7 +278,7 @@ export function MetricCard({
           </AreaChart>
         </ChartContainer>
       ) : null}
-      {render.link ? (
+      {render.link && !leftOut('link') ? (
         <Text typography="meta" render={<p />} className={styles.cardFoot}>
           <SafeLink text={render.link.text} href={render.link.href} texts={texts} />
         </Text>
