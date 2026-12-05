@@ -14,10 +14,10 @@ use crate::domain::roster::RosterSource;
 use crate::domain::seed::{
     KnownBinding, NormalizedEmail, SeedObservationRow, SourceAccountKey, casefold_email,
 };
-use crate::domain::seed_service::{ApplyCounts, SeedStore};
+use crate::domain::seed_service::{ApplyCounts, OrgChartRefresh, SeedStore};
 use crate::infra::db::lock_retry::{self, RetryPolicy};
 use crate::infra::db::tenant_scope::{Tenant, tenant_of};
-use crate::infra::db::{people_repo, resolution_repo, sql_named::bind_named};
+use crate::infra::db::{SeedLockGuard, people_repo, resolution_repo, sql_named::bind_named};
 use crate::infra::metrics::{self, DbQuery};
 
 const APPLY_RETRY: RetryPolicy = RetryPolicy {
@@ -27,12 +27,13 @@ const APPLY_RETRY: RetryPolicy = RetryPolicy {
 
 pub struct MariaDbSeedStore<'a> {
     db: &'a DatabaseConnection,
+    lock: &'a SeedLockGuard,
 }
 
 impl<'a> MariaDbSeedStore<'a> {
     #[must_use]
-    pub fn new(db: &'a DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(db: &'a DatabaseConnection, lock: &'a SeedLockGuard) -> Self {
+        Self { db, lock }
     }
 }
 
@@ -80,6 +81,7 @@ impl SeedStore for MariaDbSeedStore<'_> {
         let started = std::time::Instant::now();
         let result = apply(
             self.db,
+            self.lock,
             ctx,
             author_person_id,
             rows,
@@ -239,15 +241,8 @@ pub async fn roster_employee_ids(
     Ok(pairs)
 }
 
-// Length is the verbatim org_chart CTE string constant, not control flow.
-#[expect(clippy::too_many_lines)]
-async fn rebuild_org_chart(
-    txn: &DatabaseTransaction,
-    tenant_id: Tenant,
-    author_person_id: Uuid,
-) -> anyhow::Result<u64> {
-    const DELETE_ORG_CHART: &str = "DELETE FROM org_chart WHERE insight_tenant_id = ?";
-    const INSERT_ORG_CHART: &str = r"
+const DELETE_ORG_CHART: &str = "DELETE FROM org_chart WHERE insight_tenant_id = ?";
+const INSERT_ORG_CHART: &str = r"
         INSERT INTO org_chart
             (insight_tenant_id, insight_source_type, insight_source_id,
              child_person_id, parent_person_id,
@@ -446,11 +441,141 @@ async fn rebuild_org_chart(
           )
     ";
 
+#[derive(Debug, PartialEq, Eq)]
+struct PersonsExtent {
+    rows: u64,
+    max_id: u64,
+}
+
+async fn persons_extent(
+    txn: &DatabaseTransaction,
+    tenant_bytes: &[u8],
+) -> anyhow::Result<PersonsExtent> {
+    const SQL: &str = "SELECT CAST(COUNT(*) AS UNSIGNED) AS persons_rows, \
+                       CAST(COALESCE(MAX(id), 0) AS UNSIGNED) AS persons_max_id \
+                       FROM persons WHERE insight_tenant_id = ?";
+
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            SQL,
+            [tenant_bytes.to_vec().into()],
+        ))
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("persons extent query returned no row"))?;
+    Ok(PersonsExtent {
+        rows: row.try_get("", "persons_rows")?,
+        max_id: row.try_get("", "persons_max_id")?,
+    })
+}
+
+fn rebuild_inputs(author_person_id: Uuid) -> String {
+    format!("{DELETE_ORG_CHART}\n{INSERT_ORG_CHART}\n{author_person_id}")
+}
+
+// INVARIANT: `persons` is append-only, so an equal row count and max id mean the
+// rows the last rebuild read. A seed that deletes from `persons` breaks the skip.
+async fn org_chart_is_current(
+    txn: &DatabaseTransaction,
+    tenant_bytes: &[u8],
+    extent: &PersonsExtent,
+    inputs: &str,
+) -> anyhow::Result<bool> {
+    const SQL: &str = "SELECT 1 AS hit FROM org_chart_watermark \
+                       WHERE insight_tenant_id = ? AND persons_rows = ? \
+                         AND persons_max_id = ? AND rebuild_sha256 = SHA2(?, 256)";
+
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            SQL,
+            [
+                tenant_bytes.to_vec().into(),
+                extent.rows.into(),
+                extent.max_id.into(),
+                inputs.into(),
+            ],
+        ))
+        .await?;
+    Ok(row.is_some())
+}
+
+async fn record_watermark(
+    txn: &DatabaseTransaction,
+    tenant_bytes: &[u8],
+    extent: &PersonsExtent,
+    inputs: &str,
+) -> anyhow::Result<()> {
+    const SQL: &str = "INSERT INTO org_chart_watermark \
+                       (insight_tenant_id, persons_rows, persons_max_id, rebuild_sha256, rebuilt_at) \
+                       VALUES (?, ?, ?, SHA2(?, 256), UTC_TIMESTAMP(6)) \
+                       ON DUPLICATE KEY UPDATE persons_rows = VALUES(persons_rows), \
+                         persons_max_id = VALUES(persons_max_id), \
+                         rebuild_sha256 = VALUES(rebuild_sha256), rebuilt_at = VALUES(rebuilt_at)";
+
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::MySql,
+        SQL,
+        [
+            tenant_bytes.to_vec().into(),
+            extent.rows.into(),
+            extent.max_id.into(),
+            inputs.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn refresh_org_chart(
+    txn: &DatabaseTransaction,
+    tenant_id: Tenant,
+    author_person_id: Uuid,
+) -> anyhow::Result<OrgChartRefresh> {
     let tenant_bytes = tenant_id.as_bytes().to_vec();
+    let extent = persons_extent(txn, &tenant_bytes).await?;
+    let inputs = rebuild_inputs(author_person_id);
+
+    if org_chart_is_current(txn, &tenant_bytes, &extent, &inputs).await? {
+        tracing::info!(
+            persons_rows = extent.rows,
+            persons_max_id = extent.max_id,
+            "persons-seed apply: org_chart rebuild skipped. The persons rows of the tenant \
+             did not change after the last rebuild."
+        );
+        return Ok(OrgChartRefresh::Skipped);
+    }
+
+    let rows = rebuild_org_chart(txn, &tenant_bytes, author_person_id).await?;
+    record_watermark(txn, &tenant_bytes, &extent, &inputs).await?;
+    Ok(OrgChartRefresh::Rebuilt { rows })
+}
+
+async fn tenant_has_org_chart(
+    txn: &DatabaseTransaction,
+    tenant_bytes: &[u8],
+) -> anyhow::Result<bool> {
+    const SQL: &str = "SELECT 1 AS hit FROM org_chart WHERE insight_tenant_id = ? LIMIT 1";
+
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            SQL,
+            [tenant_bytes.to_vec().into()],
+        ))
+        .await?;
+    Ok(row.is_some())
+}
+
+async fn rebuild_org_chart(
+    txn: &DatabaseTransaction,
+    tenant_bytes: &[u8],
+    author_person_id: Uuid,
+) -> anyhow::Result<u64> {
     let (insert_sql, insert_values) = bind_named(
         INSERT_ORG_CHART,
         &[
-            ("tenant_id", tenant_bytes.clone().into()),
+            ("tenant_id", tenant_bytes.to_vec().into()),
             (
                 "author_person_id",
                 author_person_id.as_bytes().to_vec().into(),
@@ -458,12 +583,17 @@ async fn rebuild_org_chart(
         ],
     )?;
 
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::MySql,
-        DELETE_ORG_CHART,
-        [tenant_bytes.into()],
-    ))
-    .await?;
+    // WORKAROUND: InnoDB gap-locks the empty range of a DELETE that matches no row, and
+    // concurrent first rebuilds of other tenants then deadlock on their inserts.
+    // SAFETY: the snapshot probe is sound because `apply` holds the tenant's `SeedLockGuard`.
+    if tenant_has_org_chart(txn, tenant_bytes).await? {
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            DELETE_ORG_CHART,
+            [tenant_bytes.to_vec().into()],
+        ))
+        .await?;
+    }
     let org_chart = txn
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
@@ -482,12 +612,20 @@ async fn rebuild_org_chart(
 
 pub async fn apply(
     db: &DatabaseConnection,
+    lock: &SeedLockGuard,
     ctx: &SecurityContext,
     author_person_id: Uuid,
     rows: &[SeedObservationRow],
     people: &[PersonChange],
     retained_people: Option<&std::collections::HashSet<Uuid>>,
 ) -> anyhow::Result<ApplyCounts> {
+    let tenant_id = tenant_of(ctx)?;
+    anyhow::ensure!(
+        lock.tenant() == tenant_id,
+        "persons-seed apply refused: the seed lock belongs to tenant {}, the context to tenant {tenant_id}",
+        lock.tenant()
+    );
+
     lock_retry::retry_on_lock_conflict(
         "persons-seed apply",
         &APPLY_RETRY,
@@ -546,12 +684,12 @@ async fn apply_once(
     tracing::info!(inserted, "persons-seed apply: observations inserted");
 
     let people_counts = people_repo::reconcile(&txn, ctx, people, retained_people).await?;
-    let org_chart_rows_rebuilt = rebuild_org_chart(&txn, tenant_id, author_person_id).await?;
+    let org_chart = refresh_org_chart(&txn, tenant_id, author_person_id).await?;
 
     txn.commit().await?;
     Ok(ApplyCounts {
         observations_inserted: inserted,
-        org_chart_rows_rebuilt,
+        org_chart,
         people_opened: people_counts.opened,
         people_closed: people_counts.closed,
         people_unchanged: people_counts.unchanged,
