@@ -111,7 +111,7 @@ export function AccountSearchView() {
   const items = lists
     ? (search.data?.pages ?? []).flatMap((page) => page.items)
     : [];
-  const asked = debounced.trim() !== "" && lists;
+  const searchedTerm = debounced.trim() !== "" && lists;
   const { loading, answersPreviousTerm, unreadPage } = searchListState(search, {
     query,
     debounced,
@@ -273,21 +273,21 @@ export function AccountSearchView() {
               !search.isError ? (
                 <Empty className="mx-auto">
                   <EmptyHeader>
-                    {asked ? null : (
+                    {searchedTerm ? null : (
                       <EmptyMedia variant="icon">
                         <ScanSearch />
                       </EmptyMedia>
                     )}
                     <EmptyTitle>
                       {t(
-                        asked
+                        searchedTerm
                           ? "identities.accounts.no_matches"
                           : "identities.accounts.none_observed",
                       )}
                     </EmptyTitle>
                     <EmptyDescription>
                       {t(
-                        asked
+                        searchedTerm
                           ? "identities.accounts.no_matches_description"
                           : "identities.accounts.none_observed_description",
                       )}
