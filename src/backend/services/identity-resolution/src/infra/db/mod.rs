@@ -29,11 +29,19 @@ mod login_lookup_live_tests;
 #[cfg(test)]
 mod org_chart_rebuild_live_tests;
 #[cfg(test)]
+mod org_chart_skip_live_tests;
+#[cfg(test)]
+mod people_listing_live_tests;
+#[cfg(test)]
 mod person_listing_live_tests;
 #[cfg(test)]
 mod person_roles_live_tests;
 #[cfg(test)]
+mod persons_append_only_tests;
+#[cfg(test)]
 mod profile_resolve_live_tests;
+#[cfg(test)]
+mod roles_live_tests;
 #[cfg(test)]
 mod roster_email_live_tests;
 #[cfg(test)]
@@ -122,6 +130,10 @@ impl SeedLockGuard {
         } else {
             Ok(None)
         }
+    }
+
+    pub(crate) fn tenant(&self) -> tenant_scope::Tenant {
+        self.tenant_id
     }
 
     pub async fn release(self) {
