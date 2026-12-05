@@ -50,6 +50,7 @@ pub(crate) struct RosterMember {
     pub(crate) name: String,
     pub(crate) job_title: Option<String>,
     pub(crate) job_title_source: Option<String>,
+    pub(crate) claims: Vec<(String, String)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,6 +102,11 @@ impl NamedPerson {
             ),
             job_title,
             job_title_source,
+            claims: self
+                .job_title_claims
+                .iter()
+                .map(|claim| (claim.source_type.clone(), claim.job_title.clone()))
+                .collect(),
         }
     }
 }
@@ -125,6 +131,7 @@ fn member_without_title(person: Uuid, name: String) -> RosterMember {
         name,
         job_title: None,
         job_title_source: None,
+        claims: Vec::new(),
     }
 }
 

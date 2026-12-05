@@ -269,6 +269,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
     assert_eq!(
         names,
         [
+            "activate_scoring_config",
             "add_to_folder",
             "arrange_dashboard",
             "create_alert",
@@ -292,6 +293,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "make_metric_not_personal",
             "make_metric_personal",
             "preview_alert",
+            "preview_scoring_cohorts",
             "put_dashboard",
             "put_dataset",
             "put_metric",

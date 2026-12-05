@@ -259,6 +259,36 @@ async fn save_config(
     Ok(Json(json!({ "version": version })).into_response())
 }
 
+pub(crate) async fn service_token(state: &AppState) -> Result<Bearer, CanonicalError> {
+    service_bearer(state).await
+}
+
+pub(crate) async fn store_plan(
+    state: &AppState,
+    caller: &Caller,
+    mut document: Value,
+    expected_version: Option<u64>,
+) -> Result<(u64, crate::domain::scoring::plan::ScoringPlan), CanonicalError> {
+    let plan = crate::domain::scoring::plan::ScoringPlan::parse(document.clone())
+        .map_err(|error| config_error(&error))?;
+    if let Some(object) = document.as_object_mut() {
+        object.insert("schema_version".to_owned(), Value::from(2));
+        object.insert(
+            "scoring_compat_id".to_owned(),
+            Value::String(plan.scoring_compat_id.clone()),
+        );
+    }
+    for cohort in &plan.cohorts {
+        require_shared_factors(state, caller, &cohort.formula).await?;
+    }
+    let version = state
+        .scoring()
+        .insert_config(&document, &caller.person.to_string(), expected_version)
+        .await
+        .map_err(|error| store_error(&error))?;
+    Ok((version, plan))
+}
+
 pub(crate) async fn store_config(
     state: &AppState,
     caller: &Caller,
