@@ -110,6 +110,27 @@ fn every_chart_that_writes_its_values_turns_them_off_with_a_flag_only() {
 }
 
 #[test]
+fn a_table_turns_off_its_row_numbers_with_a_flag_only() {
+    for (row_numbers, accepted) in [
+        (json!(false), true),
+        (json!(true), true),
+        (json!("false"), false),
+        (json!(0), false),
+    ] {
+        let parsed: Result<Widget, _> = serde_json::from_value(json!({
+            "type": "table", "metric": "lines_per_day", "columns": ["day", "total_lines"],
+            "row_numbers": row_numbers
+        }));
+
+        assert_eq!(
+            parsed.is_ok(),
+            accepted,
+            "a table with row_numbers {row_numbers}"
+        );
+    }
+}
+
+#[test]
 fn a_bar_colours_its_series_values_with_named_tones() {
     let drawn = widget(json!({
         "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",

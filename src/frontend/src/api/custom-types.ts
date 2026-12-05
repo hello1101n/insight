@@ -19,6 +19,7 @@ export type TableColumn =
 export interface TableWidget extends WidgetBase {
   type: "table";
   columns: TableColumn[];
+  row_numbers?: boolean;
 }
 
 export interface Target {

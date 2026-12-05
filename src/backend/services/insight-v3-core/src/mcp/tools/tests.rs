@@ -338,6 +338,7 @@ fn put_widget_tells_a_client_the_options_of_a_chart_and_a_stat() {
     for option in [
         "`horizontal: true`",
         "`stack: \"percent\"`",
+        "\"row_numbers\": false",
         "\"target\": {\"value\": 60",
         "\"compare\": {\"better\": \"lower\"}",
     ] {

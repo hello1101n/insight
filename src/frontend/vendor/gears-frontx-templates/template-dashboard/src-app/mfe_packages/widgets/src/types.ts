@@ -153,6 +153,8 @@ export interface GridRender {
   search?: boolean;
   /** `shared` (the default): the columns share the grid's width and a long value wraps; `content`: each column is as wide as its widest value, on one line. */
   column_widths?: 'shared' | 'content';
+  /** A first column that numbers the shown rows from 1, in the shown order across sorts and pages; not sortable. */
+  row_numbers?: boolean;
 }
 
 /** A grid value drawn as a link through the shared link rule of the widgets. */

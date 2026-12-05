@@ -119,6 +119,12 @@ enum Widget {
         columns: Vec<TableColumn>,
         #[serde(default)]
         detail: Option<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `row_numbers` that is not a flag"
+        )]
+        row_numbers: bool,
     },
     Line {
         metric: String,
@@ -589,6 +595,7 @@ pub(crate) enum WidgetError {
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
          table column is a column name, {{\"column\": <name>, \"show\": \"sparkline\"}} or \
          {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
+         table numbers its rows, and `row_numbers: false` turns the numbers off; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
          to stack by; a bar, line, area, heatmap or funnel writes its values on the chart, \

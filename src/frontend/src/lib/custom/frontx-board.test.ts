@@ -873,7 +873,7 @@ describe("frontxBoard", () => {
     }
   });
 
-  it("sizes each table column to its widest value, and shows every row a table gets on one page", () => {
+  it("sizes each table column to its widest value, numbers its rows, and shows every row a table gets on one page", () => {
     const [table] = cells([{ widget: "table" }]);
 
     expect(table.widget.render).toEqual({
@@ -883,7 +883,17 @@ describe("frontxBoard", () => {
       ],
       column_widths: "content",
       page_sizes: [500],
+      row_numbers: true,
     });
+  });
+
+  it("numbers no row of a table with row_numbers false", () => {
+    const board = frontxBoard("board", read([{ widget: "plain" }]), [
+      widget("plain", { ...WIDGETS.table.body, row_numbers: false } as Widget),
+    ]);
+    const [table] = dashboardOf(board).layout.cells;
+
+    expect(table.widget.render).not.toHaveProperty("row_numbers");
   });
 
   it("draws a pie whole, with each slice's value and share in the legend beside it and no label in a slice", () => {
