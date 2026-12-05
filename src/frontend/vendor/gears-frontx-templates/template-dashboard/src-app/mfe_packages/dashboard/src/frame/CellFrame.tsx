@@ -278,7 +278,6 @@ export function CellFrame({
   largerView,
   texts = DEFAULT_FRAME_TEXTS,
   frame = true,
-  size = 'default',
   onRetry,
   actions,
 }: {
@@ -286,8 +285,6 @@ export function CellFrame({
   onRetry?: () => void;
   /** `false`: no card, header or larger-view button; the states and the widget sit straight in the grid cell. */
   frame?: boolean;
-  /** The kit Card size: `sm` takes less padding, gap and title size, so a low cell keeps more room for its widget. */
-  size?: 'default' | 'sm';
   title?: string;
   /** `truncate` keeps the title on one line ended in an ellipsis, with the full title as its hover title. */
   titleOverflow?: 'wrap' | 'truncate';
@@ -328,7 +325,7 @@ export function CellFrame({
       aria-label={title || undefined}
       aria-describedby={subtitle ? subtitleId : undefined}
       data-cell-frame="card"
-      size={size}
+      size="sm"
       className={styles.cell}
       aria-busy={state === 'loading' || undefined}
     >
