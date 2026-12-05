@@ -2,7 +2,7 @@ import { Label, Pie, PieChart as RechartsPieChart, type PieLabelRenderProps } fr
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
-import { formatValue, textOf, nonFiniteProblemOf } from '../format';
+import { formatValue, textOf, nonFiniteProblemOf, percentOfShare } from '../format';
 import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { PieData, PieRender } from '../types';
 import { PALETTE, legendOf } from './legend';
@@ -16,6 +16,13 @@ import styles from '../widgets.module.css';
 
 /** The narrowest compact pie that keeps its legend beside it. */
 const PIE_SIDE_LEGEND_WIDTH = 240;
+
+/** The decimals, up to two, that a share's percent needs once rounded to hundredths: 3.9% needs one, 30.77% two. */
+function shareDecimalsOf(share: number | null): number {
+  const hundredths = share === null ? 0 : Math.round(percentOfShare(share * 100));
+  if (!Number.isFinite(hundredths) || hundredths % 100 === 0) return 0;
+  return hundredths % 10 === 0 ? 1 : 2;
+}
 
 /** A radius as Recharts takes it: a percentage stays a string, a pixel value becomes a number. */
 const radiusOf = (value: string | undefined) => (value === undefined ? undefined : value.endsWith('px') ? Number.parseFloat(value) : value);
@@ -131,7 +138,9 @@ export function PieChart({
   // the largest number (two slices of 1e308) is left out of both.
   const sum = data.slices.reduce((total, slice) => total + (slice.value ?? 0), 0);
   const shareOf = (value: number | null) => (value === null || !Number.isFinite(sum) || sum === 0 ? null : value / sum);
-  const shareText = (value: number | null) => formatValue(shareOf(value), { value_type: 'percent' }, locale);
+  // Every share of one pie takes the decimals of its most precise share, so 3.90% stands beside 30.77%, not 3.9%.
+  const shareDecimals = Math.max(0, ...data.slices.map((slice) => shareDecimalsOf(shareOf(slice.value))));
+  const shareText = (value: number | null) => formatValue(shareOf(value), { value_type: 'percent', decimals: shareDecimals }, locale);
   // Every slice is in the legend with its label and value, and its share under legend_share; a null or zero slice has no
   // size but keeps its entry.
   const legendText = (slice: PieData['slices'][number]) => {
