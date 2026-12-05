@@ -16,12 +16,8 @@ use super::error::{config_error, evidence_unavailable, invalid, invalid_error};
 
 const CURSOR_VERSION: u8 = 3;
 
-// SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
-// subquery is Nullable-typed, which makes `concat` return
-// Nullable(String) and the row decode fail against this String field.
-//
-// INVARIANT: every read is the caller's tenant — the id rides in
-// the cursor the caller holds, so it must not count another's rows.
+// SAFETY: coalesce each Nullable scalar subquery and CAST, or the String field fails to decode.
+// INVARIANT: filter every subquery by the caller's tenant; the result rides in the caller's cursor.
 const IDENTITY_WATERMARK_SQL: &str = "SELECT CAST(concat(\
      toString(coalesce((SELECT count() FROM identity.identity_persons \
          WHERE insight_tenant_id = ?), 0)), ':', \
