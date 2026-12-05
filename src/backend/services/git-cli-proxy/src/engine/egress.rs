@@ -24,6 +24,7 @@ const HOST_UNREACHABLE: u8 = 4;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
@@ -118,8 +119,7 @@ async fn relay<R: Resolve>(
         .into_iter()
         .map(|address| SocketAddr::new(address, destination.port))
         .collect();
-    let connecting = TcpStream::connect(targets.as_slice());
-    let Ok(Ok(origin)) = tokio::time::timeout_at(dial_deadline, connecting).await else {
+    let Some(origin) = dial(&targets, dial_deadline, TcpStream::connect).await else {
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     reply(&mut client, SUCCEEDED).await?;
@@ -139,6 +139,29 @@ async fn splice(mut client: TcpStream, mut origin: TcpStream) -> io::Result<()> 
         uploaded = tokio::io::copy(&mut client_read, &mut origin_write) => uploaded.map(drop),
         Err(e) = download => Err(e),
     }
+}
+
+async fn dial<C, F>(
+    targets: &[SocketAddr],
+    deadline: Instant,
+    connect: impl Fn(SocketAddr) -> F,
+) -> Option<C>
+where
+    F: Future<Output = io::Result<C>>,
+{
+    let (last, fallbacks) = targets.split_last()?;
+    for (index, &target) in fallbacks.iter().enumerate() {
+        let untried = u32::try_from(targets.len() - index).unwrap_or(u32::MAX);
+        let share = deadline.saturating_duration_since(Instant::now()) / untried;
+        let attempt = tokio::time::timeout(share.min(ATTEMPT_TIMEOUT), connect(target));
+        if let Ok(Ok(origin)) = attempt.await {
+            return Some(origin);
+        }
+    }
+    tokio::time::timeout_at(deadline, connect(*last))
+        .await
+        .ok()?
+        .ok()
 }
 
 async fn resolve<R: Resolve>(host: &str, resolver: &R) -> io::Result<Vec<IpAddr>> {
@@ -513,6 +536,42 @@ mod tests {
         );
         assert_eq!(reply_status(&mut git).await?, HOST_UNREACHABLE);
         Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_falls_through_to_the_next() {
+        let silent = SocketAddr::from(([192, 0, 2, 1], 443));
+        let answering = SocketAddr::from(([198, 51, 100, 1], 443));
+        let connect = |target| async move {
+            if target == silent {
+                return std::future::pending().await;
+            }
+            Ok(target)
+        };
+
+        let dialed = dial(&[silent, answering], Instant::now() + DIAL_TIMEOUT, connect).await;
+
+        assert_eq!(
+            dialed,
+            Some(answering),
+            "the guard spent the dial budget on an address that never answers"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dial_no_address_answers_ends_within_the_dial_budget() {
+        let targets: Vec<SocketAddr> = (1..=10)
+            .map(|host| SocketAddr::from(([192, 0, 2, host], 443)))
+            .collect();
+        let never = |_| std::future::pending::<io::Result<()>>();
+
+        let dialing = dial(&targets, Instant::now() + DIAL_TIMEOUT, never);
+        let dialed = tokio::time::timeout(DIAL_TIMEOUT + Duration::from_secs(1), dialing).await;
+
+        assert!(
+            matches!(dialed, Ok(None)),
+            "the guard dialed past its budget: {dialed:?}"
+        );
     }
 
     #[tokio::test]
