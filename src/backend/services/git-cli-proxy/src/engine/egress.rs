@@ -126,8 +126,8 @@ async fn relay<R: Resolve>(
     tokio::time::timeout_at(retired_at, splice(client, origin)).await?
 }
 
-// INVARIANT: only git closing its side ends the relay, so an origin that never
-// closes cannot hold it, and an origin that closes first loses git no bytes.
+// INVARIANT: the relay ends when git closes its side, or at the heavy budget if the
+// origin has stopped reading; an origin that closes first loses git no bytes.
 async fn splice(mut client: TcpStream, mut origin: TcpStream) -> io::Result<()> {
     let (mut client_read, mut client_write) = client.split();
     let (mut origin_read, mut origin_write) = origin.split();
