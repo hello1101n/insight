@@ -85,8 +85,6 @@ pub struct GearConfig {
 
     pub visibility_policy: VisibilityPolicy,
 
-    pub redis_url: String,
-
     pub metric_catalog: MetricCatalogConfig,
 
     pub usage: UsageConfig,
@@ -111,7 +109,6 @@ impl Default for GearConfig {
             clickhouse_password: None,
             identity_url: String::new(),
             visibility_policy: VisibilityPolicy::default(),
-            redis_url: String::new(),
             metric_catalog: MetricCatalogConfig::default(),
             usage: UsageConfig::default(),
             ai_assist: AiAssistConfig::default(),
