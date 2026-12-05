@@ -591,8 +591,9 @@ pub(crate) enum WidgetError {
          {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
-         to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
-         and `labels: false` turns them off; a line or an area may add a \
+         to stack by; a bar, line, area, heatmap or funnel writes its values on the chart, \
+         and `labels: false` turns them off; a pie shows the value and the share of each \
+         slice in its legend, and `labels: false` leaves out the share; a line or an area may add a \
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \

@@ -112,6 +112,8 @@ export interface PieRender {
   center_label?: string;
   /** What a slice writes on itself: `value`, `share` of the sum, or `none` (the default); a slice too small for it writes nothing. */
   slice_labels?: 'none' | 'value' | 'share';
+  /** Each legend item, and the tooltip, also writes the slice's share of the sum after its value. */
+  legend_share?: boolean;
 }
 
 export interface PieData {

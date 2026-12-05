@@ -638,10 +638,10 @@ describe("frontxBoard", () => {
       "point_labels",
     ],
     [
-      "a pie, as each slice's share",
+      "a pie, as each slice's share in its legend",
       { type: "pie", metric: "m", label: "state", value: "count" },
-      { slice_labels: "share" },
-      "slice_labels",
+      { legend_share: true },
+      "legend_share",
     ],
     [
       "a matrix heatmap",
@@ -886,13 +886,13 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("draws a pie whole, with its legend beside it", () => {
+  it("draws a pie whole, with each slice's value and share in the legend beside it and no label in a slice", () => {
     const [pie] = cells([{ widget: "pie" }]);
 
     expect(pie.widget.render).toEqual({
       radius: ["80%"],
       legend_position: "right",
-      slice_labels: "share",
+      legend_share: true,
       drill_down: "host",
     });
   });

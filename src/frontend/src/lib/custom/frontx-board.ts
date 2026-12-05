@@ -837,7 +837,7 @@ function drawn(
         render: {
           radius: ["80%"],
           legend_position: "right",
-          ...(widget.labels !== false ? { slice_labels: "share" } : {}),
+          ...(widget.labels !== false ? { legend_share: true } : {}),
         },
         transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': (r[l] == null ? dyn(${cel(NO_NAME)}) : dyn(r[l])), 'value': ${number("r", "v", isPercent(shown))}})}))`,
       };
