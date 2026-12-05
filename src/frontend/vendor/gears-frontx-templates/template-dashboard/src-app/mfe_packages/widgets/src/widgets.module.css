@@ -245,8 +245,8 @@
   gap: var(--space-2);
   flex: 1;
   min-block-size: 0;
-  /* The sparkline takes only the room the number leaves; nothing draws past the card, and a head and foot taller than a low card scroll. */
-  overflow: hidden auto;
+  /* The sparkline takes only the room the number leaves. A card too short for its parts leaves some out (useShed), so it never scrolls. */
+  overflow: hidden;
 }
 
 /* A card with a sparkline keeps a floor height for it: a cell too low for the head and the floor scrolls, and the sparkline never draws at 0 px. */
@@ -284,6 +284,19 @@
 
 .metricMetaTruncated {
   min-inline-size: 0;
+}
+
+/* A card too short for a second line keeps its trend, caption and reference on one: the badges keep their width and the caption takes an ellipsis. */
+.metricMetaOneLine {
+  flex-wrap: nowrap;
+}
+
+.metricMetaOneLine > * {
+  flex-shrink: 0;
+}
+
+.metricMetaOneLine > .metricCaptionTruncated {
+  flex-shrink: 1;
 }
 
 .metricMeta {

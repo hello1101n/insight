@@ -413,6 +413,7 @@ function Cell({
   return (
     <CellFrame
       frame={frame}
+      size={cell.height === 'high' ? 'default' : 'sm'}
       title={cell.widget.title}
       titleOverflow={cell.widget.title_overflow}
       subtitleOverflow={cell.widget.subtitle_overflow}
