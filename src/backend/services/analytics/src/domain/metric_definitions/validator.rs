@@ -20,7 +20,7 @@ use crate::domain::metric_drilldown::with_system_evidence_query_limits;
 
 mod coverage;
 
-const PROBE_WINDOW_DAYS: u32 = 35;
+const PROBE_DAYS_BEFORE_NEWEST_ROW: u32 = 35;
 const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_mins(5);
 
 #[derive(Clone)]
@@ -903,7 +903,7 @@ fn evidence_window_start(observed_dates: &HashMap<String, NaiveDate>) -> Option<
     observed_dates
         .values()
         .min()
-        .map(|date| *date - chrono::Duration::days(i64::from(PROBE_WINDOW_DAYS)))
+        .map(|date| *date - chrono::Duration::days(i64::from(PROBE_DAYS_BEFORE_NEWEST_ROW)))
 }
 
 fn evidence_contract_violation(
@@ -1003,7 +1003,11 @@ fn parse_probe_date(raw: &str, measure_key: &str) -> Result<NaiveDate, clickhous
 
 fn dimension_coverage_sql(database: &str, table: &str, measure_count: usize) -> String {
     let per_measure = (0..measure_count)
-        .map(|_| format!("(measure_key = ? AND metric_date >= toDate(?) - {PROBE_WINDOW_DAYS})"))
+        .map(|_| {
+            format!(
+                "(measure_key = ? AND metric_date >= toDate(?) - {PROBE_DAYS_BEFORE_NEWEST_ROW})"
+            )
+        })
         .collect::<Vec<_>>()
         .join(" OR ");
     format!(
@@ -1188,7 +1192,7 @@ mod tests {
         let cov = dimension_coverage_sql("insight", "ai_metric_observations", 3);
         assert_eq!(cov.matches("measure_key = ?").count(), 3);
         assert_eq!(cov.matches(" OR ").count(), 2);
-        assert!(cov.contains(&format!("toDate(?) - {PROBE_WINDOW_DAYS}")));
+        assert!(cov.contains(&format!("toDate(?) - {PROBE_DAYS_BEFORE_NEWEST_ROW}")));
     }
 
     fn granularity(measure_key: &str, value: Option<&str>) -> SourceMeasureEvidence {
@@ -1284,7 +1288,10 @@ mod tests {
         ]);
         assert_eq!(
             evidence_window_start(&observed),
-            Some(date("2026-01-15") - chrono::Duration::days(i64::from(PROBE_WINDOW_DAYS)))
+            Some(
+                date("2026-01-15")
+                    - chrono::Duration::days(i64::from(PROBE_DAYS_BEFORE_NEWEST_ROW))
+            )
         );
     }
 

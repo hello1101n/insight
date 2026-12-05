@@ -184,7 +184,7 @@ async fn roster_names(
     let _permit = acquire_query_permit().await?;
     let names = tokio::time::timeout(
         QUERY_TIMEOUT,
-        person_names::lookup_bounded(&state.ch, ctx, &ids, with_evidence_query_limits),
+        person_names::lookup_bounded_or_empty(&state.ch, ctx, &ids, with_evidence_query_limits),
     )
     .await
     .unwrap_or_else(|_| {
