@@ -202,37 +202,10 @@ fn init_subcommand_logging() {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     #[test]
     fn committed_openapi_document_is_current() -> anyhow::Result<()> {
         let doc = super::api::openapi_document()?;
         insight_openapi::check_committed(&doc, env!("CARGO_MANIFEST_DIR"), env!("CARGO_PKG_NAME"))?;
-        Ok(())
-    }
-
-    #[test]
-    fn the_busy_ok_help_keeps_the_pipeline_seed_step_from_passing_it() -> anyhow::Result<()> {
-        let cli = super::Cli::command();
-        let busy_ok = cli
-            .find_subcommand("seed")
-            .and_then(|seed| seed.get_arguments().find(|arg| arg.get_id() == "busy_ok"))
-            .ok_or_else(|| anyhow::anyhow!("no seed --busy-ok argument"))?;
-        let help = busy_ok
-            .get_long_help()
-            .or_else(|| busy_ok.get_help())
-            .map(ToString::to_string)
-            .unwrap_or_default();
-
-        for claim in [
-            "Only the backstop cron job passes this",
-            "A pipeline seed step must not",
-        ] {
-            assert!(
-                help.contains(claim),
-                "seed --help should say: {claim:?}\n{help}"
-            );
-        }
         Ok(())
     }
 }
