@@ -305,7 +305,6 @@ async fn collect_export_rows(
         "metric-drilldown:export:{}",
         validated.plan.definition.key()
     );
-    let started = Instant::now();
     let Ok(fetched) = tokio::time::timeout_at(
         deadline,
         fetch_rows(
@@ -318,11 +317,6 @@ async fn collect_export_rows(
     )
     .await
     else {
-        metrics::record_query(
-            QueryKind::DrilldownExport,
-            QueryOutcome::Error,
-            started.elapsed(),
-        );
         return Err(export_limit("Export exceeded the execution time limit."));
     };
     let rows = match fetched? {
@@ -457,15 +451,42 @@ async fn fetch_rows(
     kind: QueryKind,
     log_comment: &str,
 ) -> Result<EvidenceRead, CanonicalError> {
-    let started = Instant::now();
+    let timer = QueryTimer::start(kind, metrics::record_query);
     let result = fetch_rows_inner(state, ctx, req, kind, log_comment).await;
 
-    let outcome = match &result {
+    timer.finish(match &result {
         Ok(_) => QueryOutcome::Success,
         Err(_) => QueryOutcome::Error,
-    };
-    metrics::record_query(kind, outcome, started.elapsed());
+    });
     result
+}
+
+struct QueryTimer {
+    kind: QueryKind,
+    started: Instant,
+    outcome: QueryOutcome,
+    record: fn(QueryKind, QueryOutcome, Duration),
+}
+
+impl QueryTimer {
+    fn start(kind: QueryKind, record: fn(QueryKind, QueryOutcome, Duration)) -> Self {
+        Self {
+            kind,
+            started: Instant::now(),
+            outcome: QueryOutcome::Error,
+            record,
+        }
+    }
+
+    fn finish(mut self, outcome: QueryOutcome) {
+        self.outcome = outcome;
+    }
+}
+
+impl Drop for QueryTimer {
+    fn drop(&mut self) {
+        (self.record)(self.kind, self.outcome, self.started.elapsed());
+    }
 }
 
 async fn fetch_rows_inner(
@@ -658,6 +679,42 @@ mod tests {
         assert_eq!(
             refused,
             Some(axum::http::StatusCode::TOO_MANY_REQUESTS.as_u16())
+        );
+    }
+
+    thread_local! {
+        static RECORDED: std::cell::RefCell<Vec<QueryOutcome>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn remember(_: QueryKind, outcome: QueryOutcome, _: Duration) {
+        RECORDED.with(|recorded| recorded.borrow_mut().push(outcome));
+    }
+
+    #[tokio::test]
+    async fn a_fetch_cut_off_before_it_returns_still_records_an_error() {
+        let cut_off = tokio::time::timeout(Duration::ZERO, async {
+            let _timer = QueryTimer::start(QueryKind::DrilldownExport, remember);
+            std::future::pending::<()>().await;
+        })
+        .await;
+
+        assert!(cut_off.is_err(), "the fetch should not have returned");
+        let recorded = RECORDED.with(std::cell::RefCell::take);
+        assert!(
+            matches!(recorded.as_slice(), [QueryOutcome::Error]),
+            "a cut-off fetch should record one error, got {recorded:?}"
+        );
+    }
+
+    #[test]
+    fn a_finished_fetch_records_its_own_outcome_once() {
+        QueryTimer::start(QueryKind::DrilldownPage, remember).finish(QueryOutcome::Success);
+
+        let recorded = RECORDED.with(std::cell::RefCell::take);
+        assert!(
+            matches!(recorded.as_slice(), [QueryOutcome::Success]),
+            "a finished fetch should record its outcome once, got {recorded:?}"
         );
     }
 
