@@ -1,4 +1,4 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Extension, Query};
@@ -16,9 +16,8 @@ const VIEW: &str = "insight.bronze_insert_events";
 
 const MAX_POINTS: usize = 50_000;
 
-const MAX_CONCURRENT_READS: usize = 4;
+pub(crate) const MAX_CONCURRENT_READS: usize = 4;
 const ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-static READ_SEMAPHORE: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_READS));
 
 pub(crate) fn aggregation_settings() -> [(&'static str, String); 2] {
     [
@@ -127,23 +126,32 @@ impl Series {
     }
 }
 
-fn parse_scope(raw: Option<&str>) -> Result<Option<String>, CanonicalError> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BronzeDatabase(String);
+
+impl BronzeDatabase {
+    fn parse(raw: &str) -> Option<Self> {
+        let shaped = raw.len() <= 128
+            && raw.starts_with("bronze_")
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        shaped.then(|| Self(raw.to_owned()))
+    }
+}
+
+fn parse_scope(raw: Option<&str>) -> Result<Option<BronzeDatabase>, CanonicalError> {
     let Some(scope) = raw.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let shaped = scope.len() <= 128
-        && scope.starts_with("bronze_")
-        && scope
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if !shaped {
-        return Err(violation(
+    let database = BronzeDatabase::parse(scope).ok_or_else(|| {
+        violation(
             "scope",
             "expected a bronze database name, e.g. bronze_bamboohr",
             "MALFORMED",
-        ));
-    }
-    Ok(Some(scope.to_owned()))
+        )
+    })?;
+    Ok(Some(database))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,7 +281,7 @@ pub(crate) fn intensity_sql(grain: Grain, series: Series, scoped: bool) -> Strin
 pub(crate) struct IntensityPlan {
     pub(crate) grain: Grain,
     pub(crate) series: Series,
-    pub(crate) scope: Option<String>,
+    pub(crate) scope: Option<BronzeDatabase>,
     pub(crate) window: Window,
 }
 
@@ -313,7 +321,7 @@ pub async fn get_ingestion_intensity(
     let to = Window::bound(window.to);
     // INVARIANT: the permit is held across the `.await` below, so it bounds the
     // reads actually in flight rather than the calls that started one.
-    let _permit = acquire_read_permit().await?;
+    let _permit = acquire_read_permit(&state.ingestion_read_slots).await?;
 
     let mut request = state
         .ch
@@ -322,8 +330,8 @@ pub async fn get_ingestion_intensity(
         request = request.with_setting(setting, value);
     }
     request = request.bind(from.clone()).bind(to.clone());
-    if let Some(ref database) = scope {
-        request = request.bind(database.clone());
+    if let Some(BronzeDatabase(database)) = &scope {
+        request = request.bind(database);
     }
 
     let mut points = request
@@ -338,19 +346,21 @@ pub async fn get_ingestion_intensity(
         series,
         from,
         to,
-        scope,
+        scope: scope.map(|BronzeDatabase(database)| database),
         truncated,
         points,
     }))
 }
 
-async fn acquire_read_permit() -> Result<tokio::sync::SemaphorePermit<'static>, CanonicalError> {
-    tokio::time::timeout(ACQUIRE_TIMEOUT, READ_SEMAPHORE.acquire())
+async fn acquire_read_permit(
+    slots: &Semaphore,
+) -> Result<tokio::sync::SemaphorePermit<'_>, CanonicalError> {
+    tokio::time::timeout(ACQUIRE_TIMEOUT, slots.acquire())
         .await
         .map_err(|_| {
             tracing::warn!(
                 capacity = MAX_CONCURRENT_READS,
-                available = READ_SEMAPHORE.available_permits(),
+                available = slots.available_permits(),
                 "ingestion intensity read capacity exhausted"
             );
             read_busy()
