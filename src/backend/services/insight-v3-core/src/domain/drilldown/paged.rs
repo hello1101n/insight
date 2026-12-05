@@ -7,7 +7,7 @@ use super::point::Equality;
 use crate::domain::query::metric_query::{CompiledQuery, FilterBind, TWIN_COLUMN};
 
 const INNERMOST: &str = "__i";
-const NEXT_PAGE_PROBE_ROWS: usize = 1;
+pub(super) const NEXT_PAGE_PROBE_ROWS: usize = 1;
 
 pub(super) fn wrap(
     inner: &CompiledQuery,

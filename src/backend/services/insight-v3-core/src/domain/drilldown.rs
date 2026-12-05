@@ -223,7 +223,7 @@ impl Drilldowns<'_> {
             .await
             .map_err(|error| DrilldownError::Custom(CustomError::Run(error)))?;
 
-        let next_cursor = if rows.len() > limit {
+        let next_cursor = if rows.len() >= limit.saturating_add(paged::NEXT_PAGE_PROBE_ROWS) {
             rows.truncate(limit);
             match rows.last() {
                 Some(last) => Some(cursor::encode(
