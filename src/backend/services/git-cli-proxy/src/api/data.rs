@@ -358,12 +358,14 @@ pub async fn list_file_changes(
                 },
             )?;
 
-            let read_through = file_stats.shas_read.min(texts.shas_read);
             let (items, early_cursor) = emit_file_changes(
                 window,
                 &file_stats.by_sha,
                 &mut texts.by_sha,
-                read_through,
+                Reads {
+                    numstat: file_stats.shas_read,
+                    patches: texts.shas_read,
+                },
                 RowCaps::DEFAULT,
             );
 
@@ -391,13 +393,20 @@ impl RowCaps {
     };
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Reads {
+    numstat: usize,
+    patches: usize,
+}
+
 fn emit_file_changes(
     window: Vec<commits::CommitKey>,
     file_stats: &HashMap<String, Vec<numstat::FileStat>>,
     texts: &mut HashMap<String, patches::CommitPatches>,
-    read_through: usize,
+    reads: Reads,
     caps: RowCaps,
 ) -> (Vec<FileChangeRow>, Option<(String, String)>) {
+    let read_through = reads.numstat.min(reads.patches);
     let mut items: Vec<FileChangeRow> = Vec::new();
     let mut patch_bytes = 0usize;
     let mut last_complete: Option<(String, String)> = None;
@@ -957,7 +966,10 @@ mod tests {
         }
     }
 
-    const ALL_READ: usize = usize::MAX;
+    const ALL_READ: Reads = Reads {
+        numstat: usize::MAX,
+        patches: usize::MAX,
+    };
 
     type Scenario = (
         Vec<commits::CommitKey>,
@@ -1022,7 +1034,7 @@ mod tests {
             vec![early, next.clone()],
             &stats,
             &mut texts.clone(),
-            2,
+            ALL_READ,
             caps,
         );
         assert_eq!(rows.len(), 1, "only the first commit fits");
@@ -1140,7 +1152,11 @@ mod tests {
             max_rows: 4,
             max_patch_bytes: usize::MAX,
         };
-        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), 2, caps);
+        let reads = Reads {
+            numstat: 2,
+            patches: usize::MAX,
+        };
+        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), reads, caps);
 
         assert_eq!(rows.len(), 4, "exactly the cap was read and emitted");
         assert_eq!(
@@ -1154,8 +1170,12 @@ mod tests {
     fn a_commit_whose_patch_text_was_never_read_ends_the_page_before_it() {
         let (window, stats, mut texts) = scenario(3, 1, 1);
         texts.remove("sha0002");
+        let reads = Reads {
+            numstat: 3,
+            patches: 2,
+        };
         let (rows, cursor) =
-            emit_file_changes(window, &stats, &mut texts.clone(), 2, RowCaps::DEFAULT);
+            emit_file_changes(window, &stats, &mut texts.clone(), reads, RowCaps::DEFAULT);
 
         assert_eq!(rows.len(), 2);
         assert_eq!(cursor.map(|(_, sha)| sha), Some("sha0001".to_owned()));

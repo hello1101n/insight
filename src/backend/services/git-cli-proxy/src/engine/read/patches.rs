@@ -20,7 +20,7 @@ const PATCH_BATCH: usize = 128;
 #[cfg(test)]
 pub(super) const PATCH_BATCH: usize = 2;
 
-pub async fn read(
+pub(crate) async fn read(
     runner: &GitRunner,
     git_dir: &Path,
     shas: &[String],

@@ -68,7 +68,7 @@ pub(crate) const SHA256_HEX_LEN: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitKey {
     pub committed_date: String,
-    pub ordinal: Ordinal,
+    pub(crate) ordinal: Ordinal,
     pub sha: String,
     pub parent_count: usize,
 }
@@ -86,7 +86,7 @@ impl CommitKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Ordinal(String);
+pub(crate) struct Ordinal(String);
 
 impl Ordinal {
     #[must_use]

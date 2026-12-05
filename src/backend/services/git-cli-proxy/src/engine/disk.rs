@@ -125,7 +125,7 @@ pub fn volume_available_bytes(path: &Path) -> Option<u64> {
 }
 
 impl Budget {
-    pub const UNBOUNDED: Self = Self {
+    pub(crate) const UNBOUNDED: Self = Self {
         total_bytes: u64::MAX,
     };
 

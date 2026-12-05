@@ -50,7 +50,7 @@ pub(crate) struct Observation {
 }
 
 #[derive(Debug)]
-pub enum Fold {
+pub(crate) enum Fold {
     Rows(Vec<AuthorRow>),
     CredentialsOnly,
 }

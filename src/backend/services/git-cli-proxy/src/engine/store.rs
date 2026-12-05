@@ -651,7 +651,7 @@ impl RepoStore {
             last_accessed_at_epoch_s: now,
             size_bytes: cloned_bytes,
             skeleton_bytes: cloned_bytes,
-            skeleton_packs: Some(pack_names(git_dir).into_iter().collect()),
+            skeleton_packs: recorded_skeleton(git_dir),
             generation: 1,
             incarnation: self.mint_incarnation(),
             cred_fingerprints: vec![creds.fingerprint()],
@@ -890,7 +890,7 @@ impl RepoStore {
                 .map_or_else(|| self.mint_incarnation(), |m| m.incarnation.clone()),
             cred_fingerprints: RepoMeta::proofs_with(previous.as_ref(), creds.fingerprint()),
             full_clone: true,
-            skeleton_packs: Some(pack_names(&git_dir).into_iter().collect()),
+            skeleton_packs: recorded_skeleton(&git_dir),
         };
         self.index_authors(key, &git_dir, creds, &meta).await;
         publish_meta(&meta, &entry_dir)?;
@@ -1220,7 +1220,7 @@ impl RepoStore {
         if let Some(mut meta) = RepoMeta::load(entry_dir) {
             meta.size_bytes = purged;
             meta.skeleton_bytes = purged;
-            meta.skeleton_packs = Some(pack_names(&git_dir).into_iter().collect());
+            meta.skeleton_packs = recorded_skeleton(&git_dir);
             if let Err(e) = meta.store(entry_dir) {
                 tracing::warn!(error = %e, "could not record the purged size; the planner will overstate this entry");
             }
@@ -1692,6 +1692,11 @@ fn window_pack_files(git_dir: &Path, skeleton_packs: &[String]) -> Vec<PathBuf> 
             stem.starts_with("pack-") && !skeleton_packs.iter().any(|kept| kept == stem)
         })
         .collect()
+}
+
+fn recorded_skeleton(git_dir: &Path) -> Option<Vec<String>> {
+    let packs = pack_names(git_dir);
+    (!packs.is_empty()).then(|| packs.into_iter().collect())
 }
 
 fn pack_names(git_dir: &Path) -> BTreeSet<String> {
@@ -3241,6 +3246,26 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn a_pack_directory_without_packs_records_no_skeleton() {
+        let f = fixture("skeleton-record");
+        let git_dir = f.root.join("packs");
+        let pack_dir = git_dir.join("objects").join("pack");
+        if let Err(e) = std::fs::create_dir_all(&pack_dir) {
+            panic!("pack dir: {e}");
+        }
+        assert_eq!(
+            recorded_skeleton(&git_dir),
+            None,
+            "an empty skeleton must be unknown in memory, as it reads back from disk"
+        );
+
+        if let Err(e) = std::fs::write(pack_dir.join("pack-a.pack"), b"x") {
+            panic!("write pack: {e}");
+        }
+        assert_eq!(recorded_skeleton(&git_dir), Some(vec!["pack-a".to_owned()]));
+    }
+
     #[tokio::test]
     async fn an_entry_past_half_its_cap_queues_its_purge_at_once() {
         let cap = 6_000_000;
@@ -3846,7 +3871,7 @@ pub(crate) mod tests {
         let Some(mut meta) = RepoMeta::load(&entry_dir) else {
             panic!("meta must exist")
         };
-        meta.skeleton_packs = Some(pack_names(&git_dir).into_iter().collect());
+        meta.skeleton_packs = recorded_skeleton(&git_dir);
         if let Err(e) = meta.store(&entry_dir) {
             panic!("meta store: {e}");
         }

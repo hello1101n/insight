@@ -66,7 +66,7 @@ pub struct CommitTotals {
     pub deletions: u64,
 }
 
-pub async fn read(
+pub(crate) async fn read(
     runner: &GitRunner,
     git_dir: &Path,
     shas: &[String],

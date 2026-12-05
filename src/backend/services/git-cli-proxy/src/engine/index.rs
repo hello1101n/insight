@@ -12,7 +12,7 @@ pub struct IndexRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Merges {
+pub(crate) enum Merges {
     Include,
     Exclude,
 }
@@ -22,7 +22,7 @@ pub struct PageQuery {
     pub since_epoch: Option<i64>,
     pub after: Option<PageToken>,
     pub page_size: usize,
-    pub merges: Merges,
+    pub(crate) merges: Merges,
     pub sha_prefixes: Option<Vec<String>>,
 }
 

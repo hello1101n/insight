@@ -18,7 +18,7 @@ pub struct Page<T> {
 }
 
 #[derive(Debug)]
-pub struct CappedRead<T> {
+pub(crate) struct CappedRead<T> {
     pub by_sha: HashMap<String, T>,
     pub shas_read: usize,
 }

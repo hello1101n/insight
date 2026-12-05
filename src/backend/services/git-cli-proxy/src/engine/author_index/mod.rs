@@ -11,7 +11,8 @@ use toolkit_security::crypto::hash::Sha256;
 
 use crate::engine::metrics::{self, AuthorIndexFailure};
 
-pub use book::{AuthorChange, Fold};
+pub use book::AuthorChange;
+pub(crate) use book::Fold;
 pub use cursor::{ChangesCursor, MalformedCursor, format_stamp, ordinal_of_us, parse_instant_us};
 
 use book::{Book, Observation, Window};
@@ -97,7 +98,7 @@ impl AuthorIndex {
             .needs_fold(&refresh.dir_name, &refresh.incarnation, refresh.generation)
     }
 
-    pub async fn record(&self, refresh: Refresh, fold: Fold) -> std::io::Result<()> {
+    pub(crate) async fn record(&self, refresh: Refresh, fold: Fold) -> std::io::Result<()> {
         let loaded = self.loaded(&refresh.tenant_id, &refresh.source_id).await;
         let mut loaded = loaded.lock_owned().await;
 
