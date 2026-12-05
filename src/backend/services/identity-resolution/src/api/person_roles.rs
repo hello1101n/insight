@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use super::listing::PageLimit;
 use crate::infra::db::person_roles_repo::{self, PersonRole};
 use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
@@ -98,10 +98,9 @@ pub struct ListParams {
 pub async fn create_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreatePersonRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     if req.person_id.is_nil() {
         return Err(invalid_field(
             "person_id",
@@ -154,10 +153,9 @@ pub async fn create_person_role(
 pub async fn list_person_roles(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = person_roles_repo::list(
         &state.db,
@@ -179,10 +177,10 @@ pub async fn list_person_roles(
 pub async fn delete_person_role(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());

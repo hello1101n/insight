@@ -7,14 +7,13 @@ use axum::http::header::LOCATION;
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
-use toolkit_security::SecurityContext;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::RoleError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use crate::infra::db::roles_repo::{self, InsertRoleError, Role};
 
 const MAX_ROLE_NAME_LEN: usize = 64;
@@ -55,11 +54,9 @@ impl toolkit::api::api_dto::ResponseApiDto for RoleListResponse {}
 
 pub async fn create_role(
     Extension(state): Extension<Arc<AppState>>,
-    Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreateRoleRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     let name = req.name.trim().to_owned();
     if !role_name_valid(&name) {
         return Err(RoleError::invalid_argument()
@@ -98,10 +95,8 @@ pub async fn create_role(
 
 pub async fn list_roles(
     Extension(state): Extension<Arc<AppState>>,
-    Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let roles = roles_repo::list_all(&state.db).await.map_err(read_err)?;
     let items = roles.into_iter().map(RoleResponse::from).collect();
     Ok(Json(RoleListResponse {
@@ -112,11 +107,9 @@ pub async fn list_roles(
 
 pub async fn delete_role(
     Extension(state): Extension<Arc<AppState>>,
-    Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     let existing = roles_repo::get_by_id(&state.db, id)
         .await
         .map_err(read_err)?

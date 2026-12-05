@@ -1,8 +1,14 @@
+use std::sync::Arc;
+
+use axum::extract::{Extension, Request};
+use axum::middleware::Next;
+use axum::response::Response;
 use sea_orm::DatabaseConnection;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::AppState;
 use crate::api::error::AccessError;
 use crate::infra::db::roles_repo;
 
@@ -25,12 +31,17 @@ pub(crate) fn require_caller(ctx: &SecurityContext) -> Result<Uuid, CanonicalErr
     Ok(caller)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Operator(pub(crate) Uuid);
+
 pub(crate) async fn require_admin(
-    db: &DatabaseConnection,
-    ctx: &SecurityContext,
-) -> Result<Uuid, CanonicalError> {
-    let caller = require_caller(ctx)?;
-    if !holds_admin(db, ctx, caller).await? {
+    Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, CanonicalError> {
+    let caller = require_caller(&ctx)?;
+    if !holds_admin(&state.db, &ctx, caller).await? {
         tracing::warn!(
             caller = %caller,
             tenant = %ctx.subject_tenant_id(),
@@ -40,7 +51,9 @@ pub(crate) async fn require_admin(
             .with_reason("admin role required for this operation")
             .create());
     }
-    Ok(caller)
+
+    request.extensions_mut().insert(Operator(caller));
+    Ok(next.run(request).await)
 }
 
 pub(crate) fn require_service(ctx: &SecurityContext) -> Result<(), CanonicalError> {

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use super::listing::PageLimit;
 use crate::infra::db::visibility_repo::{self, Visibility};
 
@@ -99,10 +99,9 @@ pub struct ListParams {
 pub async fn create_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<CreateVisibilityRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
-
     if req.viewer_person_id.is_nil() {
         return Err(VisibilityError::invalid_argument()
             .with_field_violation(
@@ -159,10 +158,9 @@ pub async fn create_visibility(
 pub async fn list_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<ListParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let limit = params.limit.clamp(LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT);
     let rows = visibility_repo::list(
         &state.db,
@@ -184,10 +182,10 @@ pub async fn list_visibility(
 pub async fn delete_visibility(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(author)): Extension<Operator>,
     Path(id): Path<Uuid>,
     body: Option<Json<RevokeReasonRequest>>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let author = require_admin(&state.db, &ctx).await?;
     let reason = body.and_then(|Json(b)| b.reason);
     if !reason_valid(reason.as_deref()) {
         return Err(reason_too_long());

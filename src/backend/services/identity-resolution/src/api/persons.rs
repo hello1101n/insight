@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::error::PersonSearchError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use super::listing::{self, CursorKind, CursorRejected, PageLimit};
 use super::resolution::PersonSummaryResponse;
 use crate::domain::person_card;
@@ -50,9 +50,9 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonListResponse {}
 pub async fn search_persons(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let tenant = ctx.subject_tenant_id();
 
     let terms = search_terms(params.q.as_deref())?;

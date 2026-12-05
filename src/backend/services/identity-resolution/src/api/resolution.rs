@@ -15,7 +15,7 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
-use super::gate::require_admin;
+use super::gate::Operator;
 use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
@@ -131,10 +131,9 @@ impl toolkit::api::api_dto::ResponseApiDto for CorrectionResponse {}
 pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(operator)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     reject_empty(req.bindings.is_empty(), "bindings")?;
     reject_oversized(req.bindings.len())?;
@@ -178,10 +177,9 @@ pub async fn bind(
 pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(operator)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     if req.source_person_id == req.target_person_id {
         return Err(invalid(
@@ -224,10 +222,9 @@ pub async fn merge(
 pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(operator)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
     require_known_account(&state, &ctx, &account).await?;
@@ -261,10 +258,9 @@ pub async fn detach(
 pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    Extension(Operator(operator)): Extension<Operator>,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    let operator = require_admin(&state.db, &ctx).await?;
-
     reject_long_comment(&req.comment)?;
     let account = SourceAccountKey::from(&req.account);
     require_known_account(&state, &ctx, &account).await?;
@@ -745,10 +741,9 @@ impl toolkit::api::api_dto::ResponseApiDto for AttentionResponse {}
 pub async fn attention(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AttentionParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let sources = parse_sources(params.source.as_deref())?;
     let kinds = parse_kinds(params.kind.as_deref())?;
     let (review, truncated) = build_review(&state, &ctx).await?;
@@ -919,9 +914,9 @@ impl listing::PagePosition for AccountPageKey {
 pub async fn search_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Query(params): axum::extract::Query<AccountSearchParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let tenant = ctx.subject_tenant_id();
 
     let needle = params.q.unwrap_or_default().trim().to_owned();
@@ -1025,9 +1020,8 @@ impl toolkit::api::api_dto::ResponseApiDto for SourcesResponse {}
 pub async fn sources(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let items = evidence_reader(&state, &ctx)
         .sources()
         .await
@@ -1126,14 +1120,13 @@ fn next_account_cursor(
 pub async fn account_binding(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path((source, source_id, account_id)): axum::extract::Path<(
         String,
         Uuid,
         String,
     )>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let account = SourceAccountKey {
         source_type: source.clone(),
         source_id,
@@ -1265,10 +1258,9 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonAccountsResponse {}
 pub async fn person_accounts(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     axum::extract::Path(person_id): axum::extract::Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
-
     let accounts = resolution_repo::accounts_of_person(&state.db, &ctx, person_id)
         .await
         .map_err(|e| internal(&e, "failed to read the person's accounts"))?;
