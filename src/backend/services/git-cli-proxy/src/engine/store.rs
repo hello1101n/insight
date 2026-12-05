@@ -212,11 +212,12 @@ pub struct RepoStore {
 }
 
 impl RepoStore {
-    pub fn new(data_dir: &Path, heavy_ops_concurrency: usize) -> Result<Self, StoreError> {
+    #[cfg(test)]
+    pub(crate) fn new(data_dir: &Path, heavy_ops_concurrency: usize) -> Result<Self, StoreError> {
         Self::open_cache(
             data_dir,
             heavy_ops_concurrency,
-            None,
+            GitRunner::new(),
             Budget::UNBOUNDED,
             UNCAPPED_REPO_BYTES,
         )
@@ -234,7 +235,7 @@ impl RepoStore {
     pub fn open_cache(
         data_dir: &Path,
         heavy_ops_concurrency: usize,
-        ca_cert_path: Option<String>,
+        runner: GitRunner,
         budget: Budget,
         max_repo_bytes: u64,
     ) -> Result<Self, StoreError> {
@@ -265,7 +266,7 @@ impl RepoStore {
         let authors = AuthorIndex::open(data_dir)?;
         Ok(Self {
             data_dir: data_dir.to_owned(),
-            runner: GitRunner::new().with_ca_cert(ca_cert_path),
+            runner,
             budget,
             max_repo_bytes,
             heavy: Semaphore::new(heavy_ops_concurrency),
@@ -1847,7 +1848,7 @@ pub(crate) mod tests {
         let store = match RepoStore::open_cache(
             &f.root.join("cache-bounded"),
             2,
-            None,
+            GitRunner::new(),
             Budget {
                 total_bytes: budget_bytes,
             },
@@ -2079,7 +2080,7 @@ pub(crate) mod tests {
         match RepoStore::open_cache(
             &f.root.join("cache"),
             2,
-            None,
+            GitRunner::new(),
             Budget {
                 total_bytes: u64::MAX,
             },
@@ -2538,7 +2539,7 @@ pub(crate) mod tests {
         let bounded = RepoStore::open_cache(
             &f.root.join("cache"),
             2,
-            None,
+            GitRunner::new(),
             Budget {
                 total_bytes: u64::MAX,
             },
@@ -3343,7 +3344,7 @@ pub(crate) mod tests {
         let capped = match RepoStore::open_cache(
             &f.root.join("cache"),
             2,
-            None,
+            GitRunner::new(),
             Budget {
                 total_bytes: u64::MAX,
             },
