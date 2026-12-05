@@ -499,7 +499,8 @@
       },
       "Normalization": {
         "enum": [
-          "org_relative"
+          "org_relative",
+          "cohort_relative"
         ],
         "type": "string"
       },
