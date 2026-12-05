@@ -16,14 +16,14 @@ use super::AppState;
 use crate::api::error::MetricError;
 use crate::domain::metric_access::authorize_tenant_metrics;
 use crate::domain::metric_drilldown::{
-    EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow, MAX_EXPORT_BYTES, MAX_EXPORT_ROWS,
-    MetricDrilldownColumn, MetricDrilldownEntity, MetricDrilldownExportFormat,
-    MetricDrilldownExportRequest, MetricDrilldownRequest, MetricDrilldownResponse,
-    MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown, ValidatedMetricDrilldown,
-    build_export, build_response, compile_query, decode_evidence_rows, export_filename,
-    export_internal, export_limit, parse_person_entity, parse_person_ids, presentation,
-    presents_person, validate_export_request, validate_request, verify_evidence_snapshot,
-    with_evidence_query_limits,
+    AuthorizedEntity, EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow,
+    MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, MetricDrilldownColumn, MetricDrilldownEntity,
+    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRequest,
+    MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown,
+    ValidatedMetricDrilldown, build_export, build_response, compile_query, decode_evidence_rows,
+    export_filename, export_internal, export_limit, parse_person_entity, parse_person_ids,
+    presentation, presents_person, validate_export_request, validate_request,
+    verify_evidence_snapshot, with_evidence_query_limits,
 };
 use crate::domain::not_ready::NotReadyReason;
 use crate::domain::person_visibility::authorize_person_ids;
@@ -46,9 +46,9 @@ pub async fn query_metric_drilldown(
     Json(req): Json<MetricDrilldownRequest>,
 ) -> Result<Json<MetricDrilldownResponse>, CanonicalError> {
     let started = Instant::now();
-    authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
+    let entity = authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
 
-    let mut req = match validate_request(&state.db, &state.ch, &ctx, req).await? {
+    let mut req = match validate_request(&state.db, &state.ch, &ctx, entity, req).await? {
         ValidatedDrilldown::Ready(req) => *req,
         ValidatedDrilldown::NotReady(page) => {
             return Ok(Json(MetricDrilldownResponse::not_ready(
@@ -90,13 +90,20 @@ pub async fn export_metric_drilldown(
     Json(req): Json<MetricDrilldownExportRequest>,
 ) -> Result<Response<Body>, CanonicalError> {
     let started = Instant::now();
-    authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
+    let entity = authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
 
     let permit = acquire_export_permit(&state.drilldown_exports).await?;
     let deadline = tokio::time::Instant::now() + EXPORT_TIMEOUT;
 
-    let validated =
-        validate_export_request(&state.db, &state.ch, &ctx, &req, MAX_EXPORT_ROWS + 1).await?;
+    let validated = validate_export_request(
+        &state.db,
+        &state.ch,
+        &ctx,
+        entity,
+        &req,
+        MAX_EXPORT_ROWS + 1,
+    )
+    .await?;
     let mut validated = match validated {
         ValidatedDrilldown::Ready(validated) => *validated,
         ValidatedDrilldown::NotReady(page) => {
@@ -220,14 +227,16 @@ async fn authorize_metric_entity(
     ctx: &SecurityContext,
     headers: &HeaderMap,
     entity: &MetricDrilldownEntity,
-) -> Result<(), CanonicalError> {
+) -> Result<AuthorizedEntity, CanonicalError> {
     match entity {
         MetricDrilldownEntity::Tenant {} => {
-            authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)
+            authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
         }
-        MetricDrilldownEntity::Unknown => Err(MetricError::invalid_argument()
-            .with_field_violation("entity.type", "unsupported entity type", "INVALID")
-            .create()),
+        MetricDrilldownEntity::Unknown => {
+            return Err(MetricError::invalid_argument()
+                .with_field_violation("entity.type", "unsupported entity type", "INVALID")
+                .create());
+        }
         MetricDrilldownEntity::Person { .. } => {
             let (_, person_id) = parse_person_entity(entity)?;
 
@@ -237,7 +246,7 @@ async fn authorize_metric_entity(
                 &Bearer::forwarded(headers)?,
                 &[person_id],
             )
-            .await
+            .await?;
         }
         MetricDrilldownEntity::Persons { .. } => {
             let person_ids = parse_person_ids(entity)?;
@@ -248,9 +257,10 @@ async fn authorize_metric_entity(
                 &Bearer::forwarded(headers)?,
                 &person_ids,
             )
-            .await
+            .await?;
         }
     }
+    Ok(AuthorizedEntity::granted(entity))
 }
 
 async fn acquire_export_permit(
