@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
@@ -9,6 +10,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::time::Instant;
 
 use super::{OidcClient, RefreshOutcome, build_http};
 use crate::config::IdpConfig;
@@ -108,7 +110,8 @@ async fn client_of_mock_idp(
 }
 
 async fn refresh(client: &OidcClient) -> RefreshOutcome {
-    client.refresh_grant("current").await
+    let send_by = Instant::now() + Duration::from_secs(60);
+    client.refresh_grant("current", send_by).await
 }
 
 #[tokio::test]
@@ -127,6 +130,55 @@ async fn a_refresh_reuses_the_provider_metadata_an_earlier_refresh_discovered() 
         calls.counts(),
         (1, 1, 2),
         "(discovery, JWKS, token) calls for two refreshes"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_token_call_makes_the_next_refresh_rediscover() -> R {
+    let (client, calls) = client_of_mock_idp(1).await?;
+
+    let failed = refresh(&client).await;
+    let retried = refresh(&client).await;
+
+    assert!(
+        matches!(failed, RefreshOutcome::Transient(_)),
+        "first refresh: {failed:?}"
+    );
+    assert!(
+        matches!(retried, RefreshOutcome::Refreshed { .. }),
+        "second refresh: {retried:?}"
+    );
+    assert_eq!(
+        calls.counts(),
+        (2, 2, 2),
+        "(discovery, JWKS, token) calls around a failed token call"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refresh_past_its_send_by_time_never_sends_the_token_request() -> R {
+    let (client, calls) = client_of_mock_idp(0).await?;
+    let already_passed = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .ok_or("clock too close to its origin")?;
+
+    let late = client.refresh_grant("current", already_passed).await;
+    let on_time = refresh(&client).await;
+
+    assert!(
+        matches!(late, RefreshOutcome::Transient(_)),
+        "late refresh: {late:?}"
+    );
+    assert!(
+        matches!(on_time, RefreshOutcome::Refreshed { .. }),
+        "on-time refresh: {on_time:?}"
+    );
+    assert_eq!(
+        calls.counts(),
+        (1, 1, 1),
+        "(discovery, JWKS, token) calls: the late refresh still caches the metadata it discovered"
     );
     Ok(())
 }

@@ -1,3 +1,5 @@
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -6,6 +8,7 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
@@ -64,7 +67,6 @@ pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
         .context("build OIDC HTTP client")
 }
 
-#[derive(Clone)]
 pub struct OidcClient {
     issuer_url: String,
     client_id: String,
@@ -73,6 +75,8 @@ pub struct OidcClient {
     external_id_claim: String,
     resolve_by: ResolveBy,
     http: reqwest::Client,
+    // INVARIANT: refresh-only; logins rediscover, so an id_token is never checked against a stale JWKS.
+    refresh_metadata: Mutex<Option<CoreProviderMetadata>>,
 }
 
 impl OidcClient {
@@ -89,6 +93,7 @@ impl OidcClient {
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -108,6 +113,7 @@ impl OidcClient {
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -116,6 +122,22 @@ impl OidcClient {
         CoreProviderMetadata::discover_async(issuer, &self.http)
             .await
             .context("OIDC discovery")
+    }
+
+    async fn metadata_for_refresh(&self) -> anyhow::Result<CoreProviderMetadata> {
+        let cached = self.cached_refresh_metadata().clone();
+        if let Some(metadata) = cached {
+            return Ok(metadata);
+        }
+        let discovered = self.metadata().await?;
+        *self.cached_refresh_metadata() = Some(discovered.clone());
+        Ok(discovered)
+    }
+
+    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<CoreProviderMetadata>> {
+        self.refresh_metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn secret(&self) -> Option<ClientSecret> {
@@ -222,14 +244,19 @@ impl OidcClient {
         })
     }
 
-    pub async fn refresh_grant(&self, refresh_token: &str) -> RefreshOutcome {
+    pub async fn refresh_grant(&self, refresh_token: &str, send_by: Instant) -> RefreshOutcome {
         use openidconnect::RequestTokenError::ServerResponse;
         use openidconnect::core::CoreErrorResponseType;
 
-        let metadata = match self.metadata().await {
+        let metadata = match self.metadata_for_refresh().await {
             Ok(m) => m,
             Err(e) => return RefreshOutcome::Transient(format!("discovery: {e:#}")),
         };
+        if Instant::now() > send_by {
+            return RefreshOutcome::Transient(
+                "token request not sent: the refresh reached it after its send-by time".to_owned(),
+            );
+        }
         let client = CoreClient::from_provider_metadata(
             metadata,
             ClientId::new(self.client_id.clone()),
@@ -238,7 +265,10 @@ impl OidcClient {
         let rt = openidconnect::RefreshToken::new(refresh_token.to_owned());
         let request = match client.exchange_refresh_token(&rt) {
             Ok(r) => r,
-            Err(e) => return RefreshOutcome::Transient(format!("build refresh request: {e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                return RefreshOutcome::Transient(format!("build refresh request: {e}"));
+            }
         };
         let result = request.request_async(&self.http).await;
 
@@ -256,7 +286,10 @@ impl OidcClient {
                         .unwrap_or_default(),
                 )
             }
-            Err(e) => RefreshOutcome::Transient(format!("{e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                RefreshOutcome::Transient(format!("{e}"))
+            }
         }
     }
 
