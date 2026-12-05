@@ -163,14 +163,16 @@ fn is_public_address(address: IpAddr) -> bool {
 }
 
 fn is_public_v4(v4: Ipv4Addr) -> bool {
-    !(v4.is_loopback()
+    let special_purpose = matches!(
+        v4.octets(),
+        [0 | 240..=255, ..] | [100, 64..=127, ..] | [192, 0, 0, _] | [198, 18 | 19, ..]
+    );
+    !(special_purpose
+        || v4.is_loopback()
         || v4.is_private()
         || v4.is_link_local()
-        || v4.is_broadcast()
         || v4.is_documentation()
-        || v4.is_unspecified()
-        || v4.is_multicast()
-        || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])))
+        || v4.is_multicast())
 }
 
 fn embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
@@ -216,6 +218,10 @@ mod tests {
             ("unique-local v6", "http://[fc00::1]/a.git"),
             ("link-local v6", "http://[fe80::1]/a.git"),
             ("unspecified", "http://0.0.0.0/a.git"),
+            ("this network 0/8", "http://0.10.0.1/a.git"),
+            ("IETF protocol assignments", "http://192.0.0.8/a.git"),
+            ("benchmarking 198.18/15", "http://198.19.0.1/a.git"),
+            ("reserved 240/4", "http://240.0.0.1/a.git"),
             ("cluster service", "http://clickhouse/a.git"),
             (
                 "cluster DNS",
@@ -223,12 +229,16 @@ mod tests {
             ),
             ("mDNS", "http://printer.local/a.git"),
         ];
-        for (name, raw) in cases {
-            match CloneUrl::parse(raw, CloneUrlPolicy::http_only()) {
-                Err(CloneUrlError::ForbiddenHost(_)) => {}
-                other => panic!("{name}: {raw:?} must be refused, got {other:?}"),
-            }
-        }
+        let accepted: Vec<_> = cases
+            .iter()
+            .filter(|(_, raw)| {
+                !matches!(
+                    CloneUrl::parse(raw, CloneUrlPolicy::http_only()),
+                    Err(CloneUrlError::ForbiddenHost(_))
+                )
+            })
+            .collect();
+        assert!(accepted.is_empty(), "must be refused: {accepted:?}");
     }
 
     #[test]
