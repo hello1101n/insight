@@ -195,8 +195,8 @@ function DescriptionBadge({ text }: { text: string }) {
 }
 
 /**
- * The line under a cell title, cut to two lines. Only when the text overflows the cut, the line is a button that shows
- * the full text and cuts it again, so keyboard and touch users can read all of it.
+ * The line under a cell title, cut to two lines, or to one under `truncated`. Only when the text overflows the cut, the
+ * line is a button that shows the full text and cuts it again, so keyboard and touch users can read all of it.
  */
 function Subtitle({ id, text, truncated }: { id: string; text: string; truncated: boolean }) {
   const line = useRef<HTMLDivElement>(null);
@@ -206,10 +206,12 @@ function Subtitle({ id, text, truncated }: { id: string; text: string; truncated
     const element = line.current;
     // The full text never overflows, so the line keeps its button until the viewer cuts it again.
     if (!element || expanded) return undefined;
-    const observer = new ResizeObserver(() => setOverflows(element.scrollHeight > element.clientHeight));
+    // One line that does not wrap overflows its width; two clamped lines overflow their height.
+    const overflowing = () => (truncated ? element.scrollWidth > element.clientWidth : element.scrollHeight > element.clientHeight);
+    const observer = new ResizeObserver(() => setOverflows(overflowing()));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [expanded, text]);
+  }, [expanded, text, truncated]);
   const toggle = () => setExpanded((open) => !open);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
