@@ -279,9 +279,10 @@ describe("MetricGroupsView", () => {
 
     render(<MetricGroupsView personId="p@x" groupIds={GROUPS} content="glance" />);
 
-    expect(
-      screen.getByText(/^No data source is connected for Collaboration —/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Nothing recorded in Git output this period\./)).toBeInTheDocument();
+    const note = screen.getByText(/^No data source is connected for Collaboration —/);
+    expect(note).toHaveTextContent(/Nothing recorded in Git output this period\./);
+    for (const loading of ["Task delivery", "AI adoption", "Wiki"]) {
+      expect(note, `should not name loading section: ${loading}`).not.toHaveTextContent(loading);
+    }
   });
 });
