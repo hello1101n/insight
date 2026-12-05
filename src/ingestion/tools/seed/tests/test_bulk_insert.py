@@ -232,19 +232,41 @@ class _RecordingClient:
         return next(sql for sql in self.queries if "system.columns" in sql)
 
 
-def test_the_plan_reaches_the_driver_with_its_table_and_database() -> None:
+@pytest.mark.parametrize(
+    ("schema", "table"),
+    [("bronze_github", "commits"), ("config", "field_value_map")],
+)
+def test_seed_inputs_reach_the_driver_with_their_table_and_database(
+    schema: str, table: str
+) -> None:
     client = _RecordingClient()
 
     written = insert.bulk_insert(
         client,  # type: ignore[arg-type]
-        "silver",
-        "class_git_commits",
+        schema,
+        table,
         ["person_id", "commits"],
         _ROWS,
     )
 
     assert written == 2
-    assert client.inserted == [("silver.class_git_commits", ["person_id", "commits"], _ROWS)]
+    assert client.inserted == [(f"{schema}.{table}", ["person_id", "commits"], _ROWS)]
+
+
+@pytest.mark.parametrize("schema", ["staging", "silver", "gold", "insight"])
+def test_generators_cannot_insert_into_derived_layers(schema: str) -> None:
+    client = _RecordingClient()
+
+    with pytest.raises(ValueError, match="Bronze and config"):
+        insert.bulk_insert(
+            client,  # type: ignore[arg-type]
+            schema,
+            "derived_commits",
+            ["person_id", "commits"],
+            _ROWS,
+        )
+
+    assert (client.queries, client.inserted) == ([], [])
 
 
 def test_an_empty_row_set_reaches_no_server_at_all() -> None:
