@@ -85,6 +85,19 @@ pub(crate) fn require_tenant_service(ctx: &SecurityContext) -> Result<(), Canoni
     Ok(())
 }
 
+pub(crate) fn scoring_service_subject() -> Uuid {
+    // INVARIANT: the authenticator sets a service token subject to the UUID v5
+    // of `service:{name}`. The scoring principal name is `insight-v3`.
+    Uuid::from_bytes([
+        0x6d, 0x48, 0x8b, 0xc7, 0xe0, 0x3b, 0x59, 0x9f, 0x83, 0xc4, 0x9f, 0xf8, 0xed, 0xe0, 0xa3,
+        0xda,
+    ])
+}
+
+pub(crate) fn sees_job_title_claims(ctx: &SecurityContext) -> bool {
+    ctx.subject_type() == Some("service") && ctx.subject_id() == scoring_service_subject()
+}
+
 pub(crate) async fn holds_admin(
     db: &DatabaseConnection,
     ctx: &SecurityContext,
@@ -135,6 +148,32 @@ mod tests {
     fn require_service_allows_only_service_principals() -> anyhow::Result<()> {
         assert!(require_service(&ctx("service")?).is_ok(), "service allowed");
         assert!(require_service(&ctx("user")?).is_err(), "user rejected");
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_scoring_service_receives_job_title_claims() -> anyhow::Result<()> {
+        let scoring = SecurityContext::builder()
+            .subject_id(scoring_service_subject())
+            .subject_type("service")
+            .subject_tenant_id(Uuid::from_u128(2))
+            .build()
+            .map_err(|error| anyhow::anyhow!("build security context: {error:?}"))?;
+        let other = SecurityContext::builder()
+            .subject_id(Uuid::from_u128(9))
+            .subject_type("service")
+            .subject_tenant_id(Uuid::from_u128(2))
+            .build()
+            .map_err(|error| anyhow::anyhow!("build security context: {error:?}"))?;
+        let user = ctx("user")?;
+
+        assert!(sees_job_title_claims(&scoring));
+        assert!(!sees_job_title_claims(&other));
+        assert!(!sees_job_title_claims(&user));
+        assert_eq!(
+            scoring_service_subject().to_string(),
+            "6d488bc7-e03b-599f-83c4-9ff8ede0a3da"
+        );
         Ok(())
     }
 

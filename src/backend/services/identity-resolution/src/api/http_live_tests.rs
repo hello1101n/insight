@@ -14,6 +14,7 @@ use toolkit::api::OpenApiRegistryImpl;
 use toolkit_security::SecurityContext;
 
 use super::AppState;
+use super::gate::scoring_service_subject;
 use crate::config::{GearConfig, VisibilityPolicy};
 use crate::domain::resolution::EXCLUDED_PERSON;
 use crate::infra::db::test_fixture::{
@@ -53,6 +54,40 @@ fn app_with(f: &Fixture, caller: Uuid, config: GearConfig) -> Router {
         },
         config,
     )
+}
+
+fn scoring_service_app(f: &Fixture) -> Router {
+    let openapi = OpenApiRegistryImpl::new();
+    let state = Arc::new(AppState {
+        db: f.db.clone(),
+        config: GearConfig::default(),
+    });
+    let caller = Caller {
+        person_id: scoring_service_subject(),
+        tenant: f.tenant,
+    };
+    let api = super::build_operations(Router::new(), &openapi)
+        .layer(from_fn_with_state(caller, inject_service_context))
+        .layer(axum::Extension(state));
+
+    Router::new().merge(api)
+}
+
+async fn inject_service_context(
+    axum::extract::State(caller): axum::extract::State<Caller>,
+    mut req: Request<Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let Ok(ctx) = SecurityContext::builder()
+        .subject_id(caller.person_id)
+        .subject_type("service")
+        .subject_tenant_id(caller.tenant)
+        .build()
+    else {
+        unreachable!("subject_id + subject_tenant_id are set")
+    };
+    req.extensions_mut().insert(ctx);
+    next.run(req).await
 }
 
 fn app_for(f: &Fixture, caller: Caller, config: GearConfig) -> Router {
@@ -998,6 +1033,78 @@ async fn tenant_people_by_ids_names_each_and_shows_a_member_only_the_directory()
     assert_eq!(
         entry["manager_name"],
         json!("people-directory-manager@http-live.test")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_scoring_service_reads_the_latest_job_title_of_each_source() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let caller = f.person("title-reader@http-live.test").await?;
+    let named = f.person("title-subject@http-live.test").await?;
+    let attributes = BTreeMap::from([("job_title".to_owned(), "Mixed Title".to_owned())]);
+    f.project_person_with_attributes(
+        named,
+        ProjectedPerson {
+            email: Some("title-subject@http-live.test"),
+            username: None,
+            display_name: Some("Ada Example"),
+            first_name: None,
+            last_name: None,
+            attributes: &attributes,
+        },
+    )
+    .await?;
+    f.job_title_claim(
+        named,
+        "job_title",
+        "bamboohr",
+        "Engineer",
+        "2026-01-01 00:00:00.000000",
+    )
+    .await?;
+    f.job_title_claim(
+        named,
+        "job_title",
+        "bamboohr",
+        "   ",
+        "2026-02-01 00:00:00.000000",
+    )
+    .await?;
+    f.job_title_claim(
+        named,
+        "job_title",
+        "ms-entra",
+        "Account Executive",
+        "2026-01-01 00:00:00.000000",
+    )
+    .await?;
+    f.job_title_claim(
+        named,
+        "person_job_title",
+        "bamboohr",
+        "Do Not Use",
+        "2026-03-01 00:00:00.000000",
+    )
+    .await?;
+    let uri = format!("/v1/people?visibility=tenant&ids={named}");
+
+    let (status, member) = get(app(&f, caller), &uri).await?;
+    assert_eq!(status, StatusCode::OK, "{member}");
+    let member_row = item_of(&member, named)?;
+    assert_eq!(member_row["attributes"], json!({}));
+    assert_eq!(member_row["job_title_claims"], Value::Null);
+
+    let (status, service) = get(scoring_service_app(&f), &uri).await?;
+    assert_eq!(status, StatusCode::OK, "{service}");
+    let service_row = item_of(&service, named)?;
+    assert_eq!(service_row["attributes"], json!({}));
+    assert_eq!(service_row["display_name"], json!("Ada Example"));
+    assert_eq!(
+        service_row["job_title_claims"],
+        json!([{ "source_type": "ms-entra", "job_title": "Account Executive" }])
     );
     Ok(())
 }

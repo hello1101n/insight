@@ -142,6 +142,14 @@ class ItemResult(BaseModel):
     source_id: UUID
 
 
+class JobTitleClaim(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    job_title: str
+    source_type: str
+
+
 class MeRoleResponse(BaseModel):
     """
     One active role assignment of the caller.
@@ -170,6 +178,7 @@ class PeopleListItemResponse(BaseModel):
     display_name: str | None = Field(None, description='Source-provided display name, or the available source-provided name\nparts joined together.')
     email: str | None = None
     first_name: str | None = None
+    job_title_claims: list[JobTitleClaim] | None = None
     last_name: str | None = None
     manager_name: str | None = None
     manager_person_id: UUID | None = None

@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::error::PersonSearchError;
-use super::gate::{holds_admin, require_caller};
+use super::gate::{holds_admin, require_caller, sees_job_title_claims};
 use super::listing::{self, CursorKind, CursorRejected, PageLimit};
+use crate::domain::job_title::{JobTitleClaim, latest_job_titles};
 use crate::infra::db::people_listing::{
     self, After, ListQuery, PeopleListingError, PersonListRow, Restrict, VisibleTo,
 };
@@ -83,6 +84,8 @@ pub struct PeopleListItemResponse {
     pub attributes: BTreeMap<String, String>,
     pub manager_person_id: Option<Uuid>,
     pub manager_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub job_title_claims: Vec<JobTitleClaim>,
 }
 impl toolkit::api::api_dto::ResponseApiDto for PeopleListItemResponse {}
 
@@ -109,6 +112,7 @@ impl From<PersonListRow> for PeopleListItemResponse {
             attributes: person.attributes,
             manager_person_id: person.manager_person_id,
             manager_name: person.manager_name,
+            job_title_claims: Vec::new(),
         }
     }
 }
@@ -181,9 +185,21 @@ pub async fn list_people(
             CanonicalError::internal("failed to list people").create()
         })?;
 
-    let items = rows
+    let mut items: Vec<PeopleListItemResponse> = rows.into_iter().map(From::from).collect();
+    if sees_job_title_claims(&ctx) {
+        let ids: Vec<Uuid> = items.iter().map(|item| item.person_id).collect();
+        let rows = people_listing::job_title_rows(&state.db, &ctx, &ids)
+            .await
+            .map_err(|error| read_error(&error))?;
+        let claims = latest_job_titles(&rows);
+        for item in &mut items {
+            if let Some(found) = claims.get(&item.person_id) {
+                item.job_title_claims.clone_from(found);
+            }
+        }
+    }
+    let items = items
         .into_iter()
-        .map(PeopleListItemResponse::from)
         .map(|item| match roster_view {
             RosterView::Directory => item.directory_entry(),
             RosterView::Full => item,
@@ -290,6 +306,33 @@ fn read_error(error: &PeopleListingError) -> CanonicalError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_entry_hides_the_mixed_profile_and_keeps_source_job_titles() {
+        let item = PeopleListItemResponse {
+            person_id: Uuid::nil(),
+            display_name: None,
+            first_name: None,
+            last_name: None,
+            username: None,
+            email: None,
+            attributes: BTreeMap::from([("job_title".to_owned(), "Mixed Title".to_owned())]),
+            manager_person_id: Some(Uuid::from_u128(1)),
+            manager_name: Some("Boss Example".to_owned()),
+            job_title_claims: vec![JobTitleClaim {
+                source_type: "bamboohr".to_owned(),
+                job_title: "Engineer".to_owned(),
+            }],
+        };
+
+        let shown = item.directory_entry();
+
+        assert!(shown.attributes.is_empty());
+        assert_eq!(shown.manager_person_id, None);
+        assert_eq!(shown.manager_name, None);
+        assert_eq!(shown.job_title_claims[0].job_title, "Engineer");
+        assert_eq!(shown.job_title_claims[0].source_type, "bamboohr");
+    }
 
     #[test]
     fn ids_are_read_as_a_comma_separated_list_and_refused_when_malformed_or_too_many() {

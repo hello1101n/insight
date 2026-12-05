@@ -1,17 +1,21 @@
 use std::collections::BTreeMap;
 
+use sea_orm::prelude::DateTime;
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::tenant_scope::{NoTenant, Tenant, tenant_of};
 use crate::config::VisibilityPolicy;
+use crate::domain::job_title::JobTitleObservation;
 
 use super::person_listing::label_sql;
 use super::sql_named::{BindError, bind_named, named_clauses, named_list};
 use super::visible_set_sql::{AsOf, WildcardArm, visible_set_cte};
 
 const ORDER_KEY_CHARS: usize = 255;
+
+const MAX_JOB_TITLE_ROWS: usize = 50_000;
 
 const _: () = assert!(ORDER_KEY_CHARS * 4 < 1024);
 
@@ -27,6 +31,8 @@ pub(crate) enum PeopleListingError {
     InvalidAttributes(#[from] serde_json::Error),
     #[error("people listing query does not bind")]
     Bind(#[from] BindError),
+    #[error("job title claims for one page exceed the read limit")]
+    TitleClaimsTruncated,
     #[error(transparent)]
     NoTenant(#[from] NoTenant),
 }
@@ -98,6 +104,55 @@ pub async fn list_persons(
     let statement = Statement::from_sql_and_values(DbBackend::MySql, &sql, values);
 
     rows_from(db.query_all_raw(statement).await?)
+}
+
+pub async fn job_title_rows(
+    db: &DatabaseConnection,
+    ctx: &SecurityContext,
+    person_ids: &[Uuid],
+) -> Result<Vec<JobTitleObservation>, PeopleListingError> {
+    if person_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tenant_id = tenant_of(ctx)?;
+    let (sql, values) = job_title_query(tenant_id, person_ids)?;
+    let statement = Statement::from_sql_and_values(DbBackend::MySql, &sql, values);
+    let rows = db.query_all_raw(statement).await?;
+    if rows.len() > MAX_JOB_TITLE_ROWS {
+        return Err(PeopleListingError::TitleClaimsTruncated);
+    }
+
+    rows.iter().map(title_row).collect()
+}
+
+fn job_title_query(tenant: Tenant, person_ids: &[Uuid]) -> Result<(String, Vec<Value>), BindError> {
+    const MAX_PLUS_ONE: usize = MAX_JOB_TITLE_ROWS + 1;
+    let (list, mut params) = named_list("person", person_ids.iter().copied().map(bytes));
+    params.insert(0, ("tenant_id".to_owned(), tenant.into()));
+    let sql = format!(
+        r"
+        SELECT CAST(id AS SIGNED) AS id, person_id, insight_source_type,
+               COALESCE(value_full_text, '') AS job_title, created_at
+        FROM persons
+        WHERE insight_tenant_id = @tenant_id
+          AND value_type = 'job_title'
+          AND person_id IN ({list})
+        LIMIT {MAX_PLUS_ONE}
+        "
+    );
+    bind_named(&sql, &params)
+}
+
+fn title_row(row: &QueryResult) -> Result<JobTitleObservation, PeopleListingError> {
+    Ok(JobTitleObservation {
+        id: u64::try_from(row.try_get::<i64>("", "id")?)
+            .map_err(|error| PeopleListingError::RowDecode(error.to_string()))?,
+        person_id: Uuid::from_slice(&row.try_get::<Vec<u8>>("", "person_id")?)?,
+        source_type: row.try_get("", "insight_source_type")?,
+        job_title: row.try_get("", "job_title")?,
+        created_at: row.try_get::<DateTime>("", "created_at")?,
+    })
 }
 
 #[derive(Debug)]
@@ -326,6 +381,22 @@ mod tests {
                 limit: 50,
             },
         )
+    }
+
+    #[test]
+    fn job_title_rows_read_one_tenant_and_only_the_job_title_claim() -> R {
+        let people = [Uuid::from_u128(2), Uuid::from_u128(3)];
+        let (sql, values) = job_title_query(Tenant::for_test(Uuid::from_u128(1)), &people)?;
+
+        assert!(sql.contains("insight_tenant_id = ?"), "{sql}");
+        assert!(sql.contains("value_type = 'job_title'"), "{sql}");
+        assert!(sql.contains("person_id IN (?, ?)"), "{sql}");
+        assert!(sql.contains("CAST(id AS SIGNED)"), "{sql}");
+        assert!(sql.contains("COALESCE(value_full_text, '')"), "{sql}");
+        assert!(sql.contains("LIMIT 50001"), "{sql}");
+        assert!(!sql.contains("person_job_title"), "{sql}");
+        assert_eq!(sql.matches('?').count(), values.len());
+        Ok(())
     }
 
     #[test]

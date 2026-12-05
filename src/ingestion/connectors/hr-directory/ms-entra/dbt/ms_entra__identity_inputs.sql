@@ -28,6 +28,13 @@
         {'field': 'employeeId',               'value_type': 'employee_id',  'value_field_name': 'bronze_ms_entra.users.employeeId'},
         {'field': 'displayName',              'value_type': 'display_name', 'value_field_name': 'bronze_ms_entra.users.displayName'},
         {'field': 'onPremisesSamAccountName', 'value_type': 'sam_account',  'value_field_name': 'bronze_ms_entra.users.onPremisesSamAccountName'},
+        {'field': 'jobTitle',                 'value_type': 'job_title',    'value_field_name': 'bronze_ms_entra.users.jobTitle'},
     ],
-    deactivation_condition="field_name = 'accountEnabled' AND new_value = 'false'"
+    deactivation_condition="field_name = 'accountEnabled' AND new_value = 'false'",
+    roster_membership={
+        'kind': 'explicit_state',
+        'active_when': "field_name = 'accountEnabled' AND new_value = 'true'",
+        'inactive_when': "field_name = 'accountEnabled' AND new_value = 'false'",
+    },
+    person_profile_fields=['job_title']
 ) }}

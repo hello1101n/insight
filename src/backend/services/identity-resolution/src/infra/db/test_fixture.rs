@@ -195,6 +195,33 @@ impl Fixture {
         .await
     }
 
+    pub(crate) async fn job_title_claim(
+        &self,
+        person: Uuid,
+        value_type: &str,
+        source_type: &str,
+        title: &str,
+        created_at: &str,
+    ) -> anyhow::Result<()> {
+        self.exec(
+            "INSERT INTO persons (value_type, insight_source_type, insight_source_id,
+                 insight_tenant_id, value_full_text, person_id, author_person_id, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                value_type.into(),
+                source_type.into(),
+                bytes(self.source_id),
+                bytes(self.tenant),
+                title.into(),
+                bytes(person),
+                bytes(person),
+                FIXTURE_REASON.into(),
+                created_at.into(),
+            ],
+        )
+        .await
+    }
+
     pub(crate) async fn observed_from(
         &self,
         source_type: &str,

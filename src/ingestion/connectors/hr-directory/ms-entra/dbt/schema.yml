@@ -82,7 +82,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['id', 'email', 'employee_id', 'display_name', 'sam_account']
+                values: ['id', 'email', 'employee_id', 'display_name', 'sam_account', 'job_title', 'person_job_title', 'roster_membership']
       - name: operation_type
         tests:
           - not_null
