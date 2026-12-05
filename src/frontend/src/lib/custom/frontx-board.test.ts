@@ -271,6 +271,22 @@ describe("frontxBoard", () => {
     ).toEqual(ids);
   });
 
+  it("keeps the instance segment of a cell's ids when its chart type changes, so FrontX keeps the drawing until the new type draws", () => {
+    const segment = (id: string | undefined) => id?.slice(id.lastIndexOf("~"));
+    const asLine = frontxBoard("board", read([{ widget: "chart" }]), [
+      widget("chart", WIDGETS.line.body),
+    ]);
+    const asTable = frontxBoard("board", read([{ widget: "chart" }]), [
+      widget("chart", WIDGETS.table.body),
+    ]);
+    const [line] = dashboardOf(asLine).layout.cells;
+    const [table] = dashboardOf(asTable).layout.cells;
+
+    expect(table.widget.id).not.toBe(line.widget.id);
+    expect(segment(table.widget.id)).toBe(segment(line.widget.id));
+    expect(segment(table.larger_view?.id)).toBe(segment(line.larger_view?.id));
+  });
+
   it("keeps each cell's ids when an item goes in before it", () => {
     const items: DashboardItem[] = [
       { heading: "Throughput" },

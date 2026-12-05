@@ -232,6 +232,7 @@ const shortDate = (value: string) => {
   return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
 
+// INVARIANT: the instance segment comes from the place only, so FrontX keeps the drawing of a cell whose chart type changes.
 function dataWidgetId(type: string, key: string): string {
   return `${DATA_WIDGET_TYPE_ID}frontx.dashboard.widget.${type}.v1~${uuidv5(key, NAMESPACE)}`;
 }
