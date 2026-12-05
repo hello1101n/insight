@@ -248,7 +248,7 @@ const shortDate = (value: string) => {
   return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
 
-// INVARIANT: the service starts a week on Monday, so a week ends on the Sunday on or after the date that labels it, also a first week cut by the range.
+// INVARIANT: the service starts a week on Monday, so a week ends on the Sunday on or after its label.
 const bucketSpan = (value: string) => {
   const start = `timestamp(${value}.substring(0, 10) + 'T00:00:00Z')`;
   const end = `s + duration(string((7 - s.getDayOfWeek()) % 7 * 24) + 'h')`;

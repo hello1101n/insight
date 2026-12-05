@@ -1105,49 +1105,51 @@ function drawnData(
   return { format: cell.widget.value_format, data };
 }
 
+function bucketLabelsOf(grain: Grain, buckets: string[]) {
+  const board = frontxBoard(
+    "board",
+    read([{ widget: "line" }]),
+    [WIDGETS.line],
+    "PQC"
+  );
+  const [cell] = dashboardOf(board).layout.cells;
+  const answer = {
+    columns: ["bucket", "deploys"],
+    rows: buckets.map((bucket) => [bucket, 1]),
+  };
+  const data = compileTransform(bound(cell).data.transform).evaluate({
+    response: { ...frontxAnswer(answer, WIDGETS.line.body), grain },
+  }) as { series: { points: { x: string; x_label?: string | null }[] }[] };
+  return data.series[0].points.map((point) => [point.x, point.x_label]);
+}
+
 describe("frontxBoard data", () => {
   it("names the whole bucket of a weekly or monthly point in its tooltip, and leaves a day as its tick names it", () => {
-    const board = frontxBoard(
-      "board",
-      read([{ widget: "line" }]),
-      [WIDGETS.line],
-      "PQC"
-    );
-    const [cell] = dashboardOf(board).layout.cells;
-    const labelsOf = (grain: Grain, buckets: string[]) => {
-      const answer = {
-        columns: ["bucket", "deploys"],
-        rows: buckets.map((bucket) => [bucket, 1]),
-      };
-      const data = compileTransform(bound(cell).data.transform).evaluate({
-        response: { ...frontxAnswer(answer, WIDGETS.line.body), grain },
-      }) as { series: { points: { x: string; x_label?: string | null }[] }[] };
-      return data.series[0].points.map((point) => [point.x, point.x_label]);
-    };
-
-    expect(labelsOf("week", ["2026-06-29", "2026-07-06"])).toEqual([
+    expect(bucketLabelsOf("week", ["2026-06-29", "2026-07-06"])).toEqual([
       ["Jun 29", "Jun 29 – Jul 5"],
       ["Jul 6", "Jul 6 – 12"],
     ]);
-    // The service labels a first week that starts before the range with the day the range starts.
+    expect(bucketLabelsOf("week", ["2026-12-28", "2027-01-04"])).toEqual([
+      ["Dec 28, 2026", "Dec 28 – Jan 3, 2027"],
+      ["Jan 4, 2027", "Jan 4 – 10, 2027"],
+    ]);
+    expect(bucketLabelsOf("month", ["2026-06-01", "2026-07-01"])).toEqual([
+      ["Jun 2026", "June 2026"],
+      ["Jul 2026", "July 2026"],
+    ]);
+    expect(bucketLabelsOf("day", ["2026-07-06", "2026-07-07"])).toEqual([
+      ["Jul 6", undefined],
+      ["Jul 7", undefined],
+    ]);
+  });
+
+  it("spans a first week cut by the range from the day the range starts to that week's Sunday", () => {
     expect(
-      labelsOf("week", ["2026-07-08", "2026-07-13", "2026-07-20"])
+      bucketLabelsOf("week", ["2026-07-08", "2026-07-13", "2026-07-20"])
     ).toEqual([
       ["Jul 8", "Jul 8 – 12"],
       ["Jul 13", "Jul 13 – 19"],
       ["Jul 20", "Jul 20 – 26"],
-    ]);
-    expect(labelsOf("week", ["2026-12-28", "2027-01-04"])).toEqual([
-      ["Dec 28, 2026", "Dec 28 – Jan 3, 2027"],
-      ["Jan 4, 2027", "Jan 4 – 10, 2027"],
-    ]);
-    expect(labelsOf("month", ["2026-06-01", "2026-07-01"])).toEqual([
-      ["Jun 2026", "June 2026"],
-      ["Jul 2026", "July 2026"],
-    ]);
-    expect(labelsOf("day", ["2026-07-06", "2026-07-07"])).toEqual([
-      ["Jul 6", undefined],
-      ["Jul 7", undefined],
     ]);
   });
 
