@@ -108,8 +108,21 @@ const STALLED_TRANSFER_SECS: u32 = 300;
 const CAP_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const KILL_GRACE: Duration = Duration::from_secs(5);
 
-impl Default for GitRunner {
-    fn default() -> Self {
+impl GitRunner {
+    #[must_use]
+    pub fn guarded_by(egress: &EgressGuard) -> Self {
+        Self {
+            egress_proxy: Some(egress.proxy_url()),
+            ..Self::unguarded()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new() -> Self {
+        Self::unguarded()
+    }
+
+    fn unguarded() -> Self {
         Self {
             timeouts: Timeouts::default(),
             cap_poll: CAP_POLL_INTERVAL,
@@ -117,13 +130,6 @@ impl Default for GitRunner {
             egress_proxy: None,
             git_binary: std::path::PathBuf::from("git"),
         }
-    }
-}
-
-impl GitRunner {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
     }
 
     #[cfg(test)]
@@ -147,12 +153,6 @@ impl GitRunner {
     #[must_use]
     pub fn with_ca_cert(mut self, path: Option<String>) -> Self {
         self.ca_cert_path = path.filter(|value| !value.is_empty());
-        self
-    }
-
-    #[must_use]
-    pub fn with_egress_guard(mut self, guard: &EgressGuard) -> Self {
-        self.egress_proxy = Some(guard.proxy_url());
         self
     }
 
@@ -370,6 +370,7 @@ impl GitRunner {
         // repack's pack-objects) down with it instead of killing the parent
         // alone and leaving them writing into the entry.
         command.process_group(0);
+        // INVARIANT: env_clear drops NO_PROXY, which would let git skip the guard for listed hosts.
         command.env_clear();
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);

@@ -217,7 +217,8 @@ pub struct RepoStore {
 }
 
 impl RepoStore {
-    pub fn new(data_dir: &Path, heavy_ops_concurrency: usize) -> Result<Self, StoreError> {
+    #[cfg(test)]
+    pub(crate) fn new(data_dir: &Path, heavy_ops_concurrency: usize) -> Result<Self, StoreError> {
         Self::open_cache(
             data_dir,
             heavy_ops_concurrency,

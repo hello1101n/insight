@@ -331,7 +331,7 @@ mod tests {
             Stub(vec![("wildcard.example", ip("127.0.0.1"))]),
         )
         .await?;
-        let runner = GitRunner::new().with_egress_guard(&guard);
+        let runner = GitRunner::guarded_by(&guard);
 
         let url = format!("http://wildcard.example:{port}/a.git");
         let listed = runner.run(None, &["ls-remote", &url], None).await;
@@ -359,7 +359,7 @@ mod tests {
             Stub(vec![("git.allowed.example", ip("127.0.0.1"))]),
         )
         .await?;
-        let runner = GitRunner::new().with_egress_guard(&guard);
+        let runner = GitRunner::guarded_by(&guard);
 
         let url = format!("http://git.allowed.example:{origin_port}/a.git");
         let listed = runner.run(None, &["ls-remote", &url], None).await;
@@ -381,7 +381,7 @@ mod tests {
     #[ignore = "reaches github.com, gitlab.com and bitbucket.org over the internet"]
     async fn public_vendors_stay_reachable_through_the_guard() -> R {
         let guard = EgressGuard::start(Vec::new()).await?;
-        let runner = GitRunner::new().with_egress_guard(&guard);
+        let runner = GitRunner::guarded_by(&guard);
 
         let mut refused = Vec::new();
         for url in [
