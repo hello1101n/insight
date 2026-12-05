@@ -16,6 +16,21 @@ use super::error::{config_error, evidence_unavailable, invalid, invalid_error};
 
 const CURSOR_VERSION: u8 = 3;
 
+// SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
+// subquery is Nullable-typed, which makes `concat` return
+// Nullable(String) and the row decode fail against this String field.
+//
+// INVARIANT: every read is the caller's tenant — the id rides in
+// the cursor the caller holds, so it must not count another's rows.
+const IDENTITY_WATERMARK_SQL: &str = "SELECT CAST(concat(\
+     toString(coalesce((SELECT count() FROM identity.identity_persons \
+         WHERE insight_tenant_id = ?), 0)), ':', \
+     toString(coalesce((SELECT max(id) FROM identity.identity_persons \
+         WHERE insight_tenant_id = ?), 0)), ':', \
+     toString(coalesce((SELECT max(_version) FROM identity.identity_inputs \
+         WHERE insight_tenant_id = ?), 0)) \
+ ) AS String) AS snapshot_id";
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CursorKey {
     pub(super) sort_flag: bool,
@@ -121,24 +136,9 @@ pub(crate) async fn evidence_snapshot_id(
     };
 
     let tenant = ctx.subject_tenant_id().to_string();
-    let scoped = ch.scoped(ctx).and_then(|scoped| {
-        scoped.query(
-            // SAFETY: CAST to String, and coalesce every scalar subquery. A scalar
-            // subquery is Nullable-typed, which makes `concat` return
-            // Nullable(String) and the row decode fail against this String field.
-            //
-            // INVARIANT: every read is the caller's tenant — the id rides in
-            // the cursor the caller holds, so it must not count another's rows.
-            "SELECT CAST(concat(\
-                 toString(coalesce((SELECT count() FROM identity.identity_persons \
-                     WHERE insight_tenant_id = ?), 0)), ':', \
-                 toString(coalesce((SELECT max(id) FROM identity.identity_persons \
-                     WHERE insight_tenant_id = ?), 0)), ':', \
-                 toString(coalesce((SELECT max(_version) FROM identity.identity_inputs \
-                     WHERE insight_tenant_id = ?), 0)) \
-             ) AS String) AS snapshot_id",
-        )
-    });
+    let scoped = ch
+        .scoped(ctx)
+        .and_then(|scoped| scoped.query(IDENTITY_WATERMARK_SQL));
     let scoped = scoped.map_err(|error| {
         tracing::error!(error = %error, "identity watermark lookup was refused");
         evidence_unavailable()
@@ -210,6 +210,24 @@ pub(super) fn decode_cursor(value: &str) -> Result<CursorEnvelope, CanonicalErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_identity_watermark_never_counts_claims() {
+        for mark in [
+            "count() FROM identity.identity_persons",
+            "max(id) FROM identity.identity_persons",
+            "max(_version) FROM identity.identity_inputs",
+        ] {
+            assert!(
+                IDENTITY_WATERMARK_SQL.contains(mark),
+                "the watermark should read {mark}: {IDENTITY_WATERMARK_SQL}"
+            );
+        }
+        assert!(
+            !IDENTITY_WATERMARK_SQL.contains("count() FROM identity.identity_inputs"),
+            "merges shrink the claim count and would expire live cursors: {IDENTITY_WATERMARK_SQL}"
+        );
+    }
 
     #[tokio::test]
     async fn an_unreachable_warehouse_fails_the_pin_instead_of_answering_not_ready() {
