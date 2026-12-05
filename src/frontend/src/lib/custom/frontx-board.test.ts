@@ -12,6 +12,7 @@ import type {
 } from "@/api/custom-client";
 import { groupedNumber } from "@/components/custom/chart-format";
 import { formatTableDate } from "@/lib/format";
+import type { Grain } from "@/lib/custom/time-range";
 import {
   frontxAnswer,
   frontxBoard,
@@ -915,6 +916,31 @@ describe("frontxBoard", () => {
     });
   });
 
+  it("titles the x axis of a time chart by the grain of its run, and a category axis by its column", () => {
+    const titleOf = (grain: Grain | undefined, body = WIDGETS.line.body) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        widget("w", body),
+      ]);
+      const [cell] = dashboardOf(board).layout.cells;
+      const answer = {
+        columns: ["bucket", "team", "deploys"],
+        rows: [["2026-07-06", "web", 1]],
+      };
+      const data = compileTransform(bound(cell).data.transform).evaluate({
+        response: { ...frontxAnswer(answer, body), grain },
+      }) as { x_axis_label?: string | null };
+      const render = cell.widget.render as { x_axis: { label: string } };
+      return [render.x_axis.label, data.x_axis_label];
+    };
+
+    expect(titleOf("hour")).toEqual(["Date", "Hour"]);
+    expect(titleOf("day")).toEqual(["Date", "Day"]);
+    expect(titleOf("week")).toEqual(["Date", "Week"]);
+    expect(titleOf("month")).toEqual(["Date", "Month"]);
+    expect(titleOf(undefined)).toEqual(["Date", undefined]);
+    expect(titleOf("week", WIDGETS.bar.body)).toEqual(["Team", undefined]);
+  });
+
   it("sizes each table column to its widest value, numbers its rows, and shows every row a table gets on one page", () => {
     const [table] = cells([{ widget: "table" }]);
 
@@ -1080,6 +1106,51 @@ function drawnData(
 }
 
 describe("frontxBoard data", () => {
+  it("names the whole bucket of a weekly or monthly point in its tooltip, and leaves a day as its tick names it", () => {
+    const board = frontxBoard(
+      "board",
+      read([{ widget: "line" }]),
+      [WIDGETS.line],
+      "PQC"
+    );
+    const [cell] = dashboardOf(board).layout.cells;
+    const labelsOf = (grain: Grain, buckets: string[]) => {
+      const answer = {
+        columns: ["bucket", "deploys"],
+        rows: buckets.map((bucket) => [bucket, 1]),
+      };
+      const data = compileTransform(bound(cell).data.transform).evaluate({
+        response: { ...frontxAnswer(answer, WIDGETS.line.body), grain },
+      }) as { series: { points: { x: string; x_label?: string | null }[] }[] };
+      return data.series[0].points.map((point) => [point.x, point.x_label]);
+    };
+
+    expect(labelsOf("week", ["2026-06-29", "2026-07-06"])).toEqual([
+      ["Jun 29", "Jun 29 – Jul 5"],
+      ["Jul 6", "Jul 6 – 12"],
+    ]);
+    // The service labels a first week that starts before the range with the day the range starts.
+    expect(
+      labelsOf("week", ["2026-07-08", "2026-07-13", "2026-07-20"])
+    ).toEqual([
+      ["Jul 8", "Jul 8 – 12"],
+      ["Jul 13", "Jul 13 – 19"],
+      ["Jul 20", "Jul 20 – 26"],
+    ]);
+    expect(labelsOf("week", ["2026-12-28", "2027-01-04"])).toEqual([
+      ["Dec 28, 2026", "Dec 28 – Jan 3, 2027"],
+      ["Jan 4, 2027", "Jan 4 – 10, 2027"],
+    ]);
+    expect(labelsOf("month", ["2026-06-01", "2026-07-01"])).toEqual([
+      ["Jun 2026", "June 2026"],
+      ["Jul 2026", "July 2026"],
+    ]);
+    expect(labelsOf("day", ["2026-07-06", "2026-07-07"])).toEqual([
+      ["Jul 6", undefined],
+      ["Jul 7", undefined],
+    ]);
+  });
+
   it("passes a table's rows in the order of its columns", () => {
     const table: Widget = {
       type: "table",

@@ -195,6 +195,19 @@ const MONTHS = cel(
   "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
 );
 
+const FULL_MONTHS = cel(
+  "January February March April May June July August September October November December".split(
+    " "
+  )
+);
+
+const GRAIN_TITLES: Record<Grain, string> = {
+  hour: "Hour",
+  day: "Day",
+  week: "Week",
+  month: "Month",
+};
+
 // INVARIANT: the current table links a cell whose whole text is an http or https address.
 const LINK = cel(String.raw`^https?://\S+$`);
 
@@ -234,6 +247,23 @@ const shortDate = (value: string) => {
   const hour = `(o ? ${time} : ${month} + ${day} + ' ' + ${time})`;
   return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
+
+// INVARIANT: the service starts a week on Monday, so a week ends on the Sunday on or after the date that labels it, also a first week cut by the range.
+const bucketSpan = (value: string) => {
+  const start = `timestamp(${value}.substring(0, 10) + 'T00:00:00Z')`;
+  const end = `s + duration(string((7 - s.getDayOfWeek()) % 7 * 24) + 'h')`;
+  const endMonth = `(e.getMonth() == s.getMonth() ? '' : ${MONTHS}[e.getMonth()] + ' ')`;
+  const week = `cel.bind(s, ${start}, cel.bind(e, ${end}, ${MONTHS}[s.getMonth()] + ' ' + string(s.getDate()) + ' – ' + ${endMonth} + string(e.getDate()) + (w ? ', ' + string(e.getFullYear()) : '')))`;
+  const month = `cel.bind(s, ${start}, ${FULL_MONTHS}[s.getMonth()] + ' ' + string(s.getFullYear()))`;
+  return `(response.grain == 'week' ? ${week} : ${month})`;
+};
+
+const spansBucket = (value: string) =>
+  `(${isDate(value)} && has(response.grain) && response.grain in ['week', 'month'])`;
+
+// INVARIANT: the title comes with the data. FrontX reads a render only when it loads the board, and the grain follows the range.
+const grainTitled = (series: string) =>
+  `cel.bind(sr, ${series}, cel.bind(gt, ${cel(GRAIN_TITLES)}, has(response.grain) && response.grain in gt ? dyn({'x_axis_label': gt[response.grain], 'series': sr}) : dyn({'series': sr})))`;
 
 // INVARIANT: the instance segment comes from the place only, so FrontX keeps the drawing of a cell whose chart type changes.
 function dataWidgetId(type: string, key: string): string {
@@ -290,8 +320,14 @@ function chart(
   render: Record<string, unknown>,
   series: (point: PointOf, value: string) => string
 ): Drawn {
-  const point: PointOf = (row, xAt, yAt) =>
-    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format))}}`;
+  const point: PointOf = (row, xAt, yAt) => {
+    const at = `${row}[${xAt}]`;
+    const shown = `'x': ${shortDate(at)}, 'y': ${number(row, yAt, isPercent(format))}`;
+    if (x !== BUCKET) return `{${shown}}`;
+    return `(${spansBucket(at)} ? dyn({${shown}, 'x_label': ${bucketSpan(at)}}) : dyn({${shown}}))`;
+  };
+  const data = (series: string) =>
+    x === BUCKET ? grainTitled(series) : `{'series': ${series}}`;
 
   return {
     ...formatted(format),
@@ -301,7 +337,7 @@ function chart(
       y_axis: { type: "value", label: name(y), ...tickSteps(format) },
       ...render,
     },
-    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(name(y)))}})`)})`,
+    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, ${data(series(point, cel(name(y))))})`)})`,
   };
 }
 

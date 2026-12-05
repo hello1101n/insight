@@ -96,9 +96,13 @@ export interface CartesianPoint {
   size?: number | null;
   /** A scatter point only: what the point is, such as a repository name, shown in the tooltip, the data view and the text alternative. */
   label?: string | null;
+  /** A category x axis only: the name of the x in the tooltip, such as the whole span of a time bucket. The tick keeps the x. */
+  x_label?: string | null;
 }
 
 export interface CartesianData {
+  /** The title of the x axis in place of `x_axis.label`, such as the grain of a time bucket that changes with the range. */
+  x_axis_label?: string | null;
   series: { name: string | null; points: CartesianPoint[] }[];
 }
 
