@@ -1094,6 +1094,7 @@ mod scale_gate {
         let body = json!({
             "schema_version": 2,
             "notes": "",
+            "hr_source": "bamboohr",
             "min_cohort_size": 2,
             "min_eligible": 4,
             "min_visible_stats": 2,

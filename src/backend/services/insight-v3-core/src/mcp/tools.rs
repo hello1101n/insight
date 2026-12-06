@@ -1475,7 +1475,6 @@ impl CustomSurfaces {
             })).collect::<Vec<_>>(),
             "too_small": preview.too_small,
             "unmapped": {"people": preview.unmapped_people, "titles": preview.unmapped_titles},
-            "hr_source_warning": preview.hr_source_warning,
         }))
     }
 

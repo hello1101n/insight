@@ -87,7 +87,6 @@ pub(crate) struct Preview {
     pub(crate) too_small: Vec<String>,
     pub(crate) unmapped_people: usize,
     pub(crate) unmapped_titles: Vec<String>,
-    pub(crate) hr_source_warning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,7 +239,6 @@ pub(crate) fn preview(
         too_small,
         unmapped_people,
         unmapped_titles,
-        hr_source_warning: plan.hr_source.is_none() && available_sources.len() > 1,
     }
 }
 
@@ -339,6 +337,12 @@ fn parse_v2(object: &Map<String, Value>) -> Result<ScoringPlan, ConfigError> {
     let min_visible_stats = number_field(object, "min_visible_stats").unwrap_or(3);
     let min_available_weight = number_field(object, "min_available_weight").unwrap_or(60);
     let hr_source = optional_string(object, "hr_source")?;
+    if hr_source.is_none() {
+        return Err(invalid(&format!(
+            "hr_source names the HR connector whose job titles place people, one of {}",
+            SUPPORTED_HR_SOURCES.join(", ")
+        )));
+    }
     let default_cohort = optional_string(object, "default_cohort")?;
     let cohorts = object
         .get("cohorts")
@@ -945,26 +949,29 @@ mod tests {
     }
 
     #[test]
-    fn one_connector_is_the_default_source_and_several_warn() {
+    fn a_cohort_plan_names_its_hr_source() {
         let mut body = plan(false);
         if let Some(object) = body.as_object_mut() {
             object.remove("hr_source");
         }
-        let plan = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
+
+        let error = ScoringPlan::parse(body).err().map(|error| error.to_string());
+
+        assert!(
+            error.as_deref().is_some_and(|text| text.contains("hr_source")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_second_hr_source_keeps_the_named_source_titles() {
+        let plan = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
         let people = [person("1", "bamboohr", "Software Engineer")];
 
-        let one = preview(&plan, &people, &["bamboohr"]);
-        assert!(!one.hr_source_warning);
-        assert_eq!(one.cohorts[0].people, 1);
-
         let many = preview(&plan, &people, &["bamboohr", "ms-entra"]);
-        assert!(many.hr_source_warning);
-        assert_eq!(many.unmapped_people, 1);
-        assert!(
-            many.titles
-                .iter()
-                .all(|title| title.job_title != "Ada Example")
-        );
+
+        assert_eq!(many.unmapped_people, 0);
+        assert_eq!(many.cohorts[0].people, 1);
     }
 
     #[test]
