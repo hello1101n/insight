@@ -1525,7 +1525,7 @@ async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() 
     let start = now - chrono::TimeDelta::days(7);
     let rows: Vec<String> = [
         start - chrono::TimeDelta::hours(1),
-        start + chrono::TimeDelta::minutes(1),
+        start + chrono::TimeDelta::milliseconds(1),
         now - chrono::TimeDelta::days(3),
         now - chrono::TimeDelta::hours(1),
     ]
