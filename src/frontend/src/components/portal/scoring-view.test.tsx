@@ -16,6 +16,12 @@ import i18n from "@/i18n";
 const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false },
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
+  reach: {
+    canSeeOthers: true,
+    isManager: true,
+    isPending: false,
+    isError: false,
+  },
   definitions: {} as Record<string, { description: string | null; explanation: string | null }>,
   personal: [] as Array<{ metric_key: string; description: string | null; explanation: string | null }>,
 }));
@@ -23,6 +29,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/queries/scoring", () => ({
   useScoreList: () => mocks.list,
   useScoreDetail: () => mocks.detail,
+}));
+
+vi.mock("@/lib/portal/use-viewer-reach", async (orig) => ({
+  ...(await orig<typeof import("@/lib/portal/use-viewer-reach")>()),
+  useViewerReach: () => mocks.reach,
 }));
 
 vi.mock("@/queries/metric-definitions", () => ({
@@ -189,6 +200,7 @@ describe("ScoringScreen", () => {
     portalRouter.reset("/people/manager/team/score");
     mocks.list = { data: list(), isPending: false, isError: false };
     mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
+    mocks.reach = { canSeeOthers: true, isManager: true, isPending: false, isError: false };
     mocks.definitions = {
       "git.review_wait_share": {
         description: "Typical share of pull request cycle time spent waiting for first review",
@@ -396,6 +408,20 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("heading", { name: "Work profiles" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["cannot see other people", { canSeeOthers: false, isManager: false, isPending: false, isError: false }],
+    ["reach is still pending", { canSeeOthers: true, isManager: true, isPending: true, isError: false }],
+    ["the reach read errors", { canSeeOthers: false, isManager: false, isPending: true, isError: true }],
+  ])("opens the viewer's own work profile when they %s", (_case, reach) => {
+    mocks.reach = reach;
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={REPORT} />);
+
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Work profiles" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "← All profiles" })).not.toBeInTheDocument();
   });
 
   it("titles a person's page with the person's name", () => {

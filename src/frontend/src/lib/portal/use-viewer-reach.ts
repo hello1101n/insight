@@ -23,3 +23,7 @@ export function useViewerReach(): ViewerReach {
     isError: treeError,
   };
 }
+
+export function viewerSeesOthers(reach: ViewerReach): boolean {
+  return !reach.isPending && !reach.isError && reach.canSeeOthers;
+}

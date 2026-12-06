@@ -236,7 +236,7 @@ describe("manageLandingItem", () => {
 });
 
 describe("peopleItemsFor", () => {
-  const open = { canSeeOthers: true };
+  const open = { canSeeOthers: true, scoringList: true };
 
   it("names the team views for an organisation with reporting lines", () => {
     const items = peopleItemsFor(false, EMPTY_NAV_POLICY, open);
@@ -255,10 +255,10 @@ describe("peopleItemsFor", () => {
   it.each([false, true])(
     "hides the team roll-up when the caller omits the gate (flat: %s)",
     (flat) => {
-      expect(peopleItemsFor(flat).map((item) => item.id), `flat=${flat}`).toEqual([
-        "metrics",
-        "scoring",
-      ]);
+      const items = peopleItemsFor(flat);
+
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
+      expect(resolveText(i18n.t, items[1]!.label), `flat=${flat}`).toBe("Work profile");
     },
   );
 
@@ -270,7 +270,7 @@ describe("peopleItemsFor", () => {
       expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
       expect(items.map((item) => resolveText(i18n.t, item.label)), `flat=${flat}`).toEqual([
         "Metrics view",
-        "Work profiles",
+        "Work profile",
       ]);
     },
   );

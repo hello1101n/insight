@@ -17,6 +17,7 @@ import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey } from "@/lib/portal/personal-metrics";
+import { useViewerReach, viewerSeesOthers } from "@/lib/portal/use-viewer-reach";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -27,9 +28,20 @@ type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 export function ScoringScreen({ person }: { person: string }) {
   const search = useSearch({ strict: false }) as { focus?: string };
   const navigate = useNavigate();
-  const list = useScoreList();
-  const focus = search.focus;
-  const detail = useScoreDetail(focus);
+  const seesOthers = viewerSeesOthers(useViewerReach());
+  const list = useScoreList(seesOthers);
+  const focus = seesOthers ? search.focus : person;
+  const detail = useScoreDetail(seesOthers ? search.focus : person);
+
+  if (!seesOthers) {
+    return (
+      <ScoreDetailView
+        detail={detail.data}
+        pending={detail.isPending}
+        error={detail.error}
+      />
+    );
+  }
 
   if (list.isPending) return <Status labelKey="scoring.loading" />;
   if (list.isError) return <Status labelKey="scoring.load_failed" />;
@@ -159,7 +171,7 @@ export function ScoreDetailView({
   detail: ScoreDetail | undefined;
   pending: boolean;
   error: unknown;
-  onBack: () => void;
+  onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -174,10 +186,6 @@ export function ScoreDetailView({
     });
   }
 
-  function back() {
-    onBack();
-  }
-
   if (pending) return <Status labelKey="scoring.loading" />;
   if (isDenied(error)) return <Status labelKey="scoring.cannot_see" />;
   if (error instanceof CustomApiError && error.status === 404) {
@@ -189,9 +197,11 @@ export function ScoreDetailView({
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-      <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
-        ← {t("scoring.all_scores")}
-      </button>
+      {onBack ? (
+        <button type="button" className="self-start text-sm text-muted-foreground" onClick={onBack}>
+          ← {t("scoring.all_scores")}
+        </button>
+      ) : null}
       <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">

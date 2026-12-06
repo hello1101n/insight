@@ -28,7 +28,7 @@ import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useDismissDrawer } from "@/lib/portal/use-dismiss-drawer";
-import { useViewerReach } from "@/lib/portal/use-viewer-reach";
+import { useViewerReach, viewerSeesOthers } from "@/lib/portal/use-viewer-reach";
 import type { ZoneNav } from "@/lib/portal/use-zone-nav";
 import {
   usePersonSectionStandings,
@@ -57,15 +57,19 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
   const dismiss = useDismissDrawer();
   const { person: activePerson, item: picked } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
-  const { canSeeOthers } = useViewerReach();
+  const reach = useViewerReach();
   const showPlanned = usePortalShowPlanned();
   const item = resolveZoneItem("people", picked);
   const personZone = zones.find((zone) => zone.id === "person");
   const peopleZone = zones.find((zone) => zone.id === "people");
   // INVARIANT: the team roll-up stays hidden until the viewer can see other people.
+  // The scoring label stays singular while reach is pending or in error.
   const teamViews = peopleZone
     ? orderByReadiness(
-        peopleItemsFor(isFlat, navPolicy(), { canSeeOthers }),
+        peopleItemsFor(isFlat, navPolicy(), {
+          canSeeOthers: reach.canSeeOthers,
+          scoringList: viewerSeesOthers(reach),
+        }),
         showPlanned,
       )
     : [];

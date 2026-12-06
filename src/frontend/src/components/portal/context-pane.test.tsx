@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   isAdmin: false,
   canSeeOthers: true,
   reachPending: false,
+  reachError: false,
   showPlanned: false,
   createFolder: vi.fn(),
   renameFolder: vi.fn(),
@@ -49,11 +50,13 @@ vi.mock("@/queries/identity-me", async (orig) => ({
     isPending: false,
   }),
 }));
-vi.mock("@/lib/portal/use-viewer-reach", () => ({
+vi.mock("@/lib/portal/use-viewer-reach", async (orig) => ({
+  ...(await orig<typeof import("@/lib/portal/use-viewer-reach")>()),
   useViewerReach: () => ({
     canSeeOthers: mocks.canSeeOthers,
     isManager: mocks.canSeeOthers,
     isPending: mocks.reachPending,
+    isError: mocks.reachError,
   }),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me@x", email: "me@x" }) }));
@@ -141,6 +144,7 @@ beforeEach(() => {
   mocks.isAdmin = false;
   mocks.canSeeOthers = true;
   mocks.reachPending = false;
+  mocks.reachError = false;
   mocks.showPlanned = false;
   mocks.standings = [];
   mocks.createFolder.mockReset().mockResolvedValue({ id: "f3", name: "Hiring" });
@@ -354,13 +358,14 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/boss%40x/team/roster");
   });
 
-  it("offers Metrics view and Work profiles to a viewer with no cohort", async () => {
+  it("offers Metrics view and Work profile to a viewer with no cohort", async () => {
     mocks.canSeeOthers = false;
     inZone("person");
     pane();
     expect(screen.getByText("Me")).toBeInTheDocument();
     expect(screen.getByText("Metrics view")).toBeInTheDocument();
-    expect(screen.getByText("Work profiles")).toBeInTheDocument();
+    expect(screen.getByText("Work profile")).toBeInTheDocument();
+    expect(screen.queryByText("Work profiles")).toBeNull();
     expect(screen.queryByText("My team")).toBeNull();
     expect(screen.queryByText("Roster · by role")).toBeNull();
 
@@ -369,12 +374,12 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/me%40x/team/metrics");
   });
 
-  it("opens Work profiles for a viewer with no cohort", async () => {
+  it("opens Work profile for a viewer with no cohort", async () => {
     mocks.canSeeOthers = false;
     inZone("person");
     pane();
 
-    await userEvent.click(screen.getByText("Work profiles"));
+    await userEvent.click(screen.getByText("Work profile"));
 
     expect(portalRouter.pathname).toBe("/people/me%40x/team/score");
   });
@@ -388,7 +393,19 @@ describe("People pane", () => {
     expect(screen.queryByText("My team")).toBeNull();
     expect(screen.queryByText("Roster · by role")).toBeNull();
     expect(screen.getByText("Metrics view")).toBeInTheDocument();
-    expect(screen.getByText("Work profiles")).toBeInTheDocument();
+    expect(screen.getByText("Work profile")).toBeInTheDocument();
+    expect(screen.queryByText("Work profiles")).toBeNull();
+  });
+
+  it("keeps the singular label while a cohort answer is in error", () => {
+    mocks.canSeeOthers = true;
+    mocks.reachError = true;
+    mocks.reachPending = true;
+    inZone("person");
+    pane();
+
+    expect(screen.getByText("Work profile")).toBeInTheDocument();
+    expect(screen.queryByText("Work profiles")).toBeNull();
   });
 
   it("lists the person's sections under the views", () => {
