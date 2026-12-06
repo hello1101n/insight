@@ -40,7 +40,7 @@ export function SectionMetricIndex({
   return (
     <section className="rounded-xl border p-4 sm:p-5">
       <h2 className={TEXT_EYEBROW}>
-        Also measured here
+        Compared with the team median
       </h2>
       {leaveLabel ? <p className={TEXT_LABEL}>{leaveLabel}</p> : null}
       <dl className="@container relative pt-2">

@@ -80,7 +80,11 @@ export function SingleGroupView({
     ),
   );
   const composed = new Set(
-    (def?.drilldown ?? []).flatMap((block) => block.metrics),
+    (def?.drilldown ?? []).flatMap((block) =>
+      block.view === "breakdown" && block.chart === "summary-card"
+        ? []
+        : block.metrics,
+    ),
   );
 
   const headline = (def?.card.preview ?? []).flatMap((key) => {
