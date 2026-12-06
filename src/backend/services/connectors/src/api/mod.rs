@@ -112,9 +112,8 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(connector_health::get_connector_syncs)
         .register(router, openapi);
 
-    // Ingestion intensity (ops). Admin-gated inside the handler, like the usage
-    // read model: bronze rows carry no tenant, so this surface is
-    // infrastructure-wide and cannot be scoped by the caller's tenant.
+    // Ingestion intensity (ops). Admin-gated inside the handler and read for the
+    // caller's tenant.
     router = OperationBuilder::get("/v1/ingestion/intensity")
         .operation_id("analytics_api.ingestion.intensity")
         .summary("Bronze extraction intensity per bucket")

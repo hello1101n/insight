@@ -6,7 +6,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 pub struct ConnectorHealthError;
 
 /// Resource namespace for `/v1/ingestion*` (the admin ingestion-intensity read
-/// over the bronze ops view). Infrastructure-wide, not tenant-scoped.
+/// over the bronze ops view), scoped to the caller's tenant.
 #[resource_error("gts.cf.insight.analytics_api.ingestion.v1~")]
 pub struct IngestionError;
 
