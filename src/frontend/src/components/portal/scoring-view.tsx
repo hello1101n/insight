@@ -28,7 +28,7 @@ export function ScoringScreen({ person }: { person: string }) {
   const search = useSearch({ strict: false }) as { focus?: string };
   const navigate = useNavigate();
   const [cohortId, setCohortId] = useState<string | undefined>(undefined);
-  const list = useScoreList(cohortId);
+  const list = useScoreList();
   const focus = search.focus;
   const detail = useScoreDetail(focus);
 
@@ -85,7 +85,8 @@ export function ScoreListView({
     dir: 1,
   });
   const cohorts = list.cohorts ?? [];
-  const selected = cohorts.find((cohort) => cohort.id === cohortId) ?? null;
+  const only = cohorts.length === 1 && list.people.every((person) => person.cohort_id === cohorts[0]?.id);
+  const selected = (only ? cohorts[0] : cohorts.find((cohort) => cohort.id === cohortId)) ?? null;
   const people = selected
     ? list.people.filter((person) => person.cohort_id === selected.id)
     : list.people;
@@ -128,7 +129,7 @@ export function ScoreListView({
               })}
         </p>
       </header>
-      {cohorts.length > 0 ? (
+      {cohorts.length > 0 && !only ? (
         <div role="tablist" aria-label={t("scoring.cohorts")} className="flex flex-wrap gap-2">
           <CohortTab
             label={t("scoring.all_cohorts")}

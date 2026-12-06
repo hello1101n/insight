@@ -157,9 +157,8 @@ async function readScore(path: string): Promise<Response> {
   return fetchWithAuth(`${BASE}${path}`);
 }
 
-export async function fetchScoreList(cohortId?: string): Promise<ScoreList | null> {
-  const query = cohortId ? `?cohort_id=${encodeURIComponent(cohortId)}` : "";
-  const res = await readScore(`/scoring${query}`);
+export async function fetchScoreList(): Promise<ScoreList | null> {
+  const res = await readScore("/scoring");
   if (res.status === 404) return null;
   return readJson<ScoreList>(res);
 }

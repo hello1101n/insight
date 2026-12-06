@@ -15,13 +15,17 @@ import i18n from "@/i18n";
 
 const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false },
+  listArgs: [] as unknown[][],
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
   definitions: {} as Record<string, { description: string | null; explanation: string | null }>,
   personal: [] as Array<{ metric_key: string; description: string | null; explanation: string | null }>,
 }));
 
 vi.mock("@/queries/scoring", () => ({
-  useScoreList: () => mocks.list,
+  useScoreList: (...args: unknown[]) => {
+    mocks.listArgs.push(args);
+    return mocks.list;
+  },
   useScoreDetail: () => mocks.detail,
 }));
 
@@ -190,6 +194,7 @@ describe("ScoringScreen", () => {
   beforeEach(async () => {
     portalRouter.reset("/people/manager/team/score");
     mocks.list = { data: list(), isPending: false, isError: false };
+    mocks.listArgs = [];
     mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
     mocks.definitions = {
       "git.review_wait_share": {
@@ -775,6 +780,41 @@ describe("ScoringScreen", () => {
     expect(screen.queryByRole("columnheader", { name: "Scoring cohort" })).not.toBeInTheDocument();
     expect(screen.queryByText("Sam Seller")).not.toBeInTheDocument();
     expect(screen.getByText("Ada Manager")).toBeInTheDocument();
+  });
+
+  it("switches cohort tabs on the list it already has", async () => {
+    const user = userEvent.setup();
+    mocks.list = { data: cohortList(), isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("tab", { name: "Developer" }));
+
+    expect(screen.getByRole("columnheader", { name: "Delivery" })).toBeInTheDocument();
+    expect(mocks.listArgs.every((args) => args.every((arg) => arg === undefined))).toBe(true);
+  });
+
+  it("shows one cohort's pillars and ranks with no tabs", () => {
+    const single = cohortList();
+    single.cohorts = single.cohorts?.filter((cohort) => cohort.id === "developer");
+    single.people = single.people.filter((person) => person.cohort_id === "developer");
+    mocks.list = { data: single, isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Delivery" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
+    expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
+  });
+
+  it("keeps the tabs for one cohort when a person has no mapped role", () => {
+    const single = cohortList();
+    single.cohorts = single.cohorts?.filter((cohort) => cohort.id === "developer");
+    single.people = single.people.filter((person) => person.cohort_id !== "sales");
+    mocks.list = { data: single, isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Not scored: role not mapped")).toBeInTheDocument();
   });
 
   it("hides the rank when the visible cohort is small", async () => {

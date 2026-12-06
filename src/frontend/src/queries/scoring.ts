@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import { fetchScoreDetail, fetchScoreList } from "@/api/scoring-client";
 
-export function useScoreList(cohortId?: string) {
+export function useScoreList() {
   return useQuery({
-    queryKey: ["scoring", "list", cohortId ?? "all"],
-    queryFn: () => fetchScoreList(cohortId),
+    queryKey: ["scoring", "list"],
+    queryFn: fetchScoreList,
   });
 }
 

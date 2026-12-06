@@ -37,15 +37,6 @@ describe("useScoreList", () => {
     expect(result.current.data).toBeNull();
     expect(mockList).toHaveBeenCalledTimes(1);
   });
-
-  it("reads one cohort when the list names it", async () => {
-    mockList.mockResolvedValue(null);
-
-    const { result } = renderHook(() => useScoreList("developer"), { wrapper: wrapper() });
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mockList).toHaveBeenCalledWith("developer");
-  });
 });
 
 describe("useScoreDetail", () => {
