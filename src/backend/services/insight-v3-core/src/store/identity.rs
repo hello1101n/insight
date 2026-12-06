@@ -117,6 +117,7 @@ struct Fixed {
     role: Role,
     members: Vec<Uuid>,
     strangers: Vec<Uuid>,
+    visible_to: Vec<(Uuid, Vec<Uuid>)>,
     refused: Vec<Uuid>,
     names: Vec<(Uuid, String)>,
     names_unreachable: bool,
@@ -200,6 +201,7 @@ impl IdentityClient {
                 role,
                 members: Vec::new(),
                 strangers: Vec::new(),
+                visible_to: Vec::new(),
                 refused: Vec::new(),
                 names: Vec::new(),
                 names_unreachable: false,
@@ -253,6 +255,15 @@ impl IdentityClient {
         self.with(|fixed| Fixed {
             strangers: people.to_vec(),
             ..fixed
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visible_to(self, viewer: Uuid, people: &[Uuid]) -> Self {
+        self.with(|mut fixed| {
+            fixed.visible_to.retain(|(id, _)| *id != viewer);
+            fixed.visible_to.push((viewer, people.to_vec()));
+            fixed
         })
     }
 
@@ -395,6 +406,20 @@ impl IdentityClient {
                     .any(|person| fixed.refused.contains(&person.uuid()))
                 {
                     return Err(IdentityError::Refused(400));
+                }
+                let asking = bearer.header_value().to_str().ok().and_then(named_in);
+                if let Some(asking) = asking {
+                    if let Some((_, allowed)) = fixed
+                        .visible_to
+                        .iter()
+                        .find(|(viewer, _)| *viewer == asking)
+                    {
+                        return Ok(ids
+                            .iter()
+                            .copied()
+                            .filter(|person| allowed.contains(&person.uuid()))
+                            .collect());
+                    }
                 }
                 return Ok(ids
                     .iter()

@@ -57,17 +57,15 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
   const dismiss = useDismissDrawer();
   const { person: activePerson, item: picked } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
-  const { canSeeOthers, isPending: reachPending } = useViewerReach();
+  const { canSeeOthers } = useViewerReach();
   const showPlanned = usePortalShowPlanned();
   const item = resolveZoneItem("people", picked);
   const personZone = zones.find((zone) => zone.id === "person");
   const peopleZone = zones.find((zone) => zone.id === "people");
-  // INVARIANT: team items stay visible while reach is in flight. A manager sees a stable list.
+  // INVARIANT: the team roll-up stays hidden until the viewer can see other people.
   const teamViews = peopleZone
     ? orderByReadiness(
-        peopleItemsFor(isFlat, navPolicy(), {
-          canSeeOthers: canSeeOthers || reachPending,
-        }),
+        peopleItemsFor(isFlat, navPolicy(), { canSeeOthers }),
         showPlanned,
       )
     : [];

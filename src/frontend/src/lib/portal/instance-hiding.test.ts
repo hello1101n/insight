@@ -136,7 +136,7 @@ describe("pane lists under the install policy", () => {
     const policy = hide(["zone:people/item:employees"]);
 
     for (const isFlat of [true, false]) {
-      const ids = peopleItemsFor(isFlat, policy).map((i) => i.id);
+      const ids = peopleItemsFor(isFlat, policy, { canSeeOthers: true }).map((i) => i.id);
       expect(ids, `isFlat=${isFlat}`).not.toContain("employees");
     }
   });
@@ -153,7 +153,7 @@ describe("pane lists under the install policy", () => {
       "zone:manage/item:config",
     ]);
 
-    const people = peopleItemsFor(false, policy).find(
+    const people = peopleItemsFor(false, policy, { canSeeOthers: true }).find(
       (i) => i.id === "employees"
     );
     const manage = adminManageItems(policy).find((i) => i.id === "config");

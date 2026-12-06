@@ -143,7 +143,7 @@ function PaneStateForLayout() {
 }
 
 function ZoneGuard({ children }: { children: ReactNode }) {
-  const { zone, person } = useNavLocation();
+  const { zone, person, item } = useNavLocation();
   const { personId } = useViewer();
   const { canSeeOthers, isPending } = useViewerReach();
   const ownPage = person !== "" && person === normalizePersonId(personId ?? "");
@@ -158,6 +158,7 @@ function ZoneGuard({ children }: { children: ReactNode }) {
     isAdmin,
     homeShown,
     ownPage: zone === "people" && ownPage,
+    peopleItem: zone === "people" ? item : null,
   });
 
   if (decision.kind === "reset") return <Navigate to="/" search replace />;

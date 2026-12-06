@@ -379,14 +379,16 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/me%40x/team/score");
   });
 
-  it("keeps the team roll-up while the cohort answer is in flight", () => {
+  it("hides the team roll-up while the cohort answer is in flight", () => {
     mocks.canSeeOthers = false;
     mocks.reachPending = true;
     inZone("person");
     pane();
 
-    expect(screen.getByText("My team")).toBeInTheDocument();
+    expect(screen.queryByText("My team")).toBeNull();
+    expect(screen.queryByText("Roster · by role")).toBeNull();
     expect(screen.getByText("Metrics view")).toBeInTheDocument();
+    expect(screen.getByText("Work profiles")).toBeInTheDocument();
   });
 
   it("lists the person's sections under the views", () => {

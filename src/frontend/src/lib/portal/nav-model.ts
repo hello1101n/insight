@@ -171,7 +171,6 @@ export interface PaneItem {
   badge?: { text: string; tone: "warn" | "new" | "error" };
   readiness?: Readiness;
   adminOnly?: boolean;
-  teamOnly?: boolean;
   unbuilt?: boolean;
 }
 
@@ -305,18 +304,20 @@ type PeopleItems = readonly [
 ];
 
 export const PEOPLE_ITEMS: PeopleItems = [
-  { id: "roster", label: { key: "nav.items.my_team" }, icon: Users, teamOnly: true },
-  { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List, teamOnly: true },
+  { id: "roster", label: { key: "nav.items.my_team" }, icon: Users },
+  { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
 const FLAT_PEOPLE_ITEMS: PeopleItems = [
-  { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid, teamOnly: true },
-  { id: "employees", label: { key: "nav.items.roster" }, icon: Users, teamOnly: true },
+  { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid },
+  { id: "employees", label: { key: "nav.items.roster" }, icon: Users },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
+
+const TEAM_ROLLUP_IDS: ReadonlySet<string> = new Set(["roster", "employees"]);
 
 export interface PeopleItemGates {
   canSeeOthers: boolean;
@@ -325,15 +326,15 @@ export interface PeopleItemGates {
 export function peopleItemsFor(
   isFlat: boolean,
   policy: InstanceNavPolicy = navPolicy(),
-  gates: PeopleItemGates = { canSeeOthers: true },
+  gates: PeopleItemGates = { canSeeOthers: false },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
-  // INVARIANT: roster and employees are the team roll-up (`teamOnly`).
-  // A viewer with no cohort keeps Metrics view and Work profiles.
+  // INVARIANT: roster and employees are the team roll-up.
+  // A caller who omits the gate does not see them.
   return items
     .filter(
       (item) =>
-        (gates.canSeeOthers || !item.teamOnly) &&
+        (gates.canSeeOthers || !TEAM_ROLLUP_IDS.has(item.id)) &&
         !itemHidden("people", item.id, policy),
     )
     .map((item) => withConfigReadiness("people", item, policy));

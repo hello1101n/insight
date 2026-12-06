@@ -1821,7 +1821,8 @@ mod tests {
         let stranger = Uuid::parse_str(STRANGER).unwrap_or(Uuid::nil());
         let identity = IdentityClient::admin(manager)
             .with_members(&[report])
-            .with_strangers(&[stranger]);
+            .with_strangers(&[stranger])
+            .visible_to(report, &[report]);
         let app = register_routes(
             axum::Router::new(),
             &OpenApiRegistryImpl::new(),
@@ -1859,7 +1860,9 @@ mod tests {
             .filter_map(|person| person["person_id"].as_str())
             .collect();
         assert!(ids.contains(&REPORT), "{ids:?}");
+        assert!(!ids.contains(&MANAGER), "{ids:?}");
         assert!(!ids.contains(&STRANGER), "{ids:?}");
+        assert_eq!(ids.len(), 1, "{ids:?}");
 
         let (hidden, _) = send_as(
             app.clone(),
