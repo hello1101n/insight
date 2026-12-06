@@ -321,9 +321,19 @@ describe("People pane", () => {
     inZone("people");
     pane();
     expect(screen.getByText("Me")).toBeInTheDocument();
-    expect(screen.getByText("My team")).toBeInTheDocument();
     expect(screen.getByText("Roster · by role")).toBeInTheDocument();
     expect(screen.getByTestId("org-tree")).toBeInTheDocument();
+  });
+
+  it("lists My team only while planned sections are on", () => {
+    inZone("people");
+    const { unmount } = pane();
+    expect(screen.queryByText("My team")).toBeNull();
+    unmount();
+
+    mocks.showPlanned = true;
+    pane();
+    expect(screen.getByText("My team")).toBeInTheDocument();
   });
 
   it("opens Me on the viewer's own page", async () => {
@@ -486,7 +496,7 @@ describe("People pane on Metrics view", () => {
 
     act(() => setMetricsViewPaneShown(true));
 
-    expect(screen.getByText("My team")).toBeInTheDocument();
+    expect(screen.getByText("Roster · by role")).toBeInTheDocument();
     expect(screen.queryByTestId("org-tree")).toBeNull();
     expect(screen.queryByLabelText("Find someone in the org")).toBeNull();
   });
@@ -514,6 +524,7 @@ describe("People pane on Metrics view", () => {
 describe("People pane on an organisation with no reporting lines", () => {
   it("names the team views for an organisation with no reporting lines", () => {
     mocks.isFlat = true;
+    mocks.showPlanned = true;
     inZone("people");
 
     pane();
@@ -701,12 +712,19 @@ describe("ContextPane highlight", () => {
   it.each([
     ["overview", "At a glance"],
     ["aicost", "Overview"],
-    ["people", "My team"],
+    ["people", "Roster · by role"],
     ["manage", "AI assistant config"],
   ])("highlights the item %s opens on", (zone, label) => {
     inZone(zone);
     pane();
     expect(buttonFor(label)).toHaveAttribute("data-active");
+  });
+
+  it("highlights My team on the team page while planned sections are on", () => {
+    mocks.showPlanned = true;
+    inZone("people");
+    pane();
+    expect(buttonFor("My team")).toHaveAttribute("data-active");
   });
 
   it("moves the highlight to the item the path names", () => {

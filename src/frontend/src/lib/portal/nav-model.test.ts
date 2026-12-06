@@ -12,6 +12,7 @@ import {
   partitionByReadiness,
   peopleItemsFor,
   resolveZoneItem,
+  teamViewItem,
   ZONES,
   zoneItems,
 } from "./nav-model";
@@ -31,7 +32,7 @@ describe("zone item defaults", () => {
       overview: "at-a-glance",
       directions: null,
       person: null,
-      people: "roster",
+      people: "employees",
       aicost: "overview",
       reports: "report-builder",
       custom: null,
@@ -107,7 +108,7 @@ describe("resolveZoneItem", () => {
   });
 
   it("falls back for an item that belongs to another zone", () => {
-    expect(resolveZoneItem("people", "by-direction")).toBe("roster");
+    expect(resolveZoneItem("people", "by-direction")).toBe("employees");
   });
 
   it("falls back when the URL names none", () => {
@@ -255,7 +256,29 @@ describe("peopleItemsFor", () => {
     const ids = (showPlanned: boolean) =>
       orderByReadiness(peopleItemsFor(flat, policy), showPlanned).map((item) => item.id);
 
-    expect(ids(false)).toEqual(["roster", "employees", "metrics"]);
-    expect(ids(true)).toEqual(["roster", "employees", "metrics", "scoring"]);
+    expect(ids(false)).toEqual(["employees", "metrics"]);
+    expect(ids(true)).toEqual(["employees", "metrics", "roster", "scoring"]);
+  });
+
+  it.each([false, true])("lists My team only while planned sections are on (flat: %s)", (flat) => {
+    const ids = (showPlanned: boolean) =>
+      orderByReadiness(peopleItemsFor(flat, EMPTY_NAV_POLICY), showPlanned).map((item) => item.id);
+
+    expect(ids(false)).toEqual(["employees", "metrics", "scoring"]);
+    expect(ids(true)).toEqual(["employees", "metrics", "scoring", "roster"]);
+  });
+});
+
+describe("teamViewItem", () => {
+  it("opens My team while planned sections are on", () => {
+    expect(teamViewItem("roster", true, EMPTY_NAV_POLICY)).toBe("roster");
+  });
+
+  it("opens the first live team view on a My team link while planned sections are off", () => {
+    expect(teamViewItem("roster", false, EMPTY_NAV_POLICY)).toBe("employees");
+  });
+
+  it("keeps a live team view the URL names", () => {
+    expect(teamViewItem("metrics", false, EMPTY_NAV_POLICY)).toBe("metrics");
   });
 });
