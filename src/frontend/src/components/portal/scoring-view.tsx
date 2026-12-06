@@ -21,13 +21,15 @@ import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
+const DEFAULT_MIN_VISIBLE_STATS = 3;
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
 export function ScoringScreen({ person }: { person: string }) {
   const search = useSearch({ strict: false }) as { focus?: string };
   const navigate = useNavigate();
-  const list = useScoreList();
+  const [cohortId, setCohortId] = useState<string | undefined>(undefined);
+  const list = useScoreList(cohortId);
   const focus = search.focus;
   const detail = useScoreDetail(focus);
 
@@ -54,6 +56,8 @@ export function ScoringScreen({ person }: { person: string }) {
   return (
     <ScoreListView
       list={list.data}
+      cohortId={cohortId}
+      onCohort={setCohortId}
       onOpen={(id) => {
         void navigate({
           to: "/people/$person/team/$view",
@@ -67,9 +71,13 @@ export function ScoringScreen({ person }: { person: string }) {
 
 export function ScoreListView({
   list,
+  cohortId,
+  onCohort,
   onOpen,
 }: {
   list: ScoreList;
+  cohortId?: string;
+  onCohort?: (id: string | undefined) => void;
   onOpen: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -77,7 +85,20 @@ export function ScoreListView({
     key: "rank",
     dir: 1,
   });
-  const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
+  const cohorts = list.cohorts ?? [];
+  const selected = cohorts.find((cohort) => cohort.id === cohortId) ?? null;
+  const people = selected
+    ? list.people.filter((person) => person.cohort_id === selected.id)
+    : list.people;
+  const pillars = selected ? selected.pillars : cohorts.length > 0 ? [] : list.pillars;
+  const scored = people.filter((person) => person.scored).length;
+  const showRanks =
+    cohorts.length === 0
+      ? list.show_ranks
+      : selected != null &&
+        (selected.show_ranks ?? list.show_ranks) &&
+        scored >= (list.min_visible_stats ?? DEFAULT_MIN_VISIBLE_STATS);
+  const rows = useMemo(() => sortRows(people, sort), [people, sort]);
 
   function toggle(key: SortKey) {
     setSort((current) =>
@@ -96,25 +117,57 @@ export function ScoreListView({
       <header className="flex items-baseline justify-between gap-4">
         <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
         <p className="text-sm text-muted-foreground">
-          {t("scoring.formula.version_period", {
-            version: list.scoring_version,
-            period: periodLabel(list.from, list.to),
-          })}
+          {selected
+            ? t("scoring.formula.cohort", {
+                version: selected.scoring_version,
+                cohort: selected.label,
+              })
+            : t("scoring.formula.version_period", {
+                version: list.scoring_version,
+                period: periodLabel(list.from, list.to),
+              })}
         </p>
       </header>
+      {cohorts.length > 0 ? (
+        <div role="tablist" aria-label={t("scoring.cohorts")} className="flex flex-wrap gap-2">
+          <CohortTab
+            label={t("scoring.all_cohorts")}
+            selected={selected == null}
+            onClick={() => onCohort?.(undefined)}
+          />
+          {cohorts.map((cohort) => (
+            <CohortTab
+              key={cohort.id}
+              label={cohort.label}
+              selected={selected?.id === cohort.id}
+              onClick={() => onCohort?.(cohort.id)}
+            />
+          ))}
+        </div>
+      ) : null}
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left">
             <tr>
               <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
               <th className="px-3 py-2 font-medium">{t("scoring.job_title")}</th>
+              {cohorts.length > 0 && selected == null ? (
+                <th className="px-3 py-2 font-medium">{t("scoring.cohort_column")}</th>
+              ) : null}
               <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
               <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
-              {list.show_ranks ? (
-                <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
+              {showRanks ? (
+                <SortHead
+                  label={
+                    selected
+                      ? t("scoring.rank_among", { cohort: selected.label })
+                      : t("scoring.rank_column")
+                  }
+                  onClick={() => toggle("rank")}
+                />
               ) : null}
               <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
-              {list.pillars.map((pillar) => (
+              {pillars.map((pillar) => (
                 <SortHead
                   key={pillar.id}
                   label={pillar.label}
@@ -132,13 +185,18 @@ export function ScoreListView({
                   </button>
                 </td>
                 <td className="px-3 py-2">{row.job_title ?? "—"}</td>
+                {cohorts.length > 0 && selected == null ? (
+                  <td className="px-3 py-2">{row.cohort_label ?? "—"}</td>
+                ) : null}
                 <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
-                <td className="px-3 py-2">{row.band_label ?? t("scoring.not_scored")}</td>
-                {list.show_ranks ? (
+                <td className="px-3 py-2">
+                  {statusText(t, row.status) ?? row.band_label ?? t("scoring.not_scored")}
+                </td>
+                {showRanks ? (
                   <td className="px-3 py-2 tabular-nums">{row.rank ?? "—"}</td>
                 ) : null}
                 <td className={cn("px-3 py-2 tabular-nums", tone(row.delta))}>{signed(row.delta)}</td>
-                {list.pillars.map((pillar) => (
+                {pillars.map((pillar) => (
                   <td key={pillar.id} className="px-3 py-2 tabular-nums">
                     {row.pillars.find((item) => item.id === pillar.id)?.points ?? "—"}
                   </td>
@@ -188,6 +246,11 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
+  const cohort = detail.cohort ?? null;
+  const reason = statusText(t, subject.status);
+  const ranksVisible =
+    detail.show_ranks &&
+    (cohort == null || detail.scored >= (detail.min_visible_stats ?? DEFAULT_MIN_VISIBLE_STATS));
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -195,6 +258,7 @@ export function ScoreDetailView({
         ← {t("scoring.all_scores")}
       </button>
       <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
+      {subject.job_title ? <p className="text-sm text-muted-foreground">{subject.job_title}</p> : null}
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -206,12 +270,21 @@ export function ScoreDetailView({
           </div>
           <div className="text-right text-sm">
             <p className="text-muted-foreground">
-              {t("scoring.formula.version", { version: detail.scoring_version })}
+              {cohort
+                ? t("scoring.formula.cohort", {
+                    version: detail.scoring_version,
+                    cohort: cohort.label,
+                  })
+                : t("scoring.formula.version", { version: detail.scoring_version })}
             </p>
             <p className="text-muted-foreground">
-              {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
+              {cohort
+                ? t("scoring.within_cohort", { cohort: cohort.label })
+                : t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
             </p>
-            {subject.band_label ? (
+            {reason ? (
+              <p className="mt-2">{reason}</p>
+            ) : subject.band_label ? (
               <p className="mt-2 font-medium">{subject.band_label}</p>
             ) : (
               <p className="mt-2">{t("scoring.not_scored")}</p>
@@ -219,16 +292,29 @@ export function ScoreDetailView({
           </div>
         </div>
         <BandBar score={subject.score} bands={detail.bands} />
-        {detail.show_ranks && subject.rank != null ? (
+        {ranksVisible && subject.rank != null ? (
           <p className="mt-2 text-right text-sm text-muted-foreground">
             {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
           </p>
+        ) : null}
+        {cohort && ranksVisible ? (
+          <p className="mt-2 text-right text-sm text-muted-foreground">
+            {t("scoring.percentile_within", { cohort: cohort.label })}
+          </p>
+        ) : null}
+        {cohort && ranksVisible ? (
+          <p className="text-right text-sm text-muted-foreground">
+            {t("scoring.rank_among", { cohort: cohort.label })}
+          </p>
+        ) : null}
+        {cohort && ranksVisible && subject.ahead ? (
+          <p className="text-right text-sm text-muted-foreground">{subject.ahead.name}</p>
         ) : null}
       </section>
 
       {subject.scored && subject.change ? (
         <ChangeBlock detail={detail} />
-      ) : subject.scored ? null : (
+      ) : subject.scored || reason ? null : (
         <p className="text-sm text-muted-foreground">{t("scoring.not_scored_why")}</p>
       )}
 
@@ -270,12 +356,17 @@ export function ScoreDetailView({
                         <span className={cn("tabular-nums", versusMedian(factor))}>
                           {formatValue(factor.raw, factor.unit)}
                         </span>{" "}
-                        <span className="text-muted-foreground">·</span>{" "}
-                        <span className="tabular-nums text-muted-foreground">
-                          {t("scoring.median_value", {
-                            value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
-                          })}
-                        </span>
+                        {ranksVisible ? (
+                          <>
+                            <span className="text-muted-foreground">·</span>{" "}
+                            <span className="tabular-nums text-muted-foreground">
+                              {t("scoring.median_value", {
+                                value:
+                                  factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                              })}
+                            </span>
+                          </>
+                        ) : null}
                         <span
                           data-testid="scoring-metric-weight"
                           className="ml-auto whitespace-nowrap text-muted-foreground"
@@ -678,6 +769,38 @@ function bandRange(
   if (!band) return null;
   const next = bands[index + 1];
   return { label: band.label, min: band.min, max: next ? next.min - 1 : 100 };
+}
+
+function CohortTab({
+  label,
+  selected,
+  onClick,
+}: {
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      className={cn(
+        "rounded-full border px-3 py-1 text-sm",
+        selected ? "bg-foreground text-background" : "text-muted-foreground",
+      )}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}
+
+function statusText(t: (key: string) => string, status: string | null | undefined): string | null {
+  if (status === "role_not_mapped") return t("scoring.not_scored_unmapped");
+  if (status === "cohort_too_small") return t("scoring.not_scored_small");
+  if (status === "insufficient_data") return t("scoring.not_scored_data");
+  return null;
 }
 
 function Status({ label, labelKey }: { label?: string; labelKey?: string }) {

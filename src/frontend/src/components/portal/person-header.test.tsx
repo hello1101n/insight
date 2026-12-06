@@ -139,4 +139,17 @@ describe("PersonHeader on an organisation with no reporting lines", () => {
     expect(screen.queryByRole("button", { name: "Peers" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
   });
+
+  it("shows the job title under the name", () => {
+    mocks.person = identityPerson("lead", {
+      person_id: LEAD,
+      display_name: "Lead",
+      job_title: "Backend Developer",
+    });
+
+    render(<PersonHeader person={LEAD} />);
+
+    expect(screen.getByRole("heading", { name: "Lead" })).toBeInTheDocument();
+    expect(screen.getByText("Backend Developer")).toBeInTheDocument();
+  });
 });

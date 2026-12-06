@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
@@ -193,5 +194,101 @@ export const ManagerList: ListStory = {};
 export const PersonScore: ListStory = {
   render: () => (
     <ScoreDetailView detail={DETAIL} pending={false} error={false} onBack={() => undefined} />
+  ),
+};
+
+const COHORTS: ScoreList = {
+  ...LIST,
+  pillars: [],
+  cohorts: [
+    {
+      id: "developer",
+      label: "Developer",
+      scoring_version: "2.0",
+      show_ranks: true,
+      pillars: [{ id: "delivery", label: "Delivery", weight: 100 }],
+    },
+    {
+      id: "sales",
+      label: "Sales",
+      scoring_version: "2.0",
+      show_ranks: true,
+      pillars: [{ id: "revenue", label: "Revenue", weight: 100 }],
+    },
+  ],
+  people: [
+    {
+      ...row(MANAGER, "Ada Example", 70, 1, 3, [70]),
+      job_title: "Backend Developer",
+      cohort_id: "developer",
+      cohort_label: "Developer",
+      status: "scored",
+      pillars: [{ id: "delivery", points: 70, level: 70, band_id: "strong", band_label: "Strong" }],
+    },
+    {
+      ...row(REPORT, "Bea Example", 61, 2, 4, [61]),
+      job_title: "Frontend Developer",
+      cohort_id: "developer",
+      cohort_label: "Developer",
+      status: "scored",
+      pillars: [{ id: "delivery", points: 61, level: 61, band_id: "solid", band_label: "Solid" }],
+    },
+    {
+      ...row(INDIRECT, "Cio Example", 41, 3, -5, [41]),
+      job_title: "Developer",
+      cohort_id: "developer",
+      cohort_label: "Developer",
+      status: "scored",
+      pillars: [{ id: "delivery", points: 41, level: 41, band_id: "developing", band_label: "Developing" }],
+    },
+    {
+      person_id: "00000000-0000-4000-8000-000000000004",
+      name: "Una Example",
+      scored: false,
+      score: null,
+      band_id: null,
+      band_label: null,
+      rank: null,
+      delta: null,
+      job_title: null,
+      job_title_source: null,
+      cohort_id: null,
+      cohort_label: null,
+      status: "role_not_mapped",
+      pillars: [],
+    },
+  ],
+};
+
+function CohortTabsStory() {
+  const [cohortId, setCohortId] = useState<string | undefined>(undefined);
+  return (
+    <ScoreListView
+      list={COHORTS}
+      cohortId={cohortId}
+      onCohort={setCohortId}
+      onOpen={() => undefined}
+    />
+  );
+}
+
+export const CohortTabs: ListStory = {
+  render: () => <CohortTabsStory />,
+};
+
+export const CohortPerson: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        scoring_version: "2.0",
+        scored: 8,
+        cohort: { id: "developer", label: "Developer" },
+        person: { ...DETAIL.person, job_title: "Backend Developer" },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
   ),
 };
