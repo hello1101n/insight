@@ -20,7 +20,7 @@ import { visibleGroups } from "@/lib/insight/groups";
 import {
   orderByReadiness,
   peopleItemsFor,
-  resolveZoneItem,
+  teamViewItem,
   zoneIsPlanned,
 } from "@/lib/portal/nav-model";
 import { personSectionPlanned } from "@/lib/portal/nav-policy";
@@ -39,7 +39,8 @@ import { cn } from "@/lib/utils";
 import { useVisibilityPolicy } from "@/queries/identity-me";
 
 export function PeopleNav({ nav }: { nav: ZoneNav }) {
-  const view = resolveZoneItem("people", useNavLocation().item);
+  const showPlanned = usePortalShowPlanned();
+  const view = teamViewItem(useNavLocation().item, showPlanned);
   return (
     <>
       <PeopleViews nav={nav} />
@@ -57,7 +58,7 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
   const { person: activePerson, item: picked } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
   const showPlanned = usePortalShowPlanned();
-  const item = resolveZoneItem("people", picked);
+  const item = teamViewItem(picked, showPlanned);
   const personZone = zones.find((zone) => zone.id === "person");
   const peopleZone = zones.find((zone) => zone.id === "people");
   const teamViews = peopleZone
