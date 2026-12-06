@@ -805,11 +805,15 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByText("Backend Developer")).toBeInTheDocument();
     expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
-    expect(screen.getByText("within Developer")).toBeInTheDocument();
-    expect(screen.getByText("72nd percentile within Developer")).toBeInTheDocument();
+    expect(screen.getByText("within Developer")).toHaveAttribute(
+      "title",
+      "Baseline uses roles as of 2026-06-06",
+    );
+    expect(screen.getByText("Median of the 8 is 50")).toBeInTheDocument();
     expect(screen.getByText("Rank 2 of 8 in Developer")).toBeInTheDocument();
-    expect(screen.getByText("Baseline uses roles as of 2026-06-06")).toBeInTheDocument();
-    expect(screen.getByText("Ada Manager is 30 points ahead")).toBeInTheDocument();
+    expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Baseline uses roles as of 2026-06-06")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ada Manager is 30 points ahead")).not.toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
     expect(screen.queryByText(/compat/)).not.toBeInTheDocument();
   });
@@ -826,7 +830,6 @@ describe("ScoringScreen", () => {
 
     expect(screen.queryByText("Median of the 2 is 50")).not.toBeInTheDocument();
     expect(screen.queryByText("Rank 2 of 8 in Developer")).not.toBeInTheDocument();
-    expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Manager")).not.toBeInTheDocument();
   });
 

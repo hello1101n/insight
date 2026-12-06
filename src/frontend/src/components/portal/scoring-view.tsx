@@ -279,7 +279,14 @@ export function ScoreDetailView({
                 : t("scoring.formula.version", { version: detail.scoring_version })}
             </p>
             {cohort ? (
-              <p className="text-muted-foreground">
+              <p
+                className="text-muted-foreground"
+                title={
+                  detail.baseline_as_of
+                    ? t("scoring.baseline_as_of", { date: detail.baseline_as_of })
+                    : undefined
+                }
+              >
                 {t("scoring.within_cohort", { cohort: cohort.label })}
               </p>
             ) : reason ? null : (
@@ -302,14 +309,6 @@ export function ScoreDetailView({
             {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
           </p>
         ) : null}
-        {cohort && ranksVisible && subject.percentile != null ? (
-          <p className="mt-2 text-right text-sm text-muted-foreground">
-            {t("scoring.percentile_within", {
-              ordinal: ordinal(subject.percentile),
-              cohort: cohort.label,
-            })}
-          </p>
-        ) : null}
         {cohort && ranksVisible && subject.rank != null ? (
           <p className="text-right text-sm text-muted-foreground">
             {t("scoring.rank_of", {
@@ -317,16 +316,6 @@ export function ScoreDetailView({
               scored: detail.scored,
               cohort: cohort.label,
             })}
-          </p>
-        ) : null}
-        {cohort && ranksVisible && subject.ahead ? (
-          <p className="text-right text-sm text-muted-foreground">
-            {t("scoring.ahead_by", { name: subject.ahead.name, gap: subject.ahead.gap })}
-          </p>
-        ) : null}
-        {detail.baseline_as_of ? (
-          <p className="mt-2 text-right text-sm text-muted-foreground">
-            {t("scoring.baseline_as_of", { date: detail.baseline_as_of })}
           </p>
         ) : null}
       </section>
@@ -572,22 +561,6 @@ function SortHead({
       </button>
     </th>
   );
-}
-
-function ordinal(value: number): string {
-  const mod100 = value % 100;
-  const mod10 = value % 10;
-  const suffix =
-    mod100 >= 11 && mod100 <= 13
-      ? "th"
-      : mod10 === 1
-        ? "st"
-        : mod10 === 2
-          ? "nd"
-          : mod10 === 3
-            ? "rd"
-            : "th";
-  return `${value}${suffix}`;
 }
 
 function InfoTip({ title, body }: { title: string; body: string }) {
