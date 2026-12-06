@@ -168,15 +168,12 @@ export function itemHidden(
   return policy.hide.items.has(`${zoneId}/${itemId}`);
 }
 
-const ITEMS_PLANNED_IN_CODE: ReadonlySet<string> = new Set(["people/roster"]);
-
 export function itemPlanned(
   zoneId: string,
   itemId: string,
   policy = navPolicy()
 ): boolean {
-  const key = `${zoneId}/${itemId}`;
-  return ITEMS_PLANNED_IN_CODE.has(key) || policy.planned.items.has(key);
+  return policy.planned.items.has(`${zoneId}/${itemId}`);
 }
 
 export function directionHidden(

@@ -139,16 +139,6 @@ describe("parseNavPolicy", () => {
   });
 });
 
-describe("itemPlanned", () => {
-  it("plans My team on every install, whatever the policy lists", () => {
-    expect(itemPlanned("people", "roster", EMPTY_NAV_POLICY)).toBe(true);
-  });
-
-  it("leaves the other People items live under an empty policy", () => {
-    expect(itemPlanned("people", "employees", EMPTY_NAV_POLICY)).toBe(false);
-  });
-});
-
 describe("personSectionVisible", () => {
   const policy = parseNavPolicy({
     hide: ["zone:person/section:wiki"],

@@ -966,11 +966,12 @@ frontend:
     # only — the API authorizes independently of what the menu shows.
     hide: []
     # Navigation entries this install marks as still in development — same
-    # path forms as `hide`. Entries absent from this list are treated as live,
-    # except My team (`zone:people/item:roster`), which the SPA always plans
-    # in code. Planned entries are toggled by the viewer's "Show planned
-    # sections" switch. A path in both lists is hidden.
+    # path forms as `hide`. This is the only source of planned navigation:
+    # entries absent from this list are treated as live. Planned entries are
+    # toggled by the viewer's "Show planned sections" switch. A path in both
+    # lists is hidden.
     planned:
+      - "zone:people/item:roster"
       - "zone:people/item:scoring"
   metricsView:
     # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.

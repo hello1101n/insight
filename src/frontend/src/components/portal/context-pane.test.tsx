@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   canSeeOthers: true,
   reachPending: false,
   showPlanned: false,
+  plannedPaths: [] as string[],
   createFolder: vi.fn(),
   renameFolder: vi.fn(),
   deleteFolder: vi.fn(),
@@ -57,6 +58,13 @@ vi.mock("@/lib/portal/use-viewer-reach", () => ({
   }),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me@x", email: "me@x" }) }));
+vi.mock("@/lib/portal/nav-policy", async (orig) => {
+  const real = await orig<typeof import("@/lib/portal/nav-policy")>();
+  return {
+    ...real,
+    navPolicy: () => real.parseNavPolicy({ planned: mocks.plannedPaths }),
+  };
+});
 vi.mock("@/lib/portal/portal-store", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   usePortalShowPlanned: () => mocks.showPlanned,
@@ -142,6 +150,7 @@ beforeEach(() => {
   mocks.canSeeOthers = true;
   mocks.reachPending = false;
   mocks.showPlanned = false;
+  mocks.plannedPaths = [];
   mocks.standings = [];
   mocks.createFolder.mockReset().mockResolvedValue({ id: "f3", name: "Hiring" });
   mocks.renameFolder.mockReset().mockResolvedValue({ id: "f1", name: "Core" });
@@ -321,19 +330,9 @@ describe("People pane", () => {
     inZone("people");
     pane();
     expect(screen.getByText("Me")).toBeInTheDocument();
+    expect(screen.getByText("My team")).toBeInTheDocument();
     expect(screen.getByText("Roster · by role")).toBeInTheDocument();
     expect(screen.getByTestId("org-tree")).toBeInTheDocument();
-  });
-
-  it("lists My team only while planned sections are on", () => {
-    inZone("people");
-    const { unmount } = pane();
-    expect(screen.queryByText("My team")).toBeNull();
-    unmount();
-
-    mocks.showPlanned = true;
-    pane();
-    expect(screen.getByText("My team")).toBeInTheDocument();
   });
 
   it("opens Me on the viewer's own page", async () => {
@@ -496,7 +495,7 @@ describe("People pane on Metrics view", () => {
 
     act(() => setMetricsViewPaneShown(true));
 
-    expect(screen.getByText("Roster · by role")).toBeInTheDocument();
+    expect(screen.getByText("My team")).toBeInTheDocument();
     expect(screen.queryByTestId("org-tree")).toBeNull();
     expect(screen.queryByLabelText("Find someone in the org")).toBeNull();
   });
@@ -524,7 +523,6 @@ describe("People pane on Metrics view", () => {
 describe("People pane on an organisation with no reporting lines", () => {
   it("names the team views for an organisation with no reporting lines", () => {
     mocks.isFlat = true;
-    mocks.showPlanned = true;
     inZone("people");
 
     pane();
@@ -708,23 +706,38 @@ describe("Home pane", () => {
   });
 });
 
+describe("People pane on an install that plans My team", () => {
+  beforeEach(() => {
+    mocks.plannedPaths = ["zone:people/item:roster"];
+  });
+
+  it("leaves My team out and highlights Roster · by role while planned sections are off", () => {
+    inZone("people");
+    pane();
+
+    expect(screen.queryByText("My team")).toBeNull();
+    expect(buttonFor("Roster · by role")).toHaveAttribute("data-active");
+  });
+
+  it("highlights My team while planned sections are on", () => {
+    mocks.showPlanned = true;
+    inZone("people");
+    pane();
+
+    expect(buttonFor("My team")).toHaveAttribute("data-active");
+  });
+});
+
 describe("ContextPane highlight", () => {
   it.each([
     ["overview", "At a glance"],
     ["aicost", "Overview"],
-    ["people", "Roster · by role"],
+    ["people", "My team"],
     ["manage", "AI assistant config"],
   ])("highlights the item %s opens on", (zone, label) => {
     inZone(zone);
     pane();
     expect(buttonFor(label)).toHaveAttribute("data-active");
-  });
-
-  it("highlights My team on the team page while planned sections are on", () => {
-    mocks.showPlanned = true;
-    inZone("people");
-    pane();
-    expect(buttonFor("My team")).toHaveAttribute("data-active");
   });
 
   it("moves the highlight to the item the path names", () => {

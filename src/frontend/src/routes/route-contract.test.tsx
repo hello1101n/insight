@@ -33,9 +33,8 @@ vi.mock("@/components/portal/manage-view", () => ({
 }));
 
 import { act, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { setPortalShowPlanned } from "@/lib/portal/portal-store";
 import { portalRouter } from "@/test/portal-router";
 
 const sources = import.meta.glob("./*.tsx", {
@@ -82,7 +81,7 @@ describe.each([
     "./_shell.people.$person.$section.tsx",
     ["person", { person: PERSON, section: "git_output" }],
   ],
-  [`/people/${PERSON}/team`, "./_shell.people.$person.team.index.tsx", ["people", { person: PERSON, item: "employees" }]],
+  [`/people/${PERSON}/team`, "./_shell.people.$person.team.index.tsx", ["people", { person: PERSON, item: "roster" }]],
   [
     `/people/${PERSON}/team/roster`,
     "./_shell.people.$person.team.$view.tsx",
@@ -115,26 +114,5 @@ describe.each([
     render(<Page />);
 
     expect(JSON.parse(screen.getByRole("status").textContent ?? "null"), path).toEqual(expected);
-  });
-});
-
-describe("the team route while planned sections are on", () => {
-  afterEach(() => {
-    act(() => setPortalShowPlanned(false));
-  });
-
-  it("opens My team", () => {
-    act(() => {
-      setPortalShowPlanned(true);
-      portalRouter.reset(`/people/${PERSON}/team`);
-    });
-    const Page = routes["./_shell.people.$person.team.index.tsx"]!.component!;
-
-    render(<Page />);
-
-    expect(JSON.parse(screen.getByRole("status").textContent ?? "null")).toEqual([
-      "people",
-      { person: PERSON, item: "roster" },
-    ]);
   });
 });
