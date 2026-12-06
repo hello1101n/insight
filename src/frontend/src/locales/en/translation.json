@@ -1297,6 +1297,7 @@
     "formula": {
       "version": "Formula {{version}}",
       "version_period": "Formula {{version}} · {{period}}",
+      "cohort": "Formula {{version}} · {{cohort}}",
       "toggle": "How it was calculated",
       "how_title": "How it works",
       "step_metric": "Each metric, for example PRs merged, becomes a percentile: 92 = ahead of 92% of the people.",
@@ -1333,6 +1334,15 @@
     "person": "Person",
     "job_title": "Job title",
     "score": "Score",
-    "band": "Band"
+    "band": "Band",
+    "cohorts": "Scoring cohorts",
+    "all_cohorts": "All",
+    "cohort_column": "Scoring cohort",
+    "within_cohort": "within {{cohort}}",
+    "percentile_within": "percentile within {{cohort}}",
+    "rank_among": "rank among visible {{cohort}} reports",
+    "not_scored_unmapped": "Not scored: role not mapped",
+    "not_scored_small": "Not scored: cohort too small",
+    "not_scored_data": "Not scored: insufficient data"
   }
 }
