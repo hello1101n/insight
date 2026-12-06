@@ -8,7 +8,7 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::AppState;
-use super::GatewayAuthenticated as _;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::query::time_window::WindowRequest;
@@ -53,7 +53,7 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/metrics/{id}/run")
         .operation_id("insight_v3_core.metrics.run")
         .summary("Compile and run a metric")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "Query result")

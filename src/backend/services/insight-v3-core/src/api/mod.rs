@@ -43,21 +43,29 @@ use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
 
-pub(crate) trait GatewayAuthenticated {
+pub(crate) trait AuthenticatedOutsideToolkit {
     type Authenticated;
 
-    fn gateway_authenticated(self) -> Self::Authenticated;
+    fn authenticated_by_handler(self) -> Self::Authenticated;
+
+    fn authenticated_by_ingest_token(self) -> Self::Authenticated;
 }
 
-impl<H, R, S, L> GatewayAuthenticated for OperationBuilder<H, R, S, AuthNotSet, L>
+impl<H, R, S, L> AuthenticatedOutsideToolkit for OperationBuilder<H, R, S, AuthNotSet, L>
 where
     H: HandlerSlot<S>,
     L: LicenseState,
 {
     type Authenticated = OperationBuilder<H, R, S, AuthSet, LicenseSet>;
 
-    // SAFETY: only the API gateway reaches these routes, and it authenticates the caller first.
-    fn gateway_authenticated(self) -> Self::Authenticated {
+    // SAFETY: toolkit auth is off, so the handler must identify its caller with `caller()` first.
+    fn authenticated_by_handler(self) -> Self::Authenticated {
+        self.anonymous()
+    }
+
+    // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
+    // request without a valid ingest token.
+    fn authenticated_by_ingest_token(self) -> Self::Authenticated {
         self.anonymous()
     }
 }

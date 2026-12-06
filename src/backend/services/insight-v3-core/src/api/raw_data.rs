@@ -10,7 +10,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::GatewayAuthenticated as _;
+use super::AuthenticatedOutsideToolkit as _;
 use super::admission::{self, IngestAdmission};
 use crate::domain::dataset_ingest::IngestError;
 use crate::domain::definition::DefinitionId;
@@ -37,7 +37,7 @@ pub(crate) fn register_routes(
     let api = OperationBuilder::post("/v1/raw-data")
         .operation_id("insight_v3_core.raw_data.ingest")
         .summary("Store raw JSON data")
-        .gateway_authenticated()
+        .authenticated_by_ingest_token()
         .exposed()
         .param(admission::instance_token_parameter())
         .json_request::<RawDataRequest>(openapi, "The dataset name and the record")

@@ -12,7 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::GatewayAuthenticated as _;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::tags::tags_in;
 use crate::domain::dataset_lifecycle::{Broken, DatasetChangeError, Removal};
@@ -160,7 +160,7 @@ pub(crate) fn register_routes(
     let put = OperationBuilder::put("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.put")
         .summary("Declare a dataset, or replace its declaration")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .json_request::<serde_json::Value>(openapi, "The declaration")
@@ -179,7 +179,7 @@ pub(crate) fn register_routes(
     let get = OperationBuilder::get("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.get")
         .summary("Read a dataset's declaration")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .json_response(StatusCode::OK, "The stored declaration")
@@ -196,7 +196,7 @@ pub(crate) fn register_routes(
     let delete = OperationBuilder::delete("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.delete")
         .summary("Take a dataset away, with the records it holds")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param)
         .no_content_response(StatusCode::NO_CONTENT, "The dataset is gone")
@@ -214,7 +214,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/datasets")
         .operation_id("insight_v3_core.datasets.list")
         .summary("List the datasets a reader may open, or the ones matching ?q=")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(query_param(
             "q",
@@ -356,7 +356,7 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let records = OperationBuilder::get("/v1/datasets/{name}/records")
         .operation_id("insight_v3_core.datasets.records")
         .summary("One page of the records a dataset holds")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .param(query_param(
@@ -392,7 +392,7 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let dependents = OperationBuilder::get("/v1/datasets/{name}/dependents")
         .operation_id("insight_v3_core.datasets.dependents")
         .summary("Every metric that reads this dataset")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param)
         .json_response(StatusCode::OK, "The metric names")

@@ -15,7 +15,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
-use super::GatewayAuthenticated as _;
+use super::AuthenticatedOutsideToolkit as _;
 use super::dashboard_widgets::{
     MAX_CONCURRENT_WIDGET_RUNS, WIDGET_RUN_ACQUIRE_TIMEOUT_SECS, run_slot,
 };
@@ -88,7 +88,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/personal-metrics")
         .operation_id("insight_v3_core.personal_metrics.list")
         .summary("List the personal metrics the caller sees, with who shared each and when")
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .json_response(
             StatusCode::OK,
@@ -107,7 +107,7 @@ pub(crate) fn register_routes(
         .summary(
             "Read personal metrics the caller sees for each person and team asked for, over a period",
         )
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<values::ValuesRequest>(openapi, "The metrics, persons, teams and period")
         .json_response(
@@ -132,7 +132,7 @@ pub(crate) fn register_routes(
         .summary(
             "Read the rows behind one person's value of a personal metric the caller sees, newest first, one page at a time",
         )
-        .gateway_authenticated()
+        .authenticated_by_handler()
         .exposed()
         .param(ParamSpec::path("id").description("Metric id"))
         .json_request::<RecordsRequest>(openapi, "The person, the period and the cursor to the next page")
