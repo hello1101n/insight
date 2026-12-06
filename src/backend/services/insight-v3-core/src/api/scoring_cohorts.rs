@@ -109,8 +109,9 @@ pub(crate) async fn publish_cohort_run(
     let mut document = run_document(&id, plan, request, &assignments, &names, &runs);
     document["kind"] = Value::String(kind.to_owned());
     document["config_version"] = version.map_or(Value::Null, Value::from);
-    if let Some((baseline_id, _)) = &baseline {
-        document["baseline_run_id"] = Value::String(baseline_id.clone());
+    if let Some(baseline) = &baseline {
+        document["baseline_run_id"] = Value::String(baseline.run_id.clone());
+        document["baseline_as_of"] = Value::String(baseline.as_of.clone());
     }
     if kind == "snapshot" {
         document["assignment_source"] = Value::String("as_of_snapshot".to_owned());
@@ -152,11 +153,7 @@ pub(crate) async fn publish_cohort_run(
     }))
 }
 
-pub(crate) fn cohort_list(
-    document: &Value,
-    visible: &HashSet<PersonId>,
-    baseline_as_of: Option<&str>,
-) -> Value {
+pub(crate) fn cohort_list(document: &Value, visible: &HashSet<PersonId>) -> Value {
     let min_visible = document["min_visible_stats"].as_u64().unwrap_or(0);
     let mut cohorts = Vec::new();
     let mut people = Vec::new();
@@ -217,8 +214,8 @@ pub(crate) fn cohort_list(
         "cohorts": cohorts,
         "people": people,
     });
-    if let Some(date) = baseline_as_of {
-        body["baseline_as_of"] = Value::String(date.to_owned());
+    if let Some(date) = document.get("baseline_as_of").filter(|date| date.is_string()) {
+        body["baseline_as_of"] = date.clone();
     }
     body
 }
@@ -227,9 +224,8 @@ pub(crate) fn cohort_detail(
     document: &Value,
     person_id: &str,
     visible: &HashSet<PersonId>,
-    baseline_as_of: Option<&str>,
 ) -> Option<Value> {
-    let list = cohort_list(document, visible, baseline_as_of);
+    let list = cohort_list(document, visible);
     let person = list["people"]
         .as_array()?
         .iter()
@@ -302,8 +298,8 @@ pub(crate) fn cohort_detail(
             "context": found.map(|item| item.context.clone()).unwrap_or_default(),
         },
     });
-    if let Some(date) = baseline_as_of {
-        detail["baseline_as_of"] = Value::String(date.to_owned());
+    if let Some(date) = document.get("baseline_as_of").filter(|date| date.is_string()) {
+        detail["baseline_as_of"] = date.clone();
     }
     Some(detail)
 }
@@ -494,7 +490,7 @@ async fn read_cohorts(
     plan: &ScoringPlan,
     request: &RecalculateRequest,
     assigned: &HashMap<String, String>,
-    baseline: Option<&(String, HashMap<String, String>)>,
+    baseline: Option<&Baseline>,
     compare: Option<&(String, String)>,
 ) -> Result<(HashMap<String, String>, Vec<PlanPerson>, Vec<PlanPerson>), CanonicalError> {
     let mut names = HashMap::new();
@@ -514,8 +510,8 @@ async fn read_cohorts(
             names.insert(person.id.clone(), person.name.clone());
         }
         now.extend(placed(current, &cohort.id, assigned));
-        if let Some((_, earlier_cohort)) = baseline {
-            prior.extend(placed(earlier, &cohort.id, earlier_cohort));
+        if let Some(baseline) = baseline {
+            prior.extend(placed(earlier, &cohort.id, &baseline.assignment));
         }
     }
     Ok((names, now, prior))
@@ -554,9 +550,13 @@ fn run_document(
 fn clear_moved_deltas(
     runs: &mut [CohortRun],
     current: &HashMap<String, String>,
-    baseline: Option<&(String, HashMap<String, String>)>,
+    baseline: Option<&Baseline>,
 ) {
-    let Some((_, earlier)) = baseline else {
+    let Some(Baseline {
+        assignment: earlier,
+        ..
+    }) = baseline
+    else {
         for run in runs {
             let Some(report) = run.report.as_mut() else {
                 continue;
@@ -581,11 +581,17 @@ fn clear_moved_deltas(
     }
 }
 
+struct Baseline {
+    run_id: String,
+    assignment: HashMap<String, String>,
+    as_of: String,
+}
+
 async fn baseline_for(
     state: &AppState,
     plan: &ScoringPlan,
     compare: Option<&(String, String)>,
-) -> Result<Option<(String, HashMap<String, String>)>, CanonicalError> {
+) -> Result<Option<Baseline>, CanonicalError> {
     let Some((from, to)) = compare else {
         return Ok(None);
     };
@@ -594,7 +600,14 @@ async fn baseline_for(
         .baseline_run(from, to, &plan.scoring_compat_id)
         .await
         .map_err(|error| store_error(&error))?;
-    Ok(found.map(|run| (run.id, assignment_of(&run.document))))
+    Ok(found.map(|run| Baseline {
+        assignment: assignment_of(&run.document),
+        as_of: run.document["snapshot_date"].as_str().map_or_else(
+            || run.created_at.date().format("%Y-%m-%d").to_string(),
+            str::to_owned,
+        ),
+        run_id: run.id,
+    }))
 }
 
 fn assignment_of(document: &Value) -> HashMap<String, String> {
@@ -726,7 +739,7 @@ mod tests {
         });
         let visible: HashSet<PersonId> = PersonId::parse(SEEN).into_iter().collect();
 
-        let detail = cohort_detail(&document, SEEN, &visible, None);
+        let detail = cohort_detail(&document, SEEN, &visible);
 
         let percentile = detail.as_ref().map(|item| item["person"]["percentile"].clone());
         assert_eq!(percentile, Some(json!(0)), "{detail:?}");

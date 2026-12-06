@@ -891,7 +891,6 @@ async fn read_cohort_run(
         }
     }
     let visible = visible_people(state, headers, &ids).await?;
-    let baseline = baseline_date(state, document).await;
     if query.schema.as_deref() == Some("v1")
         && let Some(cohort_id) = query.cohort_id.as_deref()
     {
@@ -903,7 +902,7 @@ async fn read_cohort_run(
             .is_some_and(|members| members.iter().any(|member| member["person_id"] == person));
         guard_person(state, headers, person, &visible, in_run).await?;
         let Some(detail) =
-            super::scoring_cohorts::cohort_detail(document, person, &visible, baseline.as_deref())
+            super::scoring_cohorts::cohort_detail(document, person, &visible)
         else {
             return Err(ScoringApiError::missing(
                 "person",
@@ -912,12 +911,7 @@ async fn read_cohort_run(
         };
         return Ok(Json(detail).into_response());
     }
-    Ok(Json(super::scoring_cohorts::cohort_list(
-        document,
-        &visible,
-        baseline.as_deref(),
-    ))
-    .into_response())
+    Ok(Json(super::scoring_cohorts::cohort_list(document, &visible)).into_response())
 }
 
 async fn v1_cohort_list(
@@ -961,16 +955,6 @@ async fn v1_cohort_list(
     }
     let titles = job_titles(state).await;
     Ok(Json(list_json(document, &report, &visible, &titles)).into_response())
-}
-
-async fn baseline_date(state: &AppState, document: &Value) -> Option<String> {
-    let snapshot = state.scoring().latest_snapshot().await.ok().flatten()?;
-    if snapshot.document.get("scoring_compat_id") != document.get("scoring_compat_id") {
-        return None;
-    }
-    snapshot.document["snapshot_date"]
-        .as_str()
-        .map(str::to_owned)
 }
 
 async fn visible_people(
@@ -2868,7 +2852,7 @@ mod tests {
         if let Some(person) = crate::domain::access::PersonId::parse(INDIRECT) {
             visible.insert(person);
         }
-        let listed = crate::api::scoring_cohorts::cohort_list(&hidden_ranks, &visible, None);
+        let listed = crate::api::scoring_cohorts::cohort_list(&hidden_ranks, &visible);
         let rows = listed["people"].as_array().cloned().unwrap_or_default();
         assert!(
             rows.iter().all(|person| person["rank"].is_null()),
@@ -3123,6 +3107,7 @@ mod tests {
                     "run_id": snapshot_id,
                     "schema_version": 2,
                     "kind": "snapshot",
+                    "snapshot_date": "2026-12-03",
                     "from": activation.compare_from,
                     "to": activation.compare_to,
                     "scoring_compat_id": plan.scoring_compat_id,
@@ -3152,6 +3137,7 @@ mod tests {
         let latest = state.scoring().latest_run().await.ok().flatten();
         let document = latest.map_or(Value::Null, |run| run.document);
         assert_eq!(document["baseline_run_id"], snapshot_id, "{document}");
+        assert_eq!(document["baseline_as_of"], "2026-12-03", "{document}");
         let people = document["cohorts"]
             .as_array()
             .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
@@ -3253,6 +3239,10 @@ mod tests {
         let latest = state.scoring().latest_run().await.ok().flatten();
         let document = latest.map_or(Value::Null, |run| run.document);
         assert!(document.get("baseline_run_id").is_none(), "{document}");
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, list) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert!(list.get("baseline_as_of").is_none(), "{list}");
         let changes = document["cohorts"]
             .as_array()
             .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
