@@ -583,7 +583,7 @@ async fn exchange_refresh(
     }
     match state
         .resolver
-        .active_roles(&grant.person_id, &grant.tenant_id)
+        .active_roles(&grant.person_id, &grant.tenant_id.to_string())
         .await
     {
         Ok(roles) if roles.iter().any(|role| role == ADMIN_ROLE) => {}
@@ -607,11 +607,23 @@ async fn issue_initial_tokens(
         Ok(token) => token,
         Err(error) => return rng_unavailable(error),
     };
+    let grant_id = Uuid::now_v7().to_string();
+    let tenant_id = match signable_tenant(&record.tenant_id) {
+        Ok(tenant_id) => tenant_id,
+        Err(error) => {
+            tracing::error!(
+                error = %error,
+                grant_id,
+                "MCP session holds a tenant that is not a UUID. No refresh grant is issued."
+            );
+            return temporarily_unavailable();
+        }
+    };
     let refresh_grant = RefreshGrant {
         client_id: grant.client_id.clone(),
-        grant_id: Uuid::now_v7().to_string(),
+        grant_id,
         person_id: record.person_id.clone(),
-        tenant_id: record.tenant_id.clone(),
+        tenant_id,
         resource: grant.resource.clone(),
         scope: grant.scope.clone(),
         expires_at: grant.expires_at,
@@ -687,16 +699,9 @@ fn token_response(
     if expires_in == 0 {
         return invalid_grant();
     }
-    let tenant_id = match signable_tenant(&grant.tenant_id) {
-        Ok(tenant_id) => tenant_id,
-        Err(error) => {
-            tracing::error!(error = %error, "could not sign MCP access token");
-            return temporarily_unavailable();
-        }
-    };
     let claims = McpAccessClaims {
         sub: grant.person_id.clone(),
-        tenant_id,
+        tenant_id: grant.tenant_id,
         roles: vec![ADMIN_ROLE.to_owned()],
         sub_type: "user".to_owned(),
         sid: grant.grant_id.clone(),
@@ -718,7 +723,7 @@ fn token_response(
     state.audit.emit(AuditEvent {
         action,
         outcome: AuditOutcome::Success,
-        tenant_id: grant.tenant_id.clone(),
+        tenant_id: grant.tenant_id.to_string(),
         actor_person_id: grant.person_id.clone(),
         actor_ip: String::new(),
         actor_user_agent: headers

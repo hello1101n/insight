@@ -39,11 +39,23 @@ fn grant(expires_at: u64) -> RefreshGrant {
         client_id: Uuid::now_v7().to_string(),
         grant_id: Uuid::now_v7().to_string(),
         person_id: Uuid::from_u128(1).to_string(),
-        tenant_id: Uuid::from_u128(2).to_string(),
+        tenant_id: Uuid::from_u128(2),
         resource: "https://example.com/mcp".to_owned(),
         scope: "mcp:query".to_owned(),
         expires_at,
     }
+}
+
+#[test]
+fn a_stored_grant_whose_tenant_is_not_a_uuid_never_loads() -> R {
+    let mut stored = serde_json::to_value(grant(100))?;
+    stored["tenant_id"] = json!("tenant-1");
+
+    assert!(
+        serde_json::from_value::<RefreshGrant>(stored).is_err(),
+        "a refresh must stop at loading the grant, before it rotates the token"
+    );
+    Ok(())
 }
 
 #[test]
@@ -160,7 +172,7 @@ async fn refresh_survives_absent_browser_session_but_enforces_grant_and_admin_ac
     let payload = access_token.split('.').nth(1).ok_or("missing claims")?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?;
     assert_eq!(claims["sub"], stored.person_id);
-    assert_eq!(claims["tenant_id"], stored.tenant_id);
+    assert_eq!(claims["tenant_id"], stored.tenant_id.to_string());
     assert_eq!(claims["sid"], stored.grant_id);
     assert_eq!(
         claims["exp"].as_u64().ok_or("exp")? - claims["iat"].as_u64().ok_or("iat")?,
@@ -262,7 +274,7 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
     let record = SessionRecord {
         person_id: original.person_id.clone(),
         email: "user@example.com".to_owned(),
-        tenant_id: original.tenant_id.clone(),
+        tenant_id: original.tenant_id.to_string(),
         roles: vec!["admin".to_owned()],
         idp_iss: String::new(),
         idp_sub: String::new(),
