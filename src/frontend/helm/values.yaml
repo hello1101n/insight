@@ -54,8 +54,7 @@ nav:
   # "Show planned sections" switch. A planned Dashboards catalogue
   # ("zone:custom/item:...") stays in its own group, muted, instead of moving.
   # A path in both lists is hidden.
-  planned:
-    - "zone:people/item:scoring"
+  planned: []
 
 metricsView:
   # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.
