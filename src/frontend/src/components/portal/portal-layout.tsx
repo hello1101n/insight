@@ -90,7 +90,7 @@ export function ShellSidebar() {
       className={
         // WORKAROUND: the kit's phone drawer is a Sheet, whose 24px inset pads
         // the sidebar inside it; the sidebar's rows carry their own spacing.
-        "overflow-hidden md:*:flex-row [--sheet-inset:0]"
+        "md:overflow-hidden md:*:flex-row [--sheet-inset:0]"
       }
     >
       {isMobile ? (
