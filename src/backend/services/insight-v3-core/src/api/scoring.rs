@@ -3071,6 +3071,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_later_night_still_uses_the_activation_snapshot() {
+        let state = Arc::new(changed_prior());
+        let plan = crate::domain::scoring::plan::ScoringPlan::parse(two_cohort_plan())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let caller = crate::domain::access::Caller::administrator(
+            crate::domain::access::PersonId::new(Uuid::nil()),
+        );
+        let activation = crate::api::scoring_nightly::nightly_request(day("2026-12-03"));
+        let snapshot_id = "snapshot-activation";
+        let inserted = state
+            .scoring()
+            .insert_run(
+                snapshot_id,
+                &serde_json::json!({
+                    "run_id": snapshot_id,
+                    "schema_version": 2,
+                    "kind": "snapshot",
+                    "from": activation.compare_from,
+                    "to": activation.compare_to,
+                    "scoring_compat_id": plan.scoring_compat_id,
+                    "members": [
+                        {"person_id": MANAGER, "cohort_id": "developer"},
+                        {"person_id": INDIRECT, "cohort_id": "developer"}
+                    ]
+                }),
+                "system",
+            )
+            .await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+        let next_night = crate::api::scoring_nightly::nightly_request(day("2026-12-04"));
+
+        let published = crate::api::scoring_cohorts::publish_cohort_run(
+            &state,
+            &caller,
+            "system",
+            Some(1),
+            &plan,
+            &next_night,
+            "published",
+        )
+        .await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let latest = state.scoring().latest_run().await.ok().flatten();
+        let document = latest.map_or(Value::Null, |run| run.document);
+        assert_eq!(document["baseline_run_id"], snapshot_id, "{document}");
+        let people = document["cohorts"]
+            .as_array()
+            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
+            .and_then(|cohort| cohort["report"]["people"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            people.iter().any(|person| person["change"].is_object()),
+            "{people:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_day_one_delta_uses_the_snapshot_assignment() {
         let state = Arc::new(changed_prior());
         let mut body = two_cohort_plan();

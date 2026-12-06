@@ -594,28 +594,12 @@ async fn baseline_for(
     let Some((from, to)) = compare else {
         return Ok(None);
     };
-    let runs = state
+    let found = state
         .scoring()
-        .runs_for_window(from, to)
+        .baseline_run(from, to, &plan.scoring_compat_id)
         .await
         .map_err(|error| store_error(&error))?;
-    let matches = |run: &crate::store::scoring::StoredRun| {
-        run.document
-            .get("scoring_compat_id")
-            .and_then(Value::as_str)
-            == Some(plan.scoring_compat_id.as_str())
-    };
-    let found = runs
-        .iter()
-        .find(|run| matches(run) && run.document["kind"] == "snapshot")
-        .or_else(|| {
-            runs.iter()
-                .find(|run| matches(run) && run.document["kind"] != "snapshot")
-        });
-    let Some(run) = found else {
-        return Ok(None);
-    };
-    Ok(Some((run.id.clone(), assignment_of(&run.document))))
+    Ok(found.map(|run| (run.id, assignment_of(&run.document))))
 }
 
 fn assignment_of(document: &Value) -> HashMap<String, String> {

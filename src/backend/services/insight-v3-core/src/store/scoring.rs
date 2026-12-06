@@ -51,7 +51,12 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError>;
-    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError>;
+    async fn baseline_run(
+        &self,
+        from: &str,
+        to: &str,
+        compat_id: &str,
+    ) -> Result<Option<StoredRun>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
     async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError>;
     async fn active_version(&self) -> Result<Option<u64>, StoreError>;
@@ -128,19 +133,33 @@ impl ScoringStore for MemoryScoring {
         Ok(self.lock().configs.last().cloned())
     }
 
-    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
-        let mut runs: Vec<StoredRun> = self
-            .lock()
-            .runs
-            .iter()
-            .filter(|run| {
-                run.document.get("from").and_then(Value::as_str) == Some(from)
-                    && run.document.get("to").and_then(Value::as_str) == Some(to)
+    async fn baseline_run(
+        &self,
+        from: &str,
+        to: &str,
+        compat_id: &str,
+    ) -> Result<Option<StoredRun>, StoreError> {
+        let field = |run: &StoredRun, name: &str| {
+            run.document
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let state = self.lock();
+        let candidates = state.runs.iter().enumerate().filter(|(_, run)| {
+            let exact = field(run, "from").as_deref() == Some(from)
+                && field(run, "to").as_deref() == Some(to);
+            let snapshot = field(run, "kind").as_deref() == Some("snapshot");
+            field(run, "scoring_compat_id").as_deref() == Some(compat_id) && (exact || snapshot)
+        });
+        Ok(candidates
+            .max_by_key(|(order, run)| {
+                let exact = field(run, "from").as_deref() == Some(from)
+                    && field(run, "to").as_deref() == Some(to);
+                let snapshot = field(run, "kind").as_deref() == Some("snapshot");
+                (exact, snapshot, *order)
             })
-            .cloned()
-            .collect();
-        runs.reverse();
-        Ok(runs)
+            .map(|(_, run)| run.clone()))
     }
 
     async fn activate(&self, version: u64, _by: &str) -> Result<(), StoreError> {
@@ -315,20 +334,33 @@ impl ScoringStore for MariaScoring {
         self.latest_config_where("1 = 1").await
     }
 
-    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
-        let rows = RunRow::find_by_statement(Statement::from_sql_and_values(
+    async fn baseline_run(
+        &self,
+        from: &str,
+        to: &str,
+        compat_id: &str,
+    ) -> Result<Option<StoredRun>, StoreError> {
+        let row = RunRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::MySql,
             "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
              FROM scoring_run
-             WHERE JSON_UNQUOTE(JSON_EXTRACT(document, '$.from')) = ?
-               AND JSON_UNQUOTE(JSON_EXTRACT(document, '$.to')) = ?
-             ORDER BY created_at DESC, id DESC",
-            [from.into(), to.into()],
+             WHERE run_compat_id = ?
+               AND ((run_from = ? AND run_to = ?) OR run_kind = 'snapshot')
+             ORDER BY (run_from = ? AND run_to = ?) DESC, run_kind = 'snapshot' DESC,
+               created_at DESC, id DESC
+             LIMIT 1",
+            [
+                compat_id.into(),
+                from.into(),
+                to.into(),
+                from.into(),
+                to.into(),
+            ],
         ))
-        .all(&self.db)
+        .one(&self.db)
         .await
         .map_err(failed)?;
-        rows.into_iter().map(run_of).collect()
+        row.map(run_of).transpose()
     }
 
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
