@@ -137,7 +137,7 @@ pub(crate) fn from_v1(config: ScoringConfig) -> ScoringPlan {
         notes: config.notes,
         experimental: true,
         show_ranks: config.show_ranks,
-        min_cohort_size: 5,
+        min_cohort_size: config.min_peers.max(2),
         min_eligible: 4,
         min_visible_stats: 3,
         min_available_weight: 60,
@@ -549,27 +549,12 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
-pub(crate) const SCORING_COHORTS_V2: bool = false;
-
-pub(crate) fn scoring_cohorts_enabled() -> bool {
-    SCORING_COHORTS_V2 || std::env::var("SCORING_COHORTS_V2").ok().as_deref() == Some("true")
-}
-
-pub(crate) fn cohort_selection_required(
-    plan: &ScoringPlan,
-    cohort_id: Option<&str>,
-    enabled: bool,
-) -> bool {
-    enabled && plan.cohorts.len() > 1 && cohort_id.is_none()
-}
-
 pub(crate) fn v1_list_needs_cohort(
     schema: Option<&str>,
     cohort_id: Option<&str>,
     plan: &ScoringPlan,
-    enabled: bool,
 ) -> bool {
-    schema == Some("v1") && cohort_selection_required(plan, cohort_id, enabled)
+    schema == Some("v1") && plan.cohorts.len() > 1 && cohort_id.is_none()
 }
 
 pub(crate) fn is_v2_document(document: &Value) -> bool {
@@ -852,27 +837,12 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_plan_needs_a_cohort_when_v2_scoring_is_on() {
-        let plan = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
-
-        assert!(cohort_selection_required(&plan, None, true));
-        assert!(!cohort_selection_required(&plan, Some("developer"), true));
-        assert!(!cohort_selection_required(&plan, None, false));
-    }
-
-    #[test]
     fn only_a_v1_list_without_a_cohort_asks_for_one() {
         let plan = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
 
-        assert!(v1_list_needs_cohort(Some("v1"), None, &plan, true));
-        assert!(!v1_list_needs_cohort(
-            Some("v1"),
-            Some("developer"),
-            &plan,
-            true
-        ));
-        assert!(!v1_list_needs_cohort(None, None, &plan, true));
-        assert!(!v1_list_needs_cohort(Some("v2"), None, &plan, true));
-        assert!(!v1_list_needs_cohort(Some("v1"), None, &plan, false));
+        assert!(v1_list_needs_cohort(Some("v1"), None, &plan));
+        assert!(!v1_list_needs_cohort(Some("v1"), Some("developer"), &plan));
+        assert!(!v1_list_needs_cohort(None, None, &plan));
+        assert!(!v1_list_needs_cohort(Some("v2"), None, &plan));
     }
 }

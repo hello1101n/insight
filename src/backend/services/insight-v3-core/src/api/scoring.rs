@@ -384,6 +384,7 @@ pub(crate) async fn run_calculation_by(
     by: &str,
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
+    check_run_windows(&request)?;
     if let Some(published) = published_cohort_run(state, &caller, by, &request).await? {
         return Ok(published);
     }
@@ -520,6 +521,27 @@ fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Val
     })
 }
 
+fn check_run_windows(request: &RecalculateRequest) -> Result<(), CanonicalError> {
+    check_window(&request.from, &request.to).map_err(field("from"))?;
+    if let (Some(from), Some(to)) = (&request.compare_from, &request.compare_to) {
+        check_window(from, to).map_err(field("compare_from"))?;
+        if window_days(&request.from, &request.to) != window_days(from, to) {
+            return Err(ScoringApiError::invalid_field(
+                "compare_from",
+                "the comparison window has the same length as the scored window".to_owned(),
+            ));
+        }
+        return Ok(());
+    }
+    if request.compare_from.is_some() || request.compare_to.is_some() {
+        return Err(ScoringApiError::invalid_field(
+            "compare_from",
+            "compare_from and compare_to are set together".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn window_days(from: &str, to: &str) -> Option<i64> {
     Some(days(canonical_date(from)?, canonical_date(to)?))
 }
@@ -536,7 +558,6 @@ async fn read_scores(
             query.schema.as_deref(),
             query.cohort_id.as_deref(),
             &plan,
-            crate::domain::scoring::plan::scoring_cohorts_enabled(),
         )
     {
         return Err(ScoringApiError::failed_precondition()
@@ -625,12 +646,10 @@ async fn published_cohort_run(
     by: &str,
     request: &RecalculateRequest,
 ) -> Result<Option<Value>, CanonicalError> {
-    if !crate::domain::scoring::plan::scoring_cohorts_enabled() {
+    if request.dry_run {
         return Ok(None);
     }
-    let Some((version, plan)) = active_v2_plan(state).await? else {
-        return Ok(None);
-    };
+    let (version, plan) = plan_for_publish(state, caller, request).await?;
     super::scoring_cohorts::publish_cohort_run(
         state,
         caller,
@@ -642,6 +661,83 @@ async fn published_cohort_run(
     )
     .await
     .map(Some)
+}
+
+async fn plan_for_publish(
+    state: &AppState,
+    caller: &Caller,
+    request: &RecalculateRequest,
+) -> Result<(Option<u64>, crate::domain::scoring::plan::ScoringPlan), CanonicalError> {
+    let stored = match request.config_version {
+        Some(version) => state
+            .scoring()
+            .config(version)
+            .await
+            .map_err(|error| store_error(&error))?
+            .ok_or_else(|| {
+                ScoringApiError::missing(
+                    "config",
+                    "that scoring config version was not found".to_owned(),
+                )
+            })?,
+        None => {
+            if let Some(version) = state
+                .scoring()
+                .active_version()
+                .await
+                .map_err(|error| store_error(&error))?
+                && let Some(active) = state
+                    .scoring()
+                    .config(version)
+                    .await
+                    .map_err(|error| store_error(&error))?
+            {
+                active
+            } else if let Some(latest) = state
+                .scoring()
+                .latest_config()
+                .await
+                .map_err(|error| store_error(&error))?
+            {
+                latest
+            } else {
+                return Ok((
+                    None,
+                    with_label(
+                        crate::domain::scoring::plan::from_v1(default_config()),
+                        default_config().label(),
+                    ),
+                ));
+            }
+        }
+    };
+    if crate::domain::scoring::plan::is_v2_document(&stored.document) {
+        let plan = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
+            .map_err(|error| config_error(&error))?;
+        return Ok((Some(stored.version), plan));
+    }
+    let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
+    let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
+    let version = if relabelled {
+        store_config(state, caller, config.clone(), Some(stored.version)).await?
+    } else {
+        stored.version
+    };
+    let label = config.label().to_owned();
+    Ok((
+        Some(version),
+        with_label(crate::domain::scoring::plan::from_v1(config), &label),
+    ))
+}
+
+fn with_label(
+    mut plan: crate::domain::scoring::plan::ScoringPlan,
+    label: &str,
+) -> crate::domain::scoring::plan::ScoringPlan {
+    for cohort in &mut plan.cohorts {
+        cohort.formula.scoring_version = Some(label.to_owned());
+    }
+    plan
 }
 
 async fn active_v2_plan(
@@ -693,6 +789,14 @@ async fn read_cohort_run(
         return v1_cohort_list(state, headers, document, cohort_id, query.person.as_deref()).await;
     }
     if let Some(person) = query.person.as_deref() {
+        let in_run = document["members"]
+            .as_array()
+            .is_some_and(|members| members.iter().any(|member| member["person_id"] == person));
+        if in_run && !person_visible(person, &visible) {
+            return Err(ScoringApiError::forbidden(
+                "the caller cannot see this person",
+            ));
+        }
         let Some(detail) =
             super::scoring_cohorts::cohort_detail(document, person, &visible, baseline.as_deref())
         else {
@@ -701,11 +805,6 @@ async fn read_cohort_run(
                 "this person is not in the run".to_owned(),
             ));
         };
-        if !person_visible(person, &visible) {
-            return Err(ScoringApiError::forbidden(
-                "the caller cannot see this person",
-            ));
-        }
         return Ok(Json(detail).into_response());
     }
     Ok(Json(super::scoring_cohorts::cohort_list(
@@ -2207,9 +2306,14 @@ mod tests {
             prior: readings(1.0),
         }));
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
-        assert!(ran.is_ok(), "{ran:?}");
-        let mut old = latest_run(&state).await.document;
+        let config = crate::domain::scoring::default_config();
+        let report = super::score(&config, &readings(2.0), &readings(1.0));
+        let mut old = serde_json::json!({
+            "run_id": "made-run",
+            "from": "2026-09-04",
+            "to": "2026-12-03",
+            "report": report,
+        });
         old["report"]["scoring_version"] = Value::from(label);
         for person in old["report"]["people"].as_array_mut().into_iter().flatten() {
             for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
@@ -2283,17 +2387,10 @@ mod tests {
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
+        assert_eq!(run.document["schema_version"], 2);
         assert_eq!(run.document["config_version"], Value::Null);
-        let pillars: Vec<&str> = run.document["report"]["pillars"]
-            .as_array()
-            .map(|pillars| {
-                pillars
-                    .iter()
-                    .filter_map(|pillar| pillar["id"].as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-        assert_eq!(pillars, ["delivery", "quality", "engagement"]);
+        assert_eq!(run.document["cohorts"][0]["id"], "general");
+        assert_eq!(run.document["kind"], "published");
     }
 
     #[tokio::test]
@@ -2357,14 +2454,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let (status, body) = send(
-            app.clone(),
-            "POST",
-            "/v1/scoring/runs",
-            Some(serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let (status, unequal) = send(
             app.clone(),
             "POST",
@@ -2539,7 +2628,7 @@ mod tests {
             &state,
             &caller,
             "system",
-            version,
+            Some(version),
             &plan,
             &request,
             "published",
@@ -2595,8 +2684,16 @@ mod tests {
         assert!(detail["person"]["percentile"].is_number(), "{detail}");
         assert!(detail["person"]["rank"].is_number(), "{detail}");
         assert_eq!(detail["cohort"]["label"], "Developer", "{detail}");
-        let (status, v1) = send(app, "GET", "/v1/scoring?schema=v1", None).await;
-        assert_eq!(status, StatusCode::OK, "{v1}");
+        let (status, v1) = send(app.clone(), "GET", "/v1/scoring?schema=v1", None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{v1}");
+        let (status, one) = send(
+            app,
+            "GET",
+            "/v1/scoring?schema=v1&cohort_id=developer",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{one}");
     }
 
     fn two_cohort_plan() -> Value {

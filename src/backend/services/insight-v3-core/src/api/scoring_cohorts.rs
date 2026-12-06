@@ -55,7 +55,7 @@ pub(crate) async fn store_activation_snapshot(
         state,
         caller,
         &caller.person.to_string(),
-        version,
+        Some(version),
         plan,
         &request,
         "snapshot",
@@ -67,7 +67,7 @@ pub(crate) async fn publish_cohort_run(
     state: &AppState,
     caller: &Caller,
     by: &str,
-    version: u64,
+    version: Option<u64>,
     plan: &ScoringPlan,
     request: &RecalculateRequest,
     kind: &str,
@@ -126,7 +126,11 @@ pub(crate) async fn publish_cohort_run(
         "show_ranks": plan.show_ranks,
         "cohorts": runs.iter().map(|run| {
             let label = label_of(plan, &run.id);
-            cohort_body(run, &label)
+            let scoring_version = plan.cohorts.iter().find(|cohort| cohort.id == run.id).map_or_else(
+                || "2.0".to_owned(),
+                |cohort| cohort.formula.label().to_owned(),
+            );
+            cohort_body(run, &label, &scoring_version)
         }).collect::<Vec<_>>(),
         "members": member_rows(&assignments, &names, &runs, plan),
     });
@@ -144,10 +148,21 @@ pub(crate) async fn publish_cohort_run(
         .insert_run(&id, &document, by)
         .await
         .map_err(|error| store_error(&error))?;
+    let scoring_version = plan.cohorts.first().map_or_else(
+        || "2.0".to_owned(),
+        |cohort| cohort.formula.label().to_owned(),
+    );
+    let scored: u32 = runs
+        .iter()
+        .filter_map(|run| run.report.as_ref())
+        .map(|report| report.scored)
+        .sum();
     Ok(json!({
         "run_id": id,
         "config_version": version,
         "schema_version": 2,
+        "scoring_version": scoring_version,
+        "scored": scored,
     }))
 }
 
@@ -329,9 +344,11 @@ fn append_cohort(
         .as_ref()
         .map(|item| item.pillars.clone())
         .unwrap_or_default();
-    let version = report
-        .as_ref()
-        .map_or_else(|| "2.0".to_owned(), |item| item.scoring_version.clone());
+    let version = cohort["scoring_version"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| report.as_ref().map(|item| item.scoring_version.clone()))
+        .unwrap_or_else(|| "2.0".to_owned());
     cohorts.push(json!({
         "id": id,
         "label": label,
@@ -420,10 +437,11 @@ fn label_of(plan: &ScoringPlan, id: &str) -> String {
         .map_or_else(|| id.to_owned(), |cohort| cohort.label.clone())
 }
 
-fn cohort_body(run: &CohortRun, label: &str) -> Value {
+fn cohort_body(run: &CohortRun, label: &str, scoring_version: &str) -> Value {
     json!({
         "id": run.id,
         "label": label,
+        "scoring_version": scoring_version,
         "status": match run.status {
             CohortRunStatus::Scored => "scored",
             CohortRunStatus::TooSmall => "too_small",
