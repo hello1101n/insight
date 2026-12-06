@@ -499,7 +499,8 @@
       },
       "Normalization": {
         "enum": [
-          "org_relative"
+          "org_relative",
+          "cohort_relative"
         ],
         "type": "string"
       },
@@ -7180,6 +7181,24 @@
             "description": "One person id. Omit it for the list of everyone the caller can see.",
             "in": "query",
             "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "v1 keeps one cohort. Omit it to read every cohort.",
+            "in": "query",
+            "name": "schema",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The cohort for a v1 list. Omit it when schema is not v1.",
+            "in": "query",
+            "name": "cohort_id",
             "required": false,
             "schema": {
               "type": "string"

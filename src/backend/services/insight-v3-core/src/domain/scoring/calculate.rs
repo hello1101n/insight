@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::plan::ScoringPlan;
 use super::{Direction, FactorSource, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +234,168 @@ fn factor_medians(people: &[PersonReport]) -> HashMap<String, f64> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlanPerson {
+    pub(crate) person: InputPerson,
+    pub(crate) cohort_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CohortRunStatus {
+    Scored,
+    TooSmall,
+    Empty,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CohortRun {
+    pub(crate) id: String,
+    pub(crate) status: CohortRunStatus,
+    pub(crate) report: Option<Report>,
+}
+
+pub(crate) fn available_weight(
+    config: &ScoringConfig,
+    person: &InputPerson,
+    cohort: &[InputPerson],
+) -> u32 {
+    let prepared = prepare(config, cohort);
+    let mut sum = 0u32;
+    for pillar in &config.pillars {
+        for factor in &pillar.factors {
+            if !prepared.scales.contains_key(&factor.id) || metric_is_constant(cohort, &factor.id) {
+                continue;
+            }
+            let Some(value) = person.factors.get(&factor.id).copied() else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            sum += u32::from(pillar.weight) * u32::from(factor.weight);
+        }
+    }
+    sum / 100
+}
+
+pub(crate) fn metric_is_constant(people: &[InputPerson], factor: &str) -> bool {
+    let mut seen: Option<f64> = None;
+    let mut count = 0usize;
+    for person in people {
+        let Some(value) = person
+            .factors
+            .get(factor)
+            .copied()
+            .filter(|value| value.is_finite())
+        else {
+            continue;
+        };
+        count += 1;
+        match seen {
+            None => seen = Some(value),
+            Some(previous) if previous.total_cmp(&value).is_ne() => return false,
+            Some(_) => {}
+        }
+    }
+    count > 0
+}
+
+pub(crate) fn score_plan(
+    plan: &ScoringPlan,
+    now: &[PlanPerson],
+    prior: &[PlanPerson],
+) -> Vec<CohortRun> {
+    plan.cohorts
+        .iter()
+        .map(|cohort| {
+            let current: Vec<InputPerson> = now
+                .iter()
+                .filter(|person| person.cohort_id.as_deref() == Some(cohort.id.as_str()))
+                .map(|person| person.person.clone())
+                .collect();
+            let earlier: Vec<InputPerson> = prior
+                .iter()
+                .filter(|person| person.cohort_id.as_deref() == Some(cohort.id.as_str()))
+                .map(|person| person.person.clone())
+                .collect();
+            if current.is_empty() {
+                return CohortRun {
+                    id: cohort.id.clone(),
+                    status: CohortRunStatus::Empty,
+                    report: None,
+                };
+            }
+            if current.len() < usize::try_from(plan.min_cohort_size).unwrap_or(usize::MAX) {
+                return CohortRun {
+                    id: cohort.id.clone(),
+                    status: CohortRunStatus::TooSmall,
+                    report: None,
+                };
+            }
+            let mut formula = cohort.formula.clone();
+            formula.min_peers = formula.min_peers.max(plan.min_eligible);
+            let mut report = score(&formula, &current, &earlier);
+            "cohort_relative".clone_into(&mut report.normalization);
+            for person in &mut report.people {
+                let weight =
+                    available_weight(&formula, &find_input(&current, &person.id), &current);
+                let metrics =
+                    counted_metrics(&formula, &find_input(&current, &person.id), &current);
+                if weight < plan.min_available_weight
+                    || metrics < usize::try_from(cohort.formula.min_factors).unwrap_or(usize::MAX)
+                {
+                    person.scored = false;
+                    person.score = None;
+                    person.band_id = None;
+                    person.band_label = None;
+                    person.pillars.clear();
+                    person.change = None;
+                    person.rank = None;
+                    person.ahead = None;
+                }
+            }
+            assign_ranks(&mut report.people);
+            report.scored = count_scored(&report.people);
+            report.median = median_score(&report.people);
+            CohortRun {
+                id: cohort.id.clone(),
+                status: CohortRunStatus::Scored,
+                report: Some(report),
+            }
+        })
+        .collect()
+}
+
+fn find_input(people: &[InputPerson], id: &str) -> InputPerson {
+    people
+        .iter()
+        .find(|person| person.id == id)
+        .cloned()
+        .unwrap_or_else(|| InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors: std::collections::BTreeMap::new(),
+            context: std::collections::BTreeMap::new(),
+        })
+}
+
+fn counted_metrics(config: &ScoringConfig, person: &InputPerson, cohort: &[InputPerson]) -> usize {
+    let prepared = prepare(config, cohort);
+    config
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.factors)
+        .filter(|factor| {
+            prepared.scales.contains_key(&factor.id)
+                && !metric_is_constant(cohort, &factor.id)
+                && person
+                    .factors
+                    .get(&factor.id)
+                    .is_some_and(|value| value.is_finite())
+        })
+        .count()
+}
+
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
     let current = prepare(config, now);
     let earlier = prepare(config, prior);
@@ -395,7 +558,11 @@ fn scales_of(
                 .filter_map(|person| person.factors.get(&factor.id).copied())
                 .filter(|value| value.is_finite())
                 .collect();
+            let constant = values
+                .first()
+                .is_some_and(|first| values.iter().all(|value| first.total_cmp(value).is_eq()));
             if values.len() >= peers(config)
+                && !constant
                 && let Some(scale) = Scale::new(&values, config.winsor_low, config.winsor_high)
             {
                 scales.insert(factor.id.clone(), scale);
@@ -856,5 +1023,126 @@ mod bounds {
         assert_eq!(quantile(&sorted, 100).to_bits(), 3.0_f64.to_bits());
         assert_eq!(quantile(&sorted, 255).to_bits(), 3.0_f64.to_bits());
         assert_eq!(quantile(&[], 100).to_bits(), 0.0_f64.to_bits());
+    }
+}
+
+#[cfg(test)]
+mod scale_gate {
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::{PlanPerson, score, score_plan};
+    use crate::domain::scoring::plan::ScoringPlan;
+    use crate::domain::scoring::{InputPerson, ScoringConfig};
+
+    fn person(id: &str, value: f64) -> InputPerson {
+        let mut factors = BTreeMap::new();
+        factors.insert("prs".to_owned(), value);
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors,
+            context: BTreeMap::new(),
+        }
+    }
+
+    fn config(min_peers: u32) -> ScoringConfig {
+        ScoringConfig::parse(json!({
+            "notes": "",
+            "show_ranks": true,
+            "normalization": "cohort_relative",
+            "decomposition": "shapley",
+            "winsor_low": 0,
+            "winsor_high": 100,
+            "min_factors": 1,
+            "min_peers": min_peers,
+            "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+            "pillars": [{
+                "id": "flow",
+                "label": "Flow",
+                "weight": 100,
+                "factors": [{
+                    "id": "prs",
+                    "label": "PRs",
+                    "weight": 100,
+                    "direction": "higher_is_better",
+                    "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                }]
+            }],
+            "context": []
+        }))
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_constant_metric_builds_no_scale() {
+        let people = vec![person("a", 5.0), person("b", 5.0), person("c", 5.0)];
+        let report = score(&config(2), &people, &[]);
+        assert_eq!(report.scored, 0, "{report:?}");
+
+        let varied = vec![person("a", 1.0), person("b", 2.0), person("c", 4.0)];
+        let report = score(&config(2), &varied, &[]);
+        assert!(report.scored > 0, "{report:?}");
+    }
+
+    #[test]
+    fn min_eligible_gates_the_scale() {
+        let body = json!({
+            "schema_version": 2,
+            "notes": "",
+            "min_cohort_size": 2,
+            "min_eligible": 4,
+            "min_visible_stats": 2,
+            "min_available_weight": 1,
+            "cohorts": [{
+                "id": "developer",
+                "label": "Developer",
+                "job_titles": [],
+                "formula": {
+                    "normalization": "cohort_relative",
+                    "decomposition": "shapley",
+                    "winsor_low": 0,
+                    "winsor_high": 100,
+                    "min_metrics": 1,
+                    "min_peers": 2,
+                    "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+                    "pillars": [{
+                        "id": "flow",
+                        "label": "Flow",
+                        "weight": 100,
+                        "metrics": [{
+                            "id": "prs",
+                            "label": "PRs",
+                            "weight": 100,
+                            "direction": "higher_is_better",
+                            "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                        }]
+                    }],
+                    "context": []
+                }
+            }]
+        });
+        let plan = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
+        let now: Vec<PlanPerson> = ["a", "b", "c"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| PlanPerson {
+                cohort_id: Some("developer".to_owned()),
+                person: person(id, f64::from(u32::try_from(index).unwrap_or(0) + 1)),
+            })
+            .collect();
+        let runs = score_plan(&plan, &now, &[]);
+        let scored = runs
+            .first()
+            .and_then(|run| run.report.as_ref())
+            .map(|report| report.scored);
+        assert_eq!(scored, Some(0), "{runs:?}");
     }
 }

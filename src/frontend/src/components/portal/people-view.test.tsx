@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-  window.__INSIGHT_CONFIG__ = { nav: { planned: ["zone:people/item:scoring"] } };
+  window.__INSIGHT_CONFIG__ = { nav: { planned: [] } };
 });
 
 vi.mock("@/components/portal/employees-view", () => ({ EmployeesView: () => null }));
@@ -27,19 +27,11 @@ beforeEach(() => {
   act(() => setPortalShowPlanned(false));
 });
 
-describe("PeopleView · a planned Scoring", () => {
-  it("opens Scoring while planned sections are on", () => {
-    act(() => setPortalShowPlanned(true));
-
+describe("PeopleView · Work profiles", () => {
+  it("opens Work profiles while planned sections are off", () => {
     render(<PeopleView person="p-1" item="scoring" />);
 
     expect(screen.getByTestId("scoring")).toBeInTheDocument();
-  });
-
-  it("shows the team view on a Scoring link while planned sections are off", () => {
-    render(<PeopleView person="p-1" item="scoring" />);
-
-    expect(screen.queryByTestId("scoring")).toBeNull();
-    expect(screen.getByTestId("team")).toBeInTheDocument();
+    expect(screen.queryByTestId("team")).toBeNull();
   });
 });

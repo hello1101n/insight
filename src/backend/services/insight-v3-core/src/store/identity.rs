@@ -44,6 +44,21 @@ struct PeoplePage {
     next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RosterMember {
+    pub(crate) person: PersonId,
+    pub(crate) name: String,
+    pub(crate) job_title: Option<String>,
+    pub(crate) job_title_source: Option<String>,
+    pub(crate) claims: Vec<(String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JobTitleClaim {
+    source_type: String,
+    job_title: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct NamedPerson {
     person_id: Uuid,
@@ -51,17 +66,72 @@ struct NamedPerson {
     #[serde(default)]
     username: Option<String>,
     email: Option<String>,
+    #[serde(default)]
+    job_title_claims: Vec<JobTitleClaim>,
+}
+
+fn shown_job_title(claims: &[JobTitleClaim]) -> Option<(String, String)> {
+    let mut kept = Vec::new();
+    for claim in claims {
+        let title = claim.job_title.trim();
+        let source = claim.source_type.trim();
+        if title.is_empty() || source.is_empty() {
+            continue;
+        }
+        kept.push((title.to_owned(), source.to_owned()));
+    }
+    if kept.len() == 1 { kept.pop() } else { None }
 }
 
 impl NamedPerson {
     fn shown(self) -> (PersonId, String) {
-        let name = [self.display_name, self.username, self.email]
-            .into_iter()
-            .flatten()
-            .find(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| self.person_id.to_string());
+        let member = self.member();
+        (member.person, member.name)
+    }
 
-        (PersonId::new(self.person_id), name)
+    fn member(self) -> RosterMember {
+        let (job_title, job_title_source) = shown_job_title(&self.job_title_claims)
+            .map_or((None, None), |(title, source)| (Some(title), Some(source)));
+        RosterMember {
+            person: PersonId::new(self.person_id),
+            name: shown_name(
+                self.person_id,
+                self.display_name.as_deref(),
+                self.username.as_deref(),
+                self.email.as_deref(),
+            ),
+            job_title,
+            job_title_source,
+            claims: self
+                .job_title_claims
+                .iter()
+                .map(|claim| (claim.source_type.clone(), claim.job_title.clone()))
+                .collect(),
+        }
+    }
+}
+
+fn shown_name(
+    person_id: Uuid,
+    display_name: Option<&str>,
+    username: Option<&str>,
+    email: Option<&str>,
+) -> String {
+    [display_name, username, email]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.trim().is_empty())
+        .map_or_else(|| person_id.to_string(), ToOwned::to_owned)
+}
+
+#[cfg(test)]
+fn member_without_title(person: Uuid, name: String) -> RosterMember {
+    RosterMember {
+        person: PersonId::new(person),
+        name,
+        job_title: None,
+        job_title_source: None,
+        claims: Vec::new(),
     }
 }
 
@@ -429,7 +499,7 @@ impl IdentityClient {
     pub(crate) async fn tenant_people(
         &self,
         bearer: &Bearer,
-    ) -> Result<Vec<(PersonId, String)>, IdentityError> {
+    ) -> Result<Vec<RosterMember>, IdentityError> {
         let (http, base_url) = match &self.mode {
             Mode::Live { http, base_url } => (http, base_url.as_str()),
             #[cfg(test)]
@@ -438,14 +508,14 @@ impl IdentityClient {
                     return Ok(fixed
                         .names
                         .iter()
-                        .map(|(person, name)| (PersonId::new(*person), name.clone()))
+                        .map(|(person, name)| member_without_title(*person, name.clone()))
                         .collect());
                 }
                 return match &fixed.roster {
                     Roster::Whole(people) | Roster::CutShort(people) => Ok(people
                         .iter()
                         .copied()
-                        .map(|person| (PersonId::new(person), person.to_string()))
+                        .map(|person| member_without_title(person, person.to_string()))
                         .collect()),
                     Roster::Unreachable => Err(IdentityError::Refused(503)),
                 };
@@ -463,11 +533,11 @@ impl IdentityClient {
             }
             let page: PeoplePage = read(http, &url, bearer).await?;
             for person in page.items {
-                let (id, name) = person.shown();
+                let member = person.member();
                 if people.len() == MAX_ROSTER {
                     return Err(IdentityError::Truncated);
                 }
-                people.push((id, name));
+                people.push(member);
             }
             let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
                 return Ok(people);

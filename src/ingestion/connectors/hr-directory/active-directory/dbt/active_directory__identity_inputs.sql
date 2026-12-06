@@ -32,6 +32,13 @@
         {'field': 'displayName',       'value_type': 'display_name', 'value_field_name': 'bronze_active_directory.users.displayName'},
         {'field': 'sAMAccountName',    'value_type': 'sam_account',  'value_field_name': 'bronze_active_directory.users.sAMAccountName'},
         {'field': 'status',            'value_type': 'status',       'value_field_name': 'bronze_active_directory.users.status'},
+        {'field': 'jobTitle',          'value_type': 'job_title',    'value_field_name': 'bronze_active_directory.users.jobTitle'},
     ],
-    deactivation_condition="field_name = 'status' AND new_value = 'Terminated'"
+    deactivation_condition="field_name = 'status' AND new_value = 'Terminated'",
+    roster_membership={
+        'kind': 'explicit_state',
+        'active_when': "field_name = 'status' AND new_value = 'Active'",
+        'inactive_when': "field_name = 'status' AND new_value = 'Terminated'",
+    },
+    person_profile_fields=['job_title']
 ) }}

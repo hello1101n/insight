@@ -581,6 +581,21 @@
         ],
         "type": "object"
       },
+      "JobTitleClaim": {
+        "properties": {
+          "job_title": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_type",
+          "job_title"
+        ],
+        "type": "object"
+      },
       "MeResponse": {
         "description": "The caller as the gateway JWT identifies them, with their active roles.",
         "properties": {
@@ -679,6 +694,12 @@
               "string",
               "null"
             ]
+          },
+          "job_title_claims": {
+            "items": {
+              "$ref": "#/components/schemas/JobTitleClaim"
+            },
+            "type": "array"
           },
           "last_name": {
             "type": [

@@ -68,6 +68,8 @@ function row(id: string, name: string, score: number, rank: number, delta: numbe
     band_label: score >= 50 ? "Solid" : "Developing",
     rank,
     delta,
+    job_title: null,
+    job_title_source: null,
     pillars: [{ id: "flow", points: score, level: score, band_id: "solid", band_label: "Solid" }],
   };
 }
@@ -306,6 +308,20 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
+  });
+
+  it("shows each person's job title in the list", () => {
+    const scored = list();
+    scored.people[0] = {
+      ...scored.people[0]!,
+      job_title: "Backend Developer",
+      job_title_source: "bamboohr",
+    };
+    mocks.list = { data: scored, isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("columnheader", { name: "Job title" })).toBeInTheDocument();
+    expect(screen.getByText("Backend Developer")).toBeInTheDocument();
   });
 
   it("does not call a scored person unscored when the run has no comparison", () => {
@@ -731,4 +747,147 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
     expect(screen.getByText(/No score yet/)).toBeInTheDocument();
   });
+
+  it("filters the list by scoring cohort", async () => {
+    const user = userEvent.setup();
+    mocks.list = { data: cohortList(), isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Developer" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Sales" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Job title" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Scoring cohort" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Delivery" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /rank/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Developer").length).toBeGreaterThan(1);
+    expect(screen.getByText("Not scored: role not mapped")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Developer" }));
+
+    expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Delivery" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rank" })).toHaveAttribute(
+      "title",
+      "rank among visible Developer reports",
+    );
+    expect(screen.queryByRole("columnheader", { name: "Scoring cohort" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Sam Seller")).not.toBeInTheDocument();
+    expect(screen.getByText("Ada Manager")).toBeInTheDocument();
+  });
+
+  it("hides the rank when the visible cohort is small", async () => {
+    const user = userEvent.setup();
+    const scored = cohortList();
+    scored.people = scored.people.filter((person) => person.cohort_id === "developer").slice(0, 2);
+    mocks.list = { data: scored, isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("tab", { name: "Developer" }));
+
+    expect(screen.queryByRole("columnheader", { name: /rank/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the cohort formula and the job title on a person's score", () => {
+    portalRouter.set({ focus: REPORT });
+    const scored = detail();
+    scored.scoring_version = "2.0";
+    scored.cohort = { id: "developer", label: "Developer" };
+    scored.scored = 8;
+    scored.min_visible_stats = 3;
+    scored.person.job_title = "Backend Developer";
+    scored.person.percentile = 72;
+    scored.person.rank = 2;
+    scored.baseline_as_of = "2026-06-06";
+    mocks.detail = { data: scored, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("Backend Developer")).toBeInTheDocument();
+    expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
+    expect(screen.getByText("within Developer")).toHaveAttribute(
+      "title",
+      "Baseline uses roles as of 2026-06-06",
+    );
+    expect(screen.getByText("Median of the 8 is 50")).toBeInTheDocument();
+    expect(screen.getByText("Rank 2 of 8 in Developer")).toBeInTheDocument();
+    expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Baseline uses roles as of 2026-06-06")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ada Manager is 30 points ahead")).not.toBeInTheDocument();
+    expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/compat/)).not.toBeInTheDocument();
+  });
+
+  it("hides the rank and the median when the person's cohort is small", () => {
+    portalRouter.set({ focus: REPORT });
+    const scored = detail();
+    scored.cohort = { id: "developer", label: "Developer" };
+    scored.scored = 2;
+    scored.min_visible_stats = 3;
+    scored.person.percentile = 72;
+    mocks.detail = { data: scored, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.queryByText("Median of the 2 is 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rank 2 of 8 in Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ada Manager")).not.toBeInTheDocument();
+  });
+
+  it("names an unmapped role on the person's score", () => {
+    portalRouter.set({ focus: REPORT });
+    const scored = detail();
+    scored.person.scored = false;
+    scored.person.score = null;
+    scored.person.band_label = null;
+    scored.person.change = null;
+    scored.person.status = "role_not_mapped";
+    mocks.detail = { data: scored, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("Not scored: role not mapped")).toBeInTheDocument();
+    expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
+  });
 });
+
+function cohortList(): ScoreList {
+  const base = list();
+  return {
+    ...base,
+    scoring_version: "2.0",
+    min_visible_stats: 3,
+    pillars: [],
+    cohorts: [
+      {
+        id: "developer",
+        label: "Developer",
+        scoring_version: "2.0",
+        show_ranks: true,
+        pillars: [{ id: "delivery", label: "Delivery", weight: 100 }],
+      },
+      {
+        id: "sales",
+        label: "Sales",
+        scoring_version: "2.0",
+        show_ranks: true,
+        pillars: [{ id: "revenue", label: "Revenue", weight: 100 }],
+      },
+    ],
+    people: [
+      { ...row(MANAGER, "Ada Manager", 70, 1, 4), job_title: "Backend Developer", cohort_id: "developer", cohort_label: "Developer", status: "scored" },
+      { ...row(REPORT, "Bea Report", 40, 2, -3), job_title: "Frontend Developer", cohort_id: "developer", cohort_label: "Developer", status: "scored" },
+      { ...row("00000000-0000-4000-8000-000000000003", "Cy Developer", 55, 3, 1), job_title: "Developer", cohort_id: "developer", cohort_label: "Developer", status: "scored" },
+      { ...row("00000000-0000-4000-8000-000000000004", "Sam Seller", 60, 1, 2), job_title: "Account Executive", cohort_id: "sales", cohort_label: "Sales", status: "scored" },
+      {
+        ...row("00000000-0000-4000-8000-000000000005", "Una Mapped", 0, 0, 0),
+        scored: false,
+        score: null,
+        band_label: null,
+        rank: null,
+        job_title: null,
+        cohort_id: null,
+        cohort_label: null,
+        status: "role_not_mapped",
+      },
+    ],
+  };
+}

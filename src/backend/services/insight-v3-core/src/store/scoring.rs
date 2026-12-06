@@ -50,15 +50,21 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     ) -> Result<u64, StoreError>;
     async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError>;
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
+    async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError>;
+    async fn active_version(&self) -> Result<Option<u64>, StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError>;
 }
 
 #[derive(Debug, Default)]
 struct MemoryState {
     configs: Vec<StoredConfig>,
     runs: Vec<StoredRun>,
+    active: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -109,7 +115,45 @@ impl ScoringStore for MemoryScoring {
     }
 
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .rev()
+            .find(|config| !crate::domain::scoring::plan::is_v2_document(&config.document))
+            .cloned())
+    }
+
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError> {
         Ok(self.lock().configs.last().cloned())
+    }
+
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
+        let mut runs: Vec<StoredRun> = self
+            .lock()
+            .runs
+            .iter()
+            .filter(|run| {
+                run.document.get("from").and_then(Value::as_str) == Some(from)
+                    && run.document.get("to").and_then(Value::as_str) == Some(to)
+            })
+            .cloned()
+            .collect();
+        runs.reverse();
+        Ok(runs)
+    }
+
+    async fn activate(&self, version: u64, _by: &str) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        if !state.configs.iter().any(|config| config.version == version) {
+            return Err(StoreError::Failed);
+        }
+        state.active = Some(version);
+        Ok(())
+    }
+
+    async fn active_version(&self) -> Result<Option<u64>, StoreError> {
+        Ok(self.lock().active)
     }
 
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
@@ -138,8 +182,28 @@ impl ScoringStore for MemoryScoring {
     }
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
-        Ok(self.lock().runs.last().cloned())
+        Ok(self
+            .lock()
+            .runs
+            .iter()
+            .rev()
+            .find(|run| !is_snapshot(&run.document))
+            .cloned())
     }
+
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
+        Ok(self
+            .lock()
+            .runs
+            .iter()
+            .rev()
+            .find(|run| is_snapshot(&run.document))
+            .cloned())
+    }
+}
+
+fn is_snapshot(document: &Value) -> bool {
+    document.get("kind").and_then(Value::as_str) == Some("snapshot")
 }
 
 #[derive(Debug, Clone)]
@@ -241,16 +305,30 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
-        let row = ConfigRow::find_by_statement(Statement::from_string(
-            DatabaseBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_config_version ORDER BY version DESC LIMIT 1"
-                .to_owned(),
+        self.latest_config_where(
+            "JSON_EXTRACT(document, '$.schema_version') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.schema_version')) <> '2'",
+        )
+        .await
+    }
+
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError> {
+        self.latest_config_where("1 = 1").await
+    }
+
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
+        let rows = RunRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
+             FROM scoring_run
+             WHERE JSON_UNQUOTE(JSON_EXTRACT(document, '$.from')) = ?
+               AND JSON_UNQUOTE(JSON_EXTRACT(document, '$.to')) = ?
+             ORDER BY created_at DESC, id DESC",
+            [from.into(), to.into()],
         ))
-        .one(&self.db)
+        .all(&self.db)
         .await
         .map_err(failed)?;
-        row.map(config_of).transpose()
+        rows.into_iter().map(run_of).collect()
     }
 
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
@@ -274,6 +352,41 @@ impl ScoringStore for MariaScoring {
             .collect()
     }
 
+    async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError> {
+        if self.config(version).await?.is_none() {
+            return Err(StoreError::Failed);
+        }
+        self.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "INSERT INTO scoring_active_plan (id, plan_version, activated_at, activated_by)
+                 VALUES (1, ?, UTC_TIMESTAMP(6), ?)
+                 ON DUPLICATE KEY UPDATE plan_version = VALUES(plan_version),
+                   activated_at = UTC_TIMESTAMP(6), activated_by = VALUES(activated_by)",
+                [version.into(), by.into()],
+            ))
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn active_version(&self) -> Result<Option<u64>, StoreError> {
+        let row = VersionOnly::find_by_statement(Statement::from_string(
+            DatabaseBackend::MySql,
+            "SELECT CAST(plan_version AS SIGNED) AS version FROM scoring_active_plan WHERE id = 1"
+                .to_owned(),
+        ))
+        .one(&self.db)
+        .await
+        .map_err(failed)?;
+        match row.and_then(|row| row.version) {
+            Some(version) => Ok(Some(
+                u64::try_from(version).map_err(|_| StoreError::Failed)?,
+            )),
+            None => Ok(None),
+        }
+    }
+
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
         let body = serde_json::to_string(document).map_err(|error| {
             tracing::error!(%error, "a scoring run could not be encoded");
@@ -292,16 +405,43 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
+        self.latest_of(
+            "JSON_EXTRACT(document, '$.kind') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) <> 'snapshot'",
+        )
+        .await
+    }
+
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
+        self.latest_of("JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) = 'snapshot'")
+            .await
+    }
+}
+
+impl MariaScoring {
+    async fn latest_of(&self, filter: &str) -> Result<Option<StoredRun>, StoreError> {
         let row = RunRow::find_by_statement(Statement::from_string(
             DatabaseBackend::MySql,
-            "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_run ORDER BY created_at DESC, id DESC LIMIT 1"
-                .to_owned(),
+            format!(
+                "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
+                 FROM scoring_run WHERE {filter} ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
         ))
         .one(&self.db)
         .await
         .map_err(failed)?;
         row.map(run_of).transpose()
+    }
+
+    async fn latest_config_where(&self, filter: &str) -> Result<Option<StoredConfig>, StoreError> {
+        let sql = format!(
+            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
+             FROM scoring_config_version WHERE {filter} ORDER BY version DESC LIMIT 1"
+        );
+        let row = ConfigRow::find_by_statement(Statement::from_string(DatabaseBackend::MySql, sql))
+            .one(&self.db)
+            .await
+            .map_err(failed)?;
+        row.map(config_of).transpose()
     }
 }
 

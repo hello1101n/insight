@@ -15,6 +15,14 @@ export interface ScorePillarPoints {
   band_label: string;
 }
 
+export interface ScoreCohort {
+  id: string;
+  label: string;
+  scoring_version: string;
+  pillars: ScorePillarHead[];
+  show_ranks?: boolean;
+}
+
 export interface ScoreRow {
   person_id: string;
   name: string;
@@ -24,6 +32,11 @@ export interface ScoreRow {
   band_label: string | null;
   rank: number | null;
   delta: number | null;
+  job_title: string | null;
+  job_title_source: string | null;
+  cohort_id?: string | null;
+  cohort_label?: string | null;
+  status?: string | null;
   pillars: ScorePillarPoints[];
 }
 
@@ -40,6 +53,8 @@ export interface ScoreList {
   median: number | null;
   pillars: ScorePillarHead[];
   people: ScoreRow[];
+  cohorts?: ScoreCohort[];
+  min_visible_stats?: number;
 }
 
 export interface ScoreFactor {
@@ -108,10 +123,13 @@ export interface ScorePerson {
   band_id: string | null;
   band_label: string | null;
   rank: number | null;
+  percentile?: number | null;
   pillars: ScorePillar[];
   change: ScoreChange | null;
   ahead: ScoreAhead | null;
   context: ScoreContext[];
+  job_title?: string | null;
+  status?: string | null;
 }
 
 export interface ScoreDetail {
@@ -130,14 +148,18 @@ export interface ScoreDetail {
   median: number | null;
   bands: Array<{ id: string; label: string; min: number }>;
   person: ScorePerson;
+  cohort?: { id: string; label: string } | null;
+  min_visible_stats?: number;
+  baseline_as_of?: string | null;
 }
 
 async function readScore(path: string): Promise<Response> {
   return fetchWithAuth(`${BASE}${path}`);
 }
 
-export async function fetchScoreList(): Promise<ScoreList | null> {
-  const res = await readScore("/scoring");
+export async function fetchScoreList(cohortId?: string): Promise<ScoreList | null> {
+  const query = cohortId ? `?cohort_id=${encodeURIComponent(cohortId)}` : "";
+  const res = await readScore(`/scoring${query}`);
   if (res.status === 404) return null;
   return readJson<ScoreList>(res);
 }

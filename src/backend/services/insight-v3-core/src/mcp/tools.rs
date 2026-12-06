@@ -1269,7 +1269,7 @@ impl CustomSurfaces {
         }
         let stored = match request.version {
             Some(version) => self.state.scoring().config(version).await,
-            None => self.state.scoring().latest_config().await,
+            None => self.state.scoring().latest_any().await,
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({
@@ -1306,6 +1306,29 @@ impl CustomSurfaces {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
+        if let Some(plan) = request.plan {
+            return match crate::api::scoring::store_plan(
+                &self.state,
+                &caller,
+                plan,
+                request.expected_version,
+            )
+            .await
+            {
+                Ok((version, plan)) => CallToolResult::structured(json!({
+                    "version": version,
+                    "status": "draft",
+                    "scoring_compat_id": plan.scoring_compat_id,
+                    "safe_v1": plan.safe_v1_projection(),
+                    "cohorts": plan.cohorts.iter().map(|cohort| json!({
+                        "id": cohort.id,
+                        "formula_revision": cohort.formula_revision,
+                        "scoring_compat_id": plan.scoring_compat_id,
+                    })).collect::<Vec<_>>(),
+                })),
+                Err(error) => refuse(&error.to_string()),
+            };
+        }
         match crate::api::scoring::store_config(
             &self.state,
             &caller,
@@ -1314,7 +1337,9 @@ impl CustomSurfaces {
         )
         .await
         {
-            Ok(version) => CallToolResult::structured(json!({ "version": version })),
+            Ok(version) => {
+                CallToolResult::structured(json!({ "version": version, "status": "saved" }))
+            }
             Err(error) => refuse(&error.to_string()),
         }
     }
@@ -1368,6 +1393,170 @@ impl CustomSurfaces {
             Err(error) => refuse(&error.to_string()),
         }
     }
+
+    #[tool(
+        name = "preview_scoring_cohorts",
+        description = "Counts people in each scoring cohort for a draft plan or a saved config version. Pass config or config_version. The answer has counts only. It has no person names. A plan with several HR connectors and no hr_source warns, and those people stay unmapped."
+    )]
+    async fn preview_scoring_cohorts(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<PreviewScoringCohorts>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let document = match (request.config, request.config_version) {
+            (Some(config), _) => config,
+            (None, Some(version)) => match self.state.scoring().config(version).await {
+                Ok(Some(stored)) => stored.document,
+                Ok(None) => return refuse("that scoring config version was not found"),
+                Err(error) => {
+                    tracing::error!(%error, "a scoring plan could not be read");
+                    return refuse("the request could not be completed");
+                }
+            },
+            (None, None) => return refuse("pass a config body or a config_version"),
+        };
+        let plan = match crate::domain::scoring::plan::ScoringPlan::parse(document) {
+            Ok(plan) => plan,
+            Err(error) => return refuse(&error.to_string()),
+        };
+        let Ok(bearer) = crate::api::scoring::service_token(&self.state).await else {
+            return refuse("the scoring service token was not issued");
+        };
+        let roster = match self.state.identity().tenant_people(&bearer).await {
+            Ok(roster) => roster,
+            Err(error) => {
+                tracing::error!(%error, "the scoring roster could not be read");
+                return refuse("the request could not be completed");
+            }
+        };
+        let people = roster
+            .iter()
+            .map(|member| crate::domain::scoring::plan::PreviewPerson {
+                person_id: member.person.to_string(),
+                titles: member
+                    .claims
+                    .iter()
+                    .map(
+                        |(source, title)| crate::domain::scoring::plan::SourceTitle {
+                            source_type: source.clone(),
+                            job_title: title.clone(),
+                        },
+                    )
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        let mut source_names = std::collections::BTreeSet::new();
+        for member in &roster {
+            for (source, _) in &member.claims {
+                source_names.insert(source.clone());
+            }
+        }
+        let source_names: Vec<&str> = source_names.iter().map(String::as_str).collect();
+        let preview = crate::domain::scoring::plan::preview(&plan, &people, &source_names);
+        CallToolResult::structured(json!({
+            "cohorts": preview.cohorts.iter().map(|cohort| json!({
+                "id": cohort.id,
+                "label": cohort.label,
+                "people": cohort.people,
+            })).collect::<Vec<_>>(),
+            "titles": preview.titles.iter().map(|title| json!({
+                "job_title": title.job_title,
+                "people": title.people,
+                "cohort_id": title.cohort_id,
+                "matched_by": match title.matched_by {
+                    crate::domain::scoring::plan::MatchedBy::Override => "override",
+                    crate::domain::scoring::plan::MatchedBy::JobTitle => "job_title",
+                    crate::domain::scoring::plan::MatchedBy::Default => "default",
+                    crate::domain::scoring::plan::MatchedBy::Unmapped => "unmapped",
+                },
+            })).collect::<Vec<_>>(),
+            "too_small": preview.too_small,
+            "unmapped": {"people": preview.unmapped_people, "titles": preview.unmapped_titles},
+            "hr_source_warning": preview.hr_source_warning,
+        }))
+    }
+
+    #[tool(
+        name = "activate_scoring_config",
+        description = "Makes one saved scoring config version the active plan. A save stays a draft until this call. Pass the saved version."
+    )]
+    async fn activate_scoring_config(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ActivateScoringConfig>,
+    ) -> CallToolResult {
+        let caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let previous = match self.state.scoring().active_version().await {
+            Ok(Some(version)) => stored_compat(self.state.scoring(), version).await,
+            _ => None,
+        };
+        match self
+            .state
+            .scoring()
+            .activate(request.version, &caller.person.to_string())
+            .await
+        {
+            Ok(()) => {
+                if let Some(plan) = stored_plan(self.state.scoring(), request.version).await
+                    && previous.as_deref() != Some(plan.scoring_compat_id.as_str())
+                    && let Err(error) = crate::api::scoring_cohorts::store_activation_snapshot(
+                        &self.state,
+                        &caller,
+                        request.version,
+                        &plan,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        %error,
+                        "Baseline snapshot for the active scoring plan was not stored."
+                    );
+                }
+                CallToolResult::structured(json!({ "active_version": request.version }))
+            }
+            Err(error) => {
+                tracing::error!(%error, "a scoring plan could not be activated");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+}
+
+async fn stored_compat(
+    store: &dyn crate::store::scoring::ScoringStore,
+    version: u64,
+) -> Option<String> {
+    stored_plan(store, version)
+        .await
+        .map(|plan| plan.scoring_compat_id)
+}
+
+async fn stored_plan(
+    store: &dyn crate::store::scoring::ScoringStore,
+    version: u64,
+) -> Option<crate::domain::scoring::plan::ScoringPlan> {
+    let stored = store.config(version).await.ok().flatten()?;
+    crate::domain::scoring::plan::ScoringPlan::parse(stored.document).ok()
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PreviewScoringCohorts {
+    /// A saved plan version. Omit it when `config` is set.
+    config_version: Option<u64>,
+    /// A draft scoring plan. Omit it when `config_version` is set.
+    config: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ActivateScoringConfig {
+    /// The saved version to make active.
+    version: u64,
 }
 
 #[derive(Debug, JsonSchema)]
@@ -1376,6 +1565,9 @@ struct SaveScoringConfig {
     expected_version: Option<u64>,
     #[schemars(flatten)]
     config: crate::domain::scoring::ScoringConfig,
+    #[serde(skip)]
+    #[schemars(skip)]
+    plan: Option<serde_json::Value>,
 }
 
 impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
@@ -1393,11 +1585,19 @@ impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
         if let Some(object) = value.as_object_mut() {
             object.remove("expected_version");
         }
+        if crate::domain::scoring::plan::is_v2_document(&value) {
+            return Ok(Self {
+                expected_version,
+                config: crate::domain::scoring::default_config(),
+                plan: Some(value),
+            });
+        }
         let config = crate::domain::scoring::ScoringConfig::deserialize(value)
             .map_err(serde::de::Error::custom)?;
         Ok(Self {
             expected_version,
             config,
+            plan: None,
         })
     }
 }

@@ -250,12 +250,13 @@ describe("peopleItemsFor", () => {
     expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Work profiles"]);
   });
 
-  it.each([false, true])("lists a planned Scoring only while planned sections are on (flat: %s)", (flat) => {
-    const policy = parseNavPolicy({ planned: ["zone:people/item:scoring"] });
+  it.each([false, true])("lists Work profiles with the live people views (flat: %s)", (flat) => {
+    const policy = parseNavPolicy({ planned: [] });
     const ids = (showPlanned: boolean) =>
       orderByReadiness(peopleItemsFor(flat, policy), showPlanned).map((item) => item.id);
 
-    expect(ids(false)).toEqual(["roster", "employees", "metrics"]);
+    expect(ids(false)).toEqual(["roster", "employees", "metrics", "scoring"]);
     expect(ids(true)).toEqual(["roster", "employees", "metrics", "scoring"]);
+    expect(peopleItemsFor(flat, policy).find((item) => item.id === "scoring")?.readiness).toBeUndefined();
   });
 });
