@@ -7,6 +7,7 @@ import type {
   MetricResultsRequest,
   MetricResultsResponse,
 } from "@/api/metric-results-client";
+import { listMetricDefinitions } from "@/api/metric-definitions-client";
 import { queryMetricResults } from "@/api/metric-results-client";
 import {
   entityChunkSize,
@@ -156,6 +157,42 @@ describe("useMetricCollection", () => {
     await waitFor(() => expect(result.current.isPending).toBe(false));
     expect(mock).not.toHaveBeenCalled();
     expect(result.current.isError).toBe(false);
+  });
+
+  it("sends nothing while the catalog is still loading", async () => {
+    vi.mocked(listMetricDefinitions).mockReturnValueOnce(new Promise(() => {}));
+    const { result } = renderHook(
+      () => useMetricCollection(COLLECTION, ENTITY, RANGE),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(listMetricDefinitions).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(result.current.isPending).toBe(true);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("asks for every metric, filters included, when the catalog cannot be read", async () => {
+    vi.mocked(listMetricDefinitions).mockRejectedValueOnce(new Error("down"));
+    const unchecked: MetricCollectionConfig = {
+      metrics: [
+        {
+          key: "m",
+          filters: [{ dimension: "repository", values: ["src:acme/api"] }],
+          views: [{ view: "period" }],
+        },
+        { key: "tasks.closed_task", views: [{ view: "period" }] },
+      ],
+    };
+    const { result } = renderHook(
+      () => useMetricCollection(unchecked, ENTITY, RANGE),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(mock.mock.calls[0]![0].metrics.map((m) => m.metric_key)).toEqual([
+      "m",
+      "tasks.closed_task",
+    ]);
   });
 
   it("normalizes the current result and asks for no comparison by default", async () => {
