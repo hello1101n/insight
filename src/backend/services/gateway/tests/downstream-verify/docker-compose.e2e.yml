@@ -109,7 +109,6 @@ services:
       analytics-migrate: {condition: service_completed_successfully}
     environment:
       APP__gears__analytics__config__database_url: "mysql://insight:insight-local@mariadb:3306/analytics"
-      APP__gears__analytics__config__redis_url: "redis://redis:6379"
       APP__gears__analytics__config__clickhouse_url: "http://clickhouse.invalid:8123"
       APP__gears__analytics__config__clickhouse_database: "insight"
       APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"
