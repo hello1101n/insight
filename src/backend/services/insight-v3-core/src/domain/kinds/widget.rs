@@ -82,6 +82,30 @@ enum Tone {
     Neutral,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SeriesColor {
+    Tone(
+        #[expect(
+            dead_code,
+            reason = "parsed only to tell a named tone from a hex colour"
+        )]
+        Tone,
+    ),
+    Hex(String),
+}
+
+impl SeriesColor {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Tone(_) => true,
+            Self::Hex(hex) => hex.strip_prefix('#').is_some_and(|digits| {
+                digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Role {
@@ -119,6 +143,12 @@ enum Widget {
         columns: Vec<TableColumn>,
         #[serde(default)]
         detail: Option<String>,
+        #[serde(default)]
+        #[expect(
+            dead_code,
+            reason = "parsed only to refuse a `row_numbers` that is not a flag"
+        )]
+        row_numbers: bool,
     },
     Line {
         metric: String,
@@ -166,11 +196,7 @@ enum Widget {
         #[expect(dead_code, reason = "parsed only to refuse a malformed target")]
         target: Option<Target>,
         #[serde(default)]
-        #[expect(
-            dead_code,
-            reason = "parsed only to refuse a colour that is not a named tone"
-        )]
-        colors: BTreeMap<String, Tone>,
+        colors: BTreeMap<String, SeriesColor>,
         #[serde(default)]
         detail: Option<String>,
     },
@@ -418,6 +444,11 @@ impl Widget {
         {
             return Err(WidgetError::StackWithoutSeries);
         }
+        if let Self::Bar { colors, .. } = self
+            && !colors.values().all(SeriesColor::is_valid)
+        {
+            return Err(WidgetError::SeriesColor);
+        }
         if let Self::Heatmap { x, y: None, .. } = self
             && x != BUCKET_COLUMN
         {
@@ -589,14 +620,16 @@ pub(crate) enum WidgetError {
          value for a pie or a treemap, x and value for a heatmap, stages for a funnel; a \
          table column is a column name, {{\"column\": <name>, \"show\": \"sparkline\"}} or \
          {{\"column\": <name>, \"show\": \"progress\", \"of\": <column or number>}}; a \
+         table numbers its rows, and `row_numbers: false` turns the numbers off; a \
          heatmap may add a `y` column, a treemap a `group` column, and a scatter `size`, \
          `series` and `label` columns; a bar may add a `series` column \
-         to stack by; a bar, line, area, pie, heatmap or funnel writes its values on the chart, \
-         and `labels: false` turns them off; a line or an area may add a \
+         to stack by; a bar, line, area, heatmap or funnel writes its values on the chart, \
+         and `labels: false` turns them off; a pie shows the value and the share of each \
+         slice in its legend, and `labels: false` leaves out the share; a line or an area may add a \
          `series` column to draw one line per value; a line, bar or area may add a `target` \
          of {{\"value\": <number>, \"label\": <text>}}; a bar may add `horizontal: true`, \
          `stack: \"percent\"`, and `colors` giving a series value one tone of `success`, \
-         `danger`, `warning`, `info` or `neutral`; a line, bar or area may name a list of 2 to 8 \
+         `danger`, `warning`, `info` or `neutral`, or a hex colour such as `#2F80ED`; a line, bar or area may name a list of 2 to 8 \
          number columns as `y`, one series each, in place of one column; a line, bar or area \
          with `x` of `bucket`, one `y` column and no `series` may add `compare: true` to draw \
          the period before as a dashed line; a stat may add `compare` with `better` of `higher`, `lower` \
@@ -626,6 +659,11 @@ pub(crate) enum WidgetError {
     StatSparklineOfManyRows(String),
     #[error("a bar stacks to 100% by its `series` column; this one names no `series`")]
     StackWithoutSeries,
+    #[error(
+        "a `colors` value is one tone of `success`, `danger`, `warning`, `info` or `neutral`, or \
+         a hex colour of `#` and six hex digits, such as `#2F80ED`"
+    )]
+    SeriesColor,
     #[error(
         "a line, bar or area draws a list of `y` columns, one series each, or one `y` column \
          split by `series`; this one names a list and a `series`"

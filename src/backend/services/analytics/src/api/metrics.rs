@@ -16,7 +16,7 @@ use crate::domain::metric_crud::{
     ImportCustomMetricsRequest, ImportCustomMetricsResponse, MAX_IMPORT_METRICS, ReplaceOutcome,
     WriteOutcome, create_custom_metric, delete_custom_metric, export_custom_metrics,
     fetch_custom_metric, import_custom_metrics, list_custom_metrics as list_custom_metrics_repo,
-    normalize_observation_sql, replace_custom_metric, validate_graph,
+    replace_custom_metric, strip_statement_terminators, validate_graph,
 };
 use crate::domain::metric_definitions::definition::CustomObservationSql;
 
@@ -57,7 +57,7 @@ pub async fn create_custom_metric_handler(
     require_admin(&state, &headers, admin_only).await?;
     let tenant_id = ctx.subject_tenant_id();
     graph.origin = None;
-    graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
+    graph.observation_sql = strip_statement_terminators(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
     probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
@@ -84,7 +84,7 @@ pub async fn update_custom_metric_handler(
     let tenant_id = ctx.subject_tenant_id();
     graph.metric_key = metric_key.clone();
     graph.origin = None;
-    graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
+    graph.observation_sql = strip_statement_terminators(&graph.observation_sql);
     validate_graph(&graph).map_err(invalid_graph)?;
     probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
 
@@ -143,7 +143,7 @@ pub async fn import_custom_metrics_handler(
     let mut graphs = req.metrics;
     for graph in &mut graphs {
         graph.origin = None;
-        graph.observation_sql = normalize_observation_sql(&graph.observation_sql);
+        graph.observation_sql = strip_statement_terminators(&graph.observation_sql);
         validate_graph(graph).map_err(invalid_graph)?;
         probe_observation_sql(&state.ch, &ctx, &graph.observation_sql).await?;
     }

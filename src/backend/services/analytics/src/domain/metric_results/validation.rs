@@ -19,7 +19,7 @@ use super::view::Bucket;
 
 const ROW_LIMIT: usize = 5000;
 const MAX_METRICS: usize = 50;
-const MAX_PERSON_IDS: usize = 1000;
+const IDENTITY_VISIBLE_PERSONS_MAX_IDS: usize = 1000;
 const MAX_PERIOD_DAYS: i64 = 400;
 const MAX_FILTERS: usize = 10;
 const MAX_FILTER_VALUES: usize = 100;
@@ -310,10 +310,10 @@ fn validate_request_shape(
 
     let entity = match &req.entity {
         super::dto::MetricResultsEntity::Person { ids } => {
-            if ids.len() > MAX_PERSON_IDS {
+            if ids.len() > IDENTITY_VISIBLE_PERSONS_MAX_IDS {
                 return invalid(
                     "entity.ids",
-                    format!("at most {MAX_PERSON_IDS} entity ids per request"),
+                    format!("at most {IDENTITY_VISIBLE_PERSONS_MAX_IDS} entity ids per request"),
                 );
             }
             ValidatedEntitySelection::Person {
@@ -991,7 +991,7 @@ mod tests {
 
     #[test]
     fn shape_rejects_too_many_person_ids() {
-        let ids: Vec<String> = (0..=MAX_PERSON_IDS)
+        let ids: Vec<String> = (0..=IDENTITY_VISIBLE_PERSONS_MAX_IDS)
             .map(|i| Uuid::from_u128(i as u128 + 1).to_string())
             .collect();
         let req = shape_request(
@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn blank_ids_cannot_pad_a_request_past_the_id_cap() {
-        let mut ids: Vec<String> = (0..MAX_PERSON_IDS)
+        let mut ids: Vec<String> = (0..IDENTITY_VISIBLE_PERSONS_MAX_IDS)
             .map(|i| Uuid::from_u128(i as u128 + 1).to_string())
             .collect();
         ids.push("   ".to_owned());
@@ -1020,8 +1020,11 @@ mod tests {
 
     #[test]
     fn duplicate_ids_cannot_pad_a_request_past_the_id_cap() {
-        let ids: Vec<String> =
-            std::iter::repeat_n(Uuid::from_u128(1).to_string(), MAX_PERSON_IDS + 1).collect();
+        let ids: Vec<String> = std::iter::repeat_n(
+            Uuid::from_u128(1).to_string(),
+            IDENTITY_VISIBLE_PERSONS_MAX_IDS + 1,
+        )
+        .collect();
         let req = shape_request(
             ids.iter().map(String::as_str).collect(),
             "2026-01-01",

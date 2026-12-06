@@ -225,13 +225,13 @@ async fn refuse_when_scope_is_full(
         condition = condition.add(entries::Column::PersonId.eq(owner));
     }
 
-    let count = entries::Entity::find()
+    let entries_after_insert = entries::Entity::find()
         .filter(condition)
         .count(db)
         .await
         .map_err(|e| read_error(&e, "context count"))?;
 
-    if count > ai_assist_schema::MAX_ENTRIES_PER_SCOPE {
+    if entries_after_insert > ai_assist_schema::MAX_ENTRIES_PER_SCOPE {
         return Err(AiError::invalid_argument()
             .with_field_violation(
                 "scope",

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   canSeeOthers: true,
   reachPending: false,
   showPlanned: false,
+  plannedPaths: [] as string[],
   createFolder: vi.fn(),
   renameFolder: vi.fn(),
   deleteFolder: vi.fn(),
@@ -57,6 +58,13 @@ vi.mock("@/lib/portal/use-viewer-reach", () => ({
   }),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me@x", email: "me@x" }) }));
+vi.mock("@/lib/portal/nav-policy", async (orig) => {
+  const real = await orig<typeof import("@/lib/portal/nav-policy")>();
+  return {
+    ...real,
+    navPolicy: () => real.parseNavPolicy({ planned: mocks.plannedPaths }),
+  };
+});
 vi.mock("@/lib/portal/portal-store", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   usePortalShowPlanned: () => mocks.showPlanned,
@@ -142,6 +150,7 @@ beforeEach(() => {
   mocks.canSeeOthers = true;
   mocks.reachPending = false;
   mocks.showPlanned = false;
+  mocks.plannedPaths = [];
   mocks.standings = [];
   mocks.createFolder.mockReset().mockResolvedValue({ id: "f3", name: "Hiring" });
   mocks.renameFolder.mockReset().mockResolvedValue({ id: "f1", name: "Core" });
@@ -694,6 +703,28 @@ describe("Home pane", () => {
     mocks.reachPending = true;
     pane();
     expect(screen.queryByText("At a glance")).toBeNull();
+  });
+});
+
+describe("People pane on an install that plans My team", () => {
+  beforeEach(() => {
+    mocks.plannedPaths = ["zone:people/item:roster"];
+  });
+
+  it("leaves My team out and highlights Roster · by role while planned sections are off", () => {
+    inZone("people");
+    pane();
+
+    expect(screen.queryByText("My team")).toBeNull();
+    expect(buttonFor("Roster · by role")).toHaveAttribute("data-active");
+  });
+
+  it("highlights My team while planned sections are on", () => {
+    mocks.showPlanned = true;
+    inZone("people");
+    pane();
+
+    expect(buttonFor("My team")).toHaveAttribute("data-active");
   });
 });
 

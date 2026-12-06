@@ -12,6 +12,7 @@ import {
   partitionByReadiness,
   peopleItemsFor,
   resolveZoneItem,
+  teamViewItem,
   ZONES,
   zoneItems,
 } from "./nav-model";
@@ -257,5 +258,25 @@ describe("peopleItemsFor", () => {
 
     expect(ids(false)).toEqual(["roster", "employees", "metrics"]);
     expect(ids(true)).toEqual(["roster", "employees", "metrics", "scoring"]);
+  });
+});
+
+describe("teamViewItem", () => {
+  const myTeamPlanned = parseNavPolicy({ planned: ["zone:people/item:roster"] });
+
+  it("opens My team while the install leaves it live", () => {
+    expect(teamViewItem("roster", false, EMPTY_NAV_POLICY)).toBe("roster");
+  });
+
+  it("opens My team while the install plans it and planned sections are on", () => {
+    expect(teamViewItem("roster", true, myTeamPlanned)).toBe("roster");
+  });
+
+  it("opens the first live team view on a planned My team while planned sections are off", () => {
+    expect(teamViewItem("roster", false, myTeamPlanned)).toBe("employees");
+  });
+
+  it("keeps a live team view the URL names", () => {
+    expect(teamViewItem("metrics", false, myTeamPlanned)).toBe("metrics");
   });
 });

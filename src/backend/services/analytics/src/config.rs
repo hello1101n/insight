@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
@@ -61,13 +61,11 @@ pub struct GearConfig {
 
     pub clickhouse_user: Option<String>,
 
-    pub clickhouse_password: Option<String>,
+    pub clickhouse_password: Option<SecretString>,
 
     pub identity_url: String,
 
     pub visibility_policy: VisibilityPolicy,
-
-    pub redis_url: String,
 
     pub metric_catalog: MetricCatalogConfig,
 
@@ -93,7 +91,6 @@ impl Default for GearConfig {
             clickhouse_password: None,
             identity_url: String::new(),
             visibility_policy: VisibilityPolicy::default(),
-            redis_url: String::new(),
             metric_catalog: MetricCatalogConfig::default(),
             usage: UsageConfig::default(),
             ai_assist: AiAssistConfig::default(),
@@ -174,9 +171,9 @@ impl Default for UsageConfig {
 pub struct AiAssistConfig {
     pub enabled: bool,
 
-    pub token_encryption_key: String,
+    pub token_encryption_key: SecretString,
 
-    pub api_key: String,
+    pub api_key: SecretString,
 
     pub admin_only: bool,
 
@@ -194,7 +191,7 @@ pub struct AiAssistConfig {
 impl AiAssistConfig {
     #[must_use]
     pub fn has_stand_key(&self) -> bool {
-        !self.api_key.trim().is_empty()
+        !self.api_key.expose_secret().trim().is_empty()
     }
 }
 
@@ -204,8 +201,8 @@ impl Default for AiAssistConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            token_encryption_key: String::new(),
-            api_key: String::new(),
+            token_encryption_key: SecretString::from(String::new()),
+            api_key: SecretString::from(String::new()),
             admin_only: true,
             model: default_ai_model(),
             api_base: default_anthropic_api_base(),
@@ -219,7 +216,7 @@ impl Default for AiAssistConfig {
 impl AiAssistConfig {
     pub fn encryption_key(&self) -> anyhow::Result<[u8; KEY_BYTES]> {
         let raw = BASE64
-            .decode(self.token_encryption_key.trim())
+            .decode(self.token_encryption_key.expose_secret().trim())
             .map_err(|e| anyhow::anyhow!("token_encryption_key is not valid base64: {e}"))?;
 
         let len = raw.len();
@@ -254,10 +251,9 @@ mod tests {
             "database_url": "mysql://insight:sentinel-database-url@mariadb:3306/analytics",
             "clickhouse_url": "http://clickhouse:8123",
             "clickhouse_password": "sentinel-clickhouse-password",
-            "redis_url": "redis://:sentinel-redis-url@redis:6379",
             "ai_assist": {
-                "token_encryption_key": "sentinel-token-encryption-key",
-                "api_key": "sentinel-api-key"
+                "api_key": "sentinel-api-key",
+                "token_encryption_key": "sentinel-token-encryption-key"
             },
             "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
             "sql_api": { "token": "sentinel-sql-api-token" }
@@ -265,10 +261,12 @@ mod tests {
         let typed: GearConfig = serde_json::from_value(gear.clone())?;
         let secret_fields = [
             typed.database_url.as_str(),
-            typed.clickhouse_password.as_deref().unwrap_or_default(),
-            typed.redis_url.as_str(),
-            typed.ai_assist.token_encryption_key.as_str(),
-            typed.ai_assist.api_key.as_str(),
+            typed
+                .clickhouse_password
+                .as_ref()
+                .map_or("", |password| password.expose_secret()),
+            typed.ai_assist.api_key.expose_secret(),
+            typed.ai_assist.token_encryption_key.expose_secret(),
             typed.mcp.clickhouse_password.expose_secret(),
             typed.sql_api.token.expose_secret(),
         ];
@@ -341,7 +339,7 @@ mod tests {
     #[test]
     fn whitespace_is_not_a_stand_key() {
         let config = AiAssistConfig {
-            api_key: "   ".to_owned(),
+            api_key: SecretString::from("   "),
             ..AiAssistConfig::default()
         };
 
@@ -351,7 +349,7 @@ mod tests {
     #[test]
     fn a_configured_stand_key_is_recognised() {
         let config = AiAssistConfig {
-            api_key: "sk-ant-x".to_owned(),
+            api_key: SecretString::from("sk-ant-x"),
             ..AiAssistConfig::default()
         };
 
@@ -373,7 +371,7 @@ mod tests {
     #[test]
     fn encryption_key_accepts_32_bytes() -> anyhow::Result<()> {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; KEY_BYTES]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; KEY_BYTES])),
             ..AiAssistConfig::default()
         };
 
@@ -384,7 +382,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_a_key_of_the_wrong_length() {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; 16]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; 16])),
             ..AiAssistConfig::default()
         };
 
@@ -394,7 +392,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_non_base64() {
         let config = AiAssistConfig {
-            token_encryption_key: "not base64 !!".to_owned(),
+            token_encryption_key: SecretString::from("not base64 !!"),
             ..AiAssistConfig::default()
         };
 
