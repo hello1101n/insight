@@ -325,7 +325,9 @@ pub async fn get_ingestion_intensity(
     // reads actually in flight rather than the calls that started one.
     let _permit = acquire_read_permit(&state.ingestion_read_slots).await?;
 
-    let database = scope.as_ref().map(|BronzeDatabase(database)| database.as_str());
+    let database = scope
+        .as_ref()
+        .map(|BronzeDatabase(database)| database.as_str());
     let mut points = read_points(&state.ch, &ctx, grain, series, database, &from, &to)
         .await
         .map_err(read_error)?;
