@@ -1,3 +1,5 @@
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -6,10 +8,14 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
 use crate::identity::IdpIdentity;
+
+pub(crate) const IDP_HTTP_TIMEOUT_SECS: u64 = 10;
+const REFRESH_METADATA_MAX_AGE_SECS: u64 = 900;
 
 pub struct AuthorizeStart {
     pub url: String,
@@ -56,13 +62,12 @@ pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
     // Do not follow redirects: SSRF-safety guidance from the openidconnect docs.
     builder
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(IDP_HTTP_TIMEOUT_SECS))
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .context("build OIDC HTTP client")
 }
 
-#[derive(Clone)]
 pub struct OidcClient {
     issuer_url: String,
     client_id: String,
@@ -71,6 +76,14 @@ pub struct OidcClient {
     external_id_claim: String,
     resolve_by: ResolveBy,
     http: reqwest::Client,
+    // INVARIANT: refresh-only; logins rediscover, so an id_token is never checked against a stale JWKS.
+    refresh_metadata: Mutex<Option<DiscoveredMetadata>>,
+}
+
+#[derive(Debug)]
+struct DiscoveredMetadata {
+    metadata: CoreProviderMetadata,
+    discovered_at: Instant,
 }
 
 impl OidcClient {
@@ -87,6 +100,7 @@ impl OidcClient {
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -106,6 +120,7 @@ impl OidcClient {
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -114,6 +129,31 @@ impl OidcClient {
         CoreProviderMetadata::discover_async(issuer, &self.http)
             .await
             .context("OIDC discovery")
+    }
+
+    async fn metadata_for_refresh(&self) -> anyhow::Result<CoreProviderMetadata> {
+        let max_age = std::time::Duration::from_secs(REFRESH_METADATA_MAX_AGE_SECS);
+        let fresh = self
+            .cached_refresh_metadata()
+            .as_ref()
+            .filter(|cached| cached.discovered_at.elapsed() < max_age)
+            .map(|cached| cached.metadata.clone());
+        if let Some(metadata) = fresh {
+            return Ok(metadata);
+        }
+
+        let metadata = self.metadata().await?;
+        *self.cached_refresh_metadata() = Some(DiscoveredMetadata {
+            metadata: metadata.clone(),
+            discovered_at: Instant::now(),
+        });
+        Ok(metadata)
+    }
+
+    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<DiscoveredMetadata>> {
+        self.refresh_metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn secret(&self) -> Option<ClientSecret> {
@@ -220,14 +260,19 @@ impl OidcClient {
         })
     }
 
-    pub async fn refresh_grant(&self, refresh_token: &str) -> RefreshOutcome {
+    pub async fn refresh_grant(&self, refresh_token: &str, send_by: Instant) -> RefreshOutcome {
         use openidconnect::RequestTokenError::ServerResponse;
         use openidconnect::core::CoreErrorResponseType;
 
-        let metadata = match self.metadata().await {
+        let metadata = match self.metadata_for_refresh().await {
             Ok(m) => m,
             Err(e) => return RefreshOutcome::Transient(format!("discovery: {e:#}")),
         };
+        if Instant::now() > send_by {
+            return RefreshOutcome::Transient(
+                "token request not sent: the refresh reached it after its send-by time".to_owned(),
+            );
+        }
         let client = CoreClient::from_provider_metadata(
             metadata,
             ClientId::new(self.client_id.clone()),
@@ -236,7 +281,10 @@ impl OidcClient {
         let rt = openidconnect::RefreshToken::new(refresh_token.to_owned());
         let request = match client.exchange_refresh_token(&rt) {
             Ok(r) => r,
-            Err(e) => return RefreshOutcome::Transient(format!("build refresh request: {e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                return RefreshOutcome::Transient(format!("build refresh request: {e}"));
+            }
         };
         let result = request.request_async(&self.http).await;
 
@@ -254,7 +302,10 @@ impl OidcClient {
                         .unwrap_or_default(),
                 )
             }
-            Err(e) => RefreshOutcome::Transient(format!("{e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                RefreshOutcome::Transient(format!("{e}"))
+            }
         }
     }
 
@@ -421,6 +472,10 @@ fn payload(jwt: &str) -> Option<serde_json::Value> {
     let bytes = B64.decode(segment).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+
+#[cfg(test)]
+#[path = "oidc_refresh_tests.rs"]
+mod refresh_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
