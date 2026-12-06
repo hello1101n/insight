@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
@@ -57,7 +58,7 @@ impl Gear for AnalyticsApiGear {
                 .with_query_max_threads(CH_QUERY_MAX_THREADS)
                 .with_query_max_memory_bytes(CH_QUERY_MAX_MEMORY_BYTES);
         if let (Some(user), Some(password)) = (&cfg.clickhouse_user, &cfg.clickhouse_password) {
-            ch_config = ch_config.with_auth(user, password);
+            ch_config = ch_config.with_auth(user, password.expose_secret());
         }
         let ch = insight_clickhouse::Client::new(ch_config);
 

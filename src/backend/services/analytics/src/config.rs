@@ -9,17 +9,30 @@ use insight_external_sources::ExternalSourceConfig;
 
 const REDACTED_SECRET: &str = "<redacted>";
 
+const SECRET_PATHS: [&[&str]; 6] = [
+    &["database_url"],
+    &["clickhouse_password"],
+    &["ai_assist", "api_key"],
+    &["ai_assist", "token_encryption_key"],
+    &["mcp", "clickhouse_password"],
+    &["sql_api", "token"],
+];
+
 pub(crate) fn redacted_yaml(config: &toolkit::bootstrap::AppConfig) -> anyhow::Result<String> {
     let mut redacted = config.clone();
-    for (section, key) in [("mcp", "clickhouse_password"), ("sql_api", "token")] {
-        if let Some(secret) = redacted
-            .gears
-            .get_mut("analytics")
-            .and_then(|gear| gear.get_mut("config"))
-            .and_then(|config| config.get_mut(section))
-            .and_then(|section| section.get_mut(key))
-        {
-            *secret = serde_json::Value::String(REDACTED_SECRET.to_owned());
+    let gear_config = redacted
+        .gears
+        .get_mut("analytics")
+        .and_then(|gear| gear.get_mut("config"));
+    if let Some(gear_config) = gear_config {
+        for path in SECRET_PATHS {
+            let secret = path
+                .iter()
+                .try_fold(&mut *gear_config, |value, key| value.get_mut(*key))
+                .filter(|secret| !secret.is_null());
+            if let Some(secret) = secret {
+                *secret = serde_json::Value::String(REDACTED_SECRET.to_owned());
+            }
         }
     }
     redacted.to_yaml()
@@ -79,7 +92,7 @@ pub struct GearConfig {
 
     pub clickhouse_user: Option<String>,
 
-    pub clickhouse_password: Option<String>,
+    pub clickhouse_password: Option<SecretString>,
 
     pub identity_url: String,
 
@@ -263,25 +276,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn printed_config_redacts_mcp_clickhouse_password() -> anyhow::Result<()> {
-        let password = "mcp-password-that-must-not-print";
-        let token = "synthetic-sql-api-token-that-must-not-print";
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        let gear = serde_json::json!({
+            "database_url": "mysql://insight:sentinel-database-url@mariadb:3306/analytics",
+            "clickhouse_url": "http://clickhouse:8123",
+            "clickhouse_password": "sentinel-clickhouse-password",
+            "ai_assist": {
+                "api_key": "sentinel-api-key",
+                "token_encryption_key": "sentinel-token-encryption-key"
+            },
+            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
+            "sql_api": { "token": "sentinel-sql-api-token" }
+        });
+        let typed: GearConfig = serde_json::from_value(gear.clone())?;
+        let secret_fields = [
+            typed.database_url.as_str(),
+            typed
+                .clickhouse_password
+                .as_ref()
+                .map_or("", |password| password.expose_secret()),
+            typed.ai_assist.api_key.expose_secret(),
+            typed.ai_assist.token_encryption_key.expose_secret(),
+            typed.mcp.clickhouse_password.expose_secret(),
+            typed.sql_api.token.expose_secret(),
+        ];
+        assert!(
+            secret_fields.iter().all(|field| field.contains("sentinel")),
+            "the fixture should fill every secret field: {secret_fields:?}"
+        );
+
         let mut config = toolkit::bootstrap::AppConfig::default();
         config.gears.insert(
             "analytics".to_owned(),
-            serde_json::json!({
-                "config": {
-                    "mcp": { "clickhouse_password": password },
-                    "sql_api": { "token": token }
-                }
-            }),
+            serde_json::json!({ "config": gear }),
         );
-
         let printed = redacted_yaml(&config)?;
 
-        assert!(printed.contains(REDACTED_SECRET));
-        assert!(!printed.contains(password));
-        assert!(!printed.contains(token));
+        assert!(
+            !printed.contains("sentinel"),
+            "a secret printed in clear:\n{printed}"
+        );
+        assert!(
+            printed.contains("http://clickhouse:8123"),
+            "a value that is not a secret should still print:\n{printed}"
+        );
         Ok(())
     }
 
