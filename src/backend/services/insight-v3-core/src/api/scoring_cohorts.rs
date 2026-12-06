@@ -245,18 +245,13 @@ pub(crate) fn cohort_detail(
         .cloned()
         .and_then(|value| serde_json::from_value::<Report>(value).ok());
     let min_visible = document["min_visible_stats"].as_u64().unwrap_or(0);
-    let (full_scores, viewed) = match &report {
-        Some(report) => {
-            let scores = report
-                .people
-                .iter()
-                .filter_map(|item| item.score)
-                .collect::<Vec<_>>();
-            let viewed = view_for(report, &visible_strings(visible));
-            (scores, Some(viewed))
-        }
-        None => (Vec::new(), None),
-    };
+    let viewed = report
+        .as_ref()
+        .map(|report| view_for(report, &visible_strings(visible)));
+    let seen_scores: Vec<i32> = viewed
+        .as_ref()
+        .map(|item| item.people.iter().filter_map(|person| person.score).collect())
+        .unwrap_or_default();
     let show_ranks = document["show_ranks"].as_bool().unwrap_or(true);
     let hide_rank = !show_ranks
         || viewed
@@ -268,7 +263,7 @@ pub(crate) fn cohort_detail(
     let percentile = found
         .and_then(|item| item.score)
         .filter(|_| !hide_rank)
-        .map(|score| percentile_rank(score, &full_scores));
+        .map(|score| percentile_rank(score, &seen_scores));
     let rank = found.and_then(|item| item.rank).filter(|_| !hide_rank);
     let mut detail = json!({
         "run_id": document["run_id"].clone(),
@@ -689,7 +684,53 @@ fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::percentile_rank;
+    use std::collections::HashSet;
+
+    use serde_json::json;
+
+    use super::{cohort_detail, percentile_rank};
+    use crate::domain::access::PersonId;
+
+    const SEEN: &str = "00000000-0000-4000-8000-000000000011";
+    const HIDDEN: &str = "00000000-0000-4000-8000-000000000012";
+
+    #[test]
+    fn the_percentile_counts_only_the_people_the_caller_sees() {
+        let document = json!({
+            "run_id": "run",
+            "show_ranks": true,
+            "min_visible_stats": 1,
+            "cohorts": [{
+                "id": "developer",
+                "label": "Developer",
+                "report": {
+                    "scoring_version": "2.0",
+                    "show_ranks": true,
+                    "normalization": "cohort_relative",
+                    "winsor_low": 0,
+                    "winsor_high": 100,
+                    "scored": 2,
+                    "median": 50,
+                    "bands": [],
+                    "pillars": [],
+                    "people": [
+                        {"id": SEEN, "name": "Seen", "scored": true, "score": 75, "rank": 1, "pillars": [], "context": []},
+                        {"id": HIDDEN, "name": "Hidden", "scored": true, "score": 25, "rank": 2, "pillars": [], "context": []}
+                    ]
+                }
+            }],
+            "members": [
+                {"person_id": SEEN, "cohort_id": "developer", "status": "scored"},
+                {"person_id": HIDDEN, "cohort_id": "developer", "status": "scored"}
+            ]
+        });
+        let visible: HashSet<PersonId> = PersonId::parse(SEEN).into_iter().collect();
+
+        let detail = cohort_detail(&document, SEEN, &visible, None);
+
+        let percentile = detail.as_ref().map(|item| item["person"]["percentile"].clone());
+        assert_eq!(percentile, Some(json!(0)), "{detail:?}");
+    }
 
     #[test]
     fn a_higher_score_has_a_higher_percentile() {

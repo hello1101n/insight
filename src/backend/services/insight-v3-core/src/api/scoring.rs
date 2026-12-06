@@ -943,7 +943,10 @@ async fn v1_cohort_list(
         .filter(|item| person_visible(&item.id, &visible))
         .map(|item| item.id.clone())
         .collect();
-    let report = view_for(&report, &shown);
+    let mut report = view_for(&report, &shown);
+    report.show_ranks = report.show_ranks
+        && document["show_ranks"].as_bool().unwrap_or(true)
+        && u64::from(report.scored) >= document["min_visible_stats"].as_u64().unwrap_or(0);
     if let Some(person) = person {
         let in_run = report.people.iter().any(|item| item.id == person);
         guard_person(state, headers, person, &visible, in_run).await?;
@@ -2837,10 +2840,10 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{one}");
         let document = latest.map_or(Value::Null, |run| run.document);
-        check_saved_list(app, &document).await;
+        check_saved_list(&state, app, &document).await;
     }
 
-    async fn check_saved_list(app: axum::Router, document: &Value) {
+    async fn check_saved_list(state: &AppState, app: axum::Router, document: &Value) {
         let members = document["members"].as_array().cloned().unwrap_or_default();
         assert!(
             members.iter().any(|member| {
@@ -2871,6 +2874,38 @@ mod tests {
             rows.iter().all(|person| person["rank"].is_null()),
             "{rows:?}"
         );
+        let mut stored = hidden_ranks.clone();
+        let hidden_run = Uuid::now_v7().to_string();
+        stored["run_id"] = Value::String(hidden_run.clone());
+        let inserted = state
+            .scoring()
+            .insert_run(&hidden_run, &stored, "system")
+            .await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+        let (status, v1_list) = send(
+            app.clone(),
+            "GET",
+            "/v1/scoring?schema=v1&cohort_id=developer",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v1_list}");
+        assert!(v1_list["median"].is_null(), "{v1_list}");
+        let v1_rows = v1_list["people"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !v1_rows.is_empty() && v1_rows.iter().all(|person| person["rank"].is_null()),
+            "{v1_rows:?}"
+        );
+        let (status, v1_detail) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?schema=v1&cohort_id=developer&person={MANAGER}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v1_detail}");
+        assert!(v1_detail["person"]["rank"].is_null(), "{v1_detail}");
+        assert!(v1_detail["person"]["ahead"].is_null(), "{v1_detail}");
         let (hidden_status, hidden_body) = send(
             app.clone(),
             "GET",
