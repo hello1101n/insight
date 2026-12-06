@@ -41,6 +41,8 @@ export interface CartesianRender {
   unlisted_stack_group?: string;
   /** The tone of each data series by its name, drawn in place of its palette colour; a series with no tone keeps its palette colour. */
   series_tones?: Tones;
+  /** The colour of each data series by its name, `#RRGGBB`, drawn in place of its tone or palette colour. */
+  series_colors?: Record<string, string>;
   x_axis?: {
     type?: 'category' | 'value' | 'time';
     label?: string;
@@ -94,9 +96,13 @@ export interface CartesianPoint {
   size?: number | null;
   /** A scatter point only: what the point is, such as a repository name, shown in the tooltip, the data view and the text alternative. */
   label?: string | null;
+  /** A category x axis only: the name of the x in the tooltip, such as the whole span of a time bucket. The tick keeps the x. */
+  x_label?: string | null;
 }
 
 export interface CartesianData {
+  /** The title of the x axis in place of `x_axis.label`, such as the grain of a time bucket that changes with the range. */
+  x_axis_label?: string | null;
   series: { name: string | null; points: CartesianPoint[] }[];
 }
 
@@ -112,6 +118,8 @@ export interface PieRender {
   center_label?: string;
   /** What a slice writes on itself: `value`, `share` of the sum, or `none` (the default); a slice too small for it writes nothing. */
   slice_labels?: 'none' | 'value' | 'share';
+  /** Each legend item, and the tooltip, also writes the slice's share of the sum after its value. */
+  legend_share?: boolean;
 }
 
 export interface PieData {
@@ -151,6 +159,8 @@ export interface GridRender {
   search?: boolean;
   /** `shared` (the default): the columns share the grid's width and a long value wraps; `content`: each column is as wide as its widest value, on one line. */
   column_widths?: 'shared' | 'content';
+  /** A first column that numbers the shown rows from 1, in the shown order across sorts and pages; not sortable. */
+  row_numbers?: boolean;
 }
 
 /** A grid value drawn as a link through the shared link rule of the widgets. */

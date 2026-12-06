@@ -50,7 +50,15 @@
   line-clamp: 2;
 }
 
-/* Set only on a subtitle that overflows its two lines: the line is then a button that shows the full text. */
+/* A subtitle under subtitle_overflow truncate: one line, ended in an ellipsis. */
+.subtitleTruncated {
+  display: block;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Set only on a subtitle that overflows its lines: the line is then a button that shows the full text. */
 .subtitle[role='button'] {
   cursor: pointer;
 }
@@ -63,6 +71,10 @@
 .subtitle[aria-expanded='true'] {
   -webkit-line-clamp: unset;
   line-clamp: none;
+}
+
+.subtitleTruncated[aria-expanded='true'] {
+  white-space: normal;
 }
 
 .body {

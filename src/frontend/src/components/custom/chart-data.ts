@@ -1,7 +1,11 @@
 import type { ChartConfig } from "@gears-frontx/ui-kit";
 import type { MouseHandlerDataParam } from "recharts";
 
-import type { MetricResult, SeriesTone } from "@/api/custom-client";
+import type {
+  MetricResult,
+  SeriesColor,
+  SeriesTone,
+} from "@/api/custom-client";
 import { chartColor } from "@/lib/chart-palette";
 
 export function points(
@@ -34,12 +38,13 @@ const TONE_COLORS: ReadonlyMap<string, string> = new Map<SeriesTone, string>([
   ["neutral", "var(--muted-foreground)"],
 ]);
 
-export function stackColor(index: number, tone?: SeriesTone): string {
-  return TONE_COLORS.get(tone ?? "") ?? chartColor(index);
+export function stackColor(index: number, color?: SeriesColor): string {
+  return TONE_COLORS.get(color ?? "") ?? chartColor(index);
 }
 
 // WORKAROUND: Recharts reads a dotted `dataKey` as a path, so a series value is never a key.
 // INVARIANT: with gaps, a series with no value at an x holds null there, so a line breaks instead of dropping to 0.
+// INVARIANT: the keys added here hold a `-`, which no `as_name` can, so none overwrites a column.
 export function stacks(
   result: MetricResult,
   x: string,
@@ -107,7 +112,7 @@ export function drawnSeries(
   {
     gaps = false,
     colors,
-  }: { gaps?: boolean; colors?: Record<string, SeriesTone> } = {}
+  }: { gaps?: boolean; colors?: Record<string, SeriesColor> } = {}
 ): DrawnSeries {
   if (!series) {
     return {

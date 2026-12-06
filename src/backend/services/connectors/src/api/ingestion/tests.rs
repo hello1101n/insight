@@ -273,9 +273,9 @@ mod envelopes {
     #[test]
     fn a_read_failure_leaks_nothing_about_the_warehouse() {
         let secret = "Code: 60. DB::Exception: Table bronze_x.y does not exist on ch-node-3";
-        let envelope = problem(read_error(clickhouse::error::Error::Custom(
-            secret.to_owned(),
-        )))
+        let envelope = problem(read_error(
+            clickhouse::error::Error::Custom(secret.to_owned()).into(),
+        ))
         .unwrap_or_default();
 
         assert_eq!(

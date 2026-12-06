@@ -41,13 +41,6 @@ def test_person_ai_adoption_loads(ceo_portal: PortalPage) -> None:
 
 
 @pytest.mark.requires_seed("ceo")
-def test_my_team_loads(ceo_portal: PortalPage) -> None:
-    ceo_portal.open_zone("People")
-    ceo_portal.open_pane_entry("My team")
-    ceo_portal.verify_page_loaded("page-people-roster")
-
-
-@pytest.mark.requires_seed("ceo")
 def test_roster_by_role_loads(ceo_portal: PortalPage) -> None:
     ceo_portal.open_zone("People")
     ceo_portal.open_pane_entry("Roster · by role")

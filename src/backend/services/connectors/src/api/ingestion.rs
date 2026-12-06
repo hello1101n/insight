@@ -8,6 +8,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 use super::error::IngestionError;
 use super::{ADMIN_ONLY, AppState, require_admin};
@@ -305,6 +306,7 @@ impl IntensityPlan {
 
 pub async fn get_ingestion_intensity(
     Extension(state): Extension<Arc<AppState>>,
+    Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
     Query(query): Query<IngestionIntensityQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
@@ -323,19 +325,8 @@ pub async fn get_ingestion_intensity(
     // reads actually in flight rather than the calls that started one.
     let _permit = acquire_read_permit(&state.ingestion_read_slots).await?;
 
-    let mut request = state
-        .ch
-        .system_query(&intensity_sql(grain, series, scope.is_some()));
-    for (setting, value) in aggregation_settings() {
-        request = request.with_setting(setting, value);
-    }
-    request = request.bind(from.clone()).bind(to.clone());
-    if let Some(BronzeDatabase(database)) = &scope {
-        request = request.bind(database);
-    }
-
-    let mut points = request
-        .fetch_all::<IngestionPoint>()
+    let database = scope.as_ref().map(|BronzeDatabase(database)| database.as_str());
+    let mut points = read_points(&state.ch, &ctx, grain, series, database, &from, &to)
         .await
         .map_err(read_error)?;
     let truncated = points.len() >= MAX_POINTS;
@@ -350,6 +341,29 @@ pub async fn get_ingestion_intensity(
         truncated,
         points,
     }))
+}
+
+pub(crate) async fn read_points(
+    ch: &insight_clickhouse::Client,
+    ctx: &SecurityContext,
+    grain: Grain,
+    series: Series,
+    scope: Option<&str>,
+    from: &str,
+    to: &str,
+) -> Result<Vec<IngestionPoint>, insight_clickhouse::Error> {
+    let mut request = ch
+        .scoped(ctx)?
+        .query(&intensity_sql(grain, series, scope.is_some()))?;
+    for (setting, value) in aggregation_settings() {
+        request = request.with_setting(setting, value)?;
+    }
+    request = request.bind(from).bind(to);
+    if let Some(database) = scope {
+        request = request.bind(database);
+    }
+
+    Ok(request.fetch_all::<IngestionPoint>().await?)
 }
 
 async fn acquire_read_permit(
@@ -382,10 +396,12 @@ fn admin_only() -> CanonicalError {
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "used directly as map_err")]
-fn read_error(error: clickhouse::error::Error) -> CanonicalError {
+fn read_error(error: insight_clickhouse::Error) -> CanonicalError {
     tracing::error!(error = %error, "ingestion intensity query failed");
     CanonicalError::internal("failed to read ingestion intensity").create()
 }
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;

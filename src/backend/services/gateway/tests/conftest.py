@@ -243,8 +243,14 @@ def _wait_status(url, cookie, expected, timeout_s=30):
 def authenticator_down(session_sid):
     status, _, _ = GatewayClient().request(f"{GW}/api/analytics/warm", headers={"Cookie": f"__Host-sid={session_sid}"})
     assert status == 200, f"warm got {status}"
+    warmed = time.monotonic()
     _compose("kill", "authenticator")
     _wait_status(f"{GW}/api/analytics/x", "__Host-sid=cold-poll", 503)
+    elapsed = time.monotonic() - warmed
+    assert elapsed < AUTHZ_CACHE_MAX_AGE, (
+        f"confirming the authenticator down took {elapsed:.1f}s, past AUTHZ_CACHE_MAX_AGE={AUTHZ_CACHE_MAX_AGE}s: "
+        "the warmed session is no longer cached; raise AUTHZ_CACHE_MAX_AGE"
+    )
     yield
     _compose("start", "authenticator")
     _wait_http(f"{GW}/auth/login", want={302})

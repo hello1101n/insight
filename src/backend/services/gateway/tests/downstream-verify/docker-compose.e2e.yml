@@ -70,6 +70,7 @@ services:
       APP__gears__authenticator__config__idp__source_type: "keycloak"
       APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-3}"
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
+      APP__gears__authenticator__config__service_tokens__audience: "${SERVICE_TOKEN_AUDIENCE:-http://localhost:8093/internal/token}"
     volumes:
       - ./keys:/keys:ro
 

@@ -125,9 +125,13 @@ pub fn volume_available_bytes(path: &Path) -> Option<u64> {
 }
 
 impl Budget {
+    pub(crate) const UNBOUNDED: Self = Self {
+        total_bytes: u64::MAX,
+    };
+
     #[must_use]
     pub fn is_bounded(self) -> bool {
-        self.total_bytes != u64::MAX
+        self != Self::UNBOUNDED
     }
 
     #[must_use]
@@ -250,9 +254,7 @@ mod tests {
 
     #[test]
     fn an_unbounded_budget_ignores_the_volume() {
-        let budget = Budget {
-            total_bytes: u64::MAX,
-        };
+        let budget = Budget::UNBOUNDED;
         assert!(!budget.is_bounded());
         assert_eq!(
             budget.effective_used(42, Some(1)),

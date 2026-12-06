@@ -281,6 +281,11 @@
               "enum": ["shared", "content"],
               "default": "shared",
               "description": "Optional way the columns get their widths. shared (the default): the columns share the grid's width, each column's width is its track, and a long value wraps. content: each column is as wide as its widest value or its title, every value stays on one line, and a grid wider than its cell scrolls sideways inside it."
+            },
+            "row_numbers": {
+              "type": "boolean",
+              "default": false,
+              "description": "true: a first column titled # numbers the shown rows from 1, in the shown order: after a sort it numbers the sorted rows, and a later page goes on from the page before. It cannot be sorted, and it stays in place with frozen columns. Without it, false."
             }
           }
         }
