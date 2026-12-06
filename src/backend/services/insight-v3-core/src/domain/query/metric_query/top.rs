@@ -71,12 +71,7 @@ impl Top {
 
 impl MetricQuery {
     pub(super) fn ranked_groups(&self) -> Result<(&str, Vec<&str>), MetricQueryError> {
-        let groups: Vec<&str> = self
-            .group_by
-            .iter()
-            .map(String::as_str)
-            .filter(|group| *group != BUCKET_COLUMN)
-            .collect();
+        let groups: Vec<&str> = self.column_groups().collect();
         let Some((&ranked, series)) = groups.split_first() else {
             return Err(MetricQueryError::TopUngrouped);
         };

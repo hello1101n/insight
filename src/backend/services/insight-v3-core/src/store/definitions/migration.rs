@@ -417,6 +417,10 @@ mod tests {
                 "{named} should hold {expected} statements: {statements:#?}"
             );
             for statement in &statements {
+                assert!(
+                    !statement.contains(['\'', '"', '`']),
+                    "{named} quotes something, and the `;` split cannot see inside a quote: {statement}"
+                );
                 let whole = if statement.starts_with("ALTER TABLE") {
                     statement.ends_with("ON DELETE SET NULL")
                         || statement.ends_with("AFTER rule_condition")

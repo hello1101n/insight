@@ -6,7 +6,7 @@ pub(crate) const PAYLOAD_COLUMN: &str = "raw_data";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
-    Raw,
+    Recorded,
     Presented,
 }
 
@@ -17,7 +17,7 @@ pub(crate) fn read(field: &Field, form: Form, payload: &str) -> String {
         (Form::Presented, Some(substitute)) => {
             format!("ifNull({extracted}, {})", literal(substitute))
         }
-        (Form::Presented | Form::Raw, _) => extracted,
+        (Form::Presented | Form::Recorded, _) => extracted,
     }
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn collapsed(declaration: &Declaration, database: &str, table: &str) 
         .row_identity
         .iter()
         .filter_map(|named| declaration.field(named))
-        .map(|field| read(field, Form::Raw, PAYLOAD_COLUMN))
+        .map(|field| read(field, Form::Recorded, PAYLOAD_COLUMN))
         .collect();
 
     if identity.is_empty() {
@@ -50,14 +50,18 @@ fn extract(field: &Field, payload: &str) -> String {
     let keys = keys(&field.path);
 
     match field.r#type {
-        FieldType::Datetime => format!(
-            "parseDateTime64BestEffortOrNull(JSONExtract({payload}{keys}, 'Nullable(String)'), 3, 'UTC')"
-        ),
+        FieldType::Datetime => {
+            lenient_datetime(&format!("JSONExtract({payload}{keys}, 'Nullable(String)')"))
+        }
         FieldType::String => format!("JSONExtract({payload}{keys}, 'Nullable(String)')"),
         FieldType::Int => format!("JSONExtract({payload}{keys}, 'Nullable(Int64)')"),
         FieldType::Float => format!("JSONExtract({payload}{keys}, 'Nullable(Float64)')"),
         FieldType::Bool => format!("JSONExtract({payload}{keys}, 'Nullable(Bool)')"),
     }
+}
+
+pub(crate) fn lenient_datetime(text: &str) -> String {
+    format!("parseDateTime64BestEffortOrNull({text}, 3, 'UTC')")
 }
 
 fn keys(path: &str) -> String {
