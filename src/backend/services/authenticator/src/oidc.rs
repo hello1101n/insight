@@ -555,7 +555,7 @@ mod tests {
     fn external_id_mode_is_unchanged_and_still_fails_closed() {
         let with_oid = jwt_with(&serde_json::json!({"sub": "pairwise", "oid": "dir-id"}));
         assert!(matches!(
-            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", "oid", "ivan@vz.com")
+            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", "oid", "user@example.com")
                 .expect("resolves"),
             crate::identity::ResolveTarget::ExternalId(ref v) if v == "dir-id"
         ));
@@ -567,7 +567,7 @@ mod tests {
                 &without_oid,
                 "pairwise",
                 "oid",
-                "ivan@vz.com"
+                "user@example.com"
             )
             .is_err(),
             "a missing external id must refuse, not fall through to the address",
@@ -576,11 +576,11 @@ mod tests {
 
     #[test]
     fn email_mode_resolves_against_the_roster_and_refuses_without_an_address() {
-        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "ivan@vz.com"}));
+        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "user@example.com"}));
         assert!(matches!(
-            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", "ivan@vz.com")
+            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", "user@example.com")
                 .expect("resolves"),
-            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "ivan@vz.com"
+            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "user@example.com"
         ));
 
         for absent in ["", "   "] {
@@ -594,20 +594,27 @@ mod tests {
     #[test]
     fn an_unverified_address_is_refused_only_when_the_idp_says_so() {
         let unverified = jwt_with(
-            &serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": false}),
+            &serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": false}),
         );
         assert!(
-            resolve_target(ResolveBy::Email, &unverified, "s", "sub", "ivan@vz.com").is_err(),
+            resolve_target(
+                ResolveBy::Email,
+                &unverified,
+                "s",
+                "sub",
+                "user@example.com"
+            )
+            .is_err(),
             "email_verified=false must refuse",
         );
 
         for tolerated in [
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": true}),
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com"}),
+            serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": true}),
+            serde_json::json!({"sub": "s", "email": "user@example.com"}),
         ] {
             let jwt = jwt_with(&tolerated);
             assert!(
-                resolve_target(ResolveBy::Email, &jwt, "s", "sub", "ivan@vz.com").is_ok(),
+                resolve_target(ResolveBy::Email, &jwt, "s", "sub", "user@example.com").is_ok(),
                 "{tolerated} must resolve",
             );
         }
