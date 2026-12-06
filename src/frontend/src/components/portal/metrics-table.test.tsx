@@ -268,6 +268,38 @@ describe("MetricsTable header", () => {
   });
 });
 
+describe("MetricsTable info button", () => {
+  it("tells what a built-in metric is about from the button beside its column title", async () => {
+    const days = {
+      ...metaFor("collab.meeting_hours"),
+      label: "Active days",
+      description: "Days with at least one commit.",
+      explanation: "A day counts once, however many commits it has.",
+      period: { view: "period", values: [] },
+    } as NormalizedMetricResult;
+    const user = userEvent.setup();
+    render(
+      <MetricsTable
+        rows={[]}
+        groups={[{ family: "collab", name: "Collaboration", keys: ["collab.days"] }]}
+        byKey={new Map([["collab.days", days]])}
+        roles={new Map()}
+        sort={null}
+        onSort={vi.fn()}
+        onToggle={vi.fn()}
+        onScope={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "About Active days" }));
+
+    expect(screen.getByText("Days with at least one commit.")).toBeInTheDocument();
+    expect(
+      screen.getByText("A day counts once, however many commits it has.")
+    ).toBeInTheDocument();
+  });
+});
+
 describe("MetricsTable duration cell", () => {
   it("writes a duration under an hour as minutes only", () => {
     const hours = {

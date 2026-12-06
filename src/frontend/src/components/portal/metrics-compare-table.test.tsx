@@ -112,14 +112,15 @@ function renderTable({
   roles = new Map(),
   teams = new Map(),
   openEvidenceTargets = vi.fn(),
+  byKey = figmaMetrics(people, values),
 }: {
   people: readonly MembersGridMember[];
   values: Values;
   roles?: ReadonlyMap<string, string>;
   teams?: ReadonlyMap<string, PersonTeam>;
   openEvidenceTargets?: () => void;
+  byKey?: Map<string, NormalizedMetricResult>;
 }) {
-  const byKey = figmaMetrics(people, values);
   render(
     <EvidenceDialogContext.Provider
       value={{ openEvidence: vi.fn(), openEvidenceTargets, openEvidencePeople: vi.fn() }}
@@ -173,6 +174,30 @@ describe("MetricsCompareTable, any number of people", () => {
       "Meeting hoursNeutral",
       "Emails sentHigher is better",
     ]);
+  });
+
+  it("tells what a metric is about from the info button beside its label", async () => {
+    const byKey = figmaMetrics([ALEX, JAMIE], TWO_VALUES);
+    byKey.set("git.prs_merged", {
+      ...byKey.get("git.prs_merged")!,
+      description: "Pull requests merged into the default branch.",
+      explanation: "Each merged pull request counts once, on the day it merged.",
+    });
+    const user = userEvent.setup();
+    renderTable({ people: [ALEX, JAMIE], values: TWO_VALUES, byKey });
+
+    await user.click(screen.getByRole("button", { name: "About PRs merged" }));
+
+    expect(screen.getByText("Pull requests merged into the default branch.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Each merged pull request counts once, on the day it merged."),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no info button for a metric that has no description", () => {
+    renderTable({ people: [ALEX, JAMIE], values: TWO_VALUES });
+
+    expect(screen.queryByRole("button", { name: /^About / })).not.toBeInTheDocument();
   });
 
   it("opens that person's records when a value that is not the best is clicked", async () => {
