@@ -1047,6 +1047,31 @@ mod scale_gate {
         }
     }
 
+    #[test]
+    fn a_v1_config_scores_the_people_it_scored_before() {
+        let v1 = config(2);
+        let people = [person("a", 1.0), person("b", 2.0), person("c", 3.0)];
+        let before = score(&v1, &people, &[]);
+        let plan = crate::domain::scoring::plan::from_v1(v1);
+        let now: Vec<PlanPerson> = people
+            .iter()
+            .cloned()
+            .map(|person| PlanPerson {
+                cohort_id: Some("general".to_owned()),
+                person,
+            })
+            .collect();
+
+        let runs = score_plan(&plan, &now, &[]);
+
+        let scored = runs
+            .first()
+            .and_then(|run| run.report.as_ref())
+            .map(|report| report.scored);
+        assert_eq!(before.scored, 3);
+        assert_eq!(scored, Some(before.scored), "{runs:?}");
+    }
+
     fn config(min_peers: u32) -> ScoringConfig {
         ScoringConfig::parse(json!({
             "notes": "",
