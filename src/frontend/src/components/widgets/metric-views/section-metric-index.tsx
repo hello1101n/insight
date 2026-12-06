@@ -19,16 +19,13 @@ export function SectionMetricIndex({
   collection,
   byKey,
   entityId,
-  shown,
 }: {
   collection: MetricCollectionConfig;
   byKey: Map<string, NormalizedMetricResult>;
   entityId: string;
-  shown: ReadonlySet<string>;
 }) {
   const rest = collection.metrics
     .flatMap((m) => {
-      if (shown.has(m.key)) return [];
       const metric = byKey.get(m.key);
       if (!metric) return [];
       return forEntity(metric, entityId).value == null ? [] : [metric];
@@ -40,7 +37,7 @@ export function SectionMetricIndex({
   return (
     <section className="rounded-xl border p-4 sm:p-5">
       <h2 className={TEXT_EYEBROW}>
-        Also measured here
+        All metrics
       </h2>
       {leaveLabel ? <p className={TEXT_LABEL}>{leaveLabel}</p> : null}
       <dl className="@container relative pt-2">

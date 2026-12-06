@@ -58,7 +58,6 @@ const meta: Meta<typeof SectionMetricIndex> = {
     collection: { metrics: RESULTS.map((r) => ({ key: r.metric_key, views: [] })) },
     byKey: normalizeMetricResults(RESULTS),
     entityId: ENTITY_ID,
-    shown: new Set<string>(),
   },
 };
 export default meta;

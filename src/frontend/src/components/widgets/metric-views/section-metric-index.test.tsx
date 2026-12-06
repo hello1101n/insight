@@ -33,13 +33,12 @@ const COLLECTION = {
   metrics: RESULTS.map((r) => ({ key: r.metric_key, views: [] })),
 };
 
-function renderIndex(shown: string[] = []) {
+function renderIndex(results: MetricResult[] = RESULTS) {
   return render(
     <SectionMetricIndex
       collection={COLLECTION}
-      byKey={normalizeMetricResults(RESULTS)}
+      byKey={normalizeMetricResults(results)}
       entityId={ME}
-      shown={new Set(shown)}
     />
   );
 }
@@ -51,19 +50,18 @@ describe("SectionMetricIndex", () => {
     expect(names).toEqual(["Alpha", "Zeta"]);
   });
 
+  it("names the list as every metric of the section", () => {
+    renderIndex();
+    expect(screen.getByRole("heading")).toHaveTextContent("All metrics");
+  });
+
   it("leaves out a metric that holds nothing", () => {
     renderIndex();
     expect(screen.queryByText("—")).toBeNull();
   });
 
-  it("leaves out what the section already drew", () => {
-    renderIndex(["collab.alpha"]);
-    const names = screen.getAllByRole("term").map((n) => n.textContent);
-    expect(names).toEqual(["Zeta"]);
-  });
-
-  it("renders nothing when the section drew everything that reads", () => {
-    const { container } = renderIndex(["collab.alpha", "collab.zeta"]);
+  it("renders nothing when no metric holds a value", () => {
+    const { container } = renderIndex([metric("collab.mid", "Mid", null)]);
     expect(container).toBeEmptyDOMElement();
   });
 });
