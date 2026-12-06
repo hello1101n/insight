@@ -670,8 +670,9 @@ export function usePutGrant(target: GrantTarget) {
 
   return useMutation({
     mutationFn: ({ grantee, level }: { grantee: Grantee; level: GrantLevel }) =>
-      putGrant(target, grantee, level),
-    onSettled: () => invalidateGrants(queryClient, target),
+      putGrant(target, grantee, level).finally(() =>
+        invalidateGrants(queryClient, target)
+      ),
   });
 }
 
@@ -679,8 +680,10 @@ export function useDeleteGrant(target: GrantTarget) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (grantee: Grantee) => deleteGrant(target, grantee),
-    onSettled: () => invalidateGrants(queryClient, target),
+    mutationFn: (grantee: Grantee) =>
+      deleteGrant(target, grantee).finally(() =>
+        invalidateGrants(queryClient, target)
+      ),
   });
 }
 

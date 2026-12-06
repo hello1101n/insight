@@ -1,11 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import type { ColumnKind } from "@/lib/alerts/condition";
 import { columnKinds, metricShape } from "@/lib/alerts/shape";
 import { datasetQuery, metricQuery } from "@/queries/custom";
-
-const NO_KINDS: ReadonlyMap<string, ColumnKind> = new Map();
 
 export function useAlertMetric(metric: string) {
   const read = useQuery({ ...metricQuery(metric), enabled: metric !== "" });
@@ -22,7 +19,7 @@ export function useAlertMetric(metric: string) {
     () =>
       typed && definition
         ? new Map(columnKinds(definition, declaration))
-        : NO_KINDS,
+        : undefined,
     [typed, definition, declaration]
   );
 
@@ -36,7 +33,6 @@ export function useAlertMetric(metric: string) {
     stored: read.data,
     definition,
     kinds,
-    typed,
     settled,
     manyRows: definition ? metricShape(definition).kind !== "one" : false,
   };
