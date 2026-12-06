@@ -231,7 +231,7 @@ async fn refresh_survives_absent_browser_session_but_enforces_grant_and_admin_ac
         "invalid_grant"
     );
 
-    assert_expired_and_legacy_rejected(&state, &redis_url, &stored).await?;
+    assert_expired_legacy_and_unreadable_grants_rejected(&state, &redis_url, &stored).await?;
     assert_access_expiry_capped(&state).await?;
     server.abort();
     Ok(())
@@ -319,7 +319,38 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
     Ok((stored, old_token.to_owned()))
 }
 
-async fn assert_expired_and_legacy_rejected(
+async fn assert_unreadable_grant_is_deleted(
+    state: &Arc<AppState>,
+    redis_url: &str,
+    stored: &RefreshGrant,
+) -> R {
+    let unreadable_token = Uuid::now_v7().to_string();
+    let mut unreadable = serde_json::to_value(stored)?;
+    unreadable["tenant_id"] = json!("tenant-1");
+    let mut redis = redis::Client::open(redis_url)?
+        .get_multiplexed_async_connection()
+        .await?;
+    let key = format!("{{mcp_oauth}}:v2:refresh:{}", token_hash(&unreadable_token));
+    redis
+        .set_ex::<_, _, ()>(&key, unreadable.to_string(), 60)
+        .await?;
+
+    assert_eq!(
+        body(
+            refresh(state, stored, &unreadable_token).await,
+            StatusCode::BAD_REQUEST
+        )
+        .await?["error"],
+        "invalid_grant"
+    );
+    assert!(
+        !redis.exists::<_, bool>(&key).await?,
+        "a grant that does not parse should be deleted"
+    );
+    Ok(())
+}
+
+async fn assert_expired_legacy_and_unreadable_grants_rejected(
     state: &Arc<AppState>,
     redis_url: &str,
     stored: &RefreshGrant,
@@ -364,5 +395,6 @@ async fn assert_expired_and_legacy_rejected(
         "invalid_grant"
     );
     redis.del::<_, ()>(&legacy_key).await?;
-    Ok(())
+
+    assert_unreadable_grant_is_deleted(state, redis_url, stored).await
 }

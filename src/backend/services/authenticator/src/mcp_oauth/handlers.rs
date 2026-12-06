@@ -569,6 +569,16 @@ async fn exchange_refresh(
     let grant = match state.mcp_oauth.refresh(&old_hash).await {
         Ok(Some(grant)) => grant,
         Ok(None) => return invalid_grant(),
+        Err(McpOAuthStoreError::Serialization(error)) => {
+            tracing::error!(
+                error = %error,
+                "MCP refresh grant does not parse. It is deleted and the client must authorize again."
+            );
+            if let Err(error) = state.mcp_oauth.delete_refresh(&old_hash).await {
+                tracing::error!(error = %error, "could not delete an MCP refresh grant that does not parse");
+            }
+            return invalid_grant();
+        }
         Err(error) => {
             tracing::error!(error = %error, "could not load MCP refresh token");
             return temporarily_unavailable();
