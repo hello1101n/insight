@@ -62,10 +62,13 @@ pub(super) const FIELD: char = '\n';
 // is the one byte a message provably cannot contain.
 pub(super) const RECORD: char = '\0';
 
+pub(crate) const SHA1_HEX_LEN: usize = 40;
+pub(crate) const SHA256_HEX_LEN: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitKey {
     pub committed_date: String,
-    pub ordinal: String,
+    pub(crate) ordinal: Ordinal,
     pub sha: String,
     pub parent_count: usize,
 }
@@ -74,6 +77,30 @@ impl CommitKey {
     #[must_use]
     pub fn is_merge(&self) -> bool {
         self.parent_count > 1
+    }
+
+    #[must_use]
+    pub fn cursor(&self) -> (String, String) {
+        (self.ordinal.as_str().to_owned(), self.sha.clone())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Ordinal(String);
+
+impl Ordinal {
+    #[must_use]
+    pub fn of(committed_date: &str) -> Self {
+        Self(ordinal_of(committed_date))
+    }
+
+    pub(crate) fn from_index(stored: &str) -> Self {
+        Self(stored.to_owned())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -112,22 +139,12 @@ fn parse_keys(text: &str) -> Vec<CommitKey> {
             let sha = fields.next()?.trim().to_owned();
             let parents = fields.next().unwrap_or_default();
             is_object_id(&sha).then(|| CommitKey {
-                ordinal: ordinal_of(&committed_date),
+                ordinal: Ordinal::of(&committed_date),
                 committed_date,
                 sha,
                 parent_count: parents.split_whitespace().count(),
             })
         })
-        .collect()
-}
-
-#[must_use]
-pub fn retain_keys_since(keys: Vec<CommitKey>, since: Option<&str>) -> Vec<CommitKey> {
-    let Some(bound) = since.and_then(parse_instant) else {
-        return keys;
-    };
-    keys.into_iter()
-        .filter(|key| parse_instant(&key.committed_date).is_none_or(|at| at >= bound))
         .collect()
 }
 
@@ -266,7 +283,8 @@ pub async fn patch_ids(
 const PATCH_ID_BATCH: usize = 128;
 
 pub(super) fn is_object_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.chars().all(|c| c.is_ascii_hexdigit())
+    matches!(value.len(), SHA1_HEX_LEN | SHA256_HEX_LEN)
+        && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn parse_headers(text: &str) -> Vec<CommitHeader> {
@@ -424,47 +442,6 @@ mod tests {
         assert_eq!(order, vec!["earlier", "later"]);
     }
 
-    fn at(committed: &str) -> CommitKey {
-        CommitKey {
-            ordinal: ordinal_of(committed),
-            committed_date: committed.to_owned(),
-            sha: "aaa".to_owned(),
-            parent_count: 1,
-        }
-    }
-
-    #[test]
-    fn retain_keys_since_bounds_on_the_instant_not_the_text() {
-        let keys = vec![
-            at("2026-08-01T09:30:00+00:00"),
-            at("2026-08-01T10:00:00+02:00"),
-        ];
-        let kept = retain_keys_since(keys, Some("2026-08-01T09:00:00Z"));
-        assert_eq!(kept.len(), 1, "08:00Z is before the 09:00Z bound");
-        assert_eq!(kept[0].committed_date, "2026-08-01T09:30:00+00:00");
-    }
-
-    #[test]
-    fn retain_keys_since_is_inclusive_of_the_bound() {
-        let keys = vec![at("2026-08-01T10:00:00+00:00")];
-        assert_eq!(
-            retain_keys_since(keys, Some("2026-08-01T10:00:00Z")).len(),
-            1,
-            "the contract is committed_date >= since"
-        );
-    }
-
-    #[test]
-    fn retain_keys_since_without_a_usable_bound_filters_nothing() {
-        let keys = vec![at("2026-08-01T10:00:00+00:00")];
-        assert_eq!(retain_keys_since(keys.clone(), None).len(), 1);
-        assert_eq!(
-            retain_keys_since(keys, Some("last tuesday")).len(),
-            1,
-            "an unparseable bound must not silently drop everything"
-        );
-    }
-
     #[test]
     fn parse_instant_reads_both_spellings_of_the_same_offset() {
         let extended = parse_instant("2026-08-01T10:00:00+02:00");
@@ -484,21 +461,6 @@ mod tests {
             parse_instant("2026-08-01T10:00:00Z"),
             "fractional seconds are optional and do not shift the second"
         );
-    }
-
-    #[test]
-    fn retain_keys_since_honours_a_colonless_bound() {
-        let keys = vec![
-            at("2026-08-01T08:00:00+00:00"),
-            at("2026-08-01T10:00:00+00:00"),
-        ];
-        let kept = retain_keys_since(keys, Some("2026-08-01T09:00:00+0000"));
-        assert_eq!(
-            kept.len(),
-            1,
-            "a bound spelled without the colon must still bound the walk"
-        );
-        assert_eq!(kept[0].committed_date, "2026-08-01T10:00:00+00:00");
     }
 
     #[test]

@@ -2,10 +2,13 @@ use std::io::Read;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use toolkit_security::crypto::mac::HmacSha256;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -64,6 +67,7 @@ fn write_config(
     port: u16,
     token: &str,
     allow_file_repos: bool,
+    allowed_repo_hosts: &[&str],
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let config = format!(
         r#"server:
@@ -88,9 +92,11 @@ gears:
       serve_concurrency: 2
       proxy_token: "{token}"
       allow_file_repos: {allow_file_repos}
+      allowed_repo_hosts: {allowed}
 "#,
         home = dir.join("home").display(),
         data = dir.join("data").display(),
+        allowed = serde_json::to_string(allowed_repo_hosts)?,
     );
     let path = dir.join("insight.yaml");
     std::fs::write(&path, config)?;
@@ -98,17 +104,18 @@ gears:
 }
 
 fn spawn_server(tag: &str, token: &str) -> Result<Server, Box<dyn std::error::Error>> {
-    spawn_server_with(tag, token, true)
+    spawn_server_with(tag, token, true, &[])
 }
 
 fn spawn_server_with(
     tag: &str,
     token: &str,
     allow_file_repos: bool,
+    allowed_repo_hosts: &[&str],
 ) -> Result<Server, Box<dyn std::error::Error>> {
     let port = free_port()?;
     let dir = test_dir(tag)?;
-    let config = write_config(&dir, port, token, allow_file_repos)?;
+    let config = write_config(&dir, port, token, allow_file_repos, allowed_repo_hosts)?;
 
     let child = Command::new(env!("CARGO_BIN_EXE_git-cli-proxy"))
         .arg("--config")
@@ -450,7 +457,7 @@ async fn boots_and_enforces_bearer_auth() -> R {
 
 #[tokio::test]
 async fn non_http_origins_are_refused_in_the_shipped_configuration() -> R {
-    let server = spawn_server_with("scheme", TOKEN, false)?;
+    let server = spawn_server_with("scheme", TOKEN, false, &[])?;
     wait_healthy(server.port).await?;
     let repo = fixture_origin(&server.dir)?;
 
@@ -468,6 +475,63 @@ async fn non_http_origins_are_refused_in_the_shipped_configuration() -> R {
             .await?;
         assert_eq!(response.status(), 400, "must refuse origin {origin:?}");
     }
+    Ok(())
+}
+
+async fn http_origin(response: String) -> std::io::Result<(u16, Arc<AtomicUsize>)> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let reached = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reached);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).await;
+            let _ = stream.write_all(response.as_bytes()).await;
+        }
+    });
+    Ok((port, reached))
+}
+
+#[tokio::test]
+async fn a_redirect_off_an_allowlisted_origin_is_judged_again() -> R {
+    let (internal_port, internal) = http_origin(
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+    )
+    .await?;
+    let (origin_port, origin) = http_origin(format!(
+        "HTTP/1.1 302 Found\r\n\
+         Location: http://localhost:{internal_port}/a.git/info/refs?service=git-upload-pack\r\n\
+         Content-Length: 0\r\nConnection: close\r\n\r\n"
+    ))
+    .await?;
+    let server = spawn_server_with("redirect", TOKEN, false, &["127.0.0.1"])?;
+    wait_healthy(server.port).await?;
+
+    let response = http_client()
+        .get(format!("http://127.0.0.1:{}/v1/branches", server.port))
+        .query(&[("repo", format!("http://127.0.0.1:{origin_port}/a.git"))])
+        .bearer_auth(scope_token(TOKEN))
+        .header("x-git-username", "u")
+        .header("x-git-token", "p")
+        .send()
+        .await?;
+
+    assert!(
+        !response.status().is_success(),
+        "a refused redirect must fail the request, got {}",
+        response.status()
+    );
+    assert!(
+        origin.load(Ordering::SeqCst) > 0,
+        "the clone must reach the allowlisted origin"
+    );
+    assert_eq!(
+        internal.load(Ordering::SeqCst),
+        0,
+        "the service followed a redirect to loopback"
+    );
     Ok(())
 }
 
@@ -1215,7 +1279,7 @@ async fn branches_honour_page_size_and_paginate_by_name() -> R {
 async fn refuses_to_boot_on_empty_required_config() -> R {
     let port = free_port()?;
     let dir = test_dir("invalid")?;
-    let config = write_config(&dir, port, "", false)?;
+    let config = write_config(&dir, port, "", false, &[])?;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_git-cli-proxy"))
         .arg("--config")

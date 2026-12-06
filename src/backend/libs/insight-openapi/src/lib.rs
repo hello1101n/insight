@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use utoipa::openapi::OpenApi;
 
+const REPO_ROOT_FROM_SERVICE_MANIFEST: &str = "../../../..";
+
 /// Sorted keys, two-space indent, trailing newline — the `jq -S .` form, so a
 /// committed document diffs by content only, never by emitter key order.
 ///
@@ -84,7 +86,9 @@ fn committed_document_repo_path(service: &str) -> PathBuf {
 }
 
 fn committed_document_path(manifest_dir: &str, repo_path: &Path) -> PathBuf {
-    Path::new(manifest_dir).join("../../../..").join(repo_path)
+    Path::new(manifest_dir)
+        .join(REPO_ROOT_FROM_SERVICE_MANIFEST)
+        .join(repo_path)
 }
 
 fn regenerate_command(service: &str) -> String {

@@ -7,6 +7,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use rustix::process::{Pid, Signal, kill_process_group};
 use toolkit_security::crypto::hash::Sha256;
 
+use super::egress::EgressGuard;
+
 #[derive(Clone)]
 pub struct GitCredentials {
     pub username: String,
@@ -88,6 +90,7 @@ pub struct GitRunner {
     timeouts: Timeouts,
     cap_poll: Duration,
     ca_cert_path: Option<String>,
+    egress_proxy: Option<String>,
     git_binary: std::path::PathBuf,
 }
 
@@ -99,27 +102,34 @@ const PACK_WINDOW_MEMORY_MB: usize = 256;
 const PACK_DELTA_CACHE_MB: usize = 256;
 const READ_TIMEOUT: Duration = Duration::from_mins(30);
 const PREFETCH_TIMEOUT: Duration = Duration::from_mins(10);
-const HEAVY_OP_TIMEOUT: Duration = Duration::from_mins(30);
+pub(crate) const HEAVY_OP_TIMEOUT: Duration = Duration::from_mins(30);
 const STALLED_TRANSFER_BYTES_PER_SEC: u32 = 1;
 const STALLED_TRANSFER_SECS: u32 = 300;
 const CAP_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const KILL_GRACE: Duration = Duration::from_secs(5);
 
-impl Default for GitRunner {
-    fn default() -> Self {
+impl GitRunner {
+    #[must_use]
+    pub fn guarded_by(egress: &EgressGuard) -> Self {
+        Self {
+            egress_proxy: Some(egress.proxy_url()),
+            ..Self::unguarded()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new() -> Self {
+        Self::unguarded()
+    }
+
+    fn unguarded() -> Self {
         Self {
             timeouts: Timeouts::default(),
             cap_poll: CAP_POLL_INTERVAL,
             ca_cert_path: None,
+            egress_proxy: None,
             git_binary: std::path::PathBuf::from("git"),
         }
-    }
-}
-
-impl GitRunner {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
     }
 
     #[cfg(test)]
@@ -360,6 +370,7 @@ impl GitRunner {
         // repack's pack-objects) down with it instead of killing the parent
         // alone and leaving them writing into the entry.
         command.process_group(0);
+        // INVARIANT: env_clear drops NO_PROXY, which would let git skip the guard for listed hosts.
         command.env_clear();
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);
@@ -390,6 +401,9 @@ impl GitRunner {
         }
         if let Some(path) = self.ca_cert_path.as_ref() {
             pairs.push(("http.sslCAInfo", path.clone()));
+        }
+        if let Some(proxy) = self.egress_proxy.as_ref() {
+            pairs.push(("http.proxy", proxy.clone()));
         }
         // Since git 2.29 every fetch ends with `maintenance run --auto`; on
         // the per-page prefetch that means a whole-repository gc forking mid

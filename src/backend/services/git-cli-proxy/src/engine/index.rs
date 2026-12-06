@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use super::page::PageToken;
-use super::read::commits::{CommitKey, parse_instant};
+use super::read::commits::{CommitKey, Ordinal, parse_instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexRow {
@@ -11,13 +11,36 @@ pub struct IndexRow {
     pub in_default_branch: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Merges {
+    Include,
+    Exclude,
+}
+
 #[derive(Debug, Clone)]
 pub struct PageQuery {
     pub since_epoch: Option<i64>,
     pub after: Option<PageToken>,
     pub page_size: usize,
-    pub merges: bool,
+    pub(crate) merges: Merges,
     pub sha_prefixes: Option<Vec<String>>,
+}
+
+impl PageQuery {
+    #[must_use]
+    pub fn admits(&self, key: &CommitKey) -> bool {
+        let committed_in_window = self
+            .since_epoch
+            .is_none_or(|bound| parse_instant(&key.committed_date).is_none_or(|at| at >= bound));
+        let kind_wanted = self.merges == Merges::Include || !key.is_merge();
+        let selected = self.sha_prefixes.as_ref().is_none_or(|prefixes| {
+            prefixes
+                .iter()
+                .any(|prefix| key.sha.starts_with(prefix.as_str()))
+        });
+
+        committed_in_window && kind_wanted && selected
+    }
 }
 
 const FIELD: char = '\u{1f}';
@@ -52,7 +75,7 @@ pub fn write(git_dir: &Path, generation: u64, rows: &[IndexRow]) -> std::io::Res
             writeln!(
                 out,
                 "{}{FIELD}{}{FIELD}{}{FIELD}{}{FIELD}{}",
-                row.key.ordinal,
+                row.key.ordinal.as_str(),
                 row.key.sha,
                 row.key.committed_date,
                 row.key.parent_count,
@@ -106,21 +129,11 @@ pub fn read_page(
         }
         let row = parse_row(&line)?;
 
-        if let Some(bound) = query.since_epoch
-            && parse_instant(&row.key.committed_date).is_some_and(|at| at < bound)
-        {
-            continue;
-        }
-        if !query.merges && row.key.is_merge() {
-            continue;
-        }
-        if let Some(prefixes) = &query.sha_prefixes
-            && !prefixes.iter().any(|p| row.key.sha.starts_with(p))
-        {
+        if !query.admits(&row.key) {
             continue;
         }
         if let Some(token) = &query.after
-            && !token.precedes(&row.key.ordinal, &row.key.sha)
+            && !token.precedes(row.key.ordinal.as_str(), &row.key.sha)
         {
             continue;
         }
@@ -140,11 +153,7 @@ pub fn read_page(
     }
 
     let cursor = more
-        .then(|| {
-            selected
-                .last()
-                .map(|row| (row.key.ordinal.clone(), row.key.sha.clone()))
-        })
+        .then(|| selected.last().map(|row| row.key.cursor()))
         .flatten();
     Ok(Some((selected, cursor)))
 }
@@ -175,7 +184,7 @@ fn parse_row(line: &str) -> std::io::Result<IndexRow> {
     Ok(IndexRow {
         key: CommitKey {
             committed_date: committed_date.to_owned(),
-            ordinal: ordinal.to_owned(),
+            ordinal: Ordinal::from_index(ordinal),
             sha: sha.to_owned(),
             parent_count,
         },
@@ -205,7 +214,7 @@ mod tests {
         IndexRow {
             key: CommitKey {
                 committed_date: ordinal.replace(".000000000Z", "+00:00"),
-                ordinal: ordinal.to_owned(),
+                ordinal: Ordinal::from_index(ordinal),
                 sha: sha.to_owned(),
                 parent_count: parents,
             },
@@ -218,7 +227,7 @@ mod tests {
             since_epoch: None,
             after: None,
             page_size: 10,
-            merges: true,
+            merges: Merges::Include,
             sha_prefixes: None,
         }
     }
@@ -254,6 +263,96 @@ mod tests {
         assert_eq!(read, rows);
         assert_eq!(cursor, None, "everything fit, nothing to resume");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn committed(date: &str, sha: &str, parents: usize) -> CommitKey {
+        CommitKey {
+            committed_date: date.to_owned(),
+            ordinal: Ordinal::of(date),
+            sha: sha.to_owned(),
+            parent_count: parents,
+        }
+    }
+
+    #[test]
+    fn a_page_query_admits_exactly_the_commits_it_names() {
+        let since = |bound: &str| PageQuery {
+            since_epoch: parse_instant(bound),
+            ..everything()
+        };
+        let plain = committed("2026-08-01T10:00:00+00:00", "abc1234", 1);
+        let cases = [
+            ("no constraint", everything(), plain.clone(), true),
+            (
+                "the bound is inclusive",
+                since("2026-08-01T10:00:00Z"),
+                plain.clone(),
+                true,
+            ),
+            (
+                "the bound compares instants, not text",
+                since("2026-08-01T09:00:00Z"),
+                committed("2026-08-01T10:00:00+02:00", "abc1234", 1),
+                false,
+            ),
+            (
+                "a colonless bound still bounds",
+                since("2026-08-01T10:00:01+0000"),
+                plain.clone(),
+                false,
+            ),
+            (
+                "an unusable bound filters nothing",
+                since("last tuesday"),
+                plain.clone(),
+                true,
+            ),
+            (
+                "an unparseable commit date is never dropped",
+                since("2026-08-01T10:00:00Z"),
+                committed("not a date", "abc1234", 1),
+                true,
+            ),
+            (
+                "a merge is left out when merges are excluded",
+                PageQuery {
+                    merges: Merges::Exclude,
+                    ..everything()
+                },
+                committed("2026-08-01T10:00:00+00:00", "abc1234", 2),
+                false,
+            ),
+            (
+                "a single-parent commit survives excluding merges",
+                PageQuery {
+                    merges: Merges::Exclude,
+                    ..everything()
+                },
+                plain.clone(),
+                true,
+            ),
+            (
+                "a sha prefix selects",
+                PageQuery {
+                    sha_prefixes: Some(vec!["abc".to_owned()]),
+                    ..everything()
+                },
+                plain.clone(),
+                true,
+            ),
+            (
+                "an unrelated sha prefix refuses",
+                PageQuery {
+                    sha_prefixes: Some(vec!["def".to_owned()]),
+                    ..everything()
+                },
+                plain,
+                false,
+            ),
+        ];
+        for (name, query, key, expected) in cases {
+            assert_eq!(query.admits(&key), expected, "case {name}");
+        }
     }
 
     #[test]
