@@ -23,11 +23,12 @@ import {
   resolveZoneItem,
   zoneIsPlanned,
 } from "@/lib/portal/nav-model";
-import { personSectionPlanned } from "@/lib/portal/nav-policy";
+import { navPolicy, personSectionPlanned } from "@/lib/portal/nav-policy";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useDismissDrawer } from "@/lib/portal/use-dismiss-drawer";
+import { useViewerReach } from "@/lib/portal/use-viewer-reach";
 import type { ZoneNav } from "@/lib/portal/use-zone-nav";
 import {
   usePersonSectionStandings,
@@ -56,12 +57,19 @@ function PeopleViews({ nav }: { nav: ZoneNav }) {
   const dismiss = useDismissDrawer();
   const { person: activePerson, item: picked } = useNavLocation();
   const { isFlat } = useVisibilityPolicy();
+  const { canSeeOthers, isPending: reachPending } = useViewerReach();
   const showPlanned = usePortalShowPlanned();
   const item = resolveZoneItem("people", picked);
   const personZone = zones.find((zone) => zone.id === "person");
   const peopleZone = zones.find((zone) => zone.id === "people");
+  // INVARIANT: team items stay visible while reach is in flight. A manager sees a stable list.
   const teamViews = peopleZone
-    ? orderByReadiness(peopleItemsFor(isFlat), showPlanned)
+    ? orderByReadiness(
+        peopleItemsFor(isFlat, navPolicy(), {
+          canSeeOthers: canSeeOthers || reachPending,
+        }),
+        showPlanned,
+      )
     : [];
 
   return (

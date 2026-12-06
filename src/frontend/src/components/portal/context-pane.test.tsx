@@ -354,12 +354,39 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/boss%40x/team/roster");
   });
 
-  it("offers a viewer with nobody to look at their own page only", () => {
+  it("offers Metrics view and Work profiles to a viewer with no cohort", async () => {
     mocks.canSeeOthers = false;
     inZone("person");
     pane();
     expect(screen.getByText("Me")).toBeInTheDocument();
+    expect(screen.getByText("Metrics view")).toBeInTheDocument();
+    expect(screen.getByText("Work profiles")).toBeInTheDocument();
     expect(screen.queryByText("My team")).toBeNull();
+    expect(screen.queryByText("Roster · by role")).toBeNull();
+
+    await userEvent.click(screen.getByText("Metrics view"));
+
+    expect(portalRouter.pathname).toBe("/people/me%40x/team/metrics");
+  });
+
+  it("opens Work profiles for a viewer with no cohort", async () => {
+    mocks.canSeeOthers = false;
+    inZone("person");
+    pane();
+
+    await userEvent.click(screen.getByText("Work profiles"));
+
+    expect(portalRouter.pathname).toBe("/people/me%40x/team/score");
+  });
+
+  it("keeps the team roll-up while the cohort answer is in flight", () => {
+    mocks.canSeeOthers = false;
+    mocks.reachPending = true;
+    inZone("person");
+    pane();
+
+    expect(screen.getByText("My team")).toBeInTheDocument();
+    expect(screen.getByText("Metrics view")).toBeInTheDocument();
   });
 
   it("lists the person's sections under the views", () => {

@@ -1815,6 +1815,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_member_reads_the_people_identity_marks_visible() {
+        let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let stranger = Uuid::parse_str(STRANGER).unwrap_or(Uuid::nil());
+        let identity = IdentityClient::admin(manager)
+            .with_members(&[report])
+            .with_strangers(&[stranger]);
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(member_state(identity)),
+        );
+        let (status, _) = send_as(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+            MANAGER,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, created) = send_as(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({
+                "from": "2026-06-06",
+                "to": "2026-07-06",
+            })),
+            MANAGER,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+
+        let (status, list) = send_as(app.clone(), "GET", "/v1/scoring", None, REPORT).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let empty = Vec::new();
+        let ids: Vec<&str> = list["people"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .filter_map(|person| person["person_id"].as_str())
+            .collect();
+        assert!(ids.contains(&REPORT), "{ids:?}");
+        assert!(!ids.contains(&STRANGER), "{ids:?}");
+
+        let (hidden, _) = send_as(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={STRANGER}"),
+            None,
+            REPORT,
+        )
+        .await;
+        assert_eq!(hidden, StatusCode::FORBIDDEN);
+        let (shown, detail) = send_as(
+            app,
+            "GET",
+            &format!("/v1/scoring?person={REPORT}"),
+            None,
+            REPORT,
+        )
+        .await;
+        assert_eq!(shown, StatusCode::OK, "{detail}");
+        assert_eq!(detail["person"]["person_id"], REPORT);
+    }
+
+    #[tokio::test]
     async fn a_private_personal_metric_is_refused_and_a_bad_winsor_is_refused() {
         let app = register_routes(
             axum::Router::new(),

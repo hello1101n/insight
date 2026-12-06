@@ -244,6 +244,22 @@ describe("PortalLayout zone guard", () => {
     render(<PortalLayout />);
     expect(sentHome()).toBe(true);
   });
+
+  it.each(["metrics", "score"])("keeps an IC on their own %s page", (view) => {
+    mocks.isManager = false;
+    mocks.personId = pid("ada");
+    act(() => portalRouter.go(`/people/${pid("ada")}/team/${view}`));
+    render(<PortalLayout />);
+    expect(sentHome()).toBe(false);
+  });
+
+  it.each(["metrics", "score"])("sends an IC off another person's %s page", (view) => {
+    mocks.isManager = false;
+    mocks.personId = pid("ada");
+    act(() => portalRouter.go(`/people/${pid("boss")}/team/${view}`));
+    render(<PortalLayout />);
+    expect(sentHome()).toBe(true);
+  });
 });
 
 describe("PortalLayout tooltips", () => {

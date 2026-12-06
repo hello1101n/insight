@@ -171,6 +171,7 @@ export interface PaneItem {
   badge?: { text: string; tone: "warn" | "new" | "error" };
   readiness?: Readiness;
   adminOnly?: boolean;
+  teamOnly?: boolean;
   unbuilt?: boolean;
 }
 
@@ -304,26 +305,37 @@ type PeopleItems = readonly [
 ];
 
 export const PEOPLE_ITEMS: PeopleItems = [
-  { id: "roster", label: { key: "nav.items.my_team" }, icon: Users },
-  { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List },
+  { id: "roster", label: { key: "nav.items.my_team" }, icon: Users, teamOnly: true },
+  { id: "employees", label: { key: "nav.items.roster_by_role" }, icon: List, teamOnly: true },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
 const FLAT_PEOPLE_ITEMS: PeopleItems = [
-  { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid },
-  { id: "employees", label: { key: "nav.items.roster" }, icon: Users },
+  { id: "roster", label: { key: "nav.items.overview" }, icon: LayoutGrid, teamOnly: true },
+  { id: "employees", label: { key: "nav.items.roster" }, icon: Users, teamOnly: true },
   { id: "metrics", label: { key: "nav.items.metrics_view" }, icon: Table2 },
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
+export interface PeopleItemGates {
+  canSeeOthers: boolean;
+}
+
 export function peopleItemsFor(
   isFlat: boolean,
-  policy: InstanceNavPolicy = navPolicy()
+  policy: InstanceNavPolicy = navPolicy(),
+  gates: PeopleItemGates = { canSeeOthers: true },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
+  // INVARIANT: roster and employees are the team roll-up (`teamOnly`).
+  // A viewer with no cohort keeps Metrics view and Work profiles.
   return items
-    .filter((item) => !itemHidden("people", item.id, policy))
+    .filter(
+      (item) =>
+        (gates.canSeeOthers || !item.teamOnly) &&
+        !itemHidden("people", item.id, policy),
+    )
     .map((item) => withConfigReadiness("people", item, policy));
 }
 
