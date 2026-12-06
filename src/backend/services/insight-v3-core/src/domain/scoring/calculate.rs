@@ -332,13 +332,15 @@ pub(crate) fn score_plan(
                     report: None,
                 };
             }
-            let mut report = score(&cohort.formula, &current, &earlier);
+            let mut formula = cohort.formula.clone();
+            formula.min_peers = formula.min_peers.max(plan.min_eligible);
+            let mut report = score(&formula, &current, &earlier);
             "cohort_relative".clone_into(&mut report.normalization);
             for person in &mut report.people {
                 let weight =
-                    available_weight(&cohort.formula, &find_input(&current, &person.id), &current);
+                    available_weight(&formula, &find_input(&current, &person.id), &current);
                 let metrics =
-                    counted_metrics(&cohort.formula, &find_input(&current, &person.id), &current);
+                    counted_metrics(&formula, &find_input(&current, &person.id), &current);
                 if weight < plan.min_available_weight
                     || metrics < usize::try_from(cohort.formula.min_factors).unwrap_or(usize::MAX)
                 {
@@ -556,7 +558,11 @@ fn scales_of(
                 .filter_map(|person| person.factors.get(&factor.id).copied())
                 .filter(|value| value.is_finite())
                 .collect();
+            let constant = values
+                .first()
+                .is_some_and(|first| values.iter().all(|value| first.total_cmp(value).is_eq()));
             if values.len() >= peers(config)
+                && !constant
                 && let Some(scale) = Scale::new(&values, config.winsor_low, config.winsor_high)
             {
                 scales.insert(factor.id.clone(), scale);
@@ -1017,5 +1023,126 @@ mod bounds {
         assert_eq!(quantile(&sorted, 100).to_bits(), 3.0_f64.to_bits());
         assert_eq!(quantile(&sorted, 255).to_bits(), 3.0_f64.to_bits());
         assert_eq!(quantile(&[], 100).to_bits(), 0.0_f64.to_bits());
+    }
+}
+
+#[cfg(test)]
+mod scale_gate {
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::{PlanPerson, score, score_plan};
+    use crate::domain::scoring::plan::ScoringPlan;
+    use crate::domain::scoring::{InputPerson, ScoringConfig};
+
+    fn person(id: &str, value: f64) -> InputPerson {
+        let mut factors = BTreeMap::new();
+        factors.insert("prs".to_owned(), value);
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors,
+            context: BTreeMap::new(),
+        }
+    }
+
+    fn config(min_peers: u32) -> ScoringConfig {
+        ScoringConfig::parse(json!({
+            "notes": "",
+            "show_ranks": true,
+            "normalization": "cohort_relative",
+            "decomposition": "shapley",
+            "winsor_low": 0,
+            "winsor_high": 100,
+            "min_factors": 1,
+            "min_peers": min_peers,
+            "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+            "pillars": [{
+                "id": "flow",
+                "label": "Flow",
+                "weight": 100,
+                "factors": [{
+                    "id": "prs",
+                    "label": "PRs",
+                    "weight": 100,
+                    "direction": "higher_is_better",
+                    "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                }]
+            }],
+            "context": []
+        }))
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_constant_metric_builds_no_scale() {
+        let people = vec![person("a", 5.0), person("b", 5.0), person("c", 5.0)];
+        let report = score(&config(2), &people, &[]);
+        assert_eq!(report.scored, 0, "{report:?}");
+
+        let varied = vec![person("a", 1.0), person("b", 2.0), person("c", 4.0)];
+        let report = score(&config(2), &varied, &[]);
+        assert!(report.scored > 0, "{report:?}");
+    }
+
+    #[test]
+    fn min_eligible_gates_the_scale() {
+        let body = json!({
+            "schema_version": 2,
+            "notes": "",
+            "min_cohort_size": 2,
+            "min_eligible": 4,
+            "min_visible_stats": 2,
+            "min_available_weight": 1,
+            "cohorts": [{
+                "id": "developer",
+                "label": "Developer",
+                "job_titles": [],
+                "formula": {
+                    "normalization": "cohort_relative",
+                    "decomposition": "shapley",
+                    "winsor_low": 0,
+                    "winsor_high": 100,
+                    "min_metrics": 1,
+                    "min_peers": 2,
+                    "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+                    "pillars": [{
+                        "id": "flow",
+                        "label": "Flow",
+                        "weight": 100,
+                        "metrics": [{
+                            "id": "prs",
+                            "label": "PRs",
+                            "weight": 100,
+                            "direction": "higher_is_better",
+                            "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                        }]
+                    }],
+                    "context": []
+                }
+            }]
+        });
+        let plan = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
+        let now: Vec<PlanPerson> = ["a", "b", "c"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| PlanPerson {
+                cohort_id: Some("developer".to_owned()),
+                person: person(id, f64::from(u32::try_from(index).unwrap_or(0) + 1)),
+            })
+            .collect();
+        let runs = score_plan(&plan, &now, &[]);
+        let scored = runs
+            .first()
+            .and_then(|run| run.report.as_ref())
+            .map(|report| report.scored);
+        assert_eq!(scored, Some(0), "{runs:?}");
     }
 }

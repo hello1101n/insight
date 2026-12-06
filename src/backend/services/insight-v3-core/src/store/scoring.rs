@@ -50,6 +50,8 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     ) -> Result<u64, StoreError>;
     async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError>;
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
     async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError>;
     async fn active_version(&self) -> Result<Option<u64>, StoreError>;
@@ -120,6 +122,25 @@ impl ScoringStore for MemoryScoring {
             .rev()
             .find(|config| !crate::domain::scoring::plan::is_v2_document(&config.document))
             .cloned())
+    }
+
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self.lock().configs.last().cloned())
+    }
+
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
+        let mut runs: Vec<StoredRun> = self
+            .lock()
+            .runs
+            .iter()
+            .filter(|run| {
+                run.document.get("from").and_then(Value::as_str) == Some(from)
+                    && run.document.get("to").and_then(Value::as_str) == Some(to)
+            })
+            .cloned()
+            .collect();
+        runs.reverse();
+        Ok(runs)
     }
 
     async fn activate(&self, version: u64, _by: &str) -> Result<(), StoreError> {
@@ -284,19 +305,30 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
-        let row = ConfigRow::find_by_statement(Statement::from_string(
-            DatabaseBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_config_version
-             WHERE JSON_EXTRACT(document, '$.schema_version') IS NULL
-                OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.schema_version')) <> '2'
-             ORDER BY version DESC LIMIT 1"
-                .to_owned(),
+        self.latest_config_where(
+            "JSON_EXTRACT(document, '$.schema_version') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.schema_version')) <> '2'",
+        )
+        .await
+    }
+
+    async fn latest_any(&self) -> Result<Option<StoredConfig>, StoreError> {
+        self.latest_config_where("1 = 1").await
+    }
+
+    async fn runs_for_window(&self, from: &str, to: &str) -> Result<Vec<StoredRun>, StoreError> {
+        let rows = RunRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
+             FROM scoring_run
+             WHERE JSON_UNQUOTE(JSON_EXTRACT(document, '$.from')) = ?
+               AND JSON_UNQUOTE(JSON_EXTRACT(document, '$.to')) = ?
+             ORDER BY created_at DESC, id DESC",
+            [from.into(), to.into()],
         ))
-        .one(&self.db)
+        .all(&self.db)
         .await
         .map_err(failed)?;
-        row.map(config_of).transpose()
+        rows.into_iter().map(run_of).collect()
     }
 
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
@@ -398,6 +430,18 @@ impl MariaScoring {
         .await
         .map_err(failed)?;
         row.map(run_of).transpose()
+    }
+
+    async fn latest_config_where(&self, filter: &str) -> Result<Option<StoredConfig>, StoreError> {
+        let sql = format!(
+            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
+             FROM scoring_config_version WHERE {filter} ORDER BY version DESC LIMIT 1"
+        );
+        let row = ConfigRow::find_by_statement(Statement::from_string(DatabaseBackend::MySql, sql))
+            .one(&self.db)
+            .await
+            .map_err(failed)?;
+        row.map(config_of).transpose()
     }
 }
 

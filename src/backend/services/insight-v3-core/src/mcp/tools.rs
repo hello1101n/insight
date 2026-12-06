@@ -1269,7 +1269,7 @@ impl CustomSurfaces {
         }
         let stored = match request.version {
             Some(version) => self.state.scoring().config(version).await,
-            None => self.state.scoring().latest_config().await,
+            None => self.state.scoring().latest_any().await,
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({

@@ -714,9 +714,9 @@ fn a_caller_who_cannot_see_everyone_does_not_get_the_org_split() {
         person("c", &[("value", 3.0)]),
     ];
     let prior = vec![
-        person("a", &[("value", 1.0)]),
+        person("a", &[("value", 2.0)]),
         person("b", &[("value", 1.0)]),
-        person("c", &[("value", 1.0)]),
+        person("c", &[("value", 4.0)]),
     ];
     let report = score(&config, &now, &prior);
     let visible = ["a".to_owned(), "b".to_owned()].into_iter().collect();
@@ -746,8 +746,8 @@ fn an_unscored_hidden_person_does_not_hide_the_change_split() {
     let mut prior = Vec::new();
     for index in 0..23 {
         let id = format!("s{index:02}");
-        now.push(person(&id, &[("value", f64::from(index + 1))]));
-        prior.push(person(&id, &[("value", 1.0)]));
+        now.push(person(&id, &[("value", f64::from(index + 2))]));
+        prior.push(person(&id, &[("value", f64::from(index + 1))]));
     }
     for index in 0..3 {
         let id = format!("u{index}");

@@ -25,6 +25,7 @@ pub(crate) struct ScoringPlan {
     pub(crate) cohorts: Vec<Cohort>,
     pub(crate) person_overrides: Vec<PersonOverride>,
     pub(crate) title_aliases: Vec<TitleAlias>,
+    pub(crate) retired_cohort_ids: Vec<String>,
     pub(crate) scoring_compat_id: String,
 }
 
@@ -152,6 +153,7 @@ pub(crate) fn from_v1(config: ScoringConfig) -> ScoringPlan {
         }],
         person_overrides: Vec::new(),
         title_aliases: Vec::new(),
+        retired_cohort_ids: Vec::new(),
         scoring_compat_id: String::new(),
     };
     finish(plan)
@@ -362,6 +364,23 @@ fn parse_v2(object: &Map<String, Value>) -> Result<ScoringPlan, ConfigError> {
         .map(|items| items.iter().map(parse_alias).collect::<Result<Vec<_>, _>>())
         .transpose()?
         .unwrap_or_default();
+    let retired_cohort_ids = object
+        .get("retired_cohort_ids")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(ToOwned::to_owned)
+                        .ok_or_else(|| invalid("a retired cohort id is text"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     let plan = ScoringPlan {
         notes: bounded(&notes, "notes", 500)?,
         experimental,
@@ -375,6 +394,7 @@ fn parse_v2(object: &Map<String, Value>) -> Result<ScoringPlan, ConfigError> {
         cohorts,
         person_overrides,
         title_aliases,
+        retired_cohort_ids,
         scoring_compat_id: String::new(),
     };
     check_plan(&plan)?;
@@ -413,12 +433,19 @@ fn parse_cohort(value: &Value) -> Result<Cohort, ConfigError> {
     if formula.normalization != Normalization::CohortRelative {
         return Err(invalid("a cohort formula uses cohort_relative"));
     }
+    let formula_revision = object
+        .get("formula_revision")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    if formula_revision == 0 || formula_revision > u64::from(u32::MAX) {
+        return Err(invalid("formula_revision starts at 1"));
+    }
     Ok(Cohort {
         id,
         label,
         job_titles,
         formula,
-        formula_revision: 1,
+        formula_revision: u32::try_from(formula_revision).unwrap_or(1),
     })
 }
 
@@ -457,6 +484,11 @@ fn rename_pillar_metrics(object: &mut Map<String, Value>) {
 fn check_plan(plan: &ScoringPlan) -> Result<(), ConfigError> {
     if plan.cohorts.is_empty() || plan.cohorts.len() > MAX_COHORTS {
         return Err(invalid("name between 1 and 12 cohorts"));
+    }
+    for cohort in &plan.cohorts {
+        if plan.retired_cohort_ids.iter().any(|id| id == &cohort.id) {
+            return Err(invalid("a removed cohort id stays retired"));
+        }
     }
     if plan.min_eligible < 2 {
         return Err(invalid("min_eligible is at least 2"));
@@ -520,22 +552,133 @@ fn finish(mut plan: ScoringPlan) -> ScoringPlan {
     plan
 }
 
+pub(crate) fn carry_forward(
+    previous: &ScoringPlan,
+    plan: &mut ScoringPlan,
+) -> Result<(), ConfigError> {
+    let mut retired: HashSet<String> = previous.retired_cohort_ids.iter().cloned().collect();
+    for cohort in &previous.cohorts {
+        if !plan.cohorts.iter().any(|item| item.id == cohort.id) {
+            retired.insert(cohort.id.clone());
+        }
+    }
+    for cohort in &plan.cohorts {
+        if retired.contains(&cohort.id) {
+            return Err(invalid("a removed cohort id stays retired"));
+        }
+    }
+    let mut retired_ids: Vec<String> = retired.into_iter().collect();
+    retired_ids.sort();
+    plan.retired_cohort_ids = retired_ids;
+    for cohort in &mut plan.cohorts {
+        let Some(older) = previous.cohorts.iter().find(|item| item.id == cohort.id) else {
+            continue;
+        };
+        if formula_core(&older.formula) == formula_core(&cohort.formula) {
+            cohort.formula_revision = older.formula_revision;
+        } else {
+            cohort.formula_revision = older.formula_revision.saturating_add(1);
+        }
+    }
+    plan.scoring_compat_id = compat_id(plan);
+    Ok(())
+}
+
+pub(crate) fn formula_core(formula: &ScoringConfig) -> String {
+    let mut text = format!(
+        "{:?}|{:?}|{}|{}|{}|{}",
+        formula.normalization,
+        formula.decomposition,
+        formula.winsor_low,
+        formula.winsor_high,
+        formula.min_factors,
+        formula.min_peers
+    );
+    for band in &formula.bands {
+        text.push('|');
+        text.push_str(&band.id);
+        text.push(':');
+        text.push_str(&band.min.to_string());
+    }
+    let mut pillars: Vec<_> = formula.pillars.iter().collect();
+    pillars.sort_by(|left, right| left.id.cmp(&right.id));
+    for pillar in pillars {
+        text.push('|');
+        text.push_str(&pillar.id);
+        text.push(':');
+        text.push_str(&pillar.weight.to_string());
+        let mut factors: Vec<_> = pillar.factors.iter().collect();
+        factors.sort_by(|left, right| left.id.cmp(&right.id));
+        for factor in factors {
+            text.push('|');
+            text.push_str(&factor.id);
+            text.push(':');
+            text.push_str(&factor.weight.to_string());
+            text.push(':');
+            text.push_str(direction_key(factor.direction));
+            text.push(':');
+            text.push_str(&source_key(&factor.source));
+        }
+    }
+    let mut context: Vec<_> = formula.context.iter().collect();
+    context.sort_by(|left, right| left.id.cmp(&right.id));
+    for item in context {
+        text.push('|');
+        text.push_str(&item.id);
+    }
+    text
+}
+
+fn direction_key(direction: super::Direction) -> &'static str {
+    match direction {
+        super::Direction::HigherIsBetter => "higher_is_better",
+        super::Direction::LowerIsBetter => "lower_is_better",
+    }
+}
+
+fn source_key(source: &super::FactorSource) -> String {
+    match source {
+        super::FactorSource::Builtin { metric_key } => format!("builtin:{metric_key}"),
+        super::FactorSource::Personal { metric_id } => format!("personal:{metric_id}"),
+    }
+}
+
 fn compat_id(plan: &ScoringPlan) -> String {
     let mut cohorts: Vec<&Cohort> = plan.cohorts.iter().collect();
     cohorts.sort_by(|left, right| left.id.cmp(&right.id));
     let mut text = format!(
-        "source={}|eligible={}|size={}|weight={}",
+        "source={}|eligible={}|size={}|weight={}|default={}",
         plan.hr_source.as_deref().unwrap_or(""),
         plan.min_eligible,
         plan.min_cohort_size,
-        plan.min_available_weight
+        plan.min_available_weight,
+        plan.default_cohort.as_deref().unwrap_or("")
     );
     for cohort in cohorts {
-        let formula = serde_json::to_string(&cohort.formula).unwrap_or_default();
+        let mut titles = cohort.job_titles.clone();
+        titles.sort_by_key(|title| title_key(title));
         text.push('|');
         text.push_str(&cohort.id);
         text.push('=');
-        text.push_str(&formula);
+        text.push_str(&titles.join(","));
+        text.push('=');
+        text.push_str(&formula_core(&cohort.formula));
+    }
+    let mut overrides = plan.person_overrides.clone();
+    overrides.sort_by_key(|item| item.person_id);
+    for item in overrides {
+        text.push('|');
+        text.push_str(&item.person_id.to_string());
+        text.push(':');
+        text.push_str(&item.cohort_id);
+    }
+    let mut aliases = plan.title_aliases.clone();
+    aliases.sort_by_key(|alias| title_key(&alias.from));
+    for alias in aliases {
+        text.push('|');
+        text.push_str(&title_key(&alias.from));
+        text.push('>');
+        text.push_str(&title_key(&alias.to));
     }
     format!("{:016x}", fnv(text.as_bytes()))
 }
@@ -844,5 +987,39 @@ mod tests {
         assert!(!v1_list_needs_cohort(Some("v1"), Some("developer"), &plan));
         assert!(!v1_list_needs_cohort(None, None, &plan));
         assert!(!v1_list_needs_cohort(Some("v2"), None, &plan));
+    }
+
+    #[test]
+    fn a_label_or_a_note_does_not_change_the_compatibility_id() {
+        let first = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+        let mut body = plan(false);
+        body["notes"] = json!("A different note.");
+        body["cohorts"][0]["label"] = json!("Engineers");
+        body["cohorts"][0]["formula"]["pillars"][0]["label"] = json!("Delivery");
+        let second = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(first.scoring_compat_id, second.scoring_compat_id);
+    }
+
+    #[test]
+    fn a_formula_change_bumps_the_revision_and_a_removed_id_stays_retired() {
+        let first = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+        let mut renamed = first.clone();
+        renamed.cohorts[0].label = "Engineers".to_owned();
+        carry_forward(&first, &mut renamed).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(renamed.cohorts[0].formula_revision, 1);
+
+        let mut weighted = first.clone();
+        weighted.cohorts[0].formula.pillars[0].factors[0].weight = 90;
+        carry_forward(&first, &mut weighted).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(weighted.cohorts[0].formula_revision, 2);
+
+        let mut dropped = first.clone();
+        dropped.cohorts.retain(|cohort| cohort.id != "sales");
+        carry_forward(&first, &mut dropped).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(dropped.retired_cohort_ids, vec!["sales".to_owned()]);
+
+        let err = carry_forward(&dropped, &mut first.clone());
+        assert!(err.is_err(), "{err:?}");
     }
 }

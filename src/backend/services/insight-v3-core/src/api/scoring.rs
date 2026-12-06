@@ -281,15 +281,21 @@ pub(crate) async fn store_plan(
     mut document: Value,
     expected_version: Option<u64>,
 ) -> Result<(u64, crate::domain::scoring::plan::ScoringPlan), CanonicalError> {
-    let plan = crate::domain::scoring::plan::ScoringPlan::parse(document.clone())
+    let mut plan = crate::domain::scoring::plan::ScoringPlan::parse(document.clone())
         .map_err(|error| config_error(&error))?;
-    if let Some(object) = document.as_object_mut() {
-        object.insert("schema_version".to_owned(), Value::from(2));
-        object.insert(
-            "scoring_compat_id".to_owned(),
-            Value::String(plan.scoring_compat_id.clone()),
-        );
+    if let Some(previous) = state
+        .scoring()
+        .latest_any()
+        .await
+        .map_err(|error| store_error(&error))?
+        && crate::domain::scoring::plan::is_v2_document(&previous.document)
+    {
+        let previous = crate::domain::scoring::plan::ScoringPlan::parse(previous.document)
+            .map_err(|error| config_error(&error))?;
+        crate::domain::scoring::plan::carry_forward(&previous, &mut plan)
+            .map_err(|error| config_error(&error))?;
     }
+    write_saved_plan(&mut document, &plan);
     for cohort in &plan.cohorts {
         require_shared_factors(state, caller, &cohort.formula).await?;
     }
@@ -321,6 +327,20 @@ pub(crate) async fn store_config(
             .and_then(Value::as_str)
             .unwrap_or(UNLABELLED_SCORING_VERSION);
         config.scoring_version = Some(kept.to_owned());
+    }
+    if let Some(newest) = state
+        .scoring()
+        .latest_any()
+        .await
+        .map_err(|error| store_error(&error))?
+        && crate::domain::scoring::plan::is_v2_document(&newest.document)
+        && let Ok(plan) = crate::domain::scoring::plan::ScoringPlan::parse(newest.document)
+        && !plan.safe_v1_projection()
+    {
+        return Err(ScoringApiError::invalid_field(
+            "config",
+            "a v1 config cannot replace a cohort plan".to_owned(),
+        ));
     }
     require_shared_factors(state, caller, &config).await?;
     let document = serde_json::to_value(&config).map_err(|error| {
@@ -646,88 +666,162 @@ async fn published_cohort_run(
     by: &str,
     request: &RecalculateRequest,
 ) -> Result<Option<Value>, CanonicalError> {
-    if request.dry_run {
-        return Ok(None);
+    match plan_for_publish(state, caller, request).await? {
+        PublishPlan::NoActivePlan => Ok(Some(json!({
+            "published": false,
+            "skipped": true,
+            "reason": "no_active_plan",
+            "scored": 0,
+            "dry_run": request.dry_run,
+        }))),
+        PublishPlan::Ready { version, plan, v2 } => {
+            if request.dry_run && !v2 {
+                return Ok(None);
+            }
+            let mut body = super::scoring_cohorts::publish_cohort_run(
+                state,
+                caller,
+                by,
+                version,
+                &plan,
+                request,
+                "published",
+            )
+            .await?;
+            if request.dry_run {
+                body["dry_run"] = json!(true);
+                body["published"] = json!(false);
+            }
+            Ok(Some(body))
+        }
     }
-    let (version, plan) = plan_for_publish(state, caller, request).await?;
-    super::scoring_cohorts::publish_cohort_run(
-        state,
-        caller,
-        by,
-        version,
-        &plan,
-        request,
-        "published",
-    )
-    .await
-    .map(Some)
+}
+
+enum PublishPlan {
+    Ready {
+        version: Option<u64>,
+        plan: Box<crate::domain::scoring::plan::ScoringPlan>,
+        v2: bool,
+    },
+    NoActivePlan,
 }
 
 async fn plan_for_publish(
     state: &AppState,
     caller: &Caller,
     request: &RecalculateRequest,
-) -> Result<(Option<u64>, crate::domain::scoring::plan::ScoringPlan), CanonicalError> {
+) -> Result<PublishPlan, CanonicalError> {
     let stored = match request.config_version {
-        Some(version) => state
-            .scoring()
-            .config(version)
-            .await
-            .map_err(|error| store_error(&error))?
-            .ok_or_else(|| {
-                ScoringApiError::missing(
-                    "config",
-                    "that scoring config version was not found".to_owned(),
-                )
-            })?,
-        None => {
-            if let Some(version) = state
+        Some(version) => Some(
+            state
                 .scoring()
-                .active_version()
+                .config(version)
                 .await
                 .map_err(|error| store_error(&error))?
-                && let Some(active) = state
-                    .scoring()
-                    .config(version)
-                    .await
-                    .map_err(|error| store_error(&error))?
-            {
-                active
-            } else if let Some(latest) = state
-                .scoring()
-                .latest_config()
-                .await
-                .map_err(|error| store_error(&error))?
-            {
-                latest
-            } else {
-                return Ok((
-                    None,
-                    with_label(
-                        crate::domain::scoring::plan::from_v1(default_config()),
-                        default_config().label(),
-                    ),
-                ));
-            }
-        }
+                .ok_or_else(|| {
+                    ScoringApiError::missing(
+                        "config",
+                        "that scoring config version was not found".to_owned(),
+                    )
+                })?,
+        ),
+        None => match choose_saved_plan(state).await? {
+            SavedChoice::Inactive => return Ok(PublishPlan::NoActivePlan),
+            SavedChoice::Missing => None,
+            SavedChoice::Config(config) => Some(config),
+        },
+    };
+    let Some(stored) = stored else {
+        return Ok(PublishPlan::Ready {
+            version: None,
+            plan: Box::new(with_label(
+                crate::domain::scoring::plan::from_v1(default_config()),
+                default_config().label(),
+            )),
+            v2: false,
+        });
     };
     if crate::domain::scoring::plan::is_v2_document(&stored.document) {
         let plan = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
             .map_err(|error| config_error(&error))?;
-        return Ok((Some(stored.version), plan));
+        return Ok(PublishPlan::Ready {
+            version: Some(stored.version),
+            plan: Box::new(plan),
+            v2: true,
+        });
     }
     let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
     let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
-    let version = if relabelled {
+    let version = if relabelled && !request.dry_run {
         store_config(state, caller, config.clone(), Some(stored.version)).await?
     } else {
         stored.version
     };
     let label = config.label().to_owned();
-    Ok((
-        Some(version),
-        with_label(crate::domain::scoring::plan::from_v1(config), &label),
-    ))
+    Ok(PublishPlan::Ready {
+        version: Some(version),
+        plan: Box::new(with_label(
+            crate::domain::scoring::plan::from_v1(config),
+            &label,
+        )),
+        v2: false,
+    })
+}
+
+enum SavedChoice {
+    Missing,
+    Inactive,
+    Config(crate::store::scoring::StoredConfig),
+}
+
+async fn choose_saved_plan(state: &AppState) -> Result<SavedChoice, CanonicalError> {
+    let newest = state
+        .scoring()
+        .latest_any()
+        .await
+        .map_err(|error| store_error(&error))?;
+    if newest
+        .as_ref()
+        .is_some_and(|config| crate::domain::scoring::plan::is_v2_document(&config.document))
+    {
+        let Some((version, _)) = active_v2_plan(state).await? else {
+            return Ok(SavedChoice::Inactive);
+        };
+        let stored = state
+            .scoring()
+            .config(version)
+            .await
+            .map_err(|error| store_error(&error))?;
+        return Ok(stored.map_or(SavedChoice::Inactive, SavedChoice::Config));
+    }
+    Ok(newest.map_or(SavedChoice::Missing, SavedChoice::Config))
+}
+
+fn write_saved_plan(document: &mut Value, plan: &crate::domain::scoring::plan::ScoringPlan) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    object.insert("schema_version".to_owned(), Value::from(2));
+    object.insert(
+        "scoring_compat_id".to_owned(),
+        Value::String(plan.scoring_compat_id.clone()),
+    );
+    object.insert(
+        "retired_cohort_ids".to_owned(),
+        serde_json::to_value(&plan.retired_cohort_ids).unwrap_or(Value::Null),
+    );
+    let Some(cohorts) = object.get_mut("cohorts").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for cohort in cohorts {
+        let Some(id) = cohort.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(found) = plan.cohorts.iter().find(|item| item.id == id) else {
+            continue;
+        };
+        cohort["formula_revision"] = Value::from(found.formula_revision);
+    }
 }
 
 fn with_label(
@@ -792,11 +886,7 @@ async fn read_cohort_run(
         let in_run = document["members"]
             .as_array()
             .is_some_and(|members| members.iter().any(|member| member["person_id"] == person));
-        if in_run && !person_visible(person, &visible) {
-            return Err(ScoringApiError::forbidden(
-                "the caller cannot see this person",
-            ));
-        }
+        guard_person(state, headers, person, &visible, in_run).await?;
         let Some(detail) =
             super::scoring_cohorts::cohort_detail(document, person, &visible, baseline.as_deref())
         else {
@@ -840,6 +930,8 @@ async fn v1_cohort_list(
         .collect();
     let report = view_for(&report, &shown);
     if let Some(person) = person {
+        let in_run = report.people.iter().any(|item| item.id == person);
+        guard_person(state, headers, person, &visible, in_run).await?;
         let found = report
             .people
             .iter()
@@ -1483,6 +1575,39 @@ fn shown_optional(show: bool, value: Value) -> Value {
     if show { value } else { Value::Null }
 }
 
+async fn guard_person(
+    state: &AppState,
+    headers: &HeaderMap,
+    person: &str,
+    visible: &HashSet<PersonId>,
+    in_run: bool,
+) -> Result<(), CanonicalError> {
+    let parsed = PersonId::parse(person).ok_or_else(|| {
+        ScoringApiError::invalid_field("person", "person is a person id".to_owned())
+    })?;
+    if visible.contains(&parsed) {
+        return Ok(());
+    }
+    let bearer = Bearer::forwarded(headers)?;
+    let allowed = state
+        .identity()
+        .visible(&bearer, &[parsed])
+        .await
+        .map_err(|error| identity_error(&error))?;
+    if !allowed.contains(&parsed) {
+        return Err(ScoringApiError::forbidden(
+            "the caller cannot see this person",
+        ));
+    }
+    if !in_run {
+        return Err(ScoringApiError::missing(
+            "person",
+            "this person is not in the run".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
     PersonId::parse(id).is_some_and(|person| visible.contains(&person))
 }
@@ -1646,6 +1771,7 @@ mod tests {
     const REPORT: &str = "00000000-0000-4000-8000-000000000002";
     const INDIRECT: &str = "00000000-0000-4000-8000-000000000003";
     const STRANGER: &str = "00000000-0000-4000-8000-000000000004";
+    const HIDDEN: &str = "00000000-0000-4000-8000-000000000097";
 
     fn input(id: &str, value: f64) -> InputPerson {
         let mut factors = BTreeMap::new();
@@ -1661,6 +1787,7 @@ mod tests {
     fn state() -> AppState {
         let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
         let stranger = Uuid::parse_str(STRANGER).unwrap_or(Uuid::nil());
+        let hidden = Uuid::parse_str(HIDDEN).unwrap_or(Uuid::nil());
         AppState::new(
             MetricRunner::new(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(
@@ -1671,7 +1798,7 @@ mod tests {
             ),
             Arc::new(MemoryDefinitions::new()),
             ChatClient::keyless(),
-            IdentityClient::admin(manager).with_strangers(&[stranger]),
+            IdentityClient::admin(manager).with_strangers(&[stranger, hidden]),
             crate::api::Datasets::offline("http://offline.invalid"),
             Catalog::fixed(Vec::new()),
         )
@@ -2687,13 +2814,272 @@ mod tests {
         let (status, v1) = send(app.clone(), "GET", "/v1/scoring?schema=v1", None).await;
         assert_eq!(status, StatusCode::CONFLICT, "{v1}");
         let (status, one) = send(
-            app,
+            app.clone(),
             "GET",
             "/v1/scoring?schema=v1&cohort_id=developer",
             None,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{one}");
+        let document = latest.map_or(Value::Null, |run| run.document);
+        check_saved_list(app, &document).await;
+    }
+
+    async fn check_saved_list(app: axum::Router, document: &Value) {
+        let members = document["members"].as_array().cloned().unwrap_or_default();
+        assert!(
+            members.iter().any(|member| {
+                member["person_id"] == MANAGER
+                    && member["formula_revision"] == 1
+                    && member["scoring_compat_id"].is_string()
+            }),
+            "{members:?}"
+        );
+        assert!(
+            members
+                .iter()
+                .any(|member| member["person_id"] == REPORT && member["formula_revision"].is_null()),
+            "{members:?}"
+        );
+        let mut hidden_ranks = document.clone();
+        hidden_ranks["show_ranks"] = serde_json::json!(false);
+        let mut visible = std::collections::HashSet::new();
+        if let Some(person) = crate::domain::access::PersonId::parse(MANAGER) {
+            visible.insert(person);
+        }
+        if let Some(person) = crate::domain::access::PersonId::parse(INDIRECT) {
+            visible.insert(person);
+        }
+        let listed = crate::api::scoring_cohorts::cohort_list(&hidden_ranks, &visible, None);
+        let rows = listed["people"].as_array().cloned().unwrap_or_default();
+        assert!(
+            rows.iter().all(|person| person["rank"].is_null()),
+            "{rows:?}"
+        );
+        let (hidden_status, hidden_body) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={HIDDEN}"),
+            None,
+        )
+        .await;
+        assert_eq!(hidden_status, StatusCode::FORBIDDEN, "{hidden_body}");
+        let (missing_status, missing_body) = send(
+            app,
+            "GET",
+            "/v1/scoring?person=00000000-0000-4000-8000-000000000098",
+            None,
+        )
+        .await;
+        assert_eq!(missing_status, StatusCode::NOT_FOUND, "{missing_body}");
+    }
+
+    #[tokio::test]
+    async fn a_manual_run_keeps_dry_run_the_chosen_plan_and_an_empty_result() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, second) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("1.2")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        let _ = state.scoring().activate(1, "admin").await;
+        let (status, dry) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(
+                serde_json::json!({"dry_run": true, "config_version": 2}),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{dry}");
+        assert_eq!(dry["dry_run"], true, "{dry}");
+        assert_eq!(dry["scoring_version"], "1.2", "{dry}");
+        let (status, missing) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let (status, chosen) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"config_version": 2}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{chosen}");
+        assert_eq!(chosen["config_version"], 2, "{chosen}");
+        let thin = state
+            .scoring()
+            .insert_config(&sample(5, 100), "admin", None)
+            .await
+            .unwrap_or(0);
+        let (status, empty) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"config_version": thin}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{empty}");
+        state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+        let (status, skipped) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{skipped}");
+        assert_eq!(skipped["reason"], "no_active_plan", "{skipped}");
+        let latest = state.scoring().latest_run().await.ok().flatten();
+        assert_eq!(
+            latest
+                .as_ref()
+                .and_then(|run| run.document["config_version"].as_u64()),
+            Some(2),
+            "{latest:?}"
+        );
+        let caller = crate::domain::access::Caller::administrator(
+            crate::domain::access::PersonId::new(Uuid::nil()),
+        );
+        let config = crate::domain::scoring::ScoringConfig::parse(sample(2, 100))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let refused = super::store_config(&state, &caller, config, None).await;
+        assert!(refused.is_err(), "{refused:?}");
+    }
+
+    #[tokio::test]
+    async fn a_day_one_delta_uses_the_snapshot_assignment() {
+        let state = Arc::new(changed_prior());
+        let mut body = two_cohort_plan();
+        if let Some(overrides) = body["person_overrides"].as_array_mut() {
+            overrides.push(serde_json::json!({
+                "person_id": REPORT,
+                "cohort_id": "developer",
+                "reason": "example"
+            }));
+        }
+        let plan = crate::domain::scoring::plan::ScoringPlan::parse(body)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let caller = crate::domain::access::Caller::administrator(
+            crate::domain::access::PersonId::new(Uuid::nil()),
+        );
+        let request = crate::api::scoring_nightly::nightly_request(day("2026-12-03"));
+        let snapshot_id = "snapshot-day-1";
+        let inserted = state
+            .scoring()
+            .insert_run(
+                snapshot_id,
+                &serde_json::json!({
+                    "run_id": snapshot_id,
+                    "schema_version": 2,
+                    "kind": "snapshot",
+                    "from": request.compare_from,
+                    "to": request.compare_to,
+                    "scoring_compat_id": plan.scoring_compat_id,
+                    "members": [
+                        {"person_id": MANAGER, "cohort_id": "sales"},
+                        {"person_id": INDIRECT, "cohort_id": "developer"},
+                        {"person_id": REPORT, "cohort_id": "developer"}
+                    ]
+                }),
+                "system",
+            )
+            .await;
+        assert!(inserted.is_ok(), "{inserted:?}");
+        let published = crate::api::scoring_cohorts::publish_cohort_run(
+            &state,
+            &caller,
+            "system",
+            Some(1),
+            &plan,
+            &request,
+            "published",
+        )
+        .await;
+        assert!(published.is_ok(), "{published:?}");
+        let latest = state.scoring().latest_run().await.ok().flatten();
+        let document = latest
+            .as_ref()
+            .map_or(Value::Null, |run| run.document.clone());
+        assert_eq!(document["baseline_run_id"], snapshot_id, "{document}");
+        let people = document["cohorts"]
+            .as_array()
+            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
+            .and_then(|cohort| cohort["report"]["people"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        let manager = people.iter().find(|person| person["id"] == MANAGER);
+        assert!(
+            manager.is_some_and(|person| person["change"].is_null()),
+            "{people:?}"
+        );
+        let indirect = people.iter().find(|person| person["id"] == INDIRECT);
+        assert!(
+            indirect.is_some_and(|person| person["change"].is_object()),
+            "{people:?}"
+        );
+        let mut moved = two_cohort_plan();
+        moved["cohorts"][0]["formula"]["winsor_low"] = serde_json::json!(5);
+        let other = crate::domain::scoring::plan::ScoringPlan::parse(moved)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let again = crate::api::scoring_cohorts::publish_cohort_run(
+            &state,
+            &caller,
+            "system",
+            Some(1),
+            &other,
+            &request,
+            "published",
+        )
+        .await;
+        assert!(again.is_ok(), "{again:?}");
+        let latest = state.scoring().latest_run().await.ok().flatten();
+        let document = latest.map_or(Value::Null, |run| run.document);
+        assert!(document.get("baseline_run_id").is_none(), "{document}");
+        let changes = document["cohorts"]
+            .as_array()
+            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
+            .and_then(|cohort| cohort["report"]["people"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            changes.iter().all(|person| person["change"].is_null()),
+            "{changes:?}"
+        );
+    }
+
+    fn changed_prior() -> AppState {
+        let mut ready = state();
+        ready = ready.with_preset_scores(PresetReadings {
+            now: vec![
+                input(MANAGER, 1.0),
+                input(REPORT, 2.0),
+                input(INDIRECT, 3.0),
+                input(STRANGER, 4.0),
+            ],
+            prior: vec![
+                input(MANAGER, 9.0),
+                input(REPORT, 8.0),
+                input(INDIRECT, 1.0),
+                input(STRANGER, 7.0),
+            ],
+        });
+        ready
     }
 
     fn two_cohort_plan() -> Value {
@@ -2722,7 +3108,7 @@ mod tests {
                     "id": "sales",
                     "label": "Sales",
                     "job_titles": ["Account Executive"],
-                    "formula": one_metric_formula()
+                    "formula": sales_formula()
                 }
             ]
         })
@@ -2754,5 +3140,12 @@ mod tests {
             }],
             "context": []
         })
+    }
+
+    fn sales_formula() -> Value {
+        let mut formula = one_metric_formula();
+        formula["pillars"][0]["id"] = serde_json::json!("revenue");
+        formula["pillars"][0]["label"] = serde_json::json!("Revenue");
+        formula
     }
 }
