@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::IdentityClient;
 
-const PAGE_SIZE: usize = 500;
+const IDENTITY_MAX_PAGE_SIZE: usize = 500;
 
 // INVARIANT: the matches are bound into a ClickHouse query, which refuses one
 // past `max_query_size` (256 KiB by default, about 6,500 ids).
@@ -52,7 +52,7 @@ impl IdentityClient {
         needle: &str,
         bearer: &Bearer,
     ) -> anyhow::Result<Vec<Uuid>> {
-        let limit = PAGE_SIZE.to_string();
+        let limit = IDENTITY_MAX_PAGE_SIZE.to_string();
         let mut found = Vec::new();
         let mut cursor: Option<String> = None;
 
