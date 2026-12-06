@@ -269,7 +269,7 @@ describe("MetricsTable header", () => {
 });
 
 describe("MetricsTable info button", () => {
-  it("tells what a built-in metric is about from the button beside its column title", async () => {
+  it("offers no info button on a built-in column, even one with a description", () => {
     const days = {
       ...metaFor("collab.meeting_hours"),
       label: "Active days",
@@ -277,7 +277,6 @@ describe("MetricsTable info button", () => {
       explanation: "A day counts once, however many commits it has.",
       period: { view: "period", values: [] },
     } as NormalizedMetricResult;
-    const user = userEvent.setup();
     render(
       <MetricsTable
         rows={[]}
@@ -291,12 +290,7 @@ describe("MetricsTable info button", () => {
       />
     );
 
-    await user.click(screen.getByRole("button", { name: "About Active days" }));
-
-    expect(screen.getByText("Days with at least one commit.")).toBeInTheDocument();
-    expect(
-      screen.getByText("A day counts once, however many commits it has.")
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "About Active days" })).not.toBeInTheDocument();
   });
 });
 

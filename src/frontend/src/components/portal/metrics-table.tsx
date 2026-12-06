@@ -27,7 +27,6 @@ import {
   type CombinedColumn,
 } from "@/lib/portal/metrics-view-combined";
 import {
-  aboutMetric,
   columnFormula,
   formulaUnit,
   type MetricAbout,
@@ -121,7 +120,6 @@ export function MetricsTable({
             {keys.map((key) => {
               const result = byKey.get(key);
               const definition = personal.get(key);
-              const about = aboutMetric(definition, result);
               const label = definition?.label ?? result?.label ?? key;
               const direction = sort?.key === key ? sort.direction : undefined;
               return (
@@ -171,7 +169,7 @@ export function MetricsTable({
                         <ArrowUp className="size-3 shrink-0" aria-hidden />
                       ) : null}
                     </button>
-                    {about ? <MetricInfo metric={about} /> : null}
+                    {definition ? <MetricInfo metric={definition} /> : null}
                   </div>
                 </th>
               );
