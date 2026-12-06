@@ -153,6 +153,8 @@ models:
   - name: youtrack__issue_field_snapshot
     description: "Every field of every observed YouTrack issue snapshot."
     columns:
+      - name: field_rank
+        description: "Rank of the field id among the field ids of its snapshot, from 1."
       - name: insight_tenant_id
         description: "Canonical tenant the row belongs to; never NULL or empty."
         tests:
