@@ -26,7 +26,7 @@ vi.mock("@/queries/identity-me", () => ({
   }),
 }));
 
-import { useViewerReach } from "./use-viewer-reach";
+import { useViewerReach, viewerSeesOthers, type ViewerReach } from "./use-viewer-reach";
 
 function person(id: string, managerPersonId: string | null = null): PeopleListItem {
   return {
@@ -84,6 +84,31 @@ describe("useViewerReach", () => {
     const { result } = renderHook(() => useViewerReach());
 
     expect(result.current.canSeeOthers).toBe(false);
+  });
+
+  it.each<[string, ViewerReach, boolean]>([
+    [
+      "a resolved viewer who can see other people",
+      { canSeeOthers: true, isManager: true, isPending: false, isError: false },
+      true,
+    ],
+    [
+      "a resolved viewer who cannot see other people",
+      { canSeeOthers: false, isManager: false, isPending: false, isError: false },
+      false,
+    ],
+    [
+      "a pending answer, even when the last value can see other people",
+      { canSeeOthers: true, isManager: true, isPending: true, isError: false },
+      false,
+    ],
+    [
+      "an errored answer",
+      { canSeeOthers: false, isManager: false, isPending: true, isError: true },
+      false,
+    ],
+  ])("sees others: %s", (_case, reach, expected) => {
+    expect(viewerSeesOthers(reach), `case: ${_case}`).toBe(expected);
   });
 
   it("waits rather than deciding while either answer is in flight", () => {

@@ -236,24 +236,51 @@ describe("manageLandingItem", () => {
 });
 
 describe("peopleItemsFor", () => {
+  const open = { canSeeOthers: true, scoringList: true };
+
   it("names the team views for an organisation with reporting lines", () => {
-    const items = peopleItemsFor(false);
+    const items = peopleItemsFor(false, EMPTY_NAV_POLICY, open);
 
     expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
     expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["My team", "Roster · by role", "Metrics view", "Work profiles"]);
   });
 
   it("names the same views for an organisation with no reporting lines", () => {
-    const items = peopleItemsFor(true);
+    const items = peopleItemsFor(true, EMPTY_NAV_POLICY, open);
 
     expect(items.map((item) => item.id)).toEqual(["roster", "employees", "metrics", "scoring"]);
     expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Work profiles"]);
   });
 
+  it.each([false, true])(
+    "hides the team roll-up when the caller omits the gate (flat: %s)",
+    (flat) => {
+      const items = peopleItemsFor(flat);
+
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
+      expect(resolveText(i18n.t, items[1]!.label), `flat=${flat}`).toBe("Work profile");
+    },
+  );
+
+  it.each([false, true])(
+    "keeps Metrics view and Work profiles for a viewer with no cohort (flat: %s)",
+    (flat) => {
+      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false });
+
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics", "scoring"]);
+      expect(items.map((item) => resolveText(i18n.t, item.label)), `flat=${flat}`).toEqual([
+        "Metrics view",
+        "Work profile",
+      ]);
+    },
+  );
+
   it.each([false, true])("lists a planned Scoring only while planned sections are on (flat: %s)", (flat) => {
     const policy = parseNavPolicy({ planned: ["zone:people/item:scoring"] });
     const ids = (showPlanned: boolean) =>
-      orderByReadiness(peopleItemsFor(flat, policy), showPlanned).map((item) => item.id);
+      orderByReadiness(peopleItemsFor(flat, policy, { canSeeOthers: true }), showPlanned).map(
+        (item) => item.id,
+      );
 
     expect(ids(false)).toEqual(["roster", "employees", "metrics"]);
     expect(ids(true)).toEqual(["roster", "employees", "metrics", "scoring"]);

@@ -31,7 +31,8 @@ export function useZoneNav(): ZoneNav {
 
   const zones = ZONES.filter((z) => {
     if (zoneHidden(z.id) || (zoneIsPlanned(z) && !showPlanned)) return false;
-    if (ZONES_FOR_EVERYONE.has(z.id)) return true;
+    // INVARIANT: every viewer keeps the people zone. The team roll-up stays behind canSeeOthers.
+    if (ZONES_FOR_EVERYONE.has(z.id) || z.id === "people") return true;
 
     return orgZonesVisible || (z.id === "manage" && isAdmin);
   });

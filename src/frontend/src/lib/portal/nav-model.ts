@@ -317,14 +317,41 @@ const FLAT_PEOPLE_ITEMS: PeopleItems = [
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
+const TEAM_ROLLUP_IDS: ReadonlySet<string> = new Set(["roster", "employees"]);
+
+export interface PeopleItemGates {
+  canSeeOthers: boolean;
+  scoringList?: boolean;
+}
+
 export function peopleItemsFor(
   isFlat: boolean,
-  policy: InstanceNavPolicy = navPolicy()
+  policy: InstanceNavPolicy = navPolicy(),
+  gates: PeopleItemGates = { canSeeOthers: false },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
+  const scoringList = gates.scoringList ?? false;
+  // INVARIANT: roster and employees are the team roll-up.
+  // A caller who omits the gate does not see them.
+  // The scoring label stays singular until scoringList is set.
   return items
-    .filter((item) => !itemHidden("people", item.id, policy))
-    .map((item) => withConfigReadiness("people", item, policy));
+    .filter(
+      (item) =>
+        (gates.canSeeOthers || !TEAM_ROLLUP_IDS.has(item.id)) &&
+        !itemHidden("people", item.id, policy),
+    )
+    .map((item) =>
+      withConfigReadiness(
+        "people",
+        item.id === "scoring"
+          ? {
+              ...item,
+              label: { key: scoringList ? "nav.items.scoring" : "nav.items.scoring_own" },
+            }
+          : item,
+        policy,
+      ),
+    );
 }
 
 export interface ManageGates {

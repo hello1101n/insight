@@ -12,6 +12,8 @@ import {
 export type LandingDecision =
   { kind: "wait" } | { kind: "keep" } | { kind: "reset" };
 
+const OWN_PEOPLE_PAGES: ReadonlySet<string> = new Set(["metrics", "scoring"]);
+
 export function landingDecision(args: {
   zone: string | null;
   mgrPending: boolean;
@@ -20,12 +22,27 @@ export function landingDecision(args: {
   isAdmin: boolean;
   homeShown: boolean;
   ownPage?: boolean;
+  peopleItem?: string | null;
 }): LandingDecision {
-  const { zone, mgrPending, canSeeOthers, adminPending, isAdmin, homeShown, ownPage } =
-    args;
+  const {
+    zone,
+    mgrPending,
+    canSeeOthers,
+    adminPending,
+    isAdmin,
+    homeShown,
+    ownPage,
+    peopleItem,
+  } = args;
 
   if (zone === "overview" && !homeShown) return { kind: "reset" };
-  if (zone == null || ZONES_FOR_EVERYONE.has(zone) || (zone === "people" && ownPage)) {
+  // INVARIANT: an IC keeps Metrics view and Work profiles. The team roll-up waits for reach.
+  const ownPeoplePage =
+    zone === "people" &&
+    ownPage &&
+    peopleItem != null &&
+    OWN_PEOPLE_PAGES.has(peopleItem);
+  if (ownPeoplePage || zone == null || ZONES_FOR_EVERYONE.has(zone)) {
     return { kind: "keep" };
   }
   if (mgrPending) return { kind: "wait" };
