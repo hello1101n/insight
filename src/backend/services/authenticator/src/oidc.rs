@@ -16,6 +16,7 @@ use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
 use crate::identity::IdpIdentity;
 
 pub(crate) const IDP_HTTP_TIMEOUT_SECS: u64 = 10;
+const REFRESH_METADATA_MAX_AGE_SECS: u64 = 900;
 
 pub struct AuthorizeStart {
     pub url: String,
@@ -72,7 +73,13 @@ pub struct OidcClient {
     resolve_by: ResolveBy,
     http: reqwest::Client,
     // INVARIANT: refresh-only; logins rediscover, so an id_token is never checked against a stale JWKS.
-    refresh_metadata: Mutex<Option<CoreProviderMetadata>>,
+    refresh_metadata: Mutex<Option<DiscoveredMetadata>>,
+}
+
+#[derive(Debug)]
+struct DiscoveredMetadata {
+    metadata: CoreProviderMetadata,
+    discovered_at: Instant,
 }
 
 impl OidcClient {
@@ -123,16 +130,25 @@ impl OidcClient {
     }
 
     async fn metadata_for_refresh(&self) -> anyhow::Result<CoreProviderMetadata> {
-        let cached = self.cached_refresh_metadata().clone();
-        if let Some(metadata) = cached {
+        let max_age = std::time::Duration::from_secs(REFRESH_METADATA_MAX_AGE_SECS);
+        let fresh = self
+            .cached_refresh_metadata()
+            .as_ref()
+            .filter(|cached| cached.discovered_at.elapsed() < max_age)
+            .map(|cached| cached.metadata.clone());
+        if let Some(metadata) = fresh {
             return Ok(metadata);
         }
-        let discovered = self.metadata().await?;
-        *self.cached_refresh_metadata() = Some(discovered.clone());
-        Ok(discovered)
+
+        let metadata = self.metadata().await?;
+        *self.cached_refresh_metadata() = Some(DiscoveredMetadata {
+            metadata: metadata.clone(),
+            discovered_at: Instant::now(),
+        });
+        Ok(metadata)
     }
 
-    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<CoreProviderMetadata>> {
+    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<DiscoveredMetadata>> {
         self.refresh_metadata
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

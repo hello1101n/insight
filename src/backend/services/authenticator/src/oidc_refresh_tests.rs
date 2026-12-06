@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::Instant;
 
-use super::{OidcClient, RefreshOutcome, build_http};
+use super::{OidcClient, REFRESH_METADATA_MAX_AGE_SECS, RefreshOutcome, build_http};
 use crate::config::IdpConfig;
 
 type R = Result<(), Box<dyn Error>>;
@@ -130,6 +130,37 @@ async fn a_refresh_reuses_the_provider_metadata_an_earlier_refresh_discovered() 
         calls.counts(),
         (1, 1, 2),
         "(discovery, JWKS, token) calls for two refreshes"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refresh_rediscovers_once_the_cached_metadata_outlives_its_age() -> R {
+    let (client, calls) = client_of_mock_idp(0).await?;
+
+    let first = refresh(&client).await;
+    let too_old = Instant::now()
+        .checked_sub(Duration::from_secs(REFRESH_METADATA_MAX_AGE_SECS + 1))
+        .ok_or("clock too close to its origin")?;
+    client
+        .cached_refresh_metadata()
+        .as_mut()
+        .ok_or("the first refresh should cache the metadata it discovered")?
+        .discovered_at = too_old;
+    let second = refresh(&client).await;
+
+    assert!(
+        matches!(first, RefreshOutcome::Refreshed { .. }),
+        "first refresh: {first:?}"
+    );
+    assert!(
+        matches!(second, RefreshOutcome::Refreshed { .. }),
+        "second refresh: {second:?}"
+    );
+    assert_eq!(
+        calls.counts(),
+        (2, 2, 2),
+        "(discovery, JWKS, token) calls when the cached metadata outlived its age"
     );
     Ok(())
 }
