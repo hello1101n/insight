@@ -38,6 +38,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
+UNKNOWN_PERSON_PREFIX = "unknown-"
+
+
 def person_id_for(*parts: str) -> str:
     digest = hashlib.sha256(f"identity-stub:{':'.join(parts)}".encode()).digest()
     return str(uuid.UUID(bytes=digest[:16]))
@@ -147,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        if value.startswith("unknown-"):
+        if value.startswith(UNKNOWN_PERSON_PREFIX):
             self.send_response(404)
             self.end_headers()
             return

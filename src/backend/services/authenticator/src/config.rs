@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
+use secrecy::SecretString;
 use serde::Deserialize;
-
-const REDACTED_SECRET: &str = "<redacted>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,39 +17,27 @@ pub enum ResolveBy {
     Email,
 }
 
-#[derive(Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostIdpConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: String,
-    pub redirect_uri: String,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret: Option<SecretString>,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub redirect_uri: Option<String>,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "default_tenant_id")]
     pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
 }
 
-impl std::fmt::Debug for HostIdpConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HostIdpConfig")
-            .field("issuer_url", &self.issuer_url)
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED_SECRET)
-            .field("redirect_uri", &self.redirect_uri)
-            .field(
-                "retired_default_tenant_id",
-                &self.retired_default_tenant_id.is_some(),
-            )
-            .finish()
-    }
-}
-
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IdpConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: String,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret: Option<SecretString>,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "tenant_claim")]
     pub retired_tenant_claim: Option<serde::de::IgnoredAny>,
@@ -63,7 +50,8 @@ pub struct IdpConfig {
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "default_tenant_id")]
     pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
-    pub extra_ca_cert_path: String,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub extra_ca_cert_path: Option<String>,
     #[serde(deserialize_with = "de_hosts")]
     pub hosts: HashMap<String, HostIdpConfig>,
     pub refresh_enabled: bool,
@@ -74,52 +62,19 @@ pub struct IdpConfig {
     pub refresh_due_jitter_seconds: u64,
 }
 
-impl std::fmt::Debug for IdpConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IdpConfig")
-            .field("issuer_url", &self.issuer_url)
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED_SECRET)
-            .field("retired_tenant_claim", &self.retired_tenant_claim.is_some())
-            .field("source_type", &self.source_type)
-            .field("external_id_claim", &self.external_id_claim)
-            .field("resolve_by", &self.resolve_by)
-            .field("provision_on_login", &self.provision_on_login)
-            .field(
-                "retired_default_tenant_id",
-                &self.retired_default_tenant_id.is_some(),
-            )
-            .field("extra_ca_cert_path", &self.extra_ca_cert_path)
-            .field("hosts", &self.hosts)
-            .field("refresh_enabled", &self.refresh_enabled)
-            .field(
-                "refresh_safety_margin_seconds",
-                &self.refresh_safety_margin_seconds,
-            )
-            .field("refresh_concurrency", &self.refresh_concurrency)
-            .field("no_refresh_token_policy", &self.no_refresh_token_policy)
-            .field("refresher_tick_seconds", &self.refresher_tick_seconds)
-            .field(
-                "refresh_due_jitter_seconds",
-                &self.refresh_due_jitter_seconds,
-            )
-            .finish()
-    }
-}
-
 impl Default for IdpConfig {
     fn default() -> Self {
         Self {
             issuer_url: String::new(),
             client_id: String::new(),
-            client_secret: String::new(),
+            client_secret: None,
             retired_tenant_claim: None,
             source_type: String::new(),
             external_id_claim: "sub".to_owned(),
             resolve_by: ResolveBy::ExternalId,
             provision_on_login: false,
             retired_default_tenant_id: None,
-            extra_ca_cert_path: String::new(),
+            extra_ca_cert_path: None,
             hosts: HashMap::new(),
             refresh_enabled: true,
             refresh_safety_margin_seconds: 60,
@@ -267,7 +222,7 @@ pub struct AuthenticatorConfig {
     pub redirect_uri: String,
     #[serde(deserialize_with = "de_list")]
     pub oidc_scopes: Vec<String>,
-    pub default_return_to: String,
+    pub default_return_to: SiteRelativePath,
     pub return_to_prefix: String,
 
     pub csrf_origins: Vec<String>,
@@ -277,7 +232,8 @@ pub struct AuthenticatorConfig {
     pub backchannel_clock_skew_seconds: u64,
     pub backchannel_token_max_age_seconds: u64,
     pub admin_revoke_roles: Vec<String>,
-    pub override_enabled: bool,
+    #[serde(rename = "override_enabled")]
+    pub dev_impersonation_enabled: bool,
 
     pub redis_url: String,
     pub signing_keys_path: String,
@@ -290,6 +246,33 @@ pub struct AuthenticatorConfig {
     pub service_tokens: ServiceTokensConfig,
 
     pub mcp_oauth: McpOAuthConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SiteRelativePath(String);
+
+impl SiteRelativePath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SiteRelativePath {
+    type Error = &'static str;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        let site_relative = path.starts_with('/')
+            && !path.starts_with("//")
+            && !path.contains('#')
+            && !path.chars().any(char::is_control);
+        if site_relative {
+            Ok(Self(path))
+        } else {
+            Err("default_return_to must be a site-relative path without a fragment")
+        }
+    }
 }
 
 fn de_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -307,6 +290,15 @@ fn de_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Err
             .map(str::to_owned)
             .collect(),
     })
+}
+
+fn empty_as_none<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: From<String>,
+{
+    let raw = String::deserialize(d)?;
+    Ok((!raw.is_empty()).then(|| T::from(raw)))
 }
 
 fn de_hosts<'de, D: serde::Deserializer<'de>>(
@@ -347,7 +339,7 @@ impl Default for AuthenticatorConfig {
                 "email".to_owned(),
                 "profile".to_owned(),
             ],
-            default_return_to: "/".to_owned(),
+            default_return_to: SiteRelativePath("/".to_owned()),
             return_to_prefix: String::new(),
             csrf_origins: Vec::new(),
             janitor_interval_seconds: 30,
@@ -356,7 +348,7 @@ impl Default for AuthenticatorConfig {
             backchannel_clock_skew_seconds: 60,
             backchannel_token_max_age_seconds: 300,
             admin_revoke_roles: vec!["session_admin".to_owned()],
-            override_enabled: false,
+            dev_impersonation_enabled: false,
             redis_url: String::new(),
             signing_keys_path: String::new(),
             identity_url: String::new(),
@@ -427,14 +419,6 @@ impl AuthenticatorConfig {
                 );
             }
         }
-
-        anyhow::ensure!(
-            self.default_return_to.starts_with('/')
-                && !self.default_return_to.starts_with("//")
-                && !self.default_return_to.contains('#')
-                && !self.default_return_to.chars().any(char::is_control),
-            "default_return_to must be a site-relative path without a fragment"
-        );
 
         let prefix = &self.return_to_prefix;
         anyhow::ensure!(
@@ -660,6 +644,36 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
     }
 
     #[test]
+    fn default_return_to_admits_only_a_site_relative_path_without_a_fragment() {
+        for ok in ["/", "/app?x=1"] {
+            assert!(
+                SiteRelativePath::try_from(ok.to_owned()).is_ok(),
+                "should accept: {ok:?}"
+            );
+        }
+        for bad in ["//evil.example", "/a#b", "https://x", "", "/a\nb"] {
+            assert!(
+                SiteRelativePath::try_from(bad.to_owned()).is_err(),
+                "should reject: {bad:?}"
+            );
+        }
+
+        let refused = serde_yaml::from_str::<AuthenticatorConfig>("default_return_to: //evil");
+        assert!(
+            refused.is_err(),
+            "the config must not load an off-site default"
+        );
+    }
+
+    #[test]
+    fn the_dev_impersonation_switch_keeps_its_operator_key() {
+        let cfg: AuthenticatorConfig =
+            serde_yaml::from_str("override_enabled: true").expect("parses");
+        assert!(cfg.dev_impersonation_enabled);
+        assert!(!AuthenticatorConfig::default().dev_impersonation_enabled);
+    }
+
+    #[test]
     fn resolve_by_defaults_to_external_id() {
         let idp: IdpConfig = serde_yaml::from_str("source_type: faketest").expect("parses");
         assert_eq!(idp.resolve_by, ResolveBy::ExternalId);
@@ -758,6 +772,41 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
         assert!(idp.hosts.is_empty());
 
         assert!(serde_yaml::from_str::<IdpConfig>("hosts: '{broken'").is_err());
+    }
+
+    #[test]
+    fn an_empty_optional_idp_value_reads_as_absent() {
+        use secrecy::ExposeSecret;
+
+        for (yaml, expected) in [
+            ("{}", None),
+            ("{ client_secret: '', redirect_uri: '' }", None),
+            ("{ client_secret: x, redirect_uri: x }", Some("x")),
+        ] {
+            let host: HostIdpConfig = serde_yaml::from_str(yaml).expect("host entry parses");
+            let secret = host.client_secret.as_ref().map(ExposeSecret::expose_secret);
+            assert_eq!(secret, expected, "host client_secret for {yaml}");
+            assert_eq!(
+                host.redirect_uri.as_deref(),
+                expected,
+                "redirect_uri for {yaml}"
+            );
+        }
+
+        for (yaml, expected) in [
+            ("{}", None),
+            ("{ client_secret: '', extra_ca_cert_path: '' }", None),
+            ("{ client_secret: x, extra_ca_cert_path: x }", Some("x")),
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("idp section parses");
+            let secret = idp.client_secret.as_ref().map(ExposeSecret::expose_secret);
+            assert_eq!(secret, expected, "client_secret for {yaml}");
+            assert_eq!(
+                idp.extra_ca_cert_path.as_deref(),
+                expected,
+                "ca path for {yaml}"
+            );
+        }
     }
 
     #[test]
