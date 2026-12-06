@@ -31,7 +31,10 @@ import {
   forEntity,
   type NormalizedMetricResult,
 } from "@/lib/metrics/collection";
-import { activityEventLabel, TYPE_DIMENSION } from "@/lib/metrics/provider-links";
+import {
+  activityEventLabel,
+  TYPE_DIMENSION,
+} from "@/lib/metrics/provider-links";
 import { RecordLink } from "@/components/record-link";
 import { useMetricDaySeries } from "@/queries/metric-day-series";
 import { useMetricDetail } from "@/queries/metric-detail";
@@ -59,7 +62,7 @@ export function MetricActivity({
     ? evidenceSelection(metric.selection, entityId)
     : null;
   const selection = useTypedEvidenceSelection(base);
-  const detail = useMetricDetail(selection, grain === "event");
+  const detail = useMetricDetail(selection, EVENTS_SHOWN, grain === "event");
   const series = useMetricDaySeries(
     selection,
     grain != null && grain !== "event"
@@ -156,7 +159,14 @@ function Body({
     if (detail.data?.not_ready) return <NoDataYet />;
     const rows = detail.data?.rows ?? [];
     if (rows.length === 0) return <NothingRecorded />;
-    return <EventList metric={metric} selection={selection} rows={rows} />;
+    return (
+      <EventList
+        metric={metric}
+        selection={selection}
+        rows={rows}
+        more={detail.data?.next_cursor != null}
+      />
+    );
   }
   if (series.data?.notReady) return <NoDataYet />;
   const readings = series.data?.readings ?? [];
@@ -184,23 +194,23 @@ function EventList({
   metric,
   selection,
   rows,
+  more,
 }: {
   metric: NormalizedMetricResult;
   selection: MetricEvidenceSelection | null;
   rows: NonNullable<ReturnType<typeof useMetricDetail>["data"]>["rows"];
+  more: boolean;
 }) {
   const evidence = useMetricEvidenceOptional();
   const scope = useEvidenceScope();
   const metricKey = metric.selection?.metric_key ?? "";
   const events = useMemo(() => activityEvents(rows), [rows]);
-  const shown = events.slice(0, EVENTS_SHOWN);
-  const rest = events.length - shown.length;
   const typed = events.some((event) => eventType(event.values) != null);
 
   return (
     <div className="flex flex-col gap-1">
       <ul className="flex flex-col">
-        {shown.map((event, index) => {
+        {events.map((event, index) => {
           const links = event.links ?? {};
           const label = activityEventLabel(metricKey, event.ref, event.title);
           return (
@@ -237,7 +247,7 @@ function EventList({
           );
         })}
       </ul>
-      {rest > 0 && evidence && selection ? (
+      {more && evidence && selection ? (
         <Button
           type="button"
           variant="link"
@@ -249,7 +259,7 @@ function EventList({
             )
           }
         >
-          {rest} more
+          Show all
         </Button>
       ) : null}
     </div>

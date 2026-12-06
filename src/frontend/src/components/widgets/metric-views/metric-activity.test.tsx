@@ -19,9 +19,8 @@ const detail = vi.hoisted(() => ({
   settledThrough: null as string | null,
 }));
 vi.mock("@/queries/metric-detail", () => ({
-  DETAIL_LIMIT: 200,
-  useMetricDetail: (selection: unknown, enabled?: boolean) => {
-    detail.calls.push({ selection, enabled });
+  useMetricDetail: (selection: unknown, limit: number, enabled?: boolean) => {
+    detail.calls.push({ selection, limit, enabled });
     return detail.state;
   },
 }));
@@ -67,6 +66,8 @@ vi.mock("@/queries/metric-definitions", async () => {
   };
 });
 
+import { EvidenceDialogContext } from "@/components/metric-evidence-context";
+
 import { MetricActivity } from "./metric-activity";
 
 const ME = "019e27bc-dec0-7626-81a9-c5524662a6a9";
@@ -111,6 +112,40 @@ function draw(m: ReturnType<typeof metric>) {
       periodNoun="month"
     />
   );
+}
+
+function drawWithEvidence(
+  m: ReturnType<typeof metric>,
+  openEvidenceTargets = vi.fn()
+) {
+  render(
+    <EvidenceDialogContext.Provider
+      value={{
+        openEvidence: vi.fn(),
+        openEvidenceTargets,
+        openEvidencePeople: vi.fn(),
+      }}
+    >
+      <MetricActivity
+        metric={m}
+        previous={null}
+        entityId={ME}
+        periodNoun="month"
+      />
+    </EvidenceDialogContext.Provider>
+  );
+  return openEvidenceTargets;
+}
+
+function commits(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    values: {
+      date: `2026-03-0${(index % 5) + 1}`,
+      title: `Change ${index}`,
+      repository: "example/app",
+      ref: `ref-${index}`,
+    },
+  }));
 }
 
 beforeEach(() => {
@@ -182,6 +217,29 @@ describe("MetricActivity", () => {
       "href",
       "https://git.example/example/app/commit/abc"
     );
+  });
+
+  it("asks the server for only the records it shows", () => {
+    draw(metric("git.commits", ["event"], 14));
+    expect((detail.calls.at(-1) as { limit: number }).limit).toBe(8);
+  });
+
+  it("opens every record when the server holds more than it showed", () => {
+    detail.state.data = { columns: [], rows: commits(8), next_cursor: "more" };
+    const open = drawWithEvidence(metric("git.commits", ["event"], 900));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0][0].selection.metric_key).toBe("git.commits");
+  });
+
+  it("offers no full list when the page already holds every record", () => {
+    detail.state.data = { columns: [], rows: commits(3), next_cursor: null };
+    drawWithEvidence(metric("git.commits", ["event"], 3));
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
 
   it("names the kind of issue beside each one", () => {

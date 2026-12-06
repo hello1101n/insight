@@ -17,7 +17,7 @@ vi.mock("@/auth/session-scope", () => ({
     s == null ? null : (s as { scope: string }).scope,
 }));
 
-import { DETAIL_LIMIT, useMetricDetail } from "./metric-detail";
+import { useMetricDetail } from "./metric-detail";
 
 const SELECTION: MetricEvidenceSelection = {
   metric_key: "git.commits",
@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 
 describe("useMetricDetail", () => {
-  it("asks for one page, bounded", async () => {
+  it("asks for one page of the size the caller shows", async () => {
     vi.mocked(drilldown.queryMetricDrilldown).mockResolvedValue({
       selection: SELECTION,
       columns: [{ key: "date", label: "Date", type: "date" }],
@@ -50,7 +50,7 @@ describe("useMetricDetail", () => {
       next_cursor: "there-is-more",
     });
     const { wrapper } = harness();
-    const { result } = renderHook(() => useMetricDetail(SELECTION), {
+    const { result } = renderHook(() => useMetricDetail(SELECTION, 8), {
       wrapper,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -60,21 +60,21 @@ describe("useMetricDetail", () => {
       vi.mocked(drilldown.queryMetricDrilldown).mock.calls[0][0]
     ).toMatchObject({
       metric_key: "git.commits",
-      limit: DETAIL_LIMIT,
+      limit: 8,
     });
     expect(result.current.data?.rows).toHaveLength(1);
   });
 
   it("does not fetch for a metric that offers no detail", async () => {
     const { wrapper } = harness();
-    renderHook(() => useMetricDetail(SELECTION, false), { wrapper });
+    renderHook(() => useMetricDetail(SELECTION, 8, false), { wrapper });
     await new Promise((r) => setTimeout(r, 0));
     expect(drilldown.queryMetricDrilldown).not.toHaveBeenCalled();
   });
 
   it("does not fetch without a selection", async () => {
     const { wrapper } = harness();
-    renderHook(() => useMetricDetail(null), { wrapper });
+    renderHook(() => useMetricDetail(null, 8), { wrapper });
     await new Promise((r) => setTimeout(r, 0));
     expect(drilldown.queryMetricDrilldown).not.toHaveBeenCalled();
   });
@@ -82,7 +82,7 @@ describe("useMetricDetail", () => {
   it("does not fetch before a session exists", async () => {
     session.value = null;
     const { wrapper } = harness();
-    renderHook(() => useMetricDetail(SELECTION), { wrapper });
+    renderHook(() => useMetricDetail(SELECTION, 8), { wrapper });
     await new Promise((r) => setTimeout(r, 0));
     expect(drilldown.queryMetricDrilldown).not.toHaveBeenCalled();
   });
@@ -96,7 +96,7 @@ describe("useMetricDetail", () => {
     });
     const { wrapper } = harness();
     const { result, rerender } = renderHook(
-      ({ s }: { s: MetricEvidenceSelection }) => useMetricDetail(s),
+      ({ s }: { s: MetricEvidenceSelection }) => useMetricDetail(s, 8),
       { wrapper, initialProps: { s: SELECTION } }
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
