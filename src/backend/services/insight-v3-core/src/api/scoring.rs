@@ -81,7 +81,7 @@ impl ScoringService {
 }
 
 #[resource_error("gts.cf.insight.insight_v3_core.scoring.v1~")]
-struct ScoringApiError;
+pub(crate) struct ScoringApiError;
 
 impl ApiErrors for ScoringApiError {
     fn invalid_field(field: &str, detail: String) -> CanonicalError {
@@ -145,6 +145,8 @@ struct PersonQuery {
     person: Option<String>,
     #[serde(default)]
     cohort_id: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
 }
 
 pub(crate) fn register_routes(
@@ -160,6 +162,14 @@ pub(crate) fn register_routes(
         .param(
             ParamSpec::query("person")
                 .description("One person id. Omit it for the list of everyone the caller can see."),
+        )
+        .param(
+            ParamSpec::query("schema")
+                .description("v1 keeps one cohort. Omit it to read every cohort."),
+        )
+        .param(
+            ParamSpec::query("cohort_id")
+                .description("The cohort for a v1 list. Omit it when schema is not v1."),
         )
         .json_response(
             StatusCode::OK,
@@ -374,6 +384,9 @@ pub(crate) async fn run_calculation_by(
     by: &str,
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
+    if let Some(published) = published_cohort_run(state, &caller, by, &request).await? {
+        return Ok(published);
+    }
     check_window(&request.from, &request.to).map_err(field("from"))?;
     let compare = match (&request.compare_from, &request.compare_to) {
         (None, None) => None,
@@ -517,19 +530,14 @@ async fn read_scores(
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
     let _caller = caller(&state, &headers).await?;
-    if let Some(stored) = state.scoring().latest_config().await.ok().flatten()
-        && let Ok(plan) = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
-        && {
-            let _ = crate::domain::scoring::calculate::score_cohorts_when_enabled(
-                &plan,
-                crate::domain::scoring::plan::SCORING_COHORTS_V2,
-            );
-            crate::domain::scoring::plan::cohort_selection_required(
-                &plan,
-                query.cohort_id.as_deref(),
-                crate::domain::scoring::plan::SCORING_COHORTS_V2,
-            )
-        }
+    if query.schema.as_deref() == Some("v1")
+        && let Some(plan) = active_v2_plan(&state).await?.map(|(_version, plan)| plan)
+        && crate::domain::scoring::plan::v1_list_needs_cohort(
+            query.schema.as_deref(),
+            query.cohort_id.as_deref(),
+            &plan,
+            crate::domain::scoring::plan::scoring_cohorts_enabled(),
+        )
     {
         return Err(ScoringApiError::failed_precondition()
             .with_precondition_violation(
@@ -549,6 +557,9 @@ async fn read_scores(
             ScoringApiError::missing("scoring", "no scoring run is published".to_owned())
         })?;
     let document: Value = stored.document;
+    if super::scoring_cohorts::is_cohort_document(&document) {
+        return read_cohort_run(&state, &headers, &query, &document).await;
+    }
     let mut report: Report =
         serde_json::from_value(document["report"].clone()).map_err(|error| {
             tracing::error!(%error, "a stored scoring run could not be read");
@@ -608,6 +619,172 @@ async fn read_scores(
     Ok(Json(list_json(&document, &report, &visible, &titles)).into_response())
 }
 
+async fn published_cohort_run(
+    state: &AppState,
+    caller: &Caller,
+    by: &str,
+    request: &RecalculateRequest,
+) -> Result<Option<Value>, CanonicalError> {
+    if !crate::domain::scoring::plan::scoring_cohorts_enabled() {
+        return Ok(None);
+    }
+    let Some((version, plan)) = active_v2_plan(state).await? else {
+        return Ok(None);
+    };
+    super::scoring_cohorts::publish_cohort_run(
+        state,
+        caller,
+        by,
+        version,
+        &plan,
+        request,
+        "published",
+    )
+    .await
+    .map(Some)
+}
+
+async fn active_v2_plan(
+    state: &AppState,
+) -> Result<Option<(u64, crate::domain::scoring::plan::ScoringPlan)>, CanonicalError> {
+    let Some(version) = state
+        .scoring()
+        .active_version()
+        .await
+        .map_err(|error| store_error(&error))?
+    else {
+        return Ok(None);
+    };
+    let Some(stored) = state
+        .scoring()
+        .config(version)
+        .await
+        .map_err(|error| store_error(&error))?
+    else {
+        return Ok(None);
+    };
+    if !crate::domain::scoring::plan::is_v2_document(&stored.document) {
+        return Ok(None);
+    }
+    let plan = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
+        .map_err(|error| ScoringApiError::invalid_field("config", error.to_string()))?;
+    Ok(Some((version, plan)))
+}
+
+async fn read_cohort_run(
+    state: &AppState,
+    headers: &HeaderMap,
+    query: &PersonQuery,
+    document: &Value,
+) -> Result<Response, CanonicalError> {
+    let mut ids = Vec::new();
+    if let Some(members) = document["members"].as_array() {
+        for member in members {
+            if let Some(id) = member["person_id"].as_str() {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    let visible = visible_people(state, headers, &ids).await?;
+    let baseline = baseline_date(state, document).await;
+    if query.schema.as_deref() == Some("v1")
+        && let Some(cohort_id) = query.cohort_id.as_deref()
+    {
+        return v1_cohort_list(state, headers, document, cohort_id, query.person.as_deref()).await;
+    }
+    if let Some(person) = query.person.as_deref() {
+        let Some(detail) =
+            super::scoring_cohorts::cohort_detail(document, person, &visible, baseline.as_deref())
+        else {
+            return Err(ScoringApiError::missing(
+                "person",
+                "this person is not in the run".to_owned(),
+            ));
+        };
+        if !person_visible(person, &visible) {
+            return Err(ScoringApiError::forbidden(
+                "the caller cannot see this person",
+            ));
+        }
+        return Ok(Json(detail).into_response());
+    }
+    Ok(Json(super::scoring_cohorts::cohort_list(
+        document,
+        &visible,
+        baseline.as_deref(),
+    ))
+    .into_response())
+}
+
+async fn v1_cohort_list(
+    state: &AppState,
+    headers: &HeaderMap,
+    document: &Value,
+    cohort_id: &str,
+    person: Option<&str>,
+) -> Result<Response, CanonicalError> {
+    let report = document["cohorts"]
+        .as_array()
+        .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == cohort_id))
+        .and_then(|cohort| cohort.get("report"))
+        .cloned()
+        .and_then(|value| serde_json::from_value::<Report>(value).ok())
+        .ok_or_else(|| {
+            ScoringApiError::missing("cohort_id", "that scoring cohort was not found".to_owned())
+        })?;
+    let visible = visible_ids(state, headers, &report).await?;
+    let shown: HashSet<String> = report
+        .people
+        .iter()
+        .filter(|item| person_visible(&item.id, &visible))
+        .map(|item| item.id.clone())
+        .collect();
+    let report = view_for(&report, &shown);
+    if let Some(person) = person {
+        let found = report
+            .people
+            .iter()
+            .find(|item| item.id == person)
+            .ok_or_else(|| {
+                ScoringApiError::missing("person", "this person is not in the run".to_owned())
+            })?;
+        return Ok(Json(detail_json(document, &report, found, &visible)).into_response());
+    }
+    let titles = job_titles(state).await;
+    Ok(Json(list_json(document, &report, &visible, &titles)).into_response())
+}
+
+async fn baseline_date(state: &AppState, document: &Value) -> Option<String> {
+    let snapshot = state.scoring().latest_snapshot().await.ok().flatten()?;
+    if snapshot.document.get("scoring_compat_id") != document.get("scoring_compat_id") {
+        return None;
+    }
+    snapshot.document["snapshot_date"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+async fn visible_people(
+    state: &AppState,
+    headers: &HeaderMap,
+    ids: &[String],
+) -> Result<HashSet<PersonId>, CanonicalError> {
+    let mut parsed = Vec::new();
+    for id in ids {
+        if let Some(person) = PersonId::parse(id) {
+            parsed.push(person);
+        }
+    }
+    parsed.sort_unstable();
+    parsed.dedup();
+    let bearer = Bearer::forwarded(headers)?;
+    state
+        .identity()
+        .visible(&bearer, &parsed)
+        .await
+        .map_err(|error| identity_error(&error))
+}
+
 async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
     let Some(version) = document["config_version"].as_u64() else {
         let label = document["report"]["scoring_version"]
@@ -654,7 +831,7 @@ async fn load_config(
     Ok((Some(stored.version), config))
 }
 
-async fn readings(
+pub(crate) async fn readings(
     state: &AppState,
     caller: &Caller,
     config: &ScoringConfig,
@@ -1245,7 +1422,7 @@ fn analytics_detail(status: u16, body: &str) -> String {
     }
 }
 
-async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
+pub(crate) async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
     let Some(service) = state.scoring_service() else {
         tracing::error!("scoring has no service credential, so it cannot read the tenant");
         return Err(CanonicalError::internal(
@@ -1281,7 +1458,7 @@ fn config_error(error: &ConfigError) -> CanonicalError {
     ScoringApiError::invalid_field("config", error.to_string())
 }
 
-fn store_error(error: &StoreError) -> CanonicalError {
+pub(crate) fn store_error(error: &StoreError) -> CanonicalError {
     if matches!(error, StoreError::Conflict) {
         return ScoringApiError::failed_precondition()
             .with_precondition_violation(
@@ -1296,7 +1473,7 @@ fn store_error(error: &StoreError) -> CanonicalError {
     ScoringApiError::internal()
 }
 
-fn identity_error(error: &IdentityError) -> CanonicalError {
+pub(crate) fn identity_error(error: &IdentityError) -> CanonicalError {
     if error.is_about_the_caller() {
         return ScoringApiError::forbidden("the caller could not be identified");
     }
@@ -2335,6 +2512,150 @@ mod tests {
         .with_preset_scores(PresetReadings {
             now: vec![input(MANAGER, 1.0), input(REPORT, 2.0)],
             prior: Vec::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_cohort_run_lists_every_cohort_and_an_unmapped_person() {
+        let state = Arc::new(state());
+        let version = state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+        let activated = state.scoring().activate(version, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let plan = crate::domain::scoring::plan::ScoringPlan::parse(two_cohort_plan())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let caller = crate::domain::access::Caller::administrator(
+            crate::domain::access::PersonId::new(Uuid::nil()),
+        );
+        let request = crate::api::scoring_nightly::nightly_request(day("2026-12-03"));
+        let snap =
+            crate::api::scoring_cohorts::store_activation_snapshot(&state, &caller, version, &plan)
+                .await;
+        assert!(snap.is_ok(), "{snap:?}");
+        let published = crate::api::scoring_cohorts::publish_cohort_run(
+            &state,
+            &caller,
+            "system",
+            version,
+            &plan,
+            &request,
+            "published",
+        )
+        .await;
+        assert!(published.is_ok(), "{published:?}");
+        let latest = state.scoring().latest_run().await.ok().flatten();
+        assert_eq!(
+            latest
+                .as_ref()
+                .and_then(|run| run.document["kind"].as_str()),
+            Some("published")
+        );
+        let snapshot = state.scoring().latest_snapshot().await.ok().flatten();
+        assert_eq!(
+            snapshot
+                .as_ref()
+                .and_then(|run| run.document["assignment_source"].as_str()),
+            Some("as_of_snapshot")
+        );
+        assert!(
+            snapshot
+                .as_ref()
+                .is_some_and(|run| run.document["snapshot_date"].is_string())
+        );
+
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["cohorts"].as_array().map(Vec::len), Some(2), "{list}");
+        assert!(list["min_visible_stats"].is_number(), "{list}");
+        assert!(list["baseline_as_of"].is_string(), "{list}");
+        let people = list["people"].as_array().cloned().unwrap_or_default();
+        let developer = people
+            .iter()
+            .filter(|person| person["cohort_id"] == "developer")
+            .count();
+        assert_eq!(developer, 2, "{people:?}");
+        assert!(
+            people.iter().any(
+                |person| person["person_id"] == REPORT && person["status"] == "role_not_mapped"
+            ),
+            "{people:?}"
+        );
+        let (status, detail) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={MANAGER}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert!(detail["person"]["percentile"].is_number(), "{detail}");
+        assert!(detail["person"]["rank"].is_number(), "{detail}");
+        assert_eq!(detail["cohort"]["label"], "Developer", "{detail}");
+        let (status, v1) = send(app, "GET", "/v1/scoring?schema=v1", None).await;
+        assert_eq!(status, StatusCode::OK, "{v1}");
+    }
+
+    fn two_cohort_plan() -> Value {
+        serde_json::json!({
+            "schema_version": 2,
+            "notes": "",
+            "experimental": true,
+            "show_ranks": true,
+            "hr_source": "bamboohr",
+            "min_cohort_size": 2,
+            "min_eligible": 2,
+            "min_visible_stats": 2,
+            "min_available_weight": 1,
+            "person_overrides": [
+                {"person_id": MANAGER, "cohort_id": "developer", "reason": "example"},
+                {"person_id": INDIRECT, "cohort_id": "developer", "reason": "example"}
+            ],
+            "cohorts": [
+                {
+                    "id": "developer",
+                    "label": "Developer",
+                    "job_titles": ["Backend Developer"],
+                    "formula": one_metric_formula()
+                },
+                {
+                    "id": "sales",
+                    "label": "Sales",
+                    "job_titles": ["Account Executive"],
+                    "formula": one_metric_formula()
+                }
+            ]
+        })
+    }
+
+    fn one_metric_formula() -> Value {
+        serde_json::json!({
+            "normalization": "cohort_relative",
+            "decomposition": "shapley",
+            "winsor_low": 0,
+            "winsor_high": 100,
+            "min_metrics": 1,
+            "min_peers": 2,
+            "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+            "pillars": [{
+                "id": "flow",
+                "label": "Flow",
+                "weight": 100,
+                "metrics": [{
+                    "id": "friction",
+                    "label": "Review wait",
+                    "weight": 100,
+                    "direction": "higher_is_better",
+                    "source": {"kind": "builtin", "metric_key": "git.review_wait_share"}
+                }]
+            }],
+            "context": []
         })
     }
 }

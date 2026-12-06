@@ -21,7 +21,6 @@ import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-700"];
-const DEFAULT_MIN_VISIBLE_STATS = 3;
 
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
@@ -92,12 +91,13 @@ export function ScoreListView({
     : list.people;
   const pillars = selected ? selected.pillars : cohorts.length > 0 ? [] : list.pillars;
   const scored = people.filter((person) => person.scored).length;
+  const floor = list.min_visible_stats;
   const showRanks =
     cohorts.length === 0
       ? list.show_ranks
       : selected != null &&
         (selected.show_ranks ?? list.show_ranks) &&
-        scored >= (list.min_visible_stats ?? DEFAULT_MIN_VISIBLE_STATS);
+        (floor == null || scored >= floor);
   const rows = useMemo(() => sortRows(people, sort), [people, sort]);
 
   function toggle(key: SortKey) {
@@ -158,10 +158,11 @@ export function ScoreListView({
               <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
               {showRanks ? (
                 <SortHead
-                  label={
+                  label={t("scoring.rank_column")}
+                  title={
                     selected
                       ? t("scoring.rank_among", { cohort: selected.label })
-                      : t("scoring.rank_column")
+                      : undefined
                   }
                   onClick={() => toggle("rank")}
                 />
@@ -248,9 +249,9 @@ export function ScoreDetailView({
   const subject = detail.person;
   const cohort = detail.cohort ?? null;
   const reason = statusText(t, subject.status);
+  const floor = detail.min_visible_stats;
   const ranksVisible =
-    detail.show_ranks &&
-    (cohort == null || detail.scored >= (detail.min_visible_stats ?? DEFAULT_MIN_VISIBLE_STATS));
+    detail.show_ranks && (cohort == null || floor == null || detail.scored >= floor);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -277,11 +278,15 @@ export function ScoreDetailView({
                   })
                 : t("scoring.formula.version", { version: detail.scoring_version })}
             </p>
-            <p className="text-muted-foreground">
-              {cohort
-                ? t("scoring.within_cohort", { cohort: cohort.label })
-                : t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
-            </p>
+            {cohort ? (
+              <p className="text-muted-foreground">
+                {t("scoring.within_cohort", { cohort: cohort.label })}
+              </p>
+            ) : reason ? null : (
+              <p className="text-muted-foreground">
+                {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
+              </p>
+            )}
             {reason ? (
               <p className="mt-2">{reason}</p>
             ) : subject.band_label ? (
@@ -297,18 +302,32 @@ export function ScoreDetailView({
             {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
           </p>
         ) : null}
-        {cohort && ranksVisible ? (
+        {cohort && ranksVisible && subject.percentile != null ? (
           <p className="mt-2 text-right text-sm text-muted-foreground">
-            {t("scoring.percentile_within", { cohort: cohort.label })}
+            {t("scoring.percentile_within", {
+              ordinal: ordinal(subject.percentile),
+              cohort: cohort.label,
+            })}
           </p>
         ) : null}
-        {cohort && ranksVisible ? (
+        {cohort && ranksVisible && subject.rank != null ? (
           <p className="text-right text-sm text-muted-foreground">
-            {t("scoring.rank_among", { cohort: cohort.label })}
+            {t("scoring.rank_of", {
+              rank: subject.rank,
+              scored: detail.scored,
+              cohort: cohort.label,
+            })}
           </p>
         ) : null}
         {cohort && ranksVisible && subject.ahead ? (
-          <p className="text-right text-sm text-muted-foreground">{subject.ahead.name}</p>
+          <p className="text-right text-sm text-muted-foreground">
+            {t("scoring.ahead_by", { name: subject.ahead.name, gap: subject.ahead.gap })}
+          </p>
+        ) : null}
+        {detail.baseline_as_of ? (
+          <p className="mt-2 text-right text-sm text-muted-foreground">
+            {t("scoring.baseline_as_of", { date: detail.baseline_as_of })}
+          </p>
         ) : null}
       </section>
 
@@ -401,7 +420,7 @@ export function ScoreDetailView({
         </p>
       ))}
 
-      <Calculation detail={detail} />
+      {subject.status === "role_not_mapped" ? null : <Calculation detail={detail} />}
     </div>
   );
 }
@@ -537,14 +556,38 @@ function bandClass(bands: Array<{ id: string }>, id: string): string {
   return BAND_RAMP[slot] ?? "bg-muted";
 }
 
-function SortHead({ label, onClick }: { label: string; onClick: () => void }) {
+function SortHead({
+  label,
+  title,
+  onClick,
+}: {
+  label: string;
+  title?: string;
+  onClick: () => void;
+}) {
   return (
     <th className="px-3 py-2 font-medium">
-      <button type="button" className="hover:underline" onClick={onClick}>
+      <button type="button" className="hover:underline" title={title} onClick={onClick}>
         {label}
       </button>
     </th>
   );
+}
+
+function ordinal(value: number): string {
+  const mod100 = value % 100;
+  const mod10 = value % 10;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? "th"
+      : mod10 === 1
+        ? "st"
+        : mod10 === 2
+          ? "nd"
+          : mod10 === 3
+            ? "rd"
+            : "th";
+  return `${value}${suffix}`;
 }
 
 function InfoTip({ title, body }: { title: string; body: string }) {

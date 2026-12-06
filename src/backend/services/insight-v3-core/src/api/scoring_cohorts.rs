@@ -1,0 +1,561 @@
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Value, json};
+use toolkit_canonical_errors::CanonicalError;
+use uuid::Uuid;
+
+use super::AppState;
+use super::scoring::{
+    RecalculateRequest, ScoringApiError, identity_error, readings, service_bearer, store_error,
+};
+use crate::domain::access::{Caller, PersonId};
+use crate::domain::scoring::InputPerson;
+use crate::domain::scoring::calculate::{
+    CohortRun, CohortRunStatus, PlanPerson, Report, score_plan, view_for,
+};
+use crate::domain::scoring::plan::{
+    Assignment, MatchedBy, PreviewPerson, ScoringPlan, SourceTitle, assign,
+};
+
+pub(crate) fn is_cohort_document(document: &Value) -> bool {
+    document.get("schema_version").and_then(Value::as_u64) == Some(2)
+        && document.get("cohorts").is_some()
+}
+
+pub(crate) fn percentile_rank(score: i32, scores: &[i32]) -> u32 {
+    let total = u32::try_from(scores.len()).unwrap_or(0);
+    if total == 0 {
+        return 0;
+    }
+    let below = u32::try_from(scores.iter().filter(|item| **item < score).count()).unwrap_or(0);
+    below.saturating_mul(100) / total
+}
+
+pub(crate) async fn store_activation_snapshot(
+    state: &AppState,
+    caller: &Caller,
+    version: u64,
+    plan: &ScoringPlan,
+) -> Result<Value, CanonicalError> {
+    let today = chrono::Utc::now().date_naive();
+    let window = super::scoring_nightly::nightly_request(today);
+    let (Some(from), Some(to)) = (window.compare_from, window.compare_to) else {
+        return Ok(json!({ "snapshot": false }));
+    };
+    let request = RecalculateRequest {
+        from,
+        to,
+        compare_from: None,
+        compare_to: None,
+        config_version: Some(version),
+        scoring_version: None,
+        dry_run: false,
+    };
+    publish_cohort_run(
+        state,
+        caller,
+        &caller.person.to_string(),
+        version,
+        plan,
+        &request,
+        "snapshot",
+    )
+    .await
+}
+
+pub(crate) async fn publish_cohort_run(
+    state: &AppState,
+    caller: &Caller,
+    by: &str,
+    version: u64,
+    plan: &ScoringPlan,
+    request: &RecalculateRequest,
+    kind: &str,
+) -> Result<Value, CanonicalError> {
+    let _permit = std::sync::Arc::clone(state.scoring_slots())
+        .try_acquire_owned()
+        .map_err(|_| {
+            ScoringApiError::resource_exhausted(
+                "a scoring run is in progress; try again when it ends",
+            )
+            .with_quota_violation("scoring runs", "concurrency limit reached")
+            .create()
+        })?;
+    let preview = preview_people(state).await?;
+    let sources = source_names(&preview);
+    let source_refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+    let assignments = assign(plan, &preview, &source_refs);
+    let assigned = cohort_of(&assignments);
+    let compare = request
+        .compare_from
+        .as_ref()
+        .zip(request.compare_to.as_ref())
+        .map(|(from, to)| (from.clone(), to.clone()));
+    let mut names = HashMap::new();
+    let mut now = Vec::new();
+    let mut prior = Vec::new();
+    for cohort in &plan.cohorts {
+        let (current, earlier) = readings(
+            state,
+            caller,
+            &cohort.formula,
+            &request.from,
+            &request.to,
+            compare.as_ref(),
+        )
+        .await?;
+        for person in &current {
+            names.insert(person.id.clone(), person.name.clone());
+        }
+        now.extend(placed(current, &cohort.id, &assigned));
+        prior.extend(placed(earlier, &cohort.id, &assigned));
+    }
+    let runs = score_plan(plan, &now, &prior);
+    let id = Uuid::now_v7().to_string();
+    let mut document = json!({
+        "run_id": &id,
+        "schema_version": 2,
+        "kind": kind,
+        "from": request.from,
+        "to": request.to,
+        "compare_from": request.compare_from,
+        "compare_to": request.compare_to,
+        "config_version": version,
+        "scoring_compat_id": plan.scoring_compat_id,
+        "min_visible_stats": plan.min_visible_stats,
+        "show_ranks": plan.show_ranks,
+        "cohorts": runs.iter().map(|run| {
+            let label = label_of(plan, &run.id);
+            cohort_body(run, &label)
+        }).collect::<Vec<_>>(),
+        "members": member_rows(&assignments, &names, &runs, plan),
+    });
+    if kind == "snapshot" {
+        document["assignment_source"] = Value::String("as_of_snapshot".to_owned());
+        document["snapshot_date"] = Value::String(
+            chrono::Utc::now()
+                .date_naive()
+                .format("%Y-%m-%d")
+                .to_string(),
+        );
+    }
+    state
+        .scoring()
+        .insert_run(&id, &document, by)
+        .await
+        .map_err(|error| store_error(&error))?;
+    Ok(json!({
+        "run_id": id,
+        "config_version": version,
+        "schema_version": 2,
+    }))
+}
+
+pub(crate) fn cohort_list(
+    document: &Value,
+    visible: &HashSet<PersonId>,
+    baseline_as_of: Option<&str>,
+) -> Value {
+    let min_visible = document["min_visible_stats"].as_u64().unwrap_or(0);
+    let mut cohorts = Vec::new();
+    let mut people = Vec::new();
+    let members = document["members"].as_array();
+    if let Some(stored) = document["cohorts"].as_array() {
+        for cohort in stored {
+            append_cohort(
+                cohort,
+                visible,
+                members,
+                min_visible,
+                document,
+                &mut cohorts,
+                &mut people,
+            );
+        }
+    }
+    if let Some(members) = members {
+        for member in members {
+            let id = member["person_id"].as_str().unwrap_or_default();
+            if people.iter().any(|person| person["person_id"] == id) {
+                continue;
+            }
+            if !person_visible(id, visible) {
+                continue;
+            }
+            people.push(json!({
+                "person_id": id,
+                "name": member["name"].as_str().unwrap_or(id),
+                "scored": false,
+                "score": Value::Null,
+                "band_id": Value::Null,
+                "band_label": Value::Null,
+                "rank": Value::Null,
+                "delta": Value::Null,
+                "job_title": member["job_title"].clone(),
+                "job_title_source": member["job_title_source"].clone(),
+                "cohort_id": member["cohort_id"].clone(),
+                "cohort_label": member["cohort_label"].clone(),
+                "status": member["status"].as_str().unwrap_or("role_not_mapped"),
+                "pillars": [],
+            }));
+        }
+    }
+    let mut body = json!({
+        "run_id": document["run_id"].clone(),
+        "from": document["from"].clone(),
+        "to": document["to"].clone(),
+        "compare_from": document["compare_from"].clone(),
+        "compare_to": document["compare_to"].clone(),
+        "scoring_version": cohorts.first().and_then(|cohort| cohort["scoring_version"].as_str()).unwrap_or("2.0"),
+        "config_version": document["config_version"].clone(),
+        "show_ranks": document["show_ranks"].as_bool().unwrap_or(true),
+        "scored": people.iter().filter(|person| person["scored"] == true).count(),
+        "median": Value::Null,
+        "min_visible_stats": document["min_visible_stats"].clone(),
+        "pillars": [],
+        "cohorts": cohorts,
+        "people": people,
+    });
+    if let Some(date) = baseline_as_of {
+        body["baseline_as_of"] = Value::String(date.to_owned());
+    }
+    body
+}
+
+pub(crate) fn cohort_detail(
+    document: &Value,
+    person_id: &str,
+    visible: &HashSet<PersonId>,
+    baseline_as_of: Option<&str>,
+) -> Option<Value> {
+    let list = cohort_list(document, visible, baseline_as_of);
+    let person = list["people"]
+        .as_array()?
+        .iter()
+        .find(|item| item["person_id"] == person_id)?;
+    let cohort_id = person["cohort_id"].as_str();
+    let cohort = document["cohorts"].as_array().and_then(|cohorts| {
+        cohorts
+            .iter()
+            .find(|cohort| cohort["id"].as_str() == cohort_id)
+    });
+    let report = cohort
+        .and_then(|cohort| cohort.get("report"))
+        .cloned()
+        .and_then(|value| serde_json::from_value::<Report>(value).ok());
+    let min_visible = document["min_visible_stats"].as_u64().unwrap_or(0);
+    let (full_scores, viewed) = match &report {
+        Some(report) => {
+            let scores = report
+                .people
+                .iter()
+                .filter_map(|item| item.score)
+                .collect::<Vec<_>>();
+            let viewed = view_for(report, &visible_strings(visible));
+            (scores, Some(viewed))
+        }
+        None => (Vec::new(), None),
+    };
+    let hide_rank = viewed
+        .as_ref()
+        .is_none_or(|item| u64::from(item.scored) < min_visible);
+    let found = viewed
+        .as_ref()
+        .and_then(|item| item.people.iter().find(|item| item.id == person_id));
+    let percentile = found
+        .and_then(|item| item.score)
+        .filter(|_| !hide_rank)
+        .map(|score| percentile_rank(score, &full_scores));
+    let rank = found.and_then(|item| item.rank).filter(|_| !hide_rank);
+    let mut detail = json!({
+        "run_id": document["run_id"].clone(),
+        "from": document["from"].clone(),
+        "to": document["to"].clone(),
+        "compare_from": document["compare_from"].clone(),
+        "compare_to": document["compare_to"].clone(),
+        "scoring_version": report.as_ref().map_or_else(|| "2.0".to_owned(), |item| item.scoring_version.clone()),
+        "config_version": document["config_version"].clone(),
+        "show_ranks": document["show_ranks"].as_bool().unwrap_or(true) && !hide_rank,
+        "normalization": report.as_ref().map_or_else(|| "cohort_relative".to_owned(), |item| item.normalization.clone()),
+        "winsor_low": report.as_ref().and_then(|item| item.winsor_low),
+        "winsor_high": report.as_ref().and_then(|item| item.winsor_high),
+        "scored": viewed.as_ref().map_or(0, |item| item.scored),
+        "median": viewed.as_ref().and_then(|item| item.median).filter(|_| !hide_rank),
+        "min_visible_stats": document["min_visible_stats"].clone(),
+        "bands": report.as_ref().map(|item| item.bands.clone()).unwrap_or_default(),
+        "cohort": cohort_id.map(|id| json!({
+            "id": id,
+            "label": person["cohort_label"].as_str().unwrap_or(id),
+        })),
+        "person": {
+            "person_id": person_id,
+            "name": person["name"].clone(),
+            "scored": person["scored"].clone(),
+            "score": person["score"].clone(),
+            "band_id": person["band_id"].clone(),
+            "band_label": person["band_label"].clone(),
+            "rank": rank,
+            "percentile": percentile,
+            "job_title": person["job_title"].clone(),
+            "status": person["status"].clone(),
+            "pillars": found.map(|item| item.pillars.clone()).unwrap_or_default(),
+            "change": found.and_then(|item| item.change.clone()),
+            "ahead": found.and_then(|item| item.ahead.clone()).filter(|_| !hide_rank),
+            "context": found.map(|item| item.context.clone()).unwrap_or_default(),
+        },
+    });
+    if let Some(date) = baseline_as_of {
+        detail["baseline_as_of"] = Value::String(date.to_owned());
+    }
+    Some(detail)
+}
+
+fn append_cohort(
+    cohort: &Value,
+    visible: &HashSet<PersonId>,
+    members: Option<&Vec<Value>>,
+    min_visible: u64,
+    document: &Value,
+    cohorts: &mut Vec<Value>,
+    people: &mut Vec<Value>,
+) {
+    let id = cohort["id"].as_str().unwrap_or_default();
+    let label = cohort["label"].as_str().unwrap_or(id);
+    let report = cohort
+        .get("report")
+        .cloned()
+        .and_then(|value| serde_json::from_value::<Report>(value).ok());
+    let pillars = report
+        .as_ref()
+        .map(|item| item.pillars.clone())
+        .unwrap_or_default();
+    let version = report
+        .as_ref()
+        .map_or_else(|| "2.0".to_owned(), |item| item.scoring_version.clone());
+    cohorts.push(json!({
+        "id": id,
+        "label": label,
+        "scoring_version": version,
+        "show_ranks": document["show_ranks"].as_bool().unwrap_or(true),
+        "pillars": pillars,
+    }));
+    let Some(report) = report else {
+        return;
+    };
+    let viewed = view_for(&report, &visible_strings(visible));
+    let hide_rank = u64::from(viewed.scored) < min_visible;
+    for person in viewed.people {
+        if !person_visible(&person.id, visible) {
+            continue;
+        }
+        let stored = member_status(members, &person.id).unwrap_or("scored");
+        let status = if person.scored {
+            "scored"
+        } else if stored == "scored" {
+            "insufficient_data"
+        } else {
+            stored
+        };
+        let mut row = person_row(&person, Some(id), Some(label), status, !hide_rank);
+        if let Some(member) =
+            members.and_then(|items| items.iter().find(|item| item["person_id"] == person.id))
+        {
+            row["job_title"] = member["job_title"].clone();
+            row["job_title_source"] = member["job_title_source"].clone();
+            row["cohort_label"] = member["cohort_label"].clone();
+        }
+        people.push(row);
+    }
+}
+
+fn person_row(
+    person: &crate::domain::scoring::calculate::PersonReport,
+    cohort_id: Option<&str>,
+    cohort_label: Option<&str>,
+    status: &str,
+    show_rank: bool,
+) -> Value {
+    json!({
+        "person_id": person.id,
+        "name": person.name,
+        "scored": person.scored,
+        "score": person.score,
+        "band_id": person.band_id,
+        "band_label": person.band_label,
+        "rank": show_rank.then_some(person.rank).flatten(),
+        "delta": person.change.as_ref().map(|change| change.total),
+        "job_title": Value::Null,
+        "job_title_source": Value::Null,
+        "cohort_id": cohort_id,
+        "cohort_label": cohort_label,
+        "status": status,
+        "pillars": person.pillars.iter().map(|pillar| json!({
+            "id": pillar.id,
+            "points": pillar.points,
+            "level": pillar.level,
+            "band_id": pillar.band_id,
+            "band_label": pillar.band_label,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn member_status(members: Option<&Vec<Value>>, id: &str) -> Option<&'static str> {
+    let status = members?
+        .iter()
+        .find(|member| member["person_id"] == id)?
+        .get("status")?
+        .as_str()?;
+    Some(match status {
+        "role_not_mapped" => "role_not_mapped",
+        "cohort_too_small" => "cohort_too_small",
+        "insufficient_data" => "insufficient_data",
+        _ => "scored",
+    })
+}
+
+fn label_of(plan: &ScoringPlan, id: &str) -> String {
+    plan.cohorts
+        .iter()
+        .find(|cohort| cohort.id == id)
+        .map_or_else(|| id.to_owned(), |cohort| cohort.label.clone())
+}
+
+fn cohort_body(run: &CohortRun, label: &str) -> Value {
+    json!({
+        "id": run.id,
+        "label": label,
+        "status": match run.status {
+            CohortRunStatus::Scored => "scored",
+            CohortRunStatus::TooSmall => "too_small",
+            CohortRunStatus::Empty => "empty",
+        },
+        "report": run.report,
+    })
+}
+
+fn member_rows(
+    assignments: &[Assignment],
+    names: &HashMap<String, String>,
+    runs: &[CohortRun],
+    plan: &ScoringPlan,
+) -> Vec<Value> {
+    let too_small: HashSet<&str> = runs
+        .iter()
+        .filter(|run| run.status == CohortRunStatus::TooSmall)
+        .map(|run| run.id.as_str())
+        .collect();
+    assignments
+        .iter()
+        .map(|assignment| {
+            let status = match (&assignment.matched_by, assignment.cohort_id.as_deref()) {
+                (MatchedBy::Unmapped, _) => "role_not_mapped",
+                (_, Some(cohort)) if too_small.contains(cohort) => "cohort_too_small",
+                _ => "scored",
+            };
+            let label = assignment
+                .cohort_id
+                .as_deref()
+                .map(|id| label_of(plan, id));
+            json!({
+                "person_id": assignment.person_id,
+                "name": names.get(&assignment.person_id).cloned().unwrap_or_else(|| assignment.person_id.clone()),
+                "cohort_id": assignment.cohort_id,
+                "cohort_label": label,
+                "status": status,
+                "job_title": assignment.job_title,
+                "job_title_source": assignment.job_title_source,
+            })
+        })
+        .collect()
+}
+
+fn cohort_of(assignments: &[Assignment]) -> HashMap<String, String> {
+    assignments
+        .iter()
+        .filter_map(|assignment| {
+            assignment
+                .cohort_id
+                .clone()
+                .map(|cohort| (assignment.person_id.clone(), cohort))
+        })
+        .collect()
+}
+
+fn placed(
+    people: Vec<InputPerson>,
+    cohort: &str,
+    assigned: &HashMap<String, String>,
+) -> Vec<PlanPerson> {
+    people
+        .into_iter()
+        .filter(|person| assigned.get(&person.id).map(String::as_str) == Some(cohort))
+        .map(|person| PlanPerson {
+            cohort_id: Some(cohort.to_owned()),
+            person,
+        })
+        .collect()
+}
+
+fn source_names(people: &[PreviewPerson]) -> Vec<String> {
+    let mut names = Vec::new();
+    for person in people {
+        for title in &person.titles {
+            if !names.contains(&title.source_type) {
+                names.push(title.source_type.clone());
+            }
+        }
+    }
+    names
+}
+
+async fn preview_people(state: &AppState) -> Result<Vec<PreviewPerson>, CanonicalError> {
+    if let Some(preset) = state.preset_scores() {
+        return Ok(preset
+            .now
+            .iter()
+            .map(|person| PreviewPerson {
+                person_id: person.id.clone(),
+                titles: Vec::new(),
+            })
+            .collect());
+    }
+    let bearer = service_bearer(state).await?;
+    let roster = state
+        .identity()
+        .tenant_people(&bearer)
+        .await
+        .map_err(|error| identity_error(&error))?;
+    Ok(roster
+        .into_iter()
+        .map(|member| PreviewPerson {
+            person_id: member.person.to_string(),
+            titles: member
+                .claims
+                .into_iter()
+                .map(|(source_type, job_title)| SourceTitle {
+                    source_type,
+                    job_title,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+fn visible_strings(visible: &HashSet<PersonId>) -> HashSet<String> {
+    visible.iter().map(ToString::to_string).collect()
+}
+
+fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
+    PersonId::parse(id).is_some_and(|person| visible.contains(&person))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percentile_rank;
+
+    #[test]
+    fn a_higher_score_has_a_higher_percentile() {
+        assert_eq!(percentile_rank(40, &[10, 20, 30, 40]), 75);
+        assert_eq!(percentile_rank(10, &[10, 20, 30, 40]), 0);
+    }
+}

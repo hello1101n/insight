@@ -1492,19 +1492,57 @@ impl CustomSurfaces {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
+        let previous = match self.state.scoring().active_version().await {
+            Ok(Some(version)) => stored_compat(self.state.scoring(), version).await,
+            _ => None,
+        };
         match self
             .state
             .scoring()
             .activate(request.version, &caller.person.to_string())
             .await
         {
-            Ok(()) => CallToolResult::structured(json!({ "active_version": request.version })),
+            Ok(()) => {
+                if let Some(plan) = stored_plan(self.state.scoring(), request.version).await
+                    && previous.as_deref() != Some(plan.scoring_compat_id.as_str())
+                    && let Err(error) = crate::api::scoring_cohorts::store_activation_snapshot(
+                        &self.state,
+                        &caller,
+                        request.version,
+                        &plan,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        %error,
+                        "Baseline snapshot for the active scoring plan was not stored."
+                    );
+                }
+                CallToolResult::structured(json!({ "active_version": request.version }))
+            }
             Err(error) => {
                 tracing::error!(%error, "a scoring plan could not be activated");
                 refuse("the request could not be completed")
             }
         }
     }
+}
+
+async fn stored_compat(
+    store: &dyn crate::store::scoring::ScoringStore,
+    version: u64,
+) -> Option<String> {
+    stored_plan(store, version)
+        .await
+        .map(|plan| plan.scoring_compat_id)
+}
+
+async fn stored_plan(
+    store: &dyn crate::store::scoring::ScoringStore,
+    version: u64,
+) -> Option<crate::domain::scoring::plan::ScoringPlan> {
+    let stored = store.config(version).await.ok().flatten()?;
+    crate::domain::scoring::plan::ScoringPlan::parse(stored.document).ok()
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

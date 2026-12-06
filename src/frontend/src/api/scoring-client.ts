@@ -123,6 +123,7 @@ export interface ScorePerson {
   band_id: string | null;
   band_label: string | null;
   rank: number | null;
+  percentile?: number | null;
   pillars: ScorePillar[];
   change: ScoreChange | null;
   ahead: ScoreAhead | null;
@@ -149,6 +150,7 @@ export interface ScoreDetail {
   person: ScorePerson;
   cohort?: { id: string; label: string } | null;
   min_visible_stats?: number;
+  baseline_as_of?: string | null;
 }
 
 async function readScore(path: string): Promise<Response> {

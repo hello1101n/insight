@@ -551,12 +551,25 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 pub(crate) const SCORING_COHORTS_V2: bool = false;
 
+pub(crate) fn scoring_cohorts_enabled() -> bool {
+    SCORING_COHORTS_V2 || std::env::var("SCORING_COHORTS_V2").ok().as_deref() == Some("true")
+}
+
 pub(crate) fn cohort_selection_required(
     plan: &ScoringPlan,
     cohort_id: Option<&str>,
     enabled: bool,
 ) -> bool {
     enabled && plan.cohorts.len() > 1 && cohort_id.is_none()
+}
+
+pub(crate) fn v1_list_needs_cohort(
+    schema: Option<&str>,
+    cohort_id: Option<&str>,
+    plan: &ScoringPlan,
+    enabled: bool,
+) -> bool {
+    schema == Some("v1") && cohort_selection_required(plan, cohort_id, enabled)
 }
 
 pub(crate) fn is_v2_document(document: &Value) -> bool {
@@ -845,5 +858,21 @@ mod tests {
         assert!(cohort_selection_required(&plan, None, true));
         assert!(!cohort_selection_required(&plan, Some("developer"), true));
         assert!(!cohort_selection_required(&plan, None, false));
+    }
+
+    #[test]
+    fn only_a_v1_list_without_a_cohort_asks_for_one() {
+        let plan = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+
+        assert!(v1_list_needs_cohort(Some("v1"), None, &plan, true));
+        assert!(!v1_list_needs_cohort(
+            Some("v1"),
+            Some("developer"),
+            &plan,
+            true
+        ));
+        assert!(!v1_list_needs_cohort(None, None, &plan, true));
+        assert!(!v1_list_needs_cohort(Some("v2"), None, &plan, true));
+        assert!(!v1_list_needs_cohort(Some("v1"), None, &plan, false));
     }
 }

@@ -52,8 +52,10 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
     async fn activate(&self, version: u64, by: &str) -> Result<(), StoreError>;
+    async fn active_version(&self) -> Result<Option<u64>, StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError>;
 }
 
 #[derive(Debug, Default)]
@@ -129,6 +131,10 @@ impl ScoringStore for MemoryScoring {
         Ok(())
     }
 
+    async fn active_version(&self) -> Result<Option<u64>, StoreError> {
+        Ok(self.lock().active)
+    }
+
     async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
         let mut listed: Vec<ConfigMeta> = self
             .lock()
@@ -155,8 +161,28 @@ impl ScoringStore for MemoryScoring {
     }
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
-        Ok(self.lock().runs.last().cloned())
+        Ok(self
+            .lock()
+            .runs
+            .iter()
+            .rev()
+            .find(|run| !is_snapshot(&run.document))
+            .cloned())
     }
+
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
+        Ok(self
+            .lock()
+            .runs
+            .iter()
+            .rev()
+            .find(|run| is_snapshot(&run.document))
+            .cloned())
+    }
+}
+
+fn is_snapshot(document: &Value) -> bool {
+    document.get("kind").and_then(Value::as_str) == Some("snapshot")
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +338,23 @@ impl ScoringStore for MariaScoring {
         Ok(())
     }
 
+    async fn active_version(&self) -> Result<Option<u64>, StoreError> {
+        let row = VersionOnly::find_by_statement(Statement::from_string(
+            DatabaseBackend::MySql,
+            "SELECT CAST(plan_version AS SIGNED) AS version FROM scoring_active_plan WHERE id = 1"
+                .to_owned(),
+        ))
+        .one(&self.db)
+        .await
+        .map_err(failed)?;
+        match row.and_then(|row| row.version) {
+            Some(version) => Ok(Some(
+                u64::try_from(version).map_err(|_| StoreError::Failed)?,
+            )),
+            None => Ok(None),
+        }
+    }
+
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
         let body = serde_json::to_string(document).map_err(|error| {
             tracing::error!(%error, "a scoring run could not be encoded");
@@ -330,11 +373,26 @@ impl ScoringStore for MariaScoring {
     }
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
+        self.latest_of(
+            "JSON_EXTRACT(document, '$.kind') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) <> 'snapshot'",
+        )
+        .await
+    }
+
+    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
+        self.latest_of("JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) = 'snapshot'")
+            .await
+    }
+}
+
+impl MariaScoring {
+    async fn latest_of(&self, filter: &str) -> Result<Option<StoredRun>, StoreError> {
         let row = RunRow::find_by_statement(Statement::from_string(
             DatabaseBackend::MySql,
-            "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_run ORDER BY created_at DESC, id DESC LIMIT 1"
-                .to_owned(),
+            format!(
+                "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
+                 FROM scoring_run WHERE {filter} ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
         ))
         .one(&self.db)
         .await

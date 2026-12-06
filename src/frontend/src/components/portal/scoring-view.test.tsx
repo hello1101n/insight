@@ -767,7 +767,11 @@ describe("ScoringScreen", () => {
 
     expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Delivery" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "rank among visible Developer reports" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Rank" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rank" })).toHaveAttribute(
+      "title",
+      "rank among visible Developer reports",
+    );
     expect(screen.queryByRole("columnheader", { name: "Scoring cohort" })).not.toBeInTheDocument();
     expect(screen.queryByText("Sam Seller")).not.toBeInTheDocument();
     expect(screen.getByText("Ada Manager")).toBeInTheDocument();
@@ -791,15 +795,21 @@ describe("ScoringScreen", () => {
     scored.scoring_version = "2.0";
     scored.cohort = { id: "developer", label: "Developer" };
     scored.scored = 8;
+    scored.min_visible_stats = 3;
     scored.person.job_title = "Backend Developer";
+    scored.person.percentile = 72;
+    scored.person.rank = 2;
+    scored.baseline_as_of = "2026-06-06";
     mocks.detail = { data: scored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByText("Backend Developer")).toBeInTheDocument();
     expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
     expect(screen.getByText("within Developer")).toBeInTheDocument();
-    expect(screen.getByText("percentile within Developer")).toBeInTheDocument();
-    expect(screen.getByText("rank among visible Developer reports")).toBeInTheDocument();
+    expect(screen.getByText("72nd percentile within Developer")).toBeInTheDocument();
+    expect(screen.getByText("Rank 2 of 8 in Developer")).toBeInTheDocument();
+    expect(screen.getByText("Baseline uses roles as of 2026-06-06")).toBeInTheDocument();
+    expect(screen.getByText("Ada Manager is 30 points ahead")).toBeInTheDocument();
     expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
     expect(screen.queryByText(/compat/)).not.toBeInTheDocument();
   });
@@ -809,11 +819,14 @@ describe("ScoringScreen", () => {
     const scored = detail();
     scored.cohort = { id: "developer", label: "Developer" };
     scored.scored = 2;
+    scored.min_visible_stats = 3;
+    scored.person.percentile = 72;
     mocks.detail = { data: scored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.queryByText("Median of the 2 is 50")).not.toBeInTheDocument();
-    expect(screen.queryByText("rank among visible Developer reports")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rank 2 of 8 in Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Manager")).not.toBeInTheDocument();
   });
 
@@ -838,6 +851,7 @@ function cohortList(): ScoreList {
   return {
     ...base,
     scoring_version: "2.0",
+    min_visible_stats: 3,
     pillars: [],
     cohorts: [
       {

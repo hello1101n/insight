@@ -394,16 +394,6 @@ fn counted_metrics(config: &ScoringConfig, person: &InputPerson, cohort: &[Input
         .count()
 }
 
-pub(crate) fn score_cohorts_when_enabled(
-    plan: &ScoringPlan,
-    enabled: bool,
-) -> Option<Vec<CohortRun>> {
-    if !enabled {
-        return None;
-    }
-    Some(score_plan(plan, &[], &[]))
-}
-
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
     let current = prepare(config, now);
     let earlier = prepare(config, prior);

@@ -1339,8 +1339,11 @@
     "all_cohorts": "All",
     "cohort_column": "Scoring cohort",
     "within_cohort": "within {{cohort}}",
-    "percentile_within": "percentile within {{cohort}}",
+    "percentile_within": "{{ordinal}} percentile within {{cohort}}",
     "rank_among": "rank among visible {{cohort}} reports",
+    "rank_of": "Rank {{rank}} of {{scored}} in {{cohort}}",
+    "ahead_by": "{{name}} is {{gap}} points ahead",
+    "baseline_as_of": "Baseline uses roles as of {{date}}",
     "not_scored_unmapped": "Not scored: role not mapped",
     "not_scored_small": "Not scored: cohort too small",
     "not_scored_data": "Not scored: insufficient data"

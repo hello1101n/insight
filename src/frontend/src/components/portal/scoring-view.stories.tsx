@@ -199,6 +199,7 @@ export const PersonScore: ListStory = {
 
 const COHORTS: ScoreList = {
   ...LIST,
+  min_visible_stats: 3,
   pillars: [],
   cohorts: [
     {
@@ -276,6 +277,36 @@ export const CohortTabs: ListStory = {
   render: () => <CohortTabsStory />,
 };
 
+export const UnmappedPerson: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        scoring_version: "2.0",
+        show_ranks: true,
+        min_visible_stats: 3,
+        cohort: null,
+        person: {
+          ...DETAIL.person,
+          name: "Una Example",
+          scored: false,
+          score: null,
+          band_label: null,
+          rank: null,
+          change: null,
+          ahead: null,
+          job_title: null,
+          status: "role_not_mapped",
+          pillars: [],
+        },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
+  ),
+};
+
 export const CohortPerson: ListStory = {
   render: () => (
     <ScoreDetailView
@@ -283,8 +314,15 @@ export const CohortPerson: ListStory = {
         ...DETAIL,
         scoring_version: "2.0",
         scored: 8,
+        min_visible_stats: 3,
+        baseline_as_of: "2026-06-06",
         cohort: { id: "developer", label: "Developer" },
-        person: { ...DETAIL.person, job_title: "Backend Developer" },
+        person: {
+          ...DETAIL.person,
+          job_title: "Backend Developer",
+          rank: 2,
+          percentile: 72,
+        },
       }}
       pending={false}
       error={false}
