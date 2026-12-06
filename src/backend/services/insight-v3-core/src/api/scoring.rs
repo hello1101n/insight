@@ -347,11 +347,18 @@ pub(crate) async fn store_config(
         tracing::error!(%error, "a scoring config could not be encoded");
         ScoringApiError::internal()
     })?;
+    let by = caller.person.to_string();
+    let version = state
+        .scoring()
+        .insert_config(&document, &by, expected_version)
+        .await
+        .map_err(|error| store_error(&error))?;
     state
         .scoring()
-        .insert_config(&document, &caller.person.to_string(), expected_version)
+        .activate(version, &by)
         .await
-        .map_err(|error| store_error(&error))
+        .map_err(|error| store_error(&error))?;
+    Ok(version)
 }
 
 async fn require_shared_factors(
@@ -775,26 +782,34 @@ enum SavedChoice {
 }
 
 async fn choose_saved_plan(state: &AppState) -> Result<SavedChoice, CanonicalError> {
-    let newest = state
-        .scoring()
-        .latest_any()
+    let scoring = state.scoring();
+    if let Some(version) = scoring
+        .active_version()
         .await
-        .map_err(|error| store_error(&error))?;
-    if newest
-        .as_ref()
-        .is_some_and(|config| crate::domain::scoring::plan::is_v2_document(&config.document))
+        .map_err(|error| store_error(&error))?
     {
-        let Some((version, _)) = active_v2_plan(state).await? else {
-            return Ok(SavedChoice::Inactive);
-        };
-        let stored = state
-            .scoring()
+        let stored = scoring
             .config(version)
             .await
             .map_err(|error| store_error(&error))?;
         return Ok(stored.map_or(SavedChoice::Inactive, SavedChoice::Config));
     }
-    Ok(newest.map_or(SavedChoice::Missing, SavedChoice::Config))
+    if let Some(config) = scoring
+        .latest_config()
+        .await
+        .map_err(|error| store_error(&error))?
+    {
+        return Ok(SavedChoice::Config(config));
+    }
+    let any = scoring
+        .latest_any()
+        .await
+        .map_err(|error| store_error(&error))?;
+    Ok(if any.is_some() {
+        SavedChoice::Inactive
+    } else {
+        SavedChoice::Missing
+    })
 }
 
 fn write_saved_plan(document: &mut Value, plan: &crate::domain::scoring::plan::ScoringPlan) {
@@ -2936,21 +2951,21 @@ mod tests {
             .insert_config(&two_cohort_plan(), "admin", None)
             .await
             .unwrap_or(0);
-        let (status, skipped) = send(
+        let (status, active) = send(
             app.clone(),
             "POST",
             "/v1/scoring/runs",
             Some(window(serde_json::json!({}))),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{skipped}");
-        assert_eq!(skipped["reason"], "no_active_plan", "{skipped}");
+        assert_eq!(status, StatusCode::OK, "{active}");
+        assert_eq!(active["config_version"], 1, "{active}");
         let latest = state.scoring().latest_run().await.ok().flatten();
         assert_eq!(
             latest
                 .as_ref()
                 .and_then(|run| run.document["config_version"].as_u64()),
-            Some(2),
+            Some(1),
             "{latest:?}"
         );
         let caller = crate::domain::access::Caller::administrator(
@@ -2960,6 +2975,99 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         let refused = super::store_config(&state, &caller, config, None).await;
         assert!(refused.is_err(), "{refused:?}");
+    }
+
+    #[tokio::test]
+    async fn a_saved_draft_keeps_the_active_plan_in_use() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let draft = state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_ne!(run["reason"], "no_active_plan", "{run}");
+        assert_eq!(run["config_version"], saved["version"], "{run}");
+        assert_ne!(run["config_version"], draft, "{run}");
+    }
+
+    #[tokio::test]
+    async fn a_v1_save_after_a_pinned_pointer_is_the_plan_in_use() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let _ = state.scoring().activate(1, "migration").await;
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("1.2")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["config_version"], saved["version"], "{run}");
+    }
+
+    #[tokio::test]
+    async fn a_draft_with_no_active_plan_skips_the_run() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["reason"], "no_active_plan", "{run}");
     }
 
     #[tokio::test]

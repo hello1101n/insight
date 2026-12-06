@@ -1481,7 +1481,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "activate_scoring_config",
-        description = "Makes one saved scoring config version the active plan. A save stays a draft until this call. Pass the saved version."
+        description = "Makes one saved scoring config version the active plan. A schema_version 2 save stays a draft until this call. A v1 save is active when it is saved. Pass the saved version."
     )]
     async fn activate_scoring_config(
         &self,
