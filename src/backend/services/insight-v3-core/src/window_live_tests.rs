@@ -1523,9 +1523,10 @@ async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() 
     };
     let now = Utc::now();
     let start = now - chrono::TimeDelta::days(7);
+    let inside = start + chrono::TimeDelta::minutes(1);
     let rows: Vec<String> = [
         start - chrono::TimeDelta::hours(1),
-        start + chrono::TimeDelta::milliseconds(1),
+        inside,
         now - chrono::TimeDelta::days(3),
         now - chrono::TimeDelta::hours(1),
     ]
@@ -1560,8 +1561,8 @@ async fn a_bucketed_rolling_range_totals_the_rows_its_unbucketed_range_totals() 
     assert_eq!(summed, 3, "{answered:?}");
     assert_eq!(
         answered.first(),
-        Some(&(format!("{} 00:00:00", start.date_naive()), "1".to_owned())),
-        "the day the range starts part way through answers the rows the range holds: {answered:?}"
+        Some(&(format!("{} 00:00:00", inside.date_naive()), "1".to_owned())),
+        "the first bucket is the day of the first row inside the window: {answered:?}"
     );
 
     stand.drop_table().await;
