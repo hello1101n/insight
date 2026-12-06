@@ -577,6 +577,46 @@ mod tests {
     }
 
     #[test]
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        let host = serde_json::json!({
+            "tenant-a.example": {
+                "issuer_url": "https://idp-a.example",
+                "client_id": "client-a",
+                "client_secret": "sentinel-host-client-secret"
+            }
+        });
+        for hosts in [host.clone(), serde_json::Value::String(host.to_string())] {
+            let gear = serde_json::json!({
+                "redis_url": "redis://:sentinel-redis-url@redis:6379",
+                "idp": { "client_secret": "sentinel-client-secret", "hosts": hosts },
+            });
+            let typed: AuthenticatorConfig = serde_json::from_value(gear.clone())?;
+            let secret_fields = [
+                typed.redis_url.as_str(),
+                typed.idp.client_secret.as_str(),
+                typed.idp.hosts["tenant-a.example"].client_secret.as_str(),
+            ];
+            assert!(
+                secret_fields.iter().all(|field| field.contains("sentinel")),
+                "the fixture should fill every secret field: {secret_fields:?}"
+            );
+
+            let mut config = toolkit::bootstrap::AppConfig::default();
+            config.gears.insert(
+                "authenticator".to_owned(),
+                serde_json::json!({ "config": gear }),
+            );
+            let printed = insight_print_config::redacted_yaml(&config)?;
+
+            assert!(
+                !printed.contains("sentinel"),
+                "a secret printed in clear with hosts {hosts}:\n{printed}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn return_to_prefix_must_be_site_relative_and_boundaried() {
         for ok in ["", "/app/"] {
             let cfg = AuthenticatorConfig {

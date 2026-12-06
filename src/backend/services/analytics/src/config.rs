@@ -7,37 +7,6 @@ use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
 
-const REDACTED_SECRET: &str = "<redacted>";
-
-const SECRET_PATHS: [&[&str]; 6] = [
-    &["database_url"],
-    &["clickhouse_password"],
-    &["ai_assist", "api_key"],
-    &["ai_assist", "token_encryption_key"],
-    &["mcp", "clickhouse_password"],
-    &["sql_api", "token"],
-];
-
-pub(crate) fn redacted_yaml(config: &toolkit::bootstrap::AppConfig) -> anyhow::Result<String> {
-    let mut redacted = config.clone();
-    let gear_config = redacted
-        .gears
-        .get_mut("analytics")
-        .and_then(|gear| gear.get_mut("config"));
-    if let Some(gear_config) = gear_config {
-        for path in SECRET_PATHS {
-            let secret = path
-                .iter()
-                .try_fold(&mut *gear_config, |value, key| value.get_mut(*key))
-                .filter(|secret| !secret.is_null());
-            if let Some(secret) = secret {
-                *secret = serde_json::Value::String(REDACTED_SECRET.to_owned());
-            }
-        }
-    }
-    redacted.to_yaml()
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityPolicy {
@@ -272,6 +241,7 @@ fn default_clickhouse_database() -> String {
 #[cfg(test)]
 mod tests {
     use insight_external_sources::ExternalSourceProvider;
+    use secrecy::ExposeSecret;
 
     use super::*;
 
@@ -310,7 +280,13 @@ mod tests {
             "analytics".to_owned(),
             serde_json::json!({ "config": gear }),
         );
-        let printed = redacted_yaml(&config)?;
+        config.database = Some(serde_json::from_value(serde_json::json!({
+            "servers": { "main": {
+                "dsn": "mysql://insight:sentinel-dsn@mariadb:3306/main",
+                "password": "sentinel-database-password"
+            } }
+        }))?);
+        let printed = insight_print_config::redacted_yaml(&config)?;
 
         assert!(
             !printed.contains("sentinel"),

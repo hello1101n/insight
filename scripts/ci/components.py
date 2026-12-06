@@ -77,6 +77,13 @@ COMPONENTS = [
         "paths": ["src/backend/libs/insight-openapi"],
     },
     {
+        "name": "insight-print-config",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-print-config",
+        "paths": ["src/backend/libs/insight-print-config"],
+    },
+    {
         "name": "analytics",
         "lang": "rust",
         "root": "src/backend",
