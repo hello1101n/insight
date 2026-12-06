@@ -79,14 +79,6 @@ export function SingleGroupView({
       block.view === "timeseries" ? block.metrics : [],
     ),
   );
-  const composed = new Set(
-    (def?.drilldown ?? []).flatMap((block) =>
-      block.view === "breakdown" && block.chart === "summary-card"
-        ? []
-        : block.metrics,
-    ),
-  );
-
   const headline = (def?.card.preview ?? []).flatMap((key) => {
     const metric = injectedData.byKey.get(key);
     if (!metric) return [];
@@ -184,7 +176,6 @@ export function SingleGroupView({
           collection={def.collection}
           byKey={injectedData.byKey}
           entityId={entityId}
-          shown={new Set([...composed, ...observed.map((m) => m.metric_key)])}
         />
       </CollectionDrilldown>
     </div>

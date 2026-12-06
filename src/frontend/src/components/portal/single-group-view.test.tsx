@@ -151,19 +151,17 @@ describe("SingleGroupView", () => {
     expect(shown).toEqual(["Chat Messages Sent", "Time Outside Meetings"]);
   });
 
-  it("compares a summary-card total with the team beside its sibling metrics", () => {
+  it("lists every metric of the section, the charted and carded ones too", () => {
     mocks.byKey = normalizeMetricResults([
       ...HEADLINE.map(([k, l]) => metric(k, l, 5)),
       metric("collab.emails_sent", "Emails Sent", 358),
       metric("collab.emails_received", "Emails Received", 10479),
     ]);
     draw();
-    const index = screen
-      .getByText("Compared with the team median")
-      .closest("section");
+    const index = screen.getByText("All metrics").closest("section");
+    expect(index).toHaveTextContent("Chat Messages Sent");
     expect(index).toHaveTextContent("Emails Sent");
     expect(index).toHaveTextContent("Emails Received");
-    expect(index).not.toHaveTextContent("Chat Messages Sent");
   });
 
   it("says so once when the class reads but nothing can be broken down", () => {
