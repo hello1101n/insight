@@ -186,7 +186,7 @@ pub async fn list_people(
         })?;
 
     let mut items: Vec<PeopleListItemResponse> = rows.into_iter().map(From::from).collect();
-    if sees_job_title_claims(&ctx) {
+    if sees_job_title_claims(&ctx, &state.config.job_title_services) {
         let ids: Vec<Uuid> = items.iter().map(|item| item.person_id).collect();
         let rows = people_listing::job_title_rows(&state.db, &ctx, &ids)
             .await

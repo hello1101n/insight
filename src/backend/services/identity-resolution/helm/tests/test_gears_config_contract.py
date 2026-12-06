@@ -94,3 +94,15 @@ def test_the_visibility_policy_is_never_rendered_empty() -> None:
     config = _gear_config("--set", "visibilityPolicy=")
 
     assert config["visibility_policy"] == "org_chart"
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [((), ["insight-v3"]), (("--set", "jobTitleServices={insight-scoring}"), ["insight-scoring"])],
+)
+def test_the_job_title_services_reach_the_gear_config(
+    flags: tuple[str, ...], expected: list[str]
+) -> None:
+    config = _gear_config(*flags)
+
+    assert config["job_title_services"] == expected

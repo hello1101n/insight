@@ -14,7 +14,6 @@ use toolkit::api::OpenApiRegistryImpl;
 use toolkit_security::SecurityContext;
 
 use super::AppState;
-use super::gate::scoring_service_subject;
 use crate::config::{GearConfig, VisibilityPolicy};
 use crate::domain::resolution::EXCLUDED_PERSON;
 use crate::infra::db::test_fixture::{
@@ -63,7 +62,7 @@ fn scoring_service_app(f: &Fixture) -> Router {
         config: GearConfig::default(),
     });
     let caller = Caller {
-        person_id: scoring_service_subject(),
+        person_id: Uuid::new_v5(&Uuid::NAMESPACE_URL, b"service:insight-v3"),
         tenant: f.tenant,
     };
     let api = super::build_operations(Router::new(), &openapi)

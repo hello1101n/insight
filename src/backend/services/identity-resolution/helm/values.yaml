@@ -85,6 +85,10 @@ maxDepth: 16
 # value stops the service rather than resolving to a policy.
 visibilityPolicy: "org_chart"
 
+# Service principals whose people list carries each person's HR job titles.
+# Name them as the authenticator's service registry does.
+jobTitleServices: ["insight-v3"]
+
 # The ONE source trusted to say who exists: the persons-seed mints a person for
 # its accounts even with no address to match on, and the identities console asks
 # an operator to confirm each one. Empty (the default) mints from an address

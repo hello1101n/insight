@@ -33,6 +33,7 @@ pub struct GearConfig {
     pub tenant_default_id: String,
     pub bootstrap_admin_person_id: String,
     pub visibility_policy: VisibilityPolicy,
+    pub job_title_services: Vec<String>,
 }
 
 impl GearConfig {
@@ -62,6 +63,7 @@ impl Default for GearConfig {
             tenant_default_id: String::new(),
             bootstrap_admin_person_id: String::new(),
             visibility_policy: VisibilityPolicy::OrgChart,
+            job_title_services: vec!["insight-v3".to_owned()],
         }
     }
 }
@@ -109,6 +111,16 @@ mod tests {
     fn only_the_flat_policy_reports_itself_flat() {
         assert!(VisibilityPolicy::Flat.is_flat());
         assert!(!VisibilityPolicy::OrgChart.is_flat());
+    }
+
+    #[test]
+    fn job_titles_go_to_the_scoring_service_unless_config_names_others() -> anyhow::Result<()> {
+        let default = config(serde_json::json!({}))?;
+        let named = config(serde_json::json!({ "job_title_services": ["insight-scoring"] }))?;
+
+        assert_eq!(default.job_title_services, ["insight-v3"]);
+        assert_eq!(named.job_title_services, ["insight-scoring"]);
+        Ok(())
     }
 
     #[test]

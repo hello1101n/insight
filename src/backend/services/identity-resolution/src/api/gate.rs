@@ -85,17 +85,17 @@ pub(crate) fn require_tenant_service(ctx: &SecurityContext) -> Result<(), Canoni
     Ok(())
 }
 
-pub(crate) fn scoring_service_subject() -> Uuid {
-    // INVARIANT: the authenticator sets a service token subject to the UUID v5
-    // of `service:{name}`. The scoring principal name is `insight-v3`.
-    Uuid::from_bytes([
-        0x6d, 0x48, 0x8b, 0xc7, 0xe0, 0x3b, 0x59, 0x9f, 0x83, 0xc4, 0x9f, 0xf8, 0xed, 0xe0, 0xa3,
-        0xda,
-    ])
+pub(crate) fn sees_job_title_claims(ctx: &SecurityContext, services: &[String]) -> bool {
+    ctx.subject_type() == Some("service")
+        && services
+            .iter()
+            .any(|name| service_subject(name) == ctx.subject_id())
 }
 
-pub(crate) fn sees_job_title_claims(ctx: &SecurityContext) -> bool {
-    ctx.subject_type() == Some("service") && ctx.subject_id() == scoring_service_subject()
+fn service_subject(name: &str) -> Uuid {
+    // INVARIANT: the authenticator sets a service token subject to the UUID v5
+    // of `service:{name}`.
+    Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("service:{name}").as_bytes())
 }
 
 pub(crate) async fn holds_admin(
@@ -152,29 +152,39 @@ mod tests {
     }
 
     #[test]
-    fn only_the_scoring_service_receives_job_title_claims() -> anyhow::Result<()> {
-        let scoring = SecurityContext::builder()
-            .subject_id(scoring_service_subject())
-            .subject_type("service")
-            .subject_tenant_id(Uuid::from_u128(2))
-            .build()
-            .map_err(|error| anyhow::anyhow!("build security context: {error:?}"))?;
-        let other = SecurityContext::builder()
-            .subject_id(Uuid::from_u128(9))
-            .subject_type("service")
-            .subject_tenant_id(Uuid::from_u128(2))
-            .build()
-            .map_err(|error| anyhow::anyhow!("build security context: {error:?}"))?;
+    fn only_a_configured_service_receives_job_title_claims() -> anyhow::Result<()> {
+        let services = vec!["insight-v3".to_owned()];
+        let scoring = service_ctx(Uuid::parse_str("6d488bc7-e03b-599f-83c4-9ff8ede0a3da")?)?;
+        let other = service_ctx(Uuid::from_u128(9))?;
         let user = ctx("user")?;
 
-        assert!(sees_job_title_claims(&scoring));
-        assert!(!sees_job_title_claims(&other));
-        assert!(!sees_job_title_claims(&user));
-        assert_eq!(
-            scoring_service_subject().to_string(),
-            "6d488bc7-e03b-599f-83c4-9ff8ede0a3da"
-        );
+        assert!(sees_job_title_claims(&scoring, &services));
+        assert!(!sees_job_title_claims(&other, &services));
+        assert!(!sees_job_title_claims(&user, &services));
         Ok(())
+    }
+
+    #[test]
+    fn a_renamed_service_receives_job_title_claims_from_config() -> anyhow::Result<()> {
+        let renamed = vec!["insight-scoring".to_owned()];
+        let old = service_ctx(Uuid::parse_str("6d488bc7-e03b-599f-83c4-9ff8ede0a3da")?)?;
+        let new = service_ctx(Uuid::new_v5(
+            &Uuid::NAMESPACE_URL,
+            b"service:insight-scoring",
+        ))?;
+
+        assert!(!sees_job_title_claims(&old, &renamed));
+        assert!(sees_job_title_claims(&new, &renamed));
+        Ok(())
+    }
+
+    fn service_ctx(subject: Uuid) -> anyhow::Result<SecurityContext> {
+        SecurityContext::builder()
+            .subject_id(subject)
+            .subject_type("service")
+            .subject_tenant_id(Uuid::from_u128(2))
+            .build()
+            .map_err(|error| anyhow::anyhow!("build security context: {error:?}"))
     }
 
     #[test]
