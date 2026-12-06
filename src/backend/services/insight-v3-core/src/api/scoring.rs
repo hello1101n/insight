@@ -81,7 +81,7 @@ impl ScoringService {
 }
 
 #[resource_error("gts.cf.insight.insight_v3_core.scoring.v1~")]
-struct ScoringApiError;
+pub(crate) struct ScoringApiError;
 
 impl ApiErrors for ScoringApiError {
     fn invalid_field(field: &str, detail: String) -> CanonicalError {
@@ -359,13 +359,18 @@ async fn recalculate(
     Ok(Json(body).into_response())
 }
 
+pub(crate) struct RunStamp {
+    pub(crate) baseline_run_id: Option<String>,
+    pub(crate) scoring_compat_id: String,
+}
+
 pub(crate) async fn run_calculation(
     state: &AppState,
     caller: Caller,
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
     let by = caller.person.to_string();
-    run_calculation_by(state, caller, &by, request).await
+    run_calculation_by(state, caller, &by, request, None).await
 }
 
 pub(crate) async fn run_calculation_by(
@@ -373,6 +378,7 @@ pub(crate) async fn run_calculation_by(
     caller: Caller,
     by: &str,
     request: RecalculateRequest,
+    stamp: Option<RunStamp>,
 ) -> Result<Value, CanonicalError> {
     check_window(&request.from, &request.to).map_err(field("from"))?;
     let compare = match (&request.compare_from, &request.compare_to) {
@@ -445,7 +451,7 @@ pub(crate) async fn run_calculation_by(
     };
     let scored = report.scored;
     let id = Uuid::now_v7().to_string();
-    let document = json!({
+    let mut document = json!({
         "run_id": &id,
         "from": request.from,
         "to": request.to,
@@ -455,6 +461,13 @@ pub(crate) async fn run_calculation_by(
         "roster_size": roster_size,
         "report": report,
     });
+    if let Some(stamp) = &stamp {
+        document["kind"] = Value::String("published".to_owned());
+        document["scoring_compat_id"] = Value::String(stamp.scoring_compat_id.clone());
+        if let Some(baseline) = &stamp.baseline_run_id {
+            document["baseline_run_id"] = Value::String(baseline.clone());
+        }
+    }
     state
         .scoring()
         .insert_run(&id, &document, by)
@@ -654,7 +667,7 @@ async fn load_config(
     Ok((Some(stored.version), config))
 }
 
-async fn readings(
+pub(crate) async fn readings(
     state: &AppState,
     caller: &Caller,
     config: &ScoringConfig,
@@ -1057,6 +1070,33 @@ async fn visible_ids(
         .map_err(|error| identity_error(&error))
 }
 
+pub(crate) async fn scoring_roster(
+    state: &AppState,
+) -> Result<Vec<crate::domain::scoring::plan::PreviewPerson>, CanonicalError> {
+    let bearer = service_bearer(state).await?;
+    let roster = state
+        .identity()
+        .tenant_people(&bearer)
+        .await
+        .map_err(|error| identity_error(&error))?;
+    Ok(roster
+        .into_iter()
+        .map(|member| crate::domain::scoring::plan::PreviewPerson {
+            person_id: member.person.to_string(),
+            titles: member
+                .claims
+                .into_iter()
+                .map(
+                    |(source_type, job_title)| crate::domain::scoring::plan::SourceTitle {
+                        source_type,
+                        job_title,
+                    },
+                )
+                .collect(),
+        })
+        .collect())
+}
+
 async fn job_titles(state: &AppState) -> HashMap<String, (Option<String>, Option<String>)> {
     let bearer = match service_bearer(state).await {
         Ok(bearer) => bearer,
@@ -1281,7 +1321,7 @@ fn config_error(error: &ConfigError) -> CanonicalError {
     ScoringApiError::invalid_field("config", error.to_string())
 }
 
-fn store_error(error: &StoreError) -> CanonicalError {
+pub(crate) fn store_error(error: &StoreError) -> CanonicalError {
     if matches!(error, StoreError::Conflict) {
         return ScoringApiError::failed_precondition()
             .with_precondition_violation(
@@ -2335,6 +2375,270 @@ mod tests {
         .with_preset_scores(PresetReadings {
             now: vec![input(MANAGER, 1.0), input(REPORT, 2.0)],
             prior: Vec::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_with_cohorts_on_skips_a_tenant_with_no_active_plan() {
+        let state = state();
+        let saved = state
+            .scoring()
+            .insert_config(&sample(2, 100), "admin", None)
+            .await;
+        assert!(saved.is_ok(), "{saved:?}");
+
+        let ran = crate::api::scoring_nightly::run_nightly_with(
+            &state,
+            day("2026-12-03"),
+            nightly_options(true, Vec::new()),
+        )
+        .await;
+
+        let Ok(body) = ran else {
+            panic!("the skip is a result: {ran:?}");
+        };
+        assert_eq!(body["reason"], "no_active_plan");
+        assert!(state.scoring().latest_run().await.ok().flatten().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_with_cohorts_on_pins_the_active_plan() {
+        let state = state();
+        let first = save_config(&state, &sample(2, 100), None).await;
+        let activated = state.scoring().activate(first, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let second = save_config(&state, &sample(4, 90), Some(first)).await;
+
+        let ran = crate::api::scoring_nightly::run_nightly_with(
+            &state,
+            day("2026-12-03"),
+            nightly_options(true, Vec::new()),
+        )
+        .await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["config_version"], serde_json::json!(first));
+        assert_ne!(run.document["config_version"], serde_json::json!(second));
+        assert_eq!(run.document["kind"], "published");
+        assert!(run.document["scoring_compat_id"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_with_cohorts_off_keeps_the_latest_plan() {
+        let state = state();
+        let first = save_config(&state, &sample(2, 100), None).await;
+        let activated = state.scoring().activate(first, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let second = save_config(&state, &sample(4, 90), Some(first)).await;
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["config_version"], serde_json::json!(second));
+        assert!(run.document.get("kind").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_nightly_run_stores_the_published_baseline_in_the_same_run() {
+        let state = state();
+        let version = save_config(&state, &sample(2, 100), None).await;
+        let activated = state.scoring().activate(version, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let stored = state.scoring().config(version).await;
+        let compat = crate::domain::scoring::plan::ScoringPlan::parse(
+            stored
+                .ok()
+                .flatten()
+                .map_or(Value::Null, |item| item.document),
+        )
+        .map(|plan| plan.scoring_compat_id)
+        .unwrap_or_default();
+        let published = state
+            .scoring()
+            .insert_run(
+                "published-base",
+                &serde_json::json!({
+                    "from": "2026-06-06",
+                    "to": "2026-09-04",
+                    "scoring_compat_id": compat,
+                    "kind": "published",
+                }),
+                "admin",
+            )
+            .await;
+        assert!(published.is_ok(), "{published:?}");
+        let snapshot = state
+            .scoring()
+            .insert_run(
+                "snapshot-base",
+                &serde_json::json!({
+                    "from": "2026-06-06",
+                    "to": "2026-09-04",
+                    "scoring_compat_id": compat,
+                    "kind": "snapshot",
+                }),
+                "admin",
+            )
+            .await;
+        assert!(snapshot.is_ok(), "{snapshot:?}");
+
+        let ran = crate::api::scoring_nightly::run_nightly_with(
+            &state,
+            day("2026-12-03"),
+            nightly_options(true, Vec::new()),
+        )
+        .await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["baseline_run_id"], "published-base");
+    }
+
+    #[tokio::test]
+    async fn a_cohort_plan_nightly_run_scores_each_cohort_and_ignores_a_draft() {
+        let state = state().with_preset_scores(PresetReadings {
+            now: vec![
+                scored_person(MANAGER, 1.0),
+                scored_person(REPORT, 2.0),
+                scored_person(INDIRECT, 3.0),
+                scored_person(STRANGER, 4.0),
+            ],
+            prior: vec![
+                scored_person(MANAGER, 1.0),
+                scored_person(REPORT, 2.0),
+                scored_person(INDIRECT, 3.0),
+                scored_person(STRANGER, 4.0),
+            ],
+        });
+        let active = save_config(&state, &cohort_plan(), None).await;
+        let activated = state.scoring().activate(active, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let draft = save_config(&state, &cohort_plan(), Some(active)).await;
+
+        let ran = crate::api::scoring_nightly::run_nightly_with(
+            &state,
+            day("2026-12-03"),
+            nightly_options(
+                true,
+                vec![
+                    (
+                        MANAGER.into(),
+                        "bamboohr".into(),
+                        "Backend Developer".into(),
+                    ),
+                    (REPORT.into(), "bamboohr".into(), "Backend Developer".into()),
+                    (
+                        INDIRECT.into(),
+                        "bamboohr".into(),
+                        "Account Executive".into(),
+                    ),
+                    (
+                        STRANGER.into(),
+                        "bamboohr".into(),
+                        "Account Executive".into(),
+                    ),
+                ],
+            ),
+        )
+        .await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["config_version"], serde_json::json!(active));
+        assert_ne!(run.document["config_version"], serde_json::json!(draft));
+        assert_eq!(run.document["schema_version"], 2);
+        let cohorts = run.document["cohorts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(cohorts.len(), 2, "{cohorts:?}");
+        assert!(
+            cohorts.iter().all(|cohort| cohort["status"] == "scored"),
+            "{cohorts:?}"
+        );
+    }
+
+    async fn save_config(state: &AppState, document: &Value, expected: Option<u64>) -> u64 {
+        state
+            .scoring()
+            .insert_config(document, "admin", expected)
+            .await
+            .unwrap_or_else(|error| panic!("save config: {error}"))
+    }
+
+    fn nightly_options(
+        cohorts_v2: bool,
+        titles: Vec<(String, String, String)>,
+    ) -> crate::api::scoring_nightly::NightlyOptions {
+        crate::api::scoring_nightly::NightlyOptions { cohorts_v2, titles }
+    }
+
+    fn scored_person(id: &str, value: f64) -> InputPerson {
+        let mut factors = BTreeMap::new();
+        factors.insert("prs".to_owned(), value);
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            factors,
+            context: BTreeMap::new(),
+        }
+    }
+
+    fn cohort_plan() -> Value {
+        serde_json::json!({
+            "schema_version": 2,
+            "notes": "",
+            "experimental": true,
+            "show_ranks": true,
+            "hr_source": "bamboohr",
+            "min_cohort_size": 2,
+            "min_eligible": 2,
+            "min_visible_stats": 3,
+            "min_available_weight": 1,
+            "cohorts": [
+                {
+                    "id": "developer",
+                    "label": "Developer",
+                    "job_titles": ["Backend Developer"],
+                    "formula": cohort_formula()
+                },
+                {
+                    "id": "sales",
+                    "label": "Sales",
+                    "job_titles": ["Account Executive"],
+                    "formula": cohort_formula()
+                }
+            ]
+        })
+    }
+
+    fn cohort_formula() -> Value {
+        serde_json::json!({
+            "normalization": "cohort_relative",
+            "decomposition": "shapley",
+            "winsor_low": 5,
+            "winsor_high": 95,
+            "min_metrics": 1,
+            "min_peers": 2,
+            "bands": [
+                {"id": "building", "label": "Building", "min": 0},
+                {"id": "strong", "label": "Strong", "min": 70}
+            ],
+            "pillars": [{
+                "id": "flow",
+                "label": "Flow",
+                "weight": 100,
+                "metrics": [{
+                    "id": "prs",
+                    "label": "PRs merged",
+                    "weight": 100,
+                    "direction": "higher_is_better",
+                    "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                }]
+            }],
+            "context": []
         })
     }
 }
