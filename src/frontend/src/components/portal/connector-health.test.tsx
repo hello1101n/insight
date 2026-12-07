@@ -90,7 +90,7 @@ function expectTone(element: HTMLElement, tone: keyof typeof TONE_VARIANT) {
 
 const NOW = "2026-01-15T12:00:00.000Z";
 
-it("shows sync actions only on rows of the signed-in tenant", () => {
+it("shows only the signed-in tenant's connectors and sync actions", () => {
   const tenantA = "10000000-0000-4000-8000-000000000001";
   const tenantB = "20000000-0000-4000-8000-000000000002";
   authStore.setAuthenticated({
@@ -113,26 +113,46 @@ it("shows sync actions only on rows of the signed-in tenant", () => {
     sync_actions_available: true,
     connectors: [
       { ...connector, tenant_id: tenantA },
-      { ...connector, tenant_id: tenantB },
+      { ...connector, tenant_id: tenantB, source_id: "other" },
+      {
+        ...connector,
+        tenant_id: "default",
+        source_id: "retired",
+        configured: false,
+      },
     ],
   });
   try {
     render(<ConnectorHealthPane />);
 
-    const row = (tenant: string) => {
-      const match = screen.getByRole("cell", { name: tenant + " / main" }).closest("tr");
-      if (match === null) throw new Error(`no row for ${tenant}`);
-      return match;
-    };
+    expect(screen.getByRole("cell", { name: "main" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    expect(screen.queryByRole("cell", { name: "other" })).not.toBeInTheDocument();
     expect(
-      within(row(tenantA)).getByRole("button", { name: "Sync now" })
-    ).toBeEnabled();
-    expect(
-      within(row(tenantB)).queryByRole("button", { name: "Sync now" })
+      screen.queryByRole("cell", { name: "retired" })
     ).not.toBeInTheDocument();
   } finally {
     authStore.setUnauthenticated();
   }
+});
+
+it("does not display hosted connectors without a tenant", () => {
+  mocks.summary.data = summary({
+    sync_actions_available: true,
+    connectors: [
+      {
+        connector: "example-tracker",
+        tenant_id: "default",
+        source_id: "retired",
+        configured: false,
+        last_sync: null,
+      },
+    ],
+  });
+  render(<ConnectorHealthPane />);
+
+  expect(screen.getByText("No connectors are available.")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
 it("shows Not loaded for an expanded configured row without a source id", async () => {
@@ -855,7 +875,7 @@ describe("the pane prints what it was served", () => {
     expect(rowFor("bravo")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("truncates a UUID-length tenant below its source while retaining the full identity", () => {
+  it("shows the source and omits the tenant from the instance cell", () => {
     const tenant = "00000000-0000-4000-8000-000000000001";
     mocks.summary.data = summary({
       connectors: [
@@ -871,31 +891,22 @@ describe("the pane prints what it was served", () => {
     render(<ConnectorHealthPane />);
 
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[1];
-    const tenantLine = within(cell).getByText(tenant);
-    const sourceLine = within(cell).getByText("example-tracker-main");
-    expect(tenantLine).toHaveClass(
-      "max-w-40",
-      "truncate",
-      "text-xs",
-      "text-muted-foreground"
-    );
-    expect(tenantLine).toHaveAttribute("title", tenant);
-    expect(sourceLine).toHaveClass("block");
-    expect(sourceLine.nextElementSibling).toBe(tenantLine);
-    expect(cell).toHaveAccessibleName(`${tenant} / example-tracker-main`);
+    expect(cell).toHaveTextContent(/^example-tracker-main$/);
+    expect(cell).toHaveAccessibleName("example-tracker-main");
+    expect(within(cell).queryByTitle(tenant)).not.toBeInTheDocument();
   });
 
   it.each([
-    [undefined, undefined, "—", ["—"]],
-    [null, null, "—", ["—"]],
-    ["", "", "—", ["—"]],
-    ["acme", undefined, "acme / —", ["—", "acme"]],
-    ["acme", "", "acme / —", ["—", "acme"]],
-    [undefined, "main", "— / main", ["main", "—"]],
-    ["", "main", "— / main", ["main", "—"]],
+    [undefined, undefined, "—"],
+    [null, null, "—"],
+    ["", "", "—"],
+    ["acme", undefined, "—"],
+    ["acme", "", "—"],
+    [undefined, "main", "main"],
+    ["", "main", "main"],
   ] as const)(
-    "keeps missing identity values explicit for tenant %s and source %s",
-    (tenant, source, label, lines) => {
+    "shows the source or a placeholder for tenant %s and source %s",
+    (tenant, source, label) => {
       mocks.summary.data = summary({
         connectors: [
           {
@@ -910,12 +921,8 @@ describe("the pane prints what it was served", () => {
       render(<ConnectorHealthPane />);
 
       const cell = within(rowFor("example-tracker")).getAllByRole("cell")[1];
-      const visibleLines =
-        cell.children.length === 0
-          ? [cell.textContent]
-          : Array.from(cell.children, (child) => child.textContent);
       expect(cell).toHaveAccessibleName(label);
-      expect(visibleLines).toEqual(lines);
+      expect(cell.textContent).toBe(label);
     }
   );
 
@@ -943,15 +950,8 @@ describe("the pane prints what it was served", () => {
     expect(screen.getAllByRole("cell", { name: "claude-team" })).toHaveLength(
       2
     );
-    for (const [source, tenant] of [
-      ["claude-team-main", "acme"],
-      ["claude-team-second", "example-tenant"],
-    ]) {
-      const sourceLine = screen.getByText(source);
-      expect(sourceLine).toBeInTheDocument();
-      const cell = sourceLine.closest("td")!;
-      expect(within(cell).getByText(tenant)).toBeInTheDocument();
-      expect(cell).toHaveAccessibleName(`${tenant} / ${source}`);
+    for (const source of ["claude-team-main", "claude-team-second"]) {
+      expect(screen.getByRole("cell", { name: source })).toBeInTheDocument();
     }
   });
 
@@ -981,11 +981,9 @@ describe("the pane prints what it was served", () => {
 
     const expanded = screen.getAllByRole("row", { expanded: true });
     expect(expanded).toHaveLength(1);
-    const sourceLine = within(expanded[0]).getByText("claude-team-second");
-    expect(sourceLine).toBeInTheDocument();
-    const cell = sourceLine.closest("td")!;
-    expect(within(cell).getByText("acme")).toBeInTheDocument();
-    expect(cell).toHaveAccessibleName("acme / claude-team-second");
+    expect(
+      within(expanded[0]).getByRole("cell", { name: "claude-team-second" })
+    ).toBeInTheDocument();
   });
 
   it("points two rows at two disclosures when an identity carries a separator", () => {
