@@ -183,7 +183,7 @@ end
 
 local function exchange_api_token(token)
     local cache = ngx.shared[API_TOKEN_CACHE]
-    local key = sha256_hex(token)
+    local key = "api_token:" .. sha256_hex(token)
     local jwt = cache:get(key)
     if jwt then
         return jwt
