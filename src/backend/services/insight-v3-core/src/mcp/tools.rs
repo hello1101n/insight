@@ -1295,7 +1295,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_scoring_config",
-        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative in a v1 config: a winsorised percentile of the whole tenant. A schema_version 2 plan scores each cohort with cohort_relative. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
+        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative in a v1 config: a winsorised percentile of the whole tenant. A schema_version 2 plan names hr_source and its cohorts, and each cohort formula uses cohort_relative. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
     )]
     async fn set_scoring_config(
         &self,
@@ -1562,15 +1562,116 @@ struct ActivateScoringConfig {
     version: u64,
 }
 
-#[derive(Debug, JsonSchema)]
+#[derive(Debug)]
 struct SaveScoringConfig {
-    /// The version you last read. Omit it to append the next version.
     expected_version: Option<u64>,
-    #[schemars(flatten)]
     config: crate::domain::scoring::ScoringConfig,
-    #[serde(skip)]
-    #[schemars(skip)]
     plan: Option<serde_json::Value>,
+}
+
+impl JsonSchema for SaveScoringConfig {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SaveScoringConfig".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let formula = generator
+            .subschema_for::<crate::domain::scoring::ScoringConfig>()
+            .to_value();
+        let mut schema = crate::domain::scoring::ScoringConfig::json_schema(generator);
+        schema.remove("required");
+        let fields = json!({
+            "expected_version": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "The version you last read. Omit it to append the next version."
+            },
+            "schema_version": {
+                "type": "integer",
+                "enum": [2],
+                "description": "2 saves a cohort plan. Omit it to save a v1 config."
+            },
+            "hr_source": {
+                "type": "string",
+                "enum": crate::domain::scoring::plan::SUPPORTED_HR_SOURCES,
+                "description": "Plan only: the HR connector whose job titles place people in cohorts."
+            },
+            "cohorts": {
+                "type": "array",
+                "description": "Plan only: the cohorts. A person is scored only with the people of the same cohort. A formula is a v1 config body with normalization cohort_relative.",
+                "items": {
+                    "type": "object",
+                    "required": ["id", "label", "job_titles", "formula"],
+                    "properties": {
+                        "id": {"type": "string", "description": "A slug, for example developer."},
+                        "label": {"type": "string"},
+                        "job_titles": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The job titles of this cohort. A job title is in one cohort only."
+                        },
+                        "formula": formula
+                    }
+                }
+            },
+            "default_cohort": {
+                "type": "string",
+                "description": "Plan only: the cohort for a person whose job title matches no cohort. Omit it to leave that person unmapped."
+            },
+            "min_cohort_size": {
+                "type": "integer",
+                "description": "Plan only: a cohort with fewer people is not scored."
+            },
+            "min_eligible": {
+                "type": "integer",
+                "description": "Plan only: a metric is used only when this many eligible people in the cohort have a value."
+            },
+            "min_visible_stats": {
+                "type": "integer",
+                "description": "Plan only: rank and median show only when the caller sees this many scored people."
+            },
+            "min_available_weight": {
+                "type": "integer",
+                "description": "Plan only: the percent of the formula weight that a person must have values for."
+            },
+            "person_overrides": {
+                "type": "array",
+                "description": "Plan only: people placed in a cohort whatever their job title.",
+                "items": {
+                    "type": "object",
+                    "required": ["person_id", "cohort_id", "reason"],
+                    "properties": {
+                        "person_id": {"type": "string", "format": "uuid"},
+                        "cohort_id": {"type": "string"},
+                        "reason": {"type": "string"}
+                    }
+                }
+            },
+            "title_aliases": {
+                "type": "array",
+                "description": "Plan only: a job title that reads as another job title.",
+                "items": {
+                    "type": "object",
+                    "required": ["from", "to"],
+                    "properties": {
+                        "from": {"type": "string"},
+                        "to": {"type": "string"}
+                    }
+                }
+            }
+        });
+        if let (Some(properties), Value::Object(fields)) = (
+            schema
+                .ensure_object()
+                .entry("properties")
+                .or_insert_with(|| json!({}))
+                .as_object_mut(),
+            fields,
+        ) {
+            properties.extend(fields);
+        }
+        schema
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for SaveScoringConfig {

@@ -9,7 +9,7 @@ const MAX_COHORTS: usize = 12;
 const MAX_TITLES: usize = 200;
 const MAX_REASON: usize = 200;
 
-const SUPPORTED_HR_SOURCES: [&str; 3] = ["active-directory", "bamboohr", "ms-entra"];
+pub(crate) const SUPPORTED_HR_SOURCES: [&str; 3] = ["active-directory", "bamboohr", "ms-entra"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScoringPlan {

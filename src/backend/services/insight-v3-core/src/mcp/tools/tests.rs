@@ -2709,3 +2709,65 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     extra["not_a_field"] = json!(true);
     assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
 }
+
+#[test]
+fn set_scoring_config_declares_every_field_of_a_cohort_plan() {
+    let tools = CustomSurfaces::scoring_tool_router().list_all();
+    let Some(tool) = tools.iter().find(|tool| tool.name == "set_scoring_config") else {
+        panic!("set_scoring_config is announced");
+    };
+    let schema = Value::Object((*tool.input_schema).clone());
+    let Ok(mut formula) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+        panic!("the default config encodes");
+    };
+    formula["normalization"] = json!("cohort_relative");
+    let plan = json!({
+        "schema_version": 2,
+        "hr_source": "bamboohr",
+        "default_cohort": "developer",
+        "min_cohort_size": 5,
+        "min_eligible": 4,
+        "min_visible_stats": 3,
+        "min_available_weight": 60,
+        "cohorts": [{
+            "id": "developer",
+            "label": "Developer",
+            "job_titles": ["Software Engineer"],
+            "formula": formula
+        }],
+        "person_overrides": [{
+            "person_id": SOMEONE_ELSE,
+            "cohort_id": "developer",
+            "reason": "Leads the platform team"
+        }],
+        "title_aliases": [{"from": "SWE", "to": "Software Engineer"}]
+    });
+
+    let properties = &schema["properties"];
+    assert!(
+        schema["required"].as_array().is_none_or(Vec::is_empty),
+        "{schema}"
+    );
+    for (key, value) in plan.as_object().into_iter().flatten() {
+        assert!(properties[key].is_object(), "{key}: {schema}");
+        if let Some(item) = value.as_array().and_then(|items| items.first()) {
+            for inner in item.as_object().into_iter().flatten().map(|pair| pair.0) {
+                assert!(
+                    properties[key]["items"]["properties"][inner].is_object(),
+                    "{key}.{inner}: {schema}"
+                );
+            }
+        }
+    }
+    let formula = properties["cohorts"]["items"]["properties"]["formula"]["$ref"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        schema.pointer(formula.trim_start_matches('#')).is_some(),
+        "{formula}: {schema}"
+    );
+    assert!(
+        crate::domain::scoring::plan::ScoringPlan::parse(plan).is_ok(),
+        "the listed fields make a valid plan"
+    );
+}
