@@ -175,10 +175,10 @@ def test_umbrella_uses_existing_password_secrets_for_both_workloads(connectors_u
             assert env["reconcile_workflow_name"]["value"] == "contract-test-reconcile-loop"
             assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
             assert env["clickhouse_url"]["value"] == "https://warehouse.example.test:8124"
-            assert env["clickhouse_user"]["value"] == "example-reader"
+            assert env["clickhouse_user"]["value"] == "insight_connectors"
             assert env["clickhouse_password"]["valueFrom"]["secretKeyRef"] == {
                 "name": "example-ch-creds",
-                "key": "example-ch-password",
+                "key": "clickhouse-connectors-password",
             }
             assert env["identity_url"]["value"] == "http://contract-test-identity-resolution:8082"
 

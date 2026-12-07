@@ -66,8 +66,12 @@ spec:
             {{- end }}
           {{- $sqlExplorer := or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
           {{- $aiAssistSecret := and .Values.aiAssist.enabled .Values.aiAssist.credentialsSecret }}
-          {{- if or $sqlExplorer $aiAssistSecret }}
+          {{- $clickhouseLogin := include "insight-analytics.clickhouseLoginEnv" . }}
+          {{- if or $sqlExplorer $aiAssistSecret $clickhouseLogin }}
           env:
+            {{- with $clickhouseLogin }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if $sqlExplorer }}
             - name: APP__gears__analytics__config__mcp__clickhouse_password
               valueFrom:

@@ -108,7 +108,7 @@ Three things on those systems are yours to create:
   GRANT ALL ON `insight`.* TO `insight`@`%`;
   ```
 
-- **ClickHouse: the `clickhouse.username` account, holding CREATE DATABASE.** The pre-install hook creates the nine databases the release owns as that user (`clickhouse.database`, `staging`, `silver`, `identity`, `config`, `presentation`, `product_usage`, `ingestion_history`, `insight_datasets`); `bronze_*` is created by `destination-clickhouse` at sync time. In cluster mode (`clickhouse.clusterMode`) the same user also needs `REMOTE ON *.*`. The chart has no separate admin account.
+- **ClickHouse: the `clickhouse.username` account, holding CREATE DATABASE.** The pre-install hook creates the nine databases the release owns as that user (`clickhouse.database`, `staging`, `silver`, `identity`, `config`, `presentation`, `product_usage`, `ingestion_history`, `insight_datasets`); `bronze_*` is created by `destination-clickhouse` at sync time. In cluster mode (`clickhouse.clusterMode`) the same user also needs `REMOTE ON *.*`. The chart has no separate admin account. Only the hooks use this account. The same hook creates one user for each service with `access_management`, and each service logs in as its own user (see the key table below). The server must run ClickHouse 24.10 or later, because the roles grant SELECT on `bronze_*` with a wildcard grant.
 - **Argo: an `argo-workflow` ServiceAccount in `insight`,** plus a Role granting create/patch on `workflowtaskresults.argoproj.io`. The chart pins every ingestion workflow to it and ships neither, so without them dbt transforms and data-quality checks fail with `serviceaccount "argo-workflow" not found` (connector provisioning still works).
 
 Run every command below from the directory holding your `values/` and `secrets/` files; Steps 1 and 2 give you their full contents.
@@ -366,8 +366,14 @@ kind: Secret
 metadata: { name: insight-db-creds, namespace: insight }
 type: Opaque
 stringData:
-  clickhouse-password:   "CHANGE_ME"   # password of clickhouse.username -> Analytics + hooks
+  clickhouse-password:   "CHANGE_ME"   # password of clickhouse.username -> hooks only
   clickhouse-sync-password: "CHANGE_ME"
+  clickhouse-presentation-password: "CHANGE_ME" # user `presentation`       -> Analytics
+  clickhouse-connectors-password:   "CHANGE_ME" # user `insight_connectors` -> Connectors
+  clickhouse-identity-password:     "CHANGE_ME" # user `insight_identity`   -> Identity Resolution
+  clickhouse-reconcile-password:    "CHANGE_ME" # user `insight_reconcile`  -> reconcile sweep
+  clickhouse-v3-password:           "CHANGE_ME" # user `insight_v3`         -> insight-v3-core (when deployed)
+  clickhouse-v3-reader-password:    "CHANGE_ME" # user `insight_v3_reader`  -> insight-v3-core (when deployed)
   mariadb-password:      "CHANGE_ME"   # MariaDB app-user password    -> Analytics + Identity
   mariadb-root-password: "CHANGE_ME"   # password of the account literally named `root` -> identity-DB init hook
   redis-password:        "CHANGE_ME"   # Redis password               -> Authenticator + insight-v3-core
@@ -586,8 +592,14 @@ Other notable (non-placeholder) settings in this file:
 
 | Key | Meaning | Consumed by |
 |-----|---------|--------------|
-| `clickhouse-password` | Password of the `clickhouse.username` account | Analytics, Identity, and the init/migrate hooks |
-| `clickhouse-sync-password` | Hex password of `clickhouse.syncUser.username`. Generate it once. | Bronze, dbt, identity seed, and connector checks |
+| `clickhouse-password` | Password of the `clickhouse.username` account | The init and migrate hooks only |
+| `clickhouse-sync-password` | Hex password of `clickhouse.syncUser.username`. Generate it once. | Bronze, dbt, identity seed, connector checks, and data-quality checks |
+| `clickhouse-presentation-password` | Password of the `presentation` user. It reads gold, silver and identity, and writes usage events. | Analytics |
+| `clickhouse-connectors-password` | Password of the `insight_connectors` user. It reads the sync history, bronze, and the query log. | Connectors |
+| `clickhouse-identity-password` | Password of the `insight_identity` user. It reads `identity.identity_inputs` and writes `identity.identity_persons` through its staging tables. | Identity Resolution |
+| `clickhouse-reconcile-password` | Password of the `insight_reconcile` user. It writes `ingestion_history.sync_events` and reads bronze. | Reconcile sweep |
+| `clickhouse-v3-password` | Password of the `insight_v3` user. It creates, writes and drops dataset tables in `insight_datasets`. Required when insight-v3-core is deployed. | insight-v3-core |
+| `clickhouse-v3-reader-password` | Password of `insightV3Core.clickhouseReaderUsername`. Every metric query runs as this user. Required when insight-v3-core is deployed: the service does not start without it. | insight-v3-core |
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
 | `redis-password` | Redis password | Authenticator + insight-v3-core |

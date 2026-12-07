@@ -324,6 +324,45 @@ Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllRepli
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
 ```
 
+### Provision the service users on an operator-managed ClickHouse server
+
+Each service logs in to ClickHouse as its own user. Only the hooks log in as `clickhouse.username`.
+With `clickhouse.provisionAccess: false`, create these users before the upgrade.
+Use the passwords from the matching `insight-db-creds` keys.
+The `bronze_*` grants are wildcard grants, which need ClickHouse 24.10 or later.
+
+| User | Role | `insight-db-creds` key | Service |
+|---|---|---|---|
+| `presentation` | `presentation_ro` | `clickhouse-presentation-password` | analytics |
+| `insight_connectors` | `insight_connectors_ro` | `clickhouse-connectors-password` | connectors |
+| `insight_identity` | `insight_identity_rw` | `clickhouse-identity-password` | identity-resolution |
+| `insight_reconcile` | `insight_reconcile_rw` | `clickhouse-reconcile-password` | reconcile sweep |
+| `insight_v3` | `insight_v3_rw` | `clickhouse-v3-password` | insight-v3-core |
+| `insight_v3_reader` | `insight_v3_ro` | `clickhouse-v3-reader-password` | insight-v3-core |
+
+The role grants are in `src/ingestion/scripts/bootstrap-db/<name>-role.sql`: `presentation-role.sql`, `connectors-role.sql`, `identity-role.sql`, `reconcile-role.sql`, `v3-writer-role.sql` and `v3-role.sql`.
+Apply each file, then create its user.
+Replace `insight` with your `clickhouse.database` value in `presentation-role.sql` and in the connectors grant below.
+
+```sql
+GRANT SELECT ON insight.bronze_insert_events TO insight_connectors_ro;
+
+CREATE USER IF NOT EXISTS insight_connectors IDENTIFIED BY 'example-password';
+GRANT insight_connectors_ro TO insight_connectors;
+ALTER USER insight_connectors DEFAULT ROLE insight_connectors_ro;
+```
+
+Create the other users in the same way.
+Limit the query log of `insight_connectors_ro` to the sync user, because `system.query_log` holds the query text of every user.
+Replace `insight_sync` with your `clickhouse.syncUser.username` value.
+
+```sql
+CREATE ROW POLICY OR REPLACE insight_connectors_query_log ON system.query_log
+    FOR SELECT USING user = 'insight_sync' TO insight_connectors_ro;
+```
+
+On a cluster, also grant `REMOTE ON *.*` to `insight_connectors_ro` and `insight_reconcile_rw`: both read through `clusterAllReplicas`.
+
 ## Release name convention
 
 **This chart assumes release name = `insight`.**
@@ -363,7 +402,7 @@ Before going to prod:
 
 - [ ] Decide on credentials strategy:
   - **Auto-gen (default):** `credentials.autoGenerate: true` — the umbrella creates `insight-db-creds` with random 24-char passwords on first install and reuses them via `lookup` on every upgrade.
-  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install.
+  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install. Also add one password for each ClickHouse service user: `clickhouse-presentation-password`, `clickhouse-connectors-password`, `clickhouse-identity-password` and `clickhouse-reconcile-password`, plus `clickhouse-v3-password` and `clickhouse-v3-reader-password` when insight-v3-core is deployed. A missing key stops the install, because no service logs in as `clickhouse.username`.
     - Works regardless of `credentials.autoGenerate`: the chart auto-detects BYO via absence of the `app.kubernetes.io/managed-by=Helm` label on the existing Secret and skips its own Secret-template emission, so Helm never tries to take ownership of the customer-managed Secret. No manual labeling required.
     - **Dry run**. `helm install --dry-run=client` skips `lookup` and shows the chart creating `insight-db-creds`.
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.

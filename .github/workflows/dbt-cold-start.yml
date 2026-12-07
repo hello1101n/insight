@@ -26,6 +26,10 @@ on:
       - src/ingestion/scripts/bootstrap-db/provision-sync-access.sh
       - src/ingestion/scripts/tests/test_sync_access.py
       - src/ingestion/scripts/tests/test_sync_permissions.py
+      - src/ingestion/scripts/tests/test_service_users.py
+      - src/ingestion/scripts/bootstrap-db/provision-service-users.sh
+      - src/ingestion/scripts/bootstrap-db/revoke-v3-access.sh
+      - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
@@ -45,6 +49,10 @@ on:
       - src/ingestion/scripts/bootstrap-db/provision-sync-access.sh
       - src/ingestion/scripts/tests/test_sync_access.py
       - src/ingestion/scripts/tests/test_sync_permissions.py
+      - src/ingestion/scripts/tests/test_service_users.py
+      - src/ingestion/scripts/bootstrap-db/provision-service-users.sh
+      - src/ingestion/scripts/bootstrap-db/revoke-v3-access.sh
+      - src/ingestion/scripts/bootstrap-db/*-role.sql
       - src/backend/services/identity-resolution/src/infra/identity_inputs.rs
       - charts/insight/README.md
       - src/ingestion/scripts/bootstrap-db/run-dbt.sh
@@ -129,6 +137,22 @@ jobs:
           report = ElementTree.parse(sys.argv[1])
           if not report.findall(".//testcase") or report.findall(".//skipped"):
               sys.exit("All ClickHouse sync account tests must run.")
+          PY
+
+      - name: ClickHouse service user tests
+        # The suite starts and removes its own ClickHouse container.
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/service-user-tests.xml"
+          src/ingestion/scripts/bootstrap-db/.venv/bin/pytest -q --junitxml="$report" \
+            src/ingestion/scripts/tests/test_service_users.py
+          python - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(sys.argv[1])
+          if not report.findall(".//testcase") or report.findall(".//skipped"):
+              sys.exit("All ClickHouse service user tests must run.")
           PY
 
       - name: Cold-start tests

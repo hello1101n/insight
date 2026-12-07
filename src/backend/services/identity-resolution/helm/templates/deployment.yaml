@@ -108,6 +108,10 @@ spec:
                 optional: true
             - secretRef:
                 name: {{ required "existingSecret is required (umbrella provides `insight-identity-resolution-config`; standalone installs supply their own)" .Values.existingSecret | quote }}
+          {{- with include "insight-identity-resolution.clickhouseLoginEnv" . }}
+          env:
+            {{- . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

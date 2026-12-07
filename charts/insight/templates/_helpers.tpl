@@ -126,6 +126,25 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* The Secret keys of the ClickHouse users the services run as, one per
+     service (bootstrap-db/provision-service-users.sh). Each Secret key maps
+     to the CLICKHOUSE_<NAME>_PASSWORD variable of create-databases.sh. */}}
+{{- define "insight.clickhouse.serviceUserKeys" -}}
+{{- $keys := list "clickhouse-presentation-password" "clickhouse-connectors-password" "clickhouse-identity-password" "clickhouse-reconcile-password" -}}
+{{- if (((.Values.global).insightV3Core).deploy) -}}
+{{- $keys = concat $keys (list "clickhouse-v3-password" "clickhouse-v3-reader-password") -}}
+{{- end -}}
+{{- toJson $keys -}}
+{{- end -}}
+
+{{- define "insight.clickhouse.serviceUsersBootstrapSecret" -}}
+{{- printf "%s-clickhouse-service-users" (include "insight.fullname" .) -}}
+{{- end -}}
+
+{{- define "insight.clickhouse.servicePasswordEnv" -}}
+{{- printf "%s_PASSWORD" (trimSuffix "-password" . | upper | replace "-" "_") -}}
+{{- end -}}
+
 {{/* The environment a toolbox Job needs to issue ClickHouse DDL: the
      connection, the topology, and the password of every grant-less user
      create-databases.sh provisions. Shared by the two Jobs that run it — the
@@ -157,15 +176,15 @@ true
     secretKeyRef:
       name: {{ required "clickhouse.passwordSecret.name is required" .Values.clickhouse.passwordSecret.name | quote }}
       key:  {{ required "clickhouse.passwordSecret.key is required"  .Values.clickhouse.passwordSecret.key  | quote }}
-# Grant-less `presentation` user's password (#1964). Optional: unset on a
-# Secret predating this key -> the script provisions the role only.
-- name: CLICKHOUSE_PRESENTATION_PASSWORD
+{{- if .Values.clickhouse.provisionAccess }}
+{{- $serviceSecret := $.serviceSecret | default (default "insight-db-creds" .Values.clickhouse.passwordSecret.name) }}
+{{- range $key := include "insight.clickhouse.serviceUserKeys" . | fromJsonArray }}
+- name: {{ include "insight.clickhouse.servicePasswordEnv" $key }}
   valueFrom:
     secretKeyRef:
-      name: {{ default "insight-db-creds" .Values.clickhouse.passwordSecret.name | quote }}
-      key:  "clickhouse-presentation-password"
-      optional: true
-{{- if .Values.clickhouse.provisionAccess }}
+      name: {{ $serviceSecret | quote }}
+      key: {{ $key | quote }}
+{{- end }}
 - name: CLICKHOUSE_SYNC_USER
   value: {{ include "insight.clickhouse.syncUser" . | quote }}
 - name: CLICKHOUSE_SYNC_PASSWORD
@@ -197,6 +216,11 @@ true
 # role holds SELECT on every table, so it follows the service (#3558).
 - name: INSIGHT_V3_CORE_ENABLED
   value: {{ (((.Values.global).insightV3Core).deploy) | default false | quote }}
+# A failed upgrade rolls back to the old pods, so access of a disabled
+# insight-v3-core goes only after the upgrade: in the post-upgrade Job, or here
+# when no such Job runs.
+- name: CLICKHOUSE_STRIP_DISABLED_ACCESS
+  value: {{ or (not $.preUpgrade) (not (and .Values.clickhouse.runMigrations .Values.ingestion.toolboxImage)) | quote }}
 {{- if or .Values.global.mcp.enabled .Values.global.sqlApi.enabled }}
 - name: CLICKHOUSE_MCP_PASSWORD
   valueFrom:
@@ -205,15 +229,6 @@ true
       key: {{ required "analytics.mcp.clickhousePasswordKey is required when MCP is enabled" .Values.analytics.mcp.clickhousePasswordKey | quote }}
 {{- end }}
 {{- if (((.Values.global).insightV3Core).deploy) }}
-# Grant-less `insight_v3_reader`'s password. Optional: unset on a
-# Secret predating this key -> the script provisions the role only,
-# and the service queries as its own user.
-- name: CLICKHOUSE_V3_READER_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ default "insight-db-creds" .Values.clickhouse.passwordSecret.name | quote }}
-      key:  "clickhouse-v3-reader-password"
-      optional: true
 - name: CLICKHOUSE_V3_READER_USER
   value: {{ required "insightV3Core.clickhouseReaderUsername is required" .Values.insightV3Core.clickhouseReaderUsername | quote }}
 {{- end }}
