@@ -203,7 +203,7 @@ async fn record(
     }
     observe_resources(workflow, &mut run.stages);
     timeout::apply(workflow, &mut run);
-    if let Err(error) = cancellation::reconcile(state, api, http, workflow, &mut run).await {
+    if let Err(error) = cancellation::reconcile(state, api, http, workflow, &mut run, now).await {
         tracing::warn!(%error, "Sync cancellation is awaiting confirmation.");
     }
     if let Err(error) = store::save(&state.db, namespace, &run, now).await {

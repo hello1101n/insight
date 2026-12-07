@@ -622,6 +622,28 @@ def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     assert "workflows" in resources[policy]["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
 
 
+def test_connectors_workflow_admission_uses_the_reconcile_account() -> None:
+    resources = render()
+    name = "contract-connectors-workflows.default"
+    policy = resources["ValidatingAdmissionPolicy", name]["spec"]
+    binding = resources["ValidatingAdmissionPolicyBinding", name]["spec"]
+    account = resources["CronWorkflow", "contract-reconcile-loop"]["spec"]["workflowSpec"]["serviceAccountName"]
+
+    assert binding == {"policyName": name, "validationActions": ["Deny"]}
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "apiVersions": ["v1alpha1"],
+            "operations": ["CREATE", "UPDATE"],
+            "resources": ["workflows"],
+        }
+    ]
+    assert 'request.namespace == "default"' in policy["matchConditions"][0]["expression"]
+    assert '"system:serviceaccount:default:contract-connectors"' in policy["matchConditions"][0]["expression"]
+    assert f'object.spec.serviceAccountName == "{account}"' in policy["validations"][0]["expression"]
+
+
 @pytest.mark.parametrize("key", ["managePlatformAccess", "airbyteSync.allowWorkflowPatchWithoutPolicy"])
 def test_removed_ingestion_access_values_are_rejected_by_schema(key: str) -> None:
     with pytest.raises(subprocess.CalledProcessError) as error:

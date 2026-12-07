@@ -962,6 +962,7 @@
         "clickhouse_server_memory_pressure": "ClickHouse ran out of available server memory",
         "workflow_not_found": "The sync record could not be found",
         "wait_timeout": "Waited over 6 hours",
+        "airbyte_cancellation_timeout": "Airbyte did not confirm cancellation within 10 minutes",
         "unknown_identifier": "A calculation refers to an unknown field",
         "query_error": "A calculation could not be completed"
       },
