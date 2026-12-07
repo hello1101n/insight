@@ -16,9 +16,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::AuditEvent;
+use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::cookie;
-use crate::jwt::McpAccessClaims;
+use crate::jwt::{McpAccessClaims, signable_tenant};
 use crate::ratelimit::BucketSpec;
 use crate::session::SessionRecord;
 
@@ -32,6 +32,7 @@ use super::types::{
 };
 
 const ADMIN_ROLE: &str = "admin";
+// INVARIANT: pending clients are uncapped; only REGISTRATION_RATE_LIMIT x this TTL bounds how many exist.
 const PENDING_CLIENT_TTL_SECONDS: u64 = 24 * 60 * 60;
 const ACTIVE_CLIENT_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
 const MAX_REGISTERED_CLIENTS: u64 = 1_000;
@@ -217,8 +218,8 @@ pub async fn decide(
     if decision.decision != "approve" {
         audit(
             &state,
-            "mcp_authorization",
-            "failure",
+            AuditAction::McpAuthorization,
+            AuditOutcome::Failure,
             &record,
             &session_id,
             &headers,
@@ -265,8 +266,8 @@ pub async fn decide(
 
     audit(
         &state,
-        "mcp_authorization",
-        "success",
+        AuditAction::McpAuthorization,
+        AuditOutcome::Success,
         &record,
         &session_id,
         &headers,
@@ -568,6 +569,16 @@ async fn exchange_refresh(
     let grant = match state.mcp_oauth.refresh(&old_hash).await {
         Ok(Some(grant)) => grant,
         Ok(None) => return invalid_grant(),
+        Err(McpOAuthStoreError::Serialization(error)) => {
+            tracing::error!(
+                error = %error,
+                "MCP refresh grant does not parse. It is deleted and the client must authorize again."
+            );
+            if let Err(error) = state.mcp_oauth.delete_refresh(&old_hash).await {
+                tracing::error!(error = %error, "could not delete an MCP refresh grant that does not parse");
+            }
+            return invalid_grant();
+        }
         Err(error) => {
             tracing::error!(error = %error, "could not load MCP refresh token");
             return temporarily_unavailable();
@@ -582,7 +593,7 @@ async fn exchange_refresh(
     }
     match state
         .resolver
-        .active_roles(&grant.person_id, &grant.tenant_id)
+        .active_roles(&grant.person_id, &grant.tenant_id.to_string())
         .await
     {
         Ok(roles) if roles.iter().any(|role| role == ADMIN_ROLE) => {}
@@ -606,11 +617,23 @@ async fn issue_initial_tokens(
         Ok(token) => token,
         Err(error) => return rng_unavailable(error),
     };
+    let grant_id = Uuid::now_v7().to_string();
+    let tenant_id = match signable_tenant(&record.tenant_id) {
+        Ok(tenant_id) => tenant_id,
+        Err(error) => {
+            tracing::error!(
+                error = %error,
+                grant_id,
+                "MCP session holds a tenant that is not a UUID. No refresh grant is issued."
+            );
+            return temporarily_unavailable();
+        }
+    };
     let refresh_grant = RefreshGrant {
         client_id: grant.client_id.clone(),
-        grant_id: Uuid::now_v7().to_string(),
+        grant_id,
         person_id: record.person_id.clone(),
-        tenant_id: record.tenant_id.clone(),
+        tenant_id,
         resource: grant.resource.clone(),
         scope: grant.scope.clone(),
         expires_at: grant.expires_at,
@@ -632,7 +655,7 @@ async fn issue_initial_tokens(
         headers,
         &refresh_grant,
         refresh_token,
-        "mcp_token_issued",
+        AuditAction::McpTokenIssued,
     )
 }
 
@@ -655,7 +678,13 @@ async fn issue_rotated_tokens(
         .rotate_refresh(old_hash, grant, &new_hash, grant, ttl)
         .await
     {
-        Ok(true) => token_response(state, headers, grant, refresh_token, "mcp_token_refreshed"),
+        Ok(true) => token_response(
+            state,
+            headers,
+            grant,
+            refresh_token,
+            AuditAction::McpTokenRefreshed,
+        ),
         Ok(false) => invalid_grant(),
         Err(error) => {
             tracing::error!(error = %error, "could not rotate MCP refresh token");
@@ -669,7 +698,7 @@ fn token_response(
     headers: &HeaderMap,
     grant: &RefreshGrant,
     refresh_token: String,
-    action: &'static str,
+    action: AuditAction,
 ) -> Response {
     let now = now_secs();
     let expires_in = state
@@ -682,7 +711,7 @@ fn token_response(
     }
     let claims = McpAccessClaims {
         sub: grant.person_id.clone(),
-        tenant_id: grant.tenant_id.clone(),
+        tenant_id: grant.tenant_id,
         roles: vec![ADMIN_ROLE.to_owned()],
         sub_type: "user".to_owned(),
         sid: grant.grant_id.clone(),
@@ -703,8 +732,8 @@ fn token_response(
 
     state.audit.emit(AuditEvent {
         action,
-        outcome: "success",
-        tenant_id: grant.tenant_id.clone(),
+        outcome: AuditOutcome::Success,
+        tenant_id: grant.tenant_id.to_string(),
         actor_person_id: grant.person_id.clone(),
         actor_ip: String::new(),
         actor_user_agent: headers
@@ -768,7 +797,7 @@ async fn browser_session(state: &AppState, jar: &CookieJar) -> Option<(String, S
             return None;
         }
     };
-    if session_expired(&record) || !record.impersonator_person_id.is_empty() {
+    if record.has_expired(now_secs()) || record.impersonator.is_some() {
         return None;
     }
     Some((session_id, record))
@@ -783,8 +812,8 @@ async fn active_admin_session(state: &AppState, session_id: &str) -> Option<Sess
             return None;
         }
     };
-    if session_expired(&record)
-        || !record.impersonator_person_id.is_empty()
+    if record.has_expired(now_secs())
+        || record.impersonator.is_some()
         || !fresh_admin(state, &record).await
     {
         return None;
@@ -1075,11 +1104,6 @@ fn valid_opaque_parameter(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn session_expired(record: &SessionRecord) -> bool {
-    let now = now_secs();
-    now >= record.expires_at || now >= record.absolute_expires_at
-}
-
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1098,8 +1122,8 @@ fn html_escape(value: &str) -> String {
 
 fn audit(
     state: &AppState,
-    action: &'static str,
-    outcome: &'static str,
+    action: AuditAction,
+    outcome: AuditOutcome,
     record: &SessionRecord,
     resource_id: &str,
     headers: &HeaderMap,

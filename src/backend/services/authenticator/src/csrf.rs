@@ -10,6 +10,7 @@ use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 use crate::api::AppState;
 use crate::api::error::SessionError;
 use crate::cookie;
+use crate::session::SessionRecord;
 
 const EXEMPT_PATHS: &[&str] = &[
     "/auth/oidc/back-channel-logout",
@@ -31,9 +32,7 @@ fn verdict(
     allowlist: &[String],
 ) -> Verdict {
     if let Some(presented) = header_token {
-        let a = Sha256::digest(presented.as_bytes());
-        let b = Sha256::digest(session_token.as_bytes());
-        if constant_time_eq(&a, &b) && !session_token.is_empty() {
+        if tokens_match(presented, session_token) {
             return Verdict::Pass;
         }
         return Verdict::Forbidden("csrf_token_mismatch");
@@ -44,6 +43,37 @@ fn verdict(
         return Verdict::Pass;
     }
     Verdict::Forbidden("csrf_token_required")
+}
+
+fn tokens_match(presented: &str, expected: &str) -> bool {
+    let presented_digest = Sha256::digest(presented.as_bytes());
+    let expected_digest = Sha256::digest(expected.as_bytes());
+    constant_time_eq(&presented_digest, &expected_digest) && !expected.is_empty()
+}
+
+#[expect(
+    clippy::result_large_err,
+    reason = "the Err is the ready 503 response, not an error type to box"
+)]
+async fn session_to_protect(
+    state: &AppState,
+    jar: &CookieJar,
+) -> Result<Option<SessionRecord>, Response> {
+    let Some(token) = cookie::read(jar) else {
+        return Ok(None);
+    };
+    match state.sessions.resolve_by_token(&token).await {
+        Ok(resolved) => Ok(resolved.map(|(_, record)| record)),
+        Err(e) => {
+            tracing::warn!(error = %e, "csrf: session store unavailable");
+            Err(
+                toolkit_canonical_errors::CanonicalError::service_unavailable()
+                    .with_detail("session store unavailable")
+                    .create()
+                    .into_response(),
+            )
+        }
+    }
 }
 
 pub async fn middleware(
@@ -62,19 +92,10 @@ pub async fn middleware(
         return next.run(request).await;
     }
 
-    let Some(token) = cookie::read(&jar) else {
-        return next.run(request).await;
-    };
-    let record = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some((_, record))) => record,
+    let record = match session_to_protect(&state, &jar).await {
+        Ok(Some(record)) => record,
         Ok(None) => return next.run(request).await,
-        Err(e) => {
-            tracing::warn!(error = %e, "csrf: session store unavailable");
-            return toolkit_canonical_errors::CanonicalError::service_unavailable()
-                .with_detail("session store unavailable")
-                .create()
-                .into_response();
-        }
+        Err(unavailable) => return unavailable,
     };
 
     let header_token = request

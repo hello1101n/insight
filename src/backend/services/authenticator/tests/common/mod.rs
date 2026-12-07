@@ -89,6 +89,7 @@ impl RequestBuilder {
     }
 }
 
+// INVARIANT: the ledger merge is unlocked across processes; run-e2e.sh runs one test binary at a time.
 fn record(method: &reqwest::Method, url: &reqwest::Url, status: u16) {
     let Ok(ledger) = std::env::var("E2E_COVERAGE_LEDGER") else {
         return;
