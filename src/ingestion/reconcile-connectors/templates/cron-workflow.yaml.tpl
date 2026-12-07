@@ -49,12 +49,17 @@ spec:
   timezone: UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
+  workflowMetadata:
+    labels:
+      insight.cyberfabric.com/sync-instance: ${CRON_NAME}
   workflowSpec:
     serviceAccountName: ${ARGO_SERVICE_ACCOUNT}
     workflowTemplateRef:
       name: ingestion-pipeline
     arguments:
       parameters:
+        - name: sync_dedup
+          value: "true"
         - name: connection_name
           value: "${CONNECTION_NAME}"
         - name: insight_source_id

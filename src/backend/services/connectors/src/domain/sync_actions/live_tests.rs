@@ -1,0 +1,272 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    body::{Body, to_bytes},
+    extract::{Path, State},
+    http::{Request, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use clickhouse::test::{Mock, handlers};
+use sea_orm::{Database, DatabaseConnection};
+use sea_orm_migration::MigratorTrait;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::{net::TcpListener, sync::Mutex};
+use toolkit::api::OpenApiRegistryImpl;
+use toolkit_security::SecurityContext;
+use tower::ServiceExt;
+
+use super::*;
+use crate::{
+    api::register_routes,
+    infra::{cluster::Cluster, identity::IdentityClient},
+};
+
+const TENANT: &str = "10000000-0000-4000-8000-000000000001";
+const RUN: &str = "20000000-0000-4000-8000-000000000001";
+const CREATED: &str = "2026-01-15T12:00:00Z";
+const START: &str = "/v1/connectors/example/main/syncs";
+const KUBE: &str = "/apis/argoproj.io/v1alpha1/namespaces/example";
+
+type Workflows = Arc<Mutex<BTreeMap<String, Value>>>;
+
+#[derive(Debug, Serialize, clickhouse::Row)]
+struct Configured {
+    connector: &'static str,
+}
+
+async fn cluster(
+    workflows: Workflows,
+) -> anyhow::Result<(
+    Cluster,
+    String,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+)> {
+    let cron_name = Instance::parse("example", "main")?.workflow_name(TENANT)?;
+    let cron = json!({
+        "apiVersion":"argoproj.io/v1alpha1",
+        "kind":"CronWorkflow",
+        "metadata":{
+            "name":cron_name,"namespace":"example",
+            "labels":{
+                "insight.cyberfabric.com/connector":"example",
+                "insight.cyberfabric.com/tenant":TENANT,
+                "app.kubernetes.io/component":"connector-sync"
+            }
+        },
+        "spec":{"suspend":false,"workflowSpec":{
+            "serviceAccountName":"example-reconcile",
+            "workflowTemplateRef":{"name":"ingestion-pipeline"},
+            "arguments":{"parameters":[
+                {"name":"connection_name","value":format!("example-main-{TENANT}-conn")},
+                {"name":"data_source","value":"example"},
+                {"name":"insight_source_id","value":"main"},
+                {"name":"sync_dedup","value":"true"}
+            ]}
+        }}
+    });
+    let server = Router::new()
+        .route(
+            "/v1/me",
+            get(|| async {
+                Json(json!({"roles":[{"role_id":"a4d11000-0000-4000-8000-000000000001"}]}))
+            }),
+        )
+        .route(
+            &format!("{KUBE}/cronworkflows/{cron_name}"),
+            get(move || async { Json(cron) }),
+        )
+        .route(&format!("{KUBE}/workflows"), get(list).post(create))
+        .route(&format!("{KUBE}/workflows/{{name}}"), get(read).patch(mark))
+        .with_state(workflows);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let task = tokio::spawn(async move { axum::serve(listener, server).await });
+    let client = kube::Client::try_from(kube::Config::new(url.parse()?))?;
+    Ok((Cluster::new(client, "example", TENANT), url, task))
+}
+
+async fn list(State(runs): State<Workflows>) -> Json<Value> {
+    let items = runs.lock().await.values().cloned().collect::<Vec<_>>();
+    Json(
+        json!({"apiVersion":"argoproj.io/v1alpha1","kind":"WorkflowList","metadata":{},"items":items}),
+    )
+}
+
+async fn create(State(runs): State<Workflows>, Json(mut body): Json<Value>) -> Response {
+    let Some(name) = body["metadata"]["name"].as_str().map(str::to_owned) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    body["metadata"]["uid"] = json!(RUN);
+    body["metadata"]["creationTimestamp"] = json!(CREATED);
+    body["metadata"]["resourceVersion"] = json!("1");
+    runs.lock().await.insert(name, body.clone());
+    (StatusCode::CREATED, Json(body)).into_response()
+}
+
+async fn read(State(runs): State<Workflows>, Path(name): Path<String>) -> Response {
+    if let Some(run) = runs.lock().await.get(&name) {
+        return Json(run.clone()).into_response();
+    }
+    (StatusCode::NOT_FOUND, Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","message":"missing workflow","code":404}))).into_response()
+}
+
+async fn mark(
+    State(runs): State<Workflows>,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let mut runs = runs.lock().await;
+    let Some(run) = runs.get_mut(&name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    assert_eq!(body["metadata"]["uid"], RUN);
+    assert_eq!(body["metadata"]["resourceVersion"], "1");
+    run["spec"]["shutdown"] = body["spec"]["shutdown"].clone();
+    run["metadata"]["annotations"] = body["metadata"]["annotations"].clone();
+    Json(run.clone()).into_response()
+}
+
+async fn request(
+    app: &Router,
+    path: &str,
+    id: Uuid,
+    body: Value,
+) -> anyhow::Result<(StatusCode, Value)> {
+    request_as(app, TENANT, path, id, body).await
+}
+
+async fn request_as(
+    app: &Router,
+    tenant: &str,
+    path: &str,
+    id: Uuid,
+    body: Value,
+) -> anyhow::Result<(StatusCode, Value)> {
+    let security = SecurityContext::builder()
+        .subject_id(Uuid::from_u128(42))
+        .subject_type("user")
+        .subject_tenant_id(Uuid::parse_str(tenant)?)
+        .build()
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(path)
+                .header("Authorization", "Bearer example")
+                .header("Idempotency-Key", id.to_string())
+                .header("Content-Type", "application/json")
+                .extension(security)
+                .body(Body::from(body.to_string()))?,
+        )
+        .await?;
+    let status = response.status();
+    let data = serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await?)?;
+    Ok((status, data))
+}
+
+async fn record(db: &DatabaseConnection, name: &str) -> anyhow::Result<()> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+         VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
+        [RUN.into(), TENANT.into(), name.into()],
+    )).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_execution()
+-> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let runs = Workflows::default();
+    let (cluster, url, server) = cluster(Arc::clone(&runs)).await?;
+    let warehouse = Mock::new();
+    let app = register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(AppState {
+            identity: IdentityClient::new(&url)?,
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            schedule_slots: tokio::sync::Semaphore::new(2),
+            ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            cluster,
+            db: db.clone(),
+        }),
+    );
+    db.execute_unprepared(
+        "INSERT INTO connector_suspensions(connector,source_id,manual_paused) VALUES ('example','main',TRUE)",
+    ).await?;
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let paused = request(&app, START, Uuid::now_v7(), Value::Null).await?;
+    assert_eq!(paused.0, StatusCode::CONFLICT);
+    assert!(runs.lock().await.is_empty());
+    db.execute_unprepared(
+        "UPDATE connector_suspensions SET manual_paused=FALSE WHERE connector='example' AND source_id='main'",
+    ).await?;
+
+    let key = Uuid::now_v7();
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    assert_eq!(
+        request_as(&app, neighbour, START, key, Value::Null)
+            .await?
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(runs.lock().await.is_empty());
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let started = request(&app, START, key, Value::Null).await?;
+    assert_eq!(started, (StatusCode::ACCEPTED, json!({"sync_id":RUN})));
+    assert_eq!(request(&app, START, key, Value::Null).await?, started);
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let second = request(&app, START, Uuid::now_v7(), Value::Null).await?;
+    assert_eq!(second.0, StatusCode::CONFLICT);
+    assert_eq!(runs.lock().await.len(), 1);
+    let name = format!("manual-sync-{}", key.simple());
+    record(&db, &name).await?;
+    let payload = json!({"execution_started_at":CREATED});
+    let foreign = format!("/v1/connectors/example/other/syncs/{RUN}/cancel");
+    assert_eq!(
+        request(&app, &foreign, key, payload.clone()).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let cancel = format!("{START}/{RUN}/cancel");
+    assert_eq!(
+        request_as(&app, neighbour, &cancel, key, payload.clone())
+            .await?
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(runs.lock().await[&name]["spec"]["shutdown"].is_null());
+    let stale = json!({"execution_started_at":"2026-01-15T12:00:01Z"});
+    assert_eq!(
+        request(&app, &cancel, key, stale).await?.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        request(&app, &cancel, key, payload.clone()).await?.0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        request(&app, &cancel, key, payload).await?.0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(runs.lock().await[&name]["spec"]["shutdown"], "Terminate");
+    server.abort();
+    Ok(())
+}

@@ -296,6 +296,22 @@ async fn summary_picks_the_latest_run_and_latest_ready_run_for_an_unconfigured_i
 
 #[tokio::test]
 #[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn summary_keeps_the_active_sync_when_a_later_run_is_queued() -> anyhow::Result<()> {
+    let (app, ids, upstream) = saved_history_api(&[(None, false), (None, false)], false).await?;
+    let summary: ConnectorHealthResponse = get_json(&app, "/v1/connector-health").await?;
+    upstream.abort();
+    assert_eq!(
+        summary.connectors[0]
+            .latest_run
+            .as_ref()
+            .map(|run| &run.sync_id),
+        ids.first()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
 async fn syncs_returns_only_the_fifty_newest_runs() -> anyhow::Result<()> {
     let (app, ids, upstream) = saved_history_api(&[(Some("succeeded"), false); 52], false).await?;
     let history: SyncHistoryResponse = get_json(&app, SYNCS_PATH).await?;

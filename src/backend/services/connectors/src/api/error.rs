@@ -17,3 +17,7 @@ pub(super) fn identity_unavailable() -> CanonicalError {
 #[derive(Debug)]
 #[toolkit_canonical_errors::resource_error("gts.cf.insight.connectors_api.schedule.v1~")]
 pub(super) struct ConnectorScheduleError;
+
+#[derive(Debug)]
+#[resource_error("gts.cf.insight.connectors_api.sync.v1~")]
+pub(super) struct ConnectorSyncError;

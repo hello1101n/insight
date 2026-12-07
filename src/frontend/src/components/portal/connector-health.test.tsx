@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { authStore } from "@/auth/auth-store";
 import type {
   ConnectorHealthSummary,
   ConnectorRun,
@@ -63,6 +64,7 @@ vi.mock("@/queries/connector-health", () => ({
   }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
   useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
+  useConnectorSyncAction: () => ({ isPending: false, isError: false }),
 }));
 
 import { AppTooltips, openTooltip } from "@/test/tooltip";
@@ -87,6 +89,51 @@ function expectTone(element: HTMLElement, tone: keyof typeof TONE_VARIANT) {
 }
 
 const NOW = "2026-01-15T12:00:00.000Z";
+
+it("shows sync actions only on rows of the signed-in tenant", () => {
+  const tenantA = "10000000-0000-4000-8000-000000000001";
+  const tenantB = "20000000-0000-4000-8000-000000000002";
+  authStore.setAuthenticated({
+    personId: "person-a",
+    email: "admin@example.com",
+    tenantId: tenantA,
+    roles: ["admin"],
+    csrfToken: "fixture",
+    expiresAt: null,
+    refreshAt: null,
+    impersonatorEmail: null,
+  });
+  const connector = {
+    connector: "example-tracker",
+    source_id: "main",
+    configured: true,
+    schedule: { crons: ["0 6 * * *"], suspended: false },
+  };
+  mocks.summary.data = summary({
+    sync_actions_available: true,
+    connectors: [
+      { ...connector, tenant_id: tenantA },
+      { ...connector, tenant_id: tenantB },
+    ],
+  });
+  try {
+    render(<ConnectorHealthPane />);
+
+    const row = (tenant: string) => {
+      const match = screen.getByRole("cell", { name: tenant + " / main" }).closest("tr");
+      if (match === null) throw new Error(`no row for ${tenant}`);
+      return match;
+    };
+    expect(
+      within(row(tenantA)).getByRole("button", { name: "Sync now" })
+    ).toBeEnabled();
+    expect(
+      within(row(tenantB)).queryByRole("button", { name: "Sync now" })
+    ).not.toBeInTheDocument();
+  } finally {
+    authStore.setUnauthenticated();
+  }
+});
 
 it("shows Not loaded for an expanded configured row without a source id", async () => {
   mocks.summary.data = summary({

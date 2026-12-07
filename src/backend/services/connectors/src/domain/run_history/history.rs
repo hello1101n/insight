@@ -307,6 +307,11 @@ pub(crate) async fn enrich(
             UNION
             SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
                     WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
+                    AND finished_at IS NULL AND ready_at IS NULL
+                    ORDER BY started_at ASC,sync_id ASC LIMIT 1) FROM instances i
+            UNION
+            SELECT (SELECT sync_id FROM ingestion_runs FORCE INDEX (instance_runs)
+                    WHERE stand=i.stand AND tenant=i.tenant AND connector=i.connector AND source_id=i.source_id
                     AND (ready_at IS NOT NULL OR status='succeeded')
                     ORDER BY started_at DESC,sync_id DESC LIMIT 1) FROM instances i
          ) SELECT {RUN_COLUMNS} FROM selected k
@@ -339,7 +344,12 @@ pub(crate) async fn enrich(
         });
         let row = &mut output.connectors[idx];
         row.last_successful_run = runs.iter().find(|r| r.status == "succeeded").cloned();
-        row.latest_run = runs.drain(..).next();
+        row.latest_run = runs
+            .iter()
+            .rev()
+            .find(|run| run.finished_at.is_none())
+            .cloned()
+            .or_else(|| runs.drain(..).next());
         output.history_available = true;
     }
     Ok(())

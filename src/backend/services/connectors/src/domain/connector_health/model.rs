@@ -220,6 +220,7 @@ pub struct ConnectorHealthResponse {
     /// False when nothing has been recorded at all, so the page can say so
     /// instead of implying health.
     pub history_available: bool,
+    pub sync_actions_available: bool,
     pub schedule_read_error: Option<String>,
     pub history_read_error: Option<String>,
     pub connectors: Vec<ConnectorHealth>,
@@ -255,6 +256,7 @@ impl ConnectorHealthResponse {
             checked_at: facts.sealed_at.map(stamp),
             typical_read_interval_ms: facts.typical_read_interval_ms,
             history_available: facts.has_history,
+            sync_actions_available: false,
             connectors: facts.summaries.into_iter().map(Into::into).collect(),
         }
     }
