@@ -394,8 +394,12 @@ export function useConnectorSyncAction(
   });
 
   const acceptedId = mutation.variables?.kind === "start" ? mutation.data?.sync_id : undefined;
+  const { reset } = mutation;
   const awaitingObservation = acceptedId !== undefined &&
     acceptedId !== observedRunId && acceptedId !== unobservedId;
+  useEffect(() => {
+    if (acceptedId !== undefined && acceptedId === observedRunId) reset();
+  }, [acceptedId, observedRunId, reset]);
   useEffect(() => {
     if (!awaitingObservation) return;
     const poll = setInterval(() => {

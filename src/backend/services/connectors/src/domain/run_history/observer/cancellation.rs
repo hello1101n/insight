@@ -218,12 +218,39 @@ mod tests {
         assert!(requested(&workflow, &started).is_some());
         Ok(())
     }
+    fn with_trigger_receipt(
+        workflow: &mut DynamicObject,
+        run: &RunSnapshot,
+        connection: &str,
+    ) -> String {
+        let pending = json!({
+            "workflow_uid": run.uid,
+            "workflow_started_at": run.execution,
+            "attempt": 1,
+            "connection": connection,
+            "outcome": "pending",
+            "previous_job": 50,
+            "deadline": 1_799_000_000_f64,
+        });
+        let mut accepted = pending.clone();
+        accepted["outcome"] = json!("accepted");
+        accepted["job_id"] = json!(51);
+        workflow.data["status"]["nodes"] = json!({
+            "trigger": {
+                "type": "Pod",
+                "templateName": "trigger-sync",
+                "startedAt": "2026-01-15T12:00:04Z",
+                "outputs": {"parameters": [
+                    {"name":"airbyte-launch-evidence","value":accepted.to_string()}
+                ]}
+            }
+        });
+        pending.to_string()
+    }
+
     #[tokio::test]
     async fn cancellation_waits_for_the_exact_airbyte_job_before_terminating() -> Result<()> {
-        use crate::{
-            domain::run_history::StageSnapshot,
-            infra::{cluster::Cluster, identity::IdentityClient},
-        };
+        use crate::infra::{cluster::Cluster, identity::IdentityClient};
         use axum::{
             Json, Router,
             routing::{get, patch, post},
@@ -292,15 +319,26 @@ mod tests {
         let http = insight_http_client::client_builder()?.build()?;
         let mut workflow = fixture()?;
         let mut run = identify(&workflow).context("missing run")?;
-        let mut bronze = StageSnapshot::new("bronze", 1, run.created_at);
-        bronze.job = Some(51);
-        bronze.connection = Some(connection.into());
-        run.stages.push(bronze);
+        let pending = with_trigger_receipt(&mut workflow, &run, connection);
+        workflow.metadata.annotations =
+            Some([("insight.cyberfabric.com/airbyte-launch".into(), pending)].into());
+        let (load, _) = bronze::observation(
+            &workflow,
+            run.created_at,
+            &std::collections::HashMap::new(),
+            None,
+        );
+        assert_eq!(load.job, Some(51));
+        run.stages.push(load);
         let request = request_patch(&workflow, &run).context("missing cancellation patch")?;
         let marker = request["metadata"]["annotations"][ANNOTATION]
             .as_str()
             .context("missing request marker")?;
-        workflow.metadata.annotations = Some([(ANNOTATION.into(), marker.into())].into());
+        workflow
+            .metadata
+            .annotations
+            .get_or_insert_default()
+            .insert(ANNOTATION.into(), marker.into());
 
         reconcile(&state, &api, &http, &workflow, &mut run).await?;
         assert_eq!(run.status, Some("cancelling"));

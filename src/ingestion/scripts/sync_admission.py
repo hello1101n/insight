@@ -36,6 +36,7 @@ class Metadata(Response):
 
 class Status(Response):
     finished: datetime | None = Field(default=None, alias="finishedAt")
+    phase: str | None = None
 
 
 class Workflow(Response):
@@ -49,7 +50,7 @@ def overlaps(current: Workflow, other: Workflow) -> bool:
         and other.metadata.annotations.get(ADMISSION) == "admitted"
         and (
             other.status.finished is None
-            or other.status.finished >= current.metadata.created
+            or (other.status.phase == "Succeeded" and other.status.finished >= current.metadata.created)
             or (
                 CANCEL in other.metadata.annotations
                 and not parse(Cancellation, other.metadata.annotations[CANCEL]).terminating

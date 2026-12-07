@@ -87,6 +87,7 @@ spec:
                   value: {{ `"{{inputs.parameters.airbyte_url}}"` }}
 
     - name: resolve-connection-by-name
+      serviceAccountName: {{ include "insight.fullname" . }}-sync-admission
       retryStrategy:
         limit: 3
         retryPolicy: OnError

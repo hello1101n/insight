@@ -98,21 +98,35 @@ pub(super) fn pending_cancellation_claim(
     run: &RunSnapshot,
 ) -> Option<CancellationClaim> {
     let raw = wf.metadata.annotations.as_ref()?.get(LAUNCH_ANNOTATION)?;
-    let receipt: LaunchReceipt = serde_json::from_str(raw).ok()?;
+    let claim: LaunchReceipt = serde_json::from_str(raw).ok()?;
     let pending = matches!(
-        receipt.outcome,
+        claim.outcome,
         LaunchOutcome::Pending | LaunchOutcome::Unreadable | LaunchOutcome::Unconfirmed
     );
     if !pending
-        || receipt.workflow_uid.to_string() != run.uid
-        || receipt.workflow_started_at != run.execution
+        || claim.workflow_uid.to_string() != run.uid
+        || claim.workflow_started_at != run.execution
     {
         return None;
     }
+    let accepted = receipt(
+        launch_marks(wf),
+        Some(run.execution),
+        capacity_wait(wf).as_ref(),
+    )
+    .is_some_and(|receipt| {
+        receipt.outcome == LaunchOutcome::Accepted
+            && receipt.attempt >= claim.attempt
+            && receipt.connection == claim.connection
+            && receipt.job_id.is_some_and(|job| job > claim.previous_job)
+    });
+    if accepted {
+        return None;
+    }
     Some(CancellationClaim {
-        connection: receipt.connection,
-        previous_job: receipt.previous_job,
-        deadline: receipt.deadline?,
+        connection: claim.connection,
+        previous_job: claim.previous_job,
+        deadline: claim.deadline?,
     })
 }
 

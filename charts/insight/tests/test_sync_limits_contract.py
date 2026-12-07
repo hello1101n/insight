@@ -588,6 +588,28 @@ def test_capacity_rbac_grants_the_launch_steps_only_nodes_and_allowlisted_pods()
             assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": role_name}
 
 
+def test_resolver_can_list_workflows_and_patch_only_the_admission_annotation() -> None:
+    chart = render()
+    account = "contract-sync-admission"
+    resolver = templates(chart, "airbyte-sync")["resolve-connection-by-name"]
+    assert resolver["serviceAccountName"] == account
+    assert chart["Role", account]["rules"] == [
+        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["get", "list", "patch"]},
+        {"apiGroups": ["argoproj.io"], "resources": ["workflowtaskresults"], "verbs": ["create", "patch"]},
+    ]
+    assert chart["RoleBinding", account]["subjects"] == [
+        {"kind": "ServiceAccount", "name": account, "namespace": "default"}
+    ]
+    assert {"kind": "ServiceAccount", "name": account, "namespace": "default"} in chart[
+        "RoleBinding", "contract-airbyte-auth-reader"
+    ]["subjects"]
+    policy = chart["ValidatingAdmissionPolicy", "contract-airbyte-trigger.default"]["spec"]
+    assert "system:serviceaccount:default:contract-sync-admission" in str(policy["matchConditions"])
+    variables = {variable["name"]: variable["expression"] for variable in policy["variables"]}
+    assert 'variables.resolver ? ["insight.cyberfabric.com/sync-admission"]' in variables["allowed"]
+    assert "resolve-connection-by-name" in policy["validations"][0]["expression"]
+
+
 def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     name = "contract-airbyte-trigger.default"
     resources = render()
