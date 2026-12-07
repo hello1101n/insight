@@ -7196,7 +7196,7 @@
             }
           },
           {
-            "description": "The cohort for a v1 list. Omit it when schema is not v1.",
+            "description": "The cohort for a v1 read. Omit it when the run has one cohort or schema is not v1.",
             "in": "query",
             "name": "cohort_id",
             "required": false,
