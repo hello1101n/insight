@@ -113,6 +113,16 @@ describe("the document an editor holds", () => {
     expect(mended.document).toEqual({ title: "Mended" });
   });
 
+  it("drops text that does not parse once a field is edited after it", () => {
+    const broken = retype(hold({ title: "Commits" }), "{not json");
+
+    const edited = change(broken, ["title"], "Renamed");
+
+    expect(edited.document).toEqual({ title: "Renamed" });
+    expect(JSON.parse(edited.text)).toEqual({ title: "Renamed" });
+    expect(sendable(edited)).toBe(true);
+  });
+
   it("reads what sits at a path, and nothing where there is nothing", () => {
     const document = { fields: [{ name: "author" }] };
 

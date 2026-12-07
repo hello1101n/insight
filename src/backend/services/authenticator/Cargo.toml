@@ -53,6 +53,7 @@ clap = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
 redis = { workspace = true }
+secrecy = { workspace = true }
 url = "2.5"
 openidconnect = "4"
 axum-extra = { version = "0.12", features = ["cookie"] }

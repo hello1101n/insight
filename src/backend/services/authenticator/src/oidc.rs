@@ -8,6 +8,7 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use secrecy::{ExposeSecret as _, SecretString};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -44,20 +45,15 @@ pub enum RefreshOutcome {
 }
 
 pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
-    let builder = if idp.extra_ca_cert_path.is_empty() {
-        insight_http_client::client_builder()?
-    } else {
-        // Trust an extra internal/corporate CA for the IdP connection on top
-        // of the system store. The file may carry a full chain (intermediate
-        // + root); a file with no certificate fails loudly at startup.
-        let pem = std::fs::read(&idp.extra_ca_cert_path)
-            .with_context(|| format!("read extra_ca_cert_path {:?}", idp.extra_ca_cert_path))?;
-        insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
-            format!(
-                "load PEM cert bundle from extra_ca_cert_path {:?}",
-                idp.extra_ca_cert_path
-            )
-        })?
+    let builder = match &idp.extra_ca_cert_path {
+        None => insight_http_client::client_builder()?,
+        Some(extra_ca_cert_path) => {
+            let pem = std::fs::read(extra_ca_cert_path)
+                .with_context(|| format!("read extra_ca_cert_path {extra_ca_cert_path:?}"))?;
+            insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
+                format!("load PEM cert bundle from extra_ca_cert_path {extra_ca_cert_path:?}")
+            })?
+        }
     };
     // Do not follow redirects: SSRF-safety guidance from the openidconnect docs.
     builder
@@ -71,7 +67,7 @@ pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
 pub struct OidcClient {
     issuer_url: String,
     client_id: String,
-    client_secret: String,
+    client_secret: Option<SecretString>,
     redirect_uri: String,
     external_id_claim: String,
     resolve_by: ResolveBy,
@@ -111,12 +107,14 @@ impl OidcClient {
         default_redirect_uri: &str,
         http: reqwest::Client,
     ) -> Self {
-        let pick = |own: &str, shared: &str| if own.is_empty() { shared } else { own }.to_owned();
         Self {
             issuer_url: entry.issuer_url.clone(),
             client_id: entry.client_id.clone(),
             client_secret: entry.client_secret.clone(),
-            redirect_uri: pick(&entry.redirect_uri, default_redirect_uri),
+            redirect_uri: entry
+                .redirect_uri
+                .clone()
+                .unwrap_or_else(|| default_redirect_uri.to_owned()),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
@@ -157,7 +155,9 @@ impl OidcClient {
     }
 
     fn secret(&self) -> Option<ClientSecret> {
-        (!self.client_secret.is_empty()).then(|| ClientSecret::new(self.client_secret.clone()))
+        self.client_secret
+            .as_ref()
+            .map(|secret| ClientSecret::new(secret.expose_secret().to_owned()))
     }
 
     pub async fn authorize(&self, scopes: &[String]) -> anyhow::Result<AuthorizeStart> {
@@ -386,7 +386,7 @@ const TENANT_CLAIM: &str = "tenant_id";
 
 /// A string array is tolerated by taking its first entry (a Keycloak multivalued mapper).
 fn payload_tenant(jwt: &str) -> String {
-    match payload(jwt)
+    match unverified_jwt_payload(jwt)
         .as_ref()
         .and_then(|v| v.get(TENANT_CLAIM).cloned())
     {
@@ -457,17 +457,17 @@ fn extract_external_id(raw_id_token: &str, external_id_claim: &str, sub: &str) -
 }
 
 pub(crate) fn payload_string(jwt: &str, field: &str) -> Option<String> {
-    payload(jwt)?
+    unverified_jwt_payload(jwt)?
         .get(field)?
         .as_str()
         .map(std::borrow::ToOwned::to_owned)
 }
 
 fn payload_bool(jwt: &str, field: &str) -> Option<bool> {
-    payload(jwt)?.get(field)?.as_bool()
+    unverified_jwt_payload(jwt)?.get(field)?.as_bool()
 }
 
-fn payload(jwt: &str) -> Option<serde_json::Value> {
+pub(crate) fn unverified_jwt_payload(jwt: &str) -> Option<serde_json::Value> {
     let segment = jwt.split('.').nth(1)?;
     let bytes = B64.decode(segment).ok()?;
     serde_json::from_slice(&bytes).ok()

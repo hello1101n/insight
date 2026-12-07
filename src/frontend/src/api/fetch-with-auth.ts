@@ -27,8 +27,8 @@ async function bounceIfSessionEnded(): Promise<void> {
   if (Date.now() - confirmedAt < CONFIRMED_FOR_MS) return;
 
   const mine = (sessionProbe ??= loadSession()
-    .then((status) => {
-      if (status === "unauthenticated") bounceToLogin();
+    .then((session) => {
+      if (!session) bounceToLogin();
       else confirmedAt = Date.now();
     })
     .finally(() => {

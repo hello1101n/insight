@@ -195,6 +195,7 @@ function AlertEditor({
   const destinations = useQuery(alertDestinationsQuery());
   const metricName = textOf(held.document, "metric");
   const metric = useAlertMetric(metricName);
+  const { kinds } = metric;
   const [refitFor, setRefitFor] = useState<string | undefined>();
   const conditionText = JSON.stringify(held.document.condition) ?? "";
   const [seenCondition, setSeenCondition] = useState(conditionText);
@@ -208,10 +209,10 @@ function AlertEditor({
   const conflict = isRevisionConflict(failure);
   const general =
     failure && !conflict ? savingRefusal(failure).general : undefined;
-  const checked = checkForm(held.document, metric.kinds);
+  const checked = checkForm(held.document, kinds);
   const ready =
     metricName !== "" &&
-    metric.typed &&
+    kinds !== undefined &&
     (checked.ok || !Object.keys(checked.errors).some(aboutCondition));
   const range = textOf(held.document, "range");
   const preview = useAlertPreview(
@@ -231,14 +232,14 @@ function AlertEditor({
     ([field]) => !placedInEditor(field)
   );
 
-  if (refitFor !== undefined && refitFor === metricName && metric.typed) {
+  if (refitFor === metricName && kinds !== undefined) {
     setRefitFor(undefined);
     setHeld((was) => {
       const window = windowFor(metric.stored, textOf(was.document, "range"));
       const fitted = change(
         was,
         ["condition"],
-        fitCondition(was.document.condition, metric.kinds)
+        fitCondition(was.document.condition, kinds)
       );
       const cleared = change(fitted, ["context_columns"], []);
       return change(cleared, ["range"], window === "" ? null : window);
