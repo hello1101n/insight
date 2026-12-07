@@ -18,7 +18,9 @@ const SWEEP_COMPLETED: &str = "sweep.completed";
 
 pub(crate) const HISTORY_WINDOW: u32 = 50;
 
-const CONNECTOR_LIMIT: u32 = 500;
+const SYNC_ROW_LIMIT: u32 = 500;
+
+const RESPONSE_INSTANCE_LIMIT: usize = 500;
 
 const INTERVAL_SAMPLE: u32 = 20;
 
@@ -56,16 +58,20 @@ static READ_INTERVAL_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+const PLACEMENT_TS: &str = "coalesce(job_updated_at, ts)";
+
+const NUMERIC_JOB_ID: &str = "toUInt64OrZero(job_id)";
+
+const INGEST_TS: &str = "ts";
+
 static ROW_ORDER: LazyLock<String> = LazyLock::new(|| {
     let terminal = SyncStatus::TERMINAL
         .iter()
         .map(|status| format!("'{}'", status.as_str()))
         .collect::<Vec<_>>()
         .join(", ");
-    format!(
-        "(coalesce(job_updated_at, ts), toUInt64OrZero(job_id), \
-          status IN ({terminal}), ts)"
-    )
+    let terminal_first = format!("status IN ({terminal})");
+    format!("({PLACEMENT_TS}, {NUMERIC_JOB_ID}, {terminal_first}, {INGEST_TS})")
 });
 
 /// INVARIANT: resolved as a single tuple, never column by column. `argMax`
@@ -231,9 +237,9 @@ pub(crate) async fn read_health(
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
         ch.system_query(&LAST_SYNC_SQL)
-            .bind(CONNECTOR_LIMIT)
+            .bind(SYNC_ROW_LIMIT)
             .fetch_all::<SyncRow>(),
-        configured_set(ch, sealed.as_ref().map(|tick| tick.tick_id.as_str())),
+        configured_set(ch, sealed.as_ref()),
     )?;
 
     let has_history = sealed.is_some() || !syncs.is_empty();
@@ -249,14 +255,14 @@ pub(crate) async fn read_health(
 
 async fn configured_set(
     ch: &insight_clickhouse::Client,
-    tick_id: Option<&str>,
+    sealed: Option<&SealedTickRow>,
 ) -> Result<HashMap<InstanceKey, Option<AppliedSchedule>>, clickhouse::error::Error> {
-    let Some(tick_id) = tick_id else {
+    let Some(tick) = sealed else {
         return Ok(HashMap::new());
     };
     let rows = ch
         .system_query(&CONFIGURED_SET_SQL)
-        .bind(tick_id)
+        .bind(tick.tick_id.as_str())
         .fetch_all::<ConnectorRow>()
         .await?;
     Ok(rows.into_iter().map(ConnectorRow::into_entry).collect())
@@ -335,14 +341,14 @@ fn merge(
         })
         .collect();
     super::model::by_attention(&mut summaries);
-    if summaries.len() > CONNECTOR_LIMIT as usize {
+    if summaries.len() > RESPONSE_INSTANCE_LIMIT {
         tracing::warn!(
-            limit = CONNECTOR_LIMIT,
+            limit = RESPONSE_INSTANCE_LIMIT,
             held = summaries.len(),
             "connector health truncated the summary; the ledger holds more \
              connector instances than the response can carry"
         );
-        summaries.truncate(CONNECTOR_LIMIT as usize);
+        summaries.truncate(RESPONSE_INSTANCE_LIMIT);
     }
     summaries
 }
@@ -495,7 +501,7 @@ mod guards {
 
     #[test]
     fn the_summary_cannot_answer_with_more_instances_than_the_cap() {
-        let configured = (0..CONNECTOR_LIMIT + 10)
+        let configured = (0..RESPONSE_INSTANCE_LIMIT + 10)
             .map(|n| {
                 (
                     InstanceKey {
@@ -510,7 +516,7 @@ mod guards {
 
         let summaries = merge(Vec::new(), configured);
 
-        assert_eq!(summaries.len(), CONNECTOR_LIMIT as usize);
+        assert_eq!(summaries.len(), RESPONSE_INSTANCE_LIMIT);
     }
 
     #[test]

@@ -169,23 +169,6 @@ pub(crate) fn extract_gear_config(app: &AppConfig) -> anyhow::Result<GearConfig>
         .map_err(|_| anyhow::anyhow!("invalid `gears.connectors.config` configuration"))
 }
 
-pub(crate) fn redacted_yaml(config: &AppConfig) -> anyhow::Result<String> {
-    let mut redacted = config.clone();
-    if let Some(config) = redacted
-        .gears
-        .get_mut("connectors")
-        .and_then(|gear| gear.get_mut("config"))
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        for key in ["database_url", "database_password", "clickhouse_password"] {
-            if let Some(secret) = config.get_mut(key) {
-                *secret = serde_json::Value::String("<redacted>".to_owned());
-            }
-        }
-    }
-    redacted.to_yaml()
-}
-
 #[cfg(test)]
 mod tests;
 

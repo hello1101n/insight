@@ -24,16 +24,6 @@ if [[ -z "${CLICKHOUSE_GRAFANA_PASSWORD:-}" ]]; then
   exit 0
 fi
 
-# The password rides the SQL body (run_ch splits on `;`), so reject chars that
-# could break or inject past the `IDENTIFIED BY '...'` literal. Auto-gen is
-# alphanumeric; this only trips a hand-set BYO password.
-case "${CLICKHOUSE_GRAFANA_PASSWORD}" in
-  *"'"* | *"\\"* | *";"*)
-    echo "  WARN: CLICKHOUSE_GRAFANA_PASSWORD has a quote/backslash/semicolon; skipping user (use alphanumeric)"
-    exit 0
-    ;;
-esac
-
 # Grant-less user: every privilege comes via grafana_ro, and a warm user is
 # converged back to exactly that — REVOKE ALL strips direct grants handed
 # out out-of-band (role-carried privileges live on the role, not the user),
@@ -42,9 +32,10 @@ esac
 # per HTTP request, so a mid-sequence failure after a DROP would leave no
 # `grafana` user until the hook retries; this order keeps the user
 # authenticatable with grafana_ro at every step.
+password="$(ch_string_literal "${CLICKHOUSE_GRAFANA_PASSWORD}")"
+printf 'CREATE USER IF NOT EXISTS grafana IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
+printf 'ALTER USER grafana IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
 run_ch <<SQL
-CREATE USER IF NOT EXISTS grafana IDENTIFIED BY '${CLICKHOUSE_GRAFANA_PASSWORD}';
-ALTER USER grafana IDENTIFIED BY '${CLICKHOUSE_GRAFANA_PASSWORD}';
 GRANT grafana_ro TO grafana;
 ALTER USER grafana DEFAULT ROLE grafana_ro;
 REVOKE ALL ON *.* FROM grafana;

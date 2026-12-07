@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonCell } from "@/components/portal/person-cell";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
+import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { Input, Spinner, Card } from "@gears-frontx/ui-kit";
 import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
@@ -58,12 +59,11 @@ export function PersonPicker({
             onlyIds.has(normalizePersonId(p.person_id))
         )
     : [];
-  const loading = list.isFetching && !list.isFetchingNextPage;
-  const answersPreviousTerm = query !== debounced || list.isPlaceholderData;
-  const exhausted = !list.hasNextPage;
+  const { loading, answersPreviousTerm, unreadPage, noMatches } =
+    searchListState(list, { query, debounced, asked, shown: results.length });
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
-    hasNextPage: Boolean(asked && list.hasNextPage),
+    hasNextPage: unreadPage,
     isFetchingNextPage: list.isFetchingNextPage,
     fetchNextPage: () => void list.fetchNextPage(),
     root: scroller,
@@ -94,18 +94,13 @@ export function PersonPicker({
           {t("identities.picker.failed")}
         </p>
       ) : null}
-      {asked &&
-      list.data &&
-      results.length === 0 &&
-      !loading &&
-      !answersPreviousTerm &&
-      exhausted ? (
+      {noMatches ? (
         <p className="text-sm text-muted-foreground">
           {t("identities.picker.no_matches")}
         </p>
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
-      {results.length > 0 || (asked && list.hasNextPage) ? (
+      {results.length > 0 || unreadPage ? (
         <ListShell asSurface={asSurface}>
           <div
             ref={scroller}
@@ -126,15 +121,7 @@ export function PersonPicker({
                   {/* WORKAROUND: HTML forbids a <button> inside a <button>, and the card carries its own copy button. */}
                   <div
                     role="button"
-                    tabIndex={0}
-                    onClick={(event) => {
-                      if (activatesRow(event)) onPick(person);
-                    }}
-                    onKeyDown={(event) => {
-                      if (!activatesRowByKey(event)) return;
-                      event.preventDefault();
-                      onPick(person);
-                    }}
+                    {...rowActivation(() => onPick(person))}
                     aria-label={personDisplayName(person)}
                     className="w-full cursor-pointer rounded-md border border-transparent p-2 text-start select-text hover:bg-muted/60"
                   >
@@ -143,7 +130,7 @@ export function PersonPicker({
                 </li>
               ))}
             </ul>
-            {asked && list.hasNextPage ? (
+            {unreadPage ? (
               <p
                 ref={loadMore}
                 aria-live="polite"

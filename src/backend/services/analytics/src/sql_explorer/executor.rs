@@ -121,6 +121,8 @@ impl QueryExecutor {
     }
 
     async fn execute_admitted(&self, sql: &str) -> Result<QuerySqlResult, QueryFailure> {
+        // SAFETY: returns the rows of every tenant in `bronze_*`, `staging`, `silver` and `identity`.
+        // Only the instance token or an admin MCP token reaches this read.
         let mut query = self.client.system_query(sql).fetch_bytes("JSON")?;
 
         let fetch = async {

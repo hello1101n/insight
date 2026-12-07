@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
-import type { AttentionItem, AttentionResponse } from "@/api/identity-client";
+import type {
+  AccountBinding,
+  AttentionItem,
+  AttentionResponse,
+  CorrectionResponse,
+} from "@/api/identity-client";
 import { QUEUE_FIRST_PAGE, QUEUE_MAX_ITEMS } from "@/api/identity-client";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -24,6 +30,9 @@ const attention = vi.hoisted(() => ({
   },
   merge: { mutateAsync: vi.fn() },
   bulkBind: { mutateAsync: vi.fn(), reset: vi.fn() },
+  binding: undefined as AccountBinding | undefined,
+  exclude: { mutate: vi.fn(), reset: vi.fn(), isPending: false },
+  readers: new Set<() => void>(),
 }));
 vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
@@ -33,10 +42,20 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/queries/identity-resolution")>()),
   useAttention: (limit: number) => {
     attention.limit = limit;
+    useSyncExternalStore(
+      (read) => {
+        attention.readers.add(read);
+        return () => attention.readers.delete(read);
+      },
+      () => attention.q.data,
+    );
     return attention.q;
   },
   useMergePersons: () => attention.merge,
   useBindAccounts: () => attention.bulkBind,
+  useBindAccount: () => ({ reset: vi.fn(), isPending: false }),
+  useDetachAccount: () => ({ reset: vi.fn(), isPending: false }),
+  useExcludeAccount: () => attention.exclude,
   usePersonAccountsMany: () => ({
     ready: true,
     failed: false,
@@ -73,8 +92,8 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
     refetch: vi.fn(),
   }),
   useAccountBinding: () => ({
-    data: undefined,
-    isLoading: true,
+    data: attention.binding,
+    isLoading: attention.binding === undefined,
     isError: false,
     error: null,
     refetch: vi.fn(),
@@ -128,6 +147,8 @@ beforeEach(() => {
   attention.q.isFetching = false;
   attention.q.isPlaceholderData = false;
   attention.q.refetch.mockClear();
+  attention.binding = undefined;
+  attention.exclude.mutate.mockReset();
   portalRouter.reset("/manage/identities");
 });
 
@@ -665,6 +686,40 @@ describe("IdentitiesView", () => {
     await userEvent.click(screen.getByRole("button", { name: /close/i }));
 
     expect(row).toHaveFocus();
+  });
+
+  it("hands focus to the first remaining row when a decision prunes the row it opened", async () => {
+    const ann = item({ account_id: "a1", email: "ann@example.com" });
+    const bob = item({ account_id: "a2", email: "bob@example.com" });
+    attention.q.data = { items: [ann, bob], rates: RATES };
+    attention.binding = {
+      source: bob.source,
+      source_id: bob.source_id,
+      account_id: bob.account_id,
+      person_id: null,
+      history: [],
+    };
+    attention.exclude.mutate.mockImplementation(
+      (_args, { onSuccess }: { onSuccess: (r: CorrectionResponse) => void }) => {
+        attention.q.data = { items: [ann], rates: RATES };
+        attention.readers.forEach((read) => read());
+        onSuccess({
+          applied: 1,
+          already_decided: 0,
+          items: [{ ...bob, outcome: "applied" }],
+        });
+      },
+    );
+    render(<IdentitiesView />);
+
+    await userEvent.click(screen.getByRole("button", { name: /bob@example\.com/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Exclude (bot / CI)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Exclude" }));
+
+    expect(screen.queryByRole("button", { name: /bob@example\.com/i })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /ann@example\.com/i })).toHaveFocus(),
+    );
   });
 
   it("keeps the open case when the decided row is pruned", async () => {

@@ -20,8 +20,12 @@ pub struct RepoMeta {
     pub cred_fingerprints: Vec<String>,
     #[serde(default)]
     pub full_clone: bool,
-    #[serde(default)]
-    pub skeleton_packs: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "empty_means_unknown",
+        serialize_with = "unknown_as_empty"
+    )]
+    pub skeleton_packs: Option<Vec<String>>,
 }
 
 const META_FILE: &str = "meta.json";
@@ -44,6 +48,26 @@ where
     })
 }
 
+fn empty_means_unknown<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let packs = Vec::<String>::deserialize(deserializer)?;
+    Ok((!packs.is_empty()).then_some(packs))
+}
+
+#[expect(
+    clippy::ref_option,
+    reason = "serde's serialize_with hands the field over by reference"
+)]
+fn unknown_as_empty<S>(packs: &Option<Vec<String>>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    packs.as_deref().unwrap_or_default().serialize(serializer)
+}
+
+// INVARIANT: every in-flight `store` gets its own tmp path; access bumps run under the read lock.
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[must_use]
@@ -133,8 +157,50 @@ mod tests {
             generation: 3,
             cred_fingerprints: vec!["deadbeef".to_owned()],
             full_clone: false,
-            skeleton_packs: vec!["pack-0000".to_owned()],
+            skeleton_packs: Some(vec!["pack-0000".to_owned()]),
         }
+    }
+
+    #[test]
+    fn an_unknown_skeleton_reads_and_writes_as_an_empty_list() {
+        let dir = temp_dir("skeleton");
+        let document = |packs: &str| {
+            format!(
+                r#"{{"clone_url":"https://example.com/a.git","tenant_id":"t","source_id":"s",
+                "last_fetched_at_epoch_s":1,"last_accessed_at_epoch_s":1,"size_bytes":1,
+                "skeleton_bytes":1,"generation":1{packs}}}"#
+            )
+        };
+        let cases = [
+            ("absent", document(""), None),
+            ("empty", document(r#","skeleton_packs":[]"#), None),
+            (
+                "recorded",
+                document(r#","skeleton_packs":["pack-1"]"#),
+                Some(vec!["pack-1".to_owned()]),
+            ),
+        ];
+        for (name, json, expected) in cases {
+            if let Err(e) = std::fs::write(dir.join(META_FILE), json) {
+                panic!("write: {e}");
+            }
+            let Some(meta) = RepoMeta::load(&dir) else {
+                panic!("case {name}: the document must load")
+            };
+            assert_eq!(meta.skeleton_packs, expected, "case {name}");
+        }
+
+        let unknown = RepoMeta {
+            skeleton_packs: None,
+            ..sample()
+        };
+        let written = serde_json::to_value(&unknown).unwrap_or_default();
+        assert_eq!(
+            written["skeleton_packs"],
+            serde_json::json!([]),
+            "an older reader must see an empty list, not null"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

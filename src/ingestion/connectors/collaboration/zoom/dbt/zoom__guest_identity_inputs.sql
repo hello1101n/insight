@@ -2,7 +2,7 @@
     materialized='incremental',
     incremental_strategy='append',
     schema='staging',
-    tags=['zoom', 'silver', 'silver:identity_inputs']
+    tags=['zoom', 'zoom-joined', 'silver', 'silver:identity_inputs']
 ) }}
 
 -- Guest accounts for the identity console, unioned into silver.identity_inputs

@@ -1,9 +1,10 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { PeopleView } from "@/components/portal/people-view";
-import { resolveZoneItem } from "@/lib/portal/nav-model";
+import { teamViewItem } from "@/lib/portal/nav-model";
 import { validateMetricsViewSearch } from "@/lib/portal/portal-search";
 import { teamItem } from "@/lib/portal/portal-routes";
+import { usePortalShowPlanned } from "@/lib/portal/portal-store";
 
 export const Route = createFileRoute("/_shell/people/$person/team/$view")({
   validateSearch: validateMetricsViewSearch,
@@ -18,5 +19,6 @@ export const Route = createFileRoute("/_shell/people/$person/team/$view")({
 
 function TeamView() {
   const { person, view } = Route.useParams();
-  return <PeopleView person={person} item={resolveZoneItem("people", teamItem(view) ?? null)} />;
+  const showPlanned = usePortalShowPlanned();
+  return <PeopleView person={person} item={teamViewItem(teamItem(view) ?? null, showPlanned)} />;
 }
