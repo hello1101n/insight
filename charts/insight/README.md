@@ -285,6 +285,9 @@ Replace `insight_sync`, the example password, and `insight` with your account, p
 Replace the example limits with your values.
 Remove the per-query limit and the four spill settings if `clickhouse.syncUser.queryMemoryBytes` is unset.
 Set each spill threshold to half the per-query limit in bytes, rounded down.
+Keep `CREATE DATABASE` on `bronze_*`.
+The Airbyte destination sends `CREATE DATABASE IF NOT EXISTS` for its database at the start of each sync.
+ClickHouse checks this grant also when the database exists.
 
 ```sql
 CREATE USER IF NOT EXISTS insight_sync IDENTIFIED WITH sha256_password BY 'example-password';
@@ -303,7 +306,8 @@ GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP V
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON silver.* TO insight_sync;
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON identity.* TO insight_sync;
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON insight.* TO insight_sync;
-GRANT CREATE DATABASE, SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
+GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
+REVOKE CREATE DATABASE ON dbt_test__audit.* FROM insight_sync;
 GRANT SELECT ON config.* TO insight_sync;
 GRANT CREATE TABLE ON config.task_field_roles TO insight_sync;
 GRANT CREATE TABLE ON config.task_value_map TO insight_sync;

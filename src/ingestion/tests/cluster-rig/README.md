@@ -165,7 +165,7 @@ to `ch1` by check 5. Then, in order:
 
 1. the deploy hook rendered with `clusterMode: true` through the proxy is
    refused over the standalone databases, before any DDL;
-2. `convert-database-to-cluster.sh` converts the nine owned databases on
+2. `convert-database-to-cluster.sh` converts the ten owned databases on
    `ch1`, in the order the views between them read, then every `bronze_*`
    database; each is renamed to `standalone_<name>`, recreated `ON CLUSTER`
    (`Replicated`, or `Atomic` for bronze), its tables recreated with the

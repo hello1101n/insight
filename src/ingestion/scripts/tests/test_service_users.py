@@ -96,15 +96,18 @@ DENIED = [
     ("insight_v3", "CREATE TABLE identity.made_up (x UInt8) ENGINE=MergeTree ORDER BY x"),
     ("insight_v3", "SELECT count() FROM identity.identity_inputs"),
     ("insight_v3", "CREATE DATABASE made_up"),
+    ("insight_v3", "CREATE DATABASE IF NOT EXISTS insight_datasets"),
     ("insight_v3", "ALTER TABLE insight_datasets.owned DELETE WHERE 1"),
     ("insight_identity", "DROP TABLE identity.account_assignment"),
     ("insight_identity", "INSERT INTO identity.identity_inputs VALUES ('t', 'x')"),
     ("insight_identity", "CREATE TABLE identity.made_up (x UInt8) ENGINE=MergeTree ORDER BY x"),
     ("insight_identity", f"SELECT count() FROM {BRONZE_DB}.events"),
+    ("insight_identity", "CREATE DATABASE IF NOT EXISTS identity"),
     ("insight_reconcile", "DROP TABLE ingestion_history.sync_events"),
     ("insight_reconcile", "ALTER TABLE ingestion_history.sync_events DELETE WHERE 1"),
     ("insight_reconcile", "SELECT count() FROM ingestion_history.other"),
     ("insight_reconcile", f"INSERT INTO {BRONZE_DB}.events VALUES ('t', 's')"),
+    ("insight_reconcile", "CREATE DATABASE IF NOT EXISTS ingestion_history"),
 ]
 
 

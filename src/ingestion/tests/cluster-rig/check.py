@@ -50,6 +50,7 @@ OWNED_DATABASES = (
     "product_usage",
     "ingestion_history",
     "insight_datasets",
+    "dbt_test__audit",
 )
 BRONZE_PREFIX = "bronze_"
 PROBE_TABLE = "bronze_cluster_rig.probe"
