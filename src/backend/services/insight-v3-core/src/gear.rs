@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
@@ -123,7 +124,8 @@ async fn start_scoring_nightly(
     cancellation: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
     let nightly = config.scoring_nightly();
-    if nightly.redis_url.is_empty() {
+    let redis_url = nightly.redis_url.expose_secret();
+    if redis_url.is_empty() {
         if nightly.enabled {
             tracing::warn!(
                 "the nightly scoring job is off: set scoring_nightly.redis_url, or enable alerts"
@@ -132,8 +134,7 @@ async fn start_scoring_nightly(
         return Ok(());
     }
 
-    let schedule =
-        crate::store::scoring_schedule::NightlySchedule::connect(&nightly.redis_url).await?;
+    let schedule = crate::store::scoring_schedule::NightlySchedule::connect(redis_url).await?;
     if !nightly.enabled || app.scoring_service().is_none() {
         schedule.remove().await?;
         tracing::info!(
@@ -152,7 +153,7 @@ async fn start_scoring_nightly(
         )
         .await?;
     let worker = crate::store::scoring_schedule::NightlyWorker::start(
-        &nightly.redis_url,
+        redis_url,
         Arc::new(ScoringNightly(Arc::clone(app))),
         std::time::Duration::from_secs(nightly.lock_secs),
     )
@@ -186,7 +187,7 @@ async fn start_alerts(
     repair(app).await;
 
     let worker = crate::store::alert_schedule::AlertWorker::start(
-        &config.redis_url,
+        config.redis_url.expose_secret(),
         Arc::new(AlertChecks(Arc::clone(app))),
         config.evaluation_concurrency,
         std::time::Duration::from_secs(config.evaluation_lock_secs),
@@ -198,7 +199,7 @@ async fn start_alerts(
     );
 
     let delivery_worker = crate::store::alert_schedule::DeliveryWorker::start(
-        &config.redis_url,
+        config.redis_url.expose_secret(),
         Arc::new(AlertChecks(Arc::clone(app))),
         config.delivery_concurrency,
         std::time::Duration::from_secs(config.delivery_timeout_secs),
@@ -238,7 +239,7 @@ impl Gear for InsightV3CoreGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let config: crate::config::GearConfig = ctx.config()?;
         let config = config.validate()?;
-        let db = sea_orm::Database::connect(config.database_url()).await?;
+        let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
         let db_for_alerts = db.clone();
         let db_for_scoring = db.clone();
         let definitions = Arc::new(crate::store::definitions::MariaDefinitions::new(db.clone()));
@@ -276,11 +277,14 @@ impl Gear for InsightV3CoreGear {
                     alerts.notifications_kept_per_rule,
                 )),
                 schedule: Arc::new(
-                    crate::store::alert_schedule::RedisSchedule::connect(&alerts.redis_url).await?,
+                    crate::store::alert_schedule::RedisSchedule::connect(
+                        alerts.redis_url.expose_secret(),
+                    )
+                    .await?,
                 ),
                 deliveries: Arc::new(
                     crate::store::alert_schedule::RedisDeliveries::connect(
-                        &alerts.redis_url,
+                        alerts.redis_url.expose_secret(),
                         alerts.delivery_attempts,
                         std::time::Duration::from_secs(alerts.delivery_backoff_secs),
                     )
@@ -364,7 +368,7 @@ pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::
     crate::migration::migrate(config.clickhouse(), config.datasets_database()).await?;
     tracing::info!("datasets database migration complete");
 
-    let db = sea_orm::Database::connect(config.database_url()).await?;
+    let db = sea_orm::Database::connect(config.database_url().expose_secret()).await?;
     crate::store::definitions::migration::name_the_first_migration(&db).await?;
     <crate::store::definitions::migration::Migrator as sea_orm_migration::MigratorTrait>::up(
         &db, None,

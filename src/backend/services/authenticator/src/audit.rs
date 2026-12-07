@@ -10,10 +10,62 @@ const SCHEMA: &str = "insight.audit.event.v1";
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const QUEUE_DEPTH: usize = 1024;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditAction {
+    Login,
+    Logout,
+    SessionRefresh,
+    SessionRevoke,
+    BackChannelLogout,
+    IdpRefreshInvalidGrant,
+    ServiceTokenIssued,
+    McpAuthorization,
+    McpTokenIssued,
+    McpTokenRefreshed,
+    ApiTokenCreated,
+    ApiTokenRevoked,
+}
+
+impl AuditAction {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Logout => "logout",
+            Self::SessionRefresh => "session_refresh",
+            Self::SessionRevoke => "session_revoke",
+            Self::BackChannelLogout => "back_channel_logout",
+            Self::IdpRefreshInvalidGrant => "idp_refresh_invalid_grant",
+            Self::ServiceTokenIssued => "service_token_issued",
+            Self::McpAuthorization => "mcp_authorization",
+            Self::McpTokenIssued => "mcp_token_issued",
+            Self::McpTokenRefreshed => "mcp_token_refreshed",
+            Self::ApiTokenCreated => "api_token_created",
+            Self::ApiTokenRevoked => "api_token_revoked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditOutcome {
+    Success,
+    Failure,
+}
+
+impl AuditOutcome {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct AuditEvent {
-    pub action: &'static str,
-    pub outcome: &'static str,
+    pub action: AuditAction,
+    pub outcome: AuditOutcome,
     pub tenant_id: String,
     pub actor_person_id: String,
     pub actor_ip: String,
@@ -99,9 +151,9 @@ fn envelope(event: &AuditEvent, event_id: String, timestamp: String) -> Envelope
         actor_ip: event.actor_ip.clone(),
         actor_user_agent: event.actor_user_agent.clone(),
         service: "authenticator",
-        action: event.action,
+        action: event.action.as_str(),
         category: "auth",
-        outcome: event.outcome,
+        outcome: event.outcome.as_str(),
         resource_type: event.resource_type,
         resource_id: event.resource_id.clone(),
         details: event.details.to_string(),
@@ -217,8 +269,8 @@ mod tests {
 
     fn event() -> AuditEvent {
         AuditEvent {
-            action: "login",
-            outcome: "success",
+            action: AuditAction::Login,
+            outcome: AuditOutcome::Success,
             tenant_id: "t-1".to_owned(),
             actor_person_id: "p-1".to_owned(),
             actor_ip: "10.0.0.1".to_owned(),
@@ -261,7 +313,38 @@ mod tests {
         assert_eq!(json["service"], "authenticator");
         assert_eq!(json["category"], "auth");
         assert_eq!(json["correlation_id"], "evt-1");
+        assert_eq!(json["action"], "login");
+        assert_eq!(json["outcome"], "success");
         assert!(json["details"].is_string());
+    }
+
+    #[test]
+    fn audit_consumers_read_the_same_action_and_outcome_names() {
+        for (action, wire) in [
+            (AuditAction::Login, "login"),
+            (AuditAction::Logout, "logout"),
+            (AuditAction::SessionRefresh, "session_refresh"),
+            (AuditAction::SessionRevoke, "session_revoke"),
+            (AuditAction::BackChannelLogout, "back_channel_logout"),
+            (
+                AuditAction::IdpRefreshInvalidGrant,
+                "idp_refresh_invalid_grant",
+            ),
+            (AuditAction::ServiceTokenIssued, "service_token_issued"),
+            (AuditAction::McpAuthorization, "mcp_authorization"),
+            (AuditAction::McpTokenIssued, "mcp_token_issued"),
+            (AuditAction::McpTokenRefreshed, "mcp_token_refreshed"),
+            (AuditAction::ApiTokenCreated, "api_token_created"),
+            (AuditAction::ApiTokenRevoked, "api_token_revoked"),
+        ] {
+            assert_eq!(action.as_str(), wire, "wire name changed for {action:?}");
+        }
+        for (outcome, wire) in [
+            (AuditOutcome::Success, "success"),
+            (AuditOutcome::Failure, "failure"),
+        ] {
+            assert_eq!(outcome.as_str(), wire, "wire name changed for {outcome:?}");
+        }
     }
 
     #[test]

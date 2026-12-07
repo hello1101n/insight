@@ -644,3 +644,28 @@ async fn a_grouped_row_has_no_link_and_its_read_carries_no_keys() -> R {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_page_that_comes_back_exactly_full_is_the_last_one() -> R {
+    let (url, _) = upstream().await;
+    let harness = TestHarness::new(&url);
+    harness.store("lines_per_day", lines_per_day()).await;
+    let (_, first) = harness.page("lines_per_day", json!({ "limit": 1 })).await;
+    assert!(first["next_cursor"].is_string(), "{first}");
+
+    let (status, body) = harness
+        .page(
+            "lines_per_day",
+            json!({ "limit": 1, "cursor": first["next_cursor"] }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["rows"],
+        json!([{ "values": { "day": "2026-09-03", "total": 1 } }])
+    );
+    assert!(body["next_cursor"].is_null(), "{body}");
+
+    Ok(())
+}

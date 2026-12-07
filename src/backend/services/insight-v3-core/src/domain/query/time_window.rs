@@ -291,19 +291,10 @@ impl RequestedRange {
     }
 
     fn bounds(&self, now: DateTime<Utc>) -> Result<Bounds, WindowError> {
-        if *self == Self::AllTime {
-            return Ok(Bounds::Unbounded);
-        }
-
-        if let Self::Interval { from, to } = self {
-            return Ok(Bounds::Finite {
-                from: midnight(*from)?,
-                to: midnight(*to)?,
-            });
-        }
-
         let local_now = now.naive_utc();
         let (from, to) = match *self {
+            Self::AllTime => return Ok(Bounds::Unbounded),
+            Self::Interval { from, to } => (midnight(from)?, midnight(to)?),
             Self::PreviousDay => {
                 let to = local_now.date();
                 let from = to
@@ -334,7 +325,6 @@ impl RequestedRange {
                     .ok_or(WindowError::Overflow)?;
                 (midnight(previous)?, midnight(this_quarter)?)
             }
-            Self::AllTime | Self::Interval { .. } => return Ok(Bounds::Unbounded),
         };
 
         Ok(Bounds::Finite { from, to })

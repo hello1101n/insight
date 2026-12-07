@@ -10,6 +10,7 @@ use toolkit_security::crypto::signature::EcdsaP256KeyPair;
 use uuid::Uuid;
 
 const DEFAULT_ASSERTION_TTL_SECONDS: u64 = 30;
+const REFRESH_AFTER_TTL_FIFTHS: u64 = 4;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -224,7 +225,7 @@ impl ServiceTokenClient {
                 let received_at = now_secs();
                 let entry = Cached {
                     bearer: bearer.clone(),
-                    refresh_at: received_at + token.expires_in.saturating_mul(4) / 5,
+                    refresh_at: refresh_deadline(received_at, token.expires_in),
                     expires_at: received_at + token.expires_in,
                 };
                 self.cache.write().await.insert(key, entry);
@@ -243,8 +244,32 @@ impl ServiceTokenClient {
     }
 }
 
+fn refresh_deadline(received_at: u64, expires_in: u64) -> u64 {
+    received_at + expires_in.saturating_mul(REFRESH_AFTER_TTL_FIFTHS) / 5
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_refetched_once_four_fifths_of_its_lifetime_have_passed() {
+        for (received_at, expires_in, expected) in [
+            (1_000, 100, 1_080),
+            (1_000, 0, 1_000),
+            (1_000, u64::MAX, 1_000 + u64::MAX / 5),
+        ] {
+            assert_eq!(
+                refresh_deadline(received_at, expires_in),
+                expected,
+                "received at {received_at}, expires in {expires_in}"
+            );
+        }
+    }
 }

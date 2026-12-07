@@ -19,7 +19,7 @@ use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, TokenSta
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
-use crate::audit::AuditEvent;
+use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 
 const ADMIN_ROLE: &str = "admin";
 
@@ -161,7 +161,7 @@ pub async fn create_api_token(
         &state,
         &ctx,
         &headers,
-        "api_token_created",
+        AuditAction::ApiTokenCreated,
         minted.token_id,
         serde_json::json!({}),
     );
@@ -202,7 +202,7 @@ pub async fn revoke_api_token(
         &state,
         &ctx,
         &headers,
-        "api_token_revoked",
+        AuditAction::ApiTokenRevoked,
         token_id,
         details,
     );
@@ -243,13 +243,13 @@ fn record(
     state: &AppState,
     ctx: &SecurityContext,
     headers: &HeaderMap,
-    action: &'static str,
+    action: AuditAction,
     token_id: Uuid,
     details: serde_json::Value,
 ) {
     tracing::info!(
         target: "audit",
-        event = action,
+        event = action.as_str(),
         %token_id,
         person_id = %ctx.subject_id(),
         "personal API token changed"
@@ -260,7 +260,7 @@ fn record(
 }
 
 fn token_audit(
-    action: &'static str,
+    action: AuditAction,
     ctx: &SecurityContext,
     token_id: Uuid,
     details: serde_json::Value,
@@ -268,7 +268,7 @@ fn token_audit(
 ) -> AuditEvent {
     AuditEvent {
         action,
-        outcome: "success",
+        outcome: AuditOutcome::Success,
         tenant_id: ctx.subject_tenant_id().to_string(),
         actor_person_id: ctx.subject_id().to_string(),
         actor_ip: String::new(),
@@ -388,7 +388,7 @@ mod tests {
     use toolkit_security::SecurityContext;
     use uuid::Uuid;
 
-    use super::{CreatedApiToken, token_audit};
+    use super::{AuditAction, AuditOutcome, CreatedApiToken, token_audit};
 
     #[test]
     fn a_token_audit_event_names_the_token_the_owner_and_the_tenant()
@@ -404,15 +404,15 @@ mod tests {
 
         let details = json!({ "reason": "superseded" });
         let event = token_audit(
-            "api_token_revoked",
+            AuditAction::ApiTokenRevoked,
             &ctx,
             token_id,
             details.clone(),
             &headers,
         );
 
-        assert_eq!(event.action, "api_token_revoked");
-        assert_eq!(event.outcome, "success");
+        assert_eq!(event.action, AuditAction::ApiTokenRevoked);
+        assert_eq!(event.outcome, AuditOutcome::Success);
         assert_eq!(event.tenant_id, tenant.to_string());
         assert_eq!(event.actor_person_id, admin.to_string());
         assert_eq!(event.correlation_id, "corr-7");

@@ -90,7 +90,7 @@ fn ordering(declaration: &Declaration, look: &Look) -> Result<String, PreviewErr
 
     Ok(format!(
         "{} {direction} NULLS LAST",
-        read(field, Form::Raw, PAYLOAD_COLUMN)
+        read(field, Form::Recorded, PAYLOAD_COLUMN)
     ))
 }
 
@@ -174,6 +174,23 @@ mod tests {
 
             assert!(ordered.ends_with("NULLS LAST"), "got {ordered}");
         }
+    }
+
+    #[test]
+    fn a_declared_field_sharing_the_arrival_columns_name_wins_the_order() {
+        let declaration: Declaration = serde_json::from_value(serde_json::json!({
+            "title": "Deliveries",
+            "fields": [{"name": ARRIVED, "path": "meta.received", "type": "int"}],
+        }))
+        .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+        assert_eq!(
+            ordering(&declaration, &look(Some(ARRIVED), true)).ok(),
+            Some(
+                "JSONExtract(raw_data, 'meta', 'received', 'Nullable(Int64)') DESC NULLS LAST"
+                    .to_owned()
+            )
+        );
     }
 
     #[test]

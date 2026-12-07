@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use authenticator_sdk::Bearer;
 use axum::Router;
-use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl};
+use toolkit::api::operation_builder::{HandlerSlot, LicenseState};
+use toolkit::api::state::{AuthNotSet, AuthSet, LicenseSet};
+use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
 
 pub(crate) mod admission;
 pub(crate) mod alerts;
@@ -40,6 +42,33 @@ use crate::domain::tags::Tags;
 use crate::store::catalog::Catalog;
 use crate::store::dataset_tables::DatasetTables;
 use crate::store::identity::IdentityClient;
+
+pub(crate) trait AuthenticatedOutsideToolkit {
+    type Authenticated;
+
+    fn authenticated_by_handler(self) -> Self::Authenticated;
+
+    fn authenticated_by_ingest_token(self) -> Self::Authenticated;
+}
+
+impl<H, R, S, L> AuthenticatedOutsideToolkit for OperationBuilder<H, R, S, AuthNotSet, L>
+where
+    H: HandlerSlot<S>,
+    L: LicenseState,
+{
+    type Authenticated = OperationBuilder<H, R, S, AuthSet, LicenseSet>;
+
+    // SAFETY: toolkit auth is off, so the handler must identify its caller with `caller()` first.
+    fn authenticated_by_handler(self) -> Self::Authenticated {
+        self.anonymous()
+    }
+
+    // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
+    // request without a valid ingest token.
+    fn authenticated_by_ingest_token(self) -> Self::Authenticated {
+        self.anonymous()
+    }
+}
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
 

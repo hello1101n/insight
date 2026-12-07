@@ -67,13 +67,16 @@ fn a_substitute_stands_in_only_for_what_a_reader_sees() {
     }));
 
     let presented = read(&with_substitute, Form::Presented, PAYLOAD_COLUMN);
-    let raw = read(&with_substitute, Form::Raw, PAYLOAD_COLUMN);
+    let recorded = read(&with_substitute, Form::Recorded, PAYLOAD_COLUMN);
 
     assert_eq!(
         presented,
         "ifNull(JSONExtract(raw_data, 'author', 'Nullable(String)'), 'unknown')"
     );
-    assert_eq!(raw, "JSONExtract(raw_data, 'author', 'Nullable(String)')");
+    assert_eq!(
+        recorded,
+        "JSONExtract(raw_data, 'author', 'Nullable(String)')"
+    );
 }
 
 #[test]

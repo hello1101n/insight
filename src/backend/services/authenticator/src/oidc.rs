@@ -1,3 +1,5 @@
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -6,10 +8,15 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use secrecy::{ExposeSecret as _, SecretString};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
 use crate::identity::IdpIdentity;
+
+pub(crate) const IDP_HTTP_TIMEOUT_SECS: u64 = 10;
+const REFRESH_METADATA_MAX_AGE_SECS: u64 = 900;
 
 pub struct AuthorizeStart {
     pub url: String,
@@ -38,39 +45,41 @@ pub enum RefreshOutcome {
 }
 
 pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
-    let builder = if idp.extra_ca_cert_path.is_empty() {
-        insight_http_client::client_builder()?
-    } else {
-        // Trust an extra internal/corporate CA for the IdP connection on top
-        // of the system store. The file may carry a full chain (intermediate
-        // + root); a file with no certificate fails loudly at startup.
-        let pem = std::fs::read(&idp.extra_ca_cert_path)
-            .with_context(|| format!("read extra_ca_cert_path {:?}", idp.extra_ca_cert_path))?;
-        insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
-            format!(
-                "load PEM cert bundle from extra_ca_cert_path {:?}",
-                idp.extra_ca_cert_path
-            )
-        })?
+    let builder = match &idp.extra_ca_cert_path {
+        None => insight_http_client::client_builder()?,
+        Some(extra_ca_cert_path) => {
+            let pem = std::fs::read(extra_ca_cert_path)
+                .with_context(|| format!("read extra_ca_cert_path {extra_ca_cert_path:?}"))?;
+            insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
+                format!("load PEM cert bundle from extra_ca_cert_path {extra_ca_cert_path:?}")
+            })?
+        }
     };
     // Do not follow redirects: SSRF-safety guidance from the openidconnect docs.
     builder
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(IDP_HTTP_TIMEOUT_SECS))
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .context("build OIDC HTTP client")
 }
 
-#[derive(Clone)]
 pub struct OidcClient {
     issuer_url: String,
     client_id: String,
-    client_secret: String,
+    client_secret: Option<SecretString>,
     redirect_uri: String,
     external_id_claim: String,
     resolve_by: ResolveBy,
     http: reqwest::Client,
+    // INVARIANT: refresh-only; logins rediscover, so an id_token is never checked against a stale JWKS.
+    refresh_metadata: Mutex<Option<DiscoveredMetadata>>,
+}
+
+#[derive(Debug)]
+struct DiscoveredMetadata {
+    metadata: CoreProviderMetadata,
+    discovered_at: Instant,
 }
 
 impl OidcClient {
@@ -87,6 +96,7 @@ impl OidcClient {
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -97,15 +107,18 @@ impl OidcClient {
         default_redirect_uri: &str,
         http: reqwest::Client,
     ) -> Self {
-        let pick = |own: &str, shared: &str| if own.is_empty() { shared } else { own }.to_owned();
         Self {
             issuer_url: entry.issuer_url.clone(),
             client_id: entry.client_id.clone(),
             client_secret: entry.client_secret.clone(),
-            redirect_uri: pick(&entry.redirect_uri, default_redirect_uri),
+            redirect_uri: entry
+                .redirect_uri
+                .clone()
+                .unwrap_or_else(|| default_redirect_uri.to_owned()),
             external_id_claim: idp.external_id_claim.clone(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -116,8 +129,35 @@ impl OidcClient {
             .context("OIDC discovery")
     }
 
+    async fn metadata_for_refresh(&self) -> anyhow::Result<CoreProviderMetadata> {
+        let max_age = std::time::Duration::from_secs(REFRESH_METADATA_MAX_AGE_SECS);
+        let fresh = self
+            .cached_refresh_metadata()
+            .as_ref()
+            .filter(|cached| cached.discovered_at.elapsed() < max_age)
+            .map(|cached| cached.metadata.clone());
+        if let Some(metadata) = fresh {
+            return Ok(metadata);
+        }
+
+        let metadata = self.metadata().await?;
+        *self.cached_refresh_metadata() = Some(DiscoveredMetadata {
+            metadata: metadata.clone(),
+            discovered_at: Instant::now(),
+        });
+        Ok(metadata)
+    }
+
+    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<DiscoveredMetadata>> {
+        self.refresh_metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn secret(&self) -> Option<ClientSecret> {
-        (!self.client_secret.is_empty()).then(|| ClientSecret::new(self.client_secret.clone()))
+        self.client_secret
+            .as_ref()
+            .map(|secret| ClientSecret::new(secret.expose_secret().to_owned()))
     }
 
     pub async fn authorize(&self, scopes: &[String]) -> anyhow::Result<AuthorizeStart> {
@@ -220,14 +260,19 @@ impl OidcClient {
         })
     }
 
-    pub async fn refresh_grant(&self, refresh_token: &str) -> RefreshOutcome {
+    pub async fn refresh_grant(&self, refresh_token: &str, send_by: Instant) -> RefreshOutcome {
         use openidconnect::RequestTokenError::ServerResponse;
         use openidconnect::core::CoreErrorResponseType;
 
-        let metadata = match self.metadata().await {
+        let metadata = match self.metadata_for_refresh().await {
             Ok(m) => m,
             Err(e) => return RefreshOutcome::Transient(format!("discovery: {e:#}")),
         };
+        if Instant::now() > send_by {
+            return RefreshOutcome::Transient(
+                "token request not sent: the refresh reached it after its send-by time".to_owned(),
+            );
+        }
         let client = CoreClient::from_provider_metadata(
             metadata,
             ClientId::new(self.client_id.clone()),
@@ -236,7 +281,10 @@ impl OidcClient {
         let rt = openidconnect::RefreshToken::new(refresh_token.to_owned());
         let request = match client.exchange_refresh_token(&rt) {
             Ok(r) => r,
-            Err(e) => return RefreshOutcome::Transient(format!("build refresh request: {e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                return RefreshOutcome::Transient(format!("build refresh request: {e}"));
+            }
         };
         let result = request.request_async(&self.http).await;
 
@@ -254,7 +302,10 @@ impl OidcClient {
                         .unwrap_or_default(),
                 )
             }
-            Err(e) => RefreshOutcome::Transient(format!("{e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                RefreshOutcome::Transient(format!("{e}"))
+            }
         }
     }
 
@@ -335,7 +386,7 @@ const TENANT_CLAIM: &str = "tenant_id";
 
 /// A string array is tolerated by taking its first entry (a Keycloak multivalued mapper).
 fn payload_tenant(jwt: &str) -> String {
-    match payload(jwt)
+    match unverified_jwt_payload(jwt)
         .as_ref()
         .and_then(|v| v.get(TENANT_CLAIM).cloned())
     {
@@ -406,21 +457,25 @@ fn extract_external_id(raw_id_token: &str, external_id_claim: &str, sub: &str) -
 }
 
 pub(crate) fn payload_string(jwt: &str, field: &str) -> Option<String> {
-    payload(jwt)?
+    unverified_jwt_payload(jwt)?
         .get(field)?
         .as_str()
         .map(std::borrow::ToOwned::to_owned)
 }
 
 fn payload_bool(jwt: &str, field: &str) -> Option<bool> {
-    payload(jwt)?.get(field)?.as_bool()
+    unverified_jwt_payload(jwt)?.get(field)?.as_bool()
 }
 
-fn payload(jwt: &str) -> Option<serde_json::Value> {
+pub(crate) fn unverified_jwt_payload(jwt: &str) -> Option<serde_json::Value> {
     let segment = jwt.split('.').nth(1)?;
     let bytes = B64.decode(segment).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+
+#[cfg(test)]
+#[path = "oidc_refresh_tests.rs"]
+mod refresh_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -555,7 +610,7 @@ mod tests {
     fn external_id_mode_is_unchanged_and_still_fails_closed() {
         let with_oid = jwt_with(&serde_json::json!({"sub": "pairwise", "oid": "dir-id"}));
         assert!(matches!(
-            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", "oid", "ivan@vz.com")
+            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", "oid", "user@example.com")
                 .expect("resolves"),
             crate::identity::ResolveTarget::ExternalId(ref v) if v == "dir-id"
         ));
@@ -567,7 +622,7 @@ mod tests {
                 &without_oid,
                 "pairwise",
                 "oid",
-                "ivan@vz.com"
+                "user@example.com"
             )
             .is_err(),
             "a missing external id must refuse, not fall through to the address",
@@ -576,11 +631,11 @@ mod tests {
 
     #[test]
     fn email_mode_resolves_against_the_roster_and_refuses_without_an_address() {
-        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "ivan@vz.com"}));
+        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "user@example.com"}));
         assert!(matches!(
-            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", "ivan@vz.com")
+            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", "user@example.com")
                 .expect("resolves"),
-            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "ivan@vz.com"
+            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "user@example.com"
         ));
 
         for absent in ["", "   "] {
@@ -594,20 +649,27 @@ mod tests {
     #[test]
     fn an_unverified_address_is_refused_only_when_the_idp_says_so() {
         let unverified = jwt_with(
-            &serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": false}),
+            &serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": false}),
         );
         assert!(
-            resolve_target(ResolveBy::Email, &unverified, "s", "sub", "ivan@vz.com").is_err(),
+            resolve_target(
+                ResolveBy::Email,
+                &unverified,
+                "s",
+                "sub",
+                "user@example.com"
+            )
+            .is_err(),
             "email_verified=false must refuse",
         );
 
         for tolerated in [
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": true}),
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com"}),
+            serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": true}),
+            serde_json::json!({"sub": "s", "email": "user@example.com"}),
         ] {
             let jwt = jwt_with(&tolerated);
             assert!(
-                resolve_target(ResolveBy::Email, &jwt, "s", "sub", "ivan@vz.com").is_ok(),
+                resolve_target(ResolveBy::Email, &jwt, "s", "sub", "user@example.com").is_ok(),
                 "{tolerated} must resolve",
             );
         }

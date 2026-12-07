@@ -2,7 +2,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::datasets::{
-    Attempt, DatasetStoreError, Datasets, Finish, OperationToken, Owning, Refused, Taken,
+    Attempt, DatasetStoreError, Datasets, Finish, OperationToken, Owning, Refused, Replaced, Taken,
 };
 use super::definition::{DefinitionId, DefinitionKind, DefinitionStoreError, Definitions};
 use super::kinds::dataset::declaration::Declaration;
@@ -116,11 +116,10 @@ impl<'a> DatasetLifecycle<'a> {
             return Err(DatasetChangeError::WouldBreak(broken));
         }
 
-        if !self.datasets.replace(name, body).await? {
-            return Err(DatasetChangeError::NotFound);
+        match self.datasets.replace(name, body).await? {
+            Replaced::Done => Ok(body.clone()),
+            Replaced::Gone => Err(DatasetChangeError::NotFound),
         }
-
-        Ok(body.clone())
     }
 
     async fn broken_by(
@@ -175,27 +174,24 @@ impl<'a> DatasetLifecycle<'a> {
         let table = attempt.token.table(name);
 
         if let Err(error) = self.tables.provision(&table).await {
-            match error {
-                DatasetTableError::NotOurs(_) => {}
-                DatasetTableError::Timeout => {
+            match cleanup_for(&error) {
+                Cleanup::Discard => self.discard(&table).await,
+                Cleanup::Leave if matches!(error, DatasetTableError::Timeout) => {
                     tracing::error!(
                         dataset = name.as_str(),
                         table,
                         "a dataset's table was left where the warehouse may still be making it"
                     );
                 }
-                DatasetTableError::Vanished
-                | DatasetTableError::ClickHouse(_)
-                | DatasetTableError::NotOurDatabase
-                | DatasetTableError::DatabaseTopology(_) => self.discard(&table).await,
+                Cleanup::Leave => {}
             }
 
             return Err(error.into());
         }
 
         match self.record(name, &attempt, table.clone()).await {
-            Ok(Owning::Held) => Ok(body.clone()),
-            Ok(Owning::Lost) => {
+            Publication::Published => Ok(body.clone()),
+            Publication::Lost => {
                 finished_stale(name, Operation::Create);
                 self.discard(&table).await;
 
@@ -203,7 +199,7 @@ impl<'a> DatasetLifecycle<'a> {
                     Operation::Create,
                 )))
             }
-            Err(error) => {
+            Publication::Unknown(error) => {
                 tracing::error!(
                     error = ?error,
                     dataset = name.as_str(),
@@ -245,7 +241,7 @@ impl<'a> DatasetLifecycle<'a> {
             }
         };
 
-        if let Err(error) = self.drop_records(attempt.table.as_deref()).await {
+        if let Err(error) = self.drop_records(&attempt).await {
             tracing::error!(
                 error = ?error,
                 dataset = name.as_str(),
@@ -271,8 +267,8 @@ impl<'a> DatasetLifecycle<'a> {
         }
     }
 
-    async fn drop_records(&self, table: Option<&str>) -> Result<(), DatasetChangeError> {
-        let Some(table) = table else {
+    async fn drop_records(&self, attempt: &Attempt) -> Result<(), DatasetChangeError> {
+        let Some(table) = attempt.table.as_deref() else {
             return Ok(());
         };
 
@@ -285,24 +281,24 @@ impl<'a> DatasetLifecycle<'a> {
         }
     }
 
-    async fn record(
-        &self,
-        name: &DefinitionId,
-        attempt: &Attempt,
-        table: String,
-    ) -> Result<Owning, DatasetChangeError> {
+    async fn record(&self, name: &DefinitionId, attempt: &Attempt, table: String) -> Publication {
         let token: &OperationToken = &attempt.token;
 
-        if self
+        match self
             .datasets
             .finish(name, token, Finish::Provisioned(table))
-            .await?
-            == Owning::Lost
+            .await
         {
-            return Ok(Owning::Lost);
+            Ok(Owning::Held) => {}
+            Ok(Owning::Lost) => return Publication::Lost,
+            Err(error) => return Publication::Unknown(error.into()),
         }
 
-        Ok(self.datasets.finish(name, token, Finish::Ready).await?)
+        match self.datasets.finish(name, token, Finish::Ready).await {
+            Ok(Owning::Held) => Publication::Published,
+            Ok(Owning::Lost) => Publication::Lost,
+            Err(error) => Publication::Unknown(error.into()),
+        }
     }
 
     async fn discard(&self, table: &str) {
@@ -310,6 +306,29 @@ impl<'a> DatasetLifecycle<'a> {
             tracing::error!(error = ?error, table, "a table this attempt lost could not be dropped");
         }
     }
+}
+
+#[derive(Debug)]
+enum Cleanup {
+    Discard,
+    Leave,
+}
+
+fn cleanup_for(error: &DatasetTableError) -> Cleanup {
+    match error {
+        DatasetTableError::NotOurs(_) | DatasetTableError::Timeout => Cleanup::Leave,
+        DatasetTableError::Vanished
+        | DatasetTableError::ClickHouse(_)
+        | DatasetTableError::NotOurDatabase
+        | DatasetTableError::DatabaseTopology(_) => Cleanup::Discard,
+    }
+}
+
+#[derive(Debug)]
+enum Publication {
+    Published,
+    Lost,
+    Unknown(DatasetChangeError),
 }
 
 fn read(body: &Value) -> Result<Declaration, DatasetChangeError> {

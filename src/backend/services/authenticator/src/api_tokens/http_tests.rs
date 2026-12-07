@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::{MAX_LIFETIME_DAYS, Owner, TokenHash, store};
 use crate::api::AppState;
-use crate::audit::AuditEmitter;
+use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
 use crate::migration::api_token_schema;
 
@@ -365,7 +365,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     let event = events.try_recv()?;
     assert_eq!(
         (event.action, event.resource_id),
-        ("api_token_created", token_id)
+        (AuditAction::ApiTokenCreated, token_id)
     );
     Ok(())
 }
@@ -427,7 +427,7 @@ async fn a_revoked_token_stops_at_the_exchange_and_frees_its_label() -> R {
         "a revoked token frees its label"
     );
 
-    for action in ["api_token_created", "api_token_revoked"] {
+    for action in [AuditAction::ApiTokenCreated, AuditAction::ApiTokenRevoked] {
         let event = events.try_recv()?;
         assert_eq!(
             (event.action, event.resource_id),

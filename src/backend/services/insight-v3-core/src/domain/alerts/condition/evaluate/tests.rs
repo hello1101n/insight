@@ -488,7 +488,7 @@ fn the_witness_shows_the_group_and_condition_columns_of_at_most_five_passing_row
     assert_eq!((witness.matched, witness.answered), (8, 9));
     assert_eq!(witness.columns, ["team", "open"]);
     assert_eq!(
-        witness.rows,
+        witness.rows.as_slice(),
         (0..5)
             .map(|index| vec![json!(format!("team-{index}")), json!(20 + index)])
             .collect::<Vec<_>>(),
@@ -519,7 +519,10 @@ fn the_witness_keeps_the_context_columns_after_the_condition_s_each_once() {
         ["team", "open", "done"],
         "group, then condition, then context, each once; a column the run lacks is left out"
     );
-    assert_eq!(witness.rows, [vec![json!("core"), json!(12), json!(false)]]);
+    assert_eq!(
+        witness.rows.as_slice(),
+        [vec![json!("core"), json!(12), json!(false)]]
+    );
 }
 
 #[test]
@@ -548,7 +551,7 @@ fn a_long_text_cell_is_cut_in_the_witness() {
     let Some(witness) = outcome.witness() else {
         panic!("should be valid: {outcome:?}");
     };
-    assert_eq!(witness.rows[0][0], json!("x".repeat(256)));
+    assert_eq!(witness.rows.as_slice()[0][0], json!("x".repeat(256)));
 }
 
 #[test]
@@ -676,7 +679,10 @@ fn a_witness_keeps_wide_integers_as_digits_and_lists_as_cut_text() {
         panic!("should be valid: {outcome:?}");
     };
     assert_eq!(
-        witness.rows,
-        [[json!("[\"core\",\"infra\"]"), json!("9007199254740993")]]
+        witness.rows.as_slice(),
+        [vec![
+            json!("[\"core\",\"infra\"]"),
+            json!("9007199254740993")
+        ]]
     );
 }

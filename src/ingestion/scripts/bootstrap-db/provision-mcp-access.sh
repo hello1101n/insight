@@ -9,13 +9,6 @@ if [[ -z "${CLICKHOUSE_MCP_PASSWORD:-}" ]]; then
   exit 0
 fi
 
-case "${CLICKHOUSE_MCP_PASSWORD}" in
-  *"'"* | *"\\"* | *";"*)
-    echo "  ERROR: CLICKHOUSE_MCP_PASSWORD must not contain quotes, backslashes, or semicolons" >&2
-    exit 1
-    ;;
-esac
-
 if ! printf 'CREATE ROLE IF NOT EXISTS insight_mcp_ro' | _ch_http_query >/dev/null 2>&1; then
   echo "  ERROR: ClickHouse admin lacks access_management; cannot provision MCP access" >&2
   exit 1
@@ -40,10 +33,11 @@ MCP_LIMITS="readonly = 2,
 run_ch <<SQL
 CREATE SETTINGS PROFILE IF NOT EXISTS insight_mcp_limits SETTINGS ${MCP_LIMITS};
 ALTER SETTINGS PROFILE insight_mcp_limits SETTINGS ${MCP_LIMITS};
-CREATE USER IF NOT EXISTS insight_mcp IDENTIFIED BY '${CLICKHOUSE_MCP_PASSWORD}'
-  SETTINGS PROFILE 'insight_mcp_limits';
-ALTER USER insight_mcp IDENTIFIED BY '${CLICKHOUSE_MCP_PASSWORD}'
-  SETTINGS PROFILE 'insight_mcp_limits';
+SQL
+password="$(ch_string_literal "${CLICKHOUSE_MCP_PASSWORD}")"
+printf "CREATE USER IF NOT EXISTS insight_mcp IDENTIFIED BY %s SETTINGS PROFILE 'insight_mcp_limits'" "${password}" | _ch_http_query >&2
+printf "ALTER USER insight_mcp IDENTIFIED BY %s SETTINGS PROFILE 'insight_mcp_limits'" "${password}" | _ch_http_query >&2
+run_ch <<SQL
 GRANT insight_mcp_ro TO insight_mcp;
 ALTER USER insight_mcp DEFAULT ROLE insight_mcp_ro;
 SQL

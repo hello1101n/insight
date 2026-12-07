@@ -11,8 +11,8 @@ use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, MetricQuery, MetricQueryError, RECORD_COLUMN,
-    RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
+    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, GroupKey, MetricQuery, MetricQueryError,
+    RECORD_COLUMN, RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
@@ -145,7 +145,7 @@ impl MetricQuery {
         }
 
         clock
-            .map(|field| over.read_as(Some(field), "time", qualifier, Form::Raw))
+            .map(|field| over.read_as(Some(field), "time", qualifier, Form::Recorded))
             .transpose()
     }
 
@@ -255,7 +255,11 @@ impl MetricQuery {
             if !is_identifier(group) {
                 return Err(MetricQueryError::Identifier(group.clone()));
             }
-            if group != BUCKET_COLUMN && !as_names.contains(group.as_str()) {
+            let names_an_unselected_column = match GroupKey::of(group) {
+                GroupKey::Bucket => false,
+                GroupKey::Column(column) => !as_names.contains(column),
+            };
+            if names_an_unselected_column {
                 return Err(MetricQueryError::GroupBy(group.clone()));
             }
         }
@@ -423,11 +427,7 @@ impl MetricQuery {
         }
         let window = &window.clone().grained(self.pinned_grain());
 
-        let joins_a_person = self
-            .fields
-            .iter()
-            .any(|field| handle_of(field, over).is_some());
-        let qualifier = joins_a_person.then_some(FACT_ALIAS);
+        let qualifier = self.qualifier_for(over);
         let time_expression = self.time_expression(window, over, qualifier, &self.named())?;
         let Selection {
             mut parts,
@@ -481,12 +481,7 @@ impl MetricQuery {
             sql.push_str(&where_parts.join(" AND "));
         }
         let groups = self.grouping(bucket.is_some());
-        let ordering = match &self.order_by {
-            Some(order) if as_names.contains(order.field.as_str()) => Some(order),
-            Some(order) if order.field == BUCKET_COLUMN => None,
-            Some(order) => return Err(MetricQueryError::OrderBy(order.field.clone())),
-            None => None,
-        };
+        let ordering = self.ordering(&as_names)?;
 
         let backticked: Vec<String> = groups.iter().map(|group| format!("`{group}`")).collect();
         if !groups.is_empty() {
@@ -525,18 +520,31 @@ impl MetricQuery {
         })
     }
 
-    fn grouping(&self, bucketed: bool) -> Vec<String> {
-        let mut groups: Vec<String> = self
-            .group_by
+    fn qualifier_for(&self, over: Option<Over<'_>>) -> Option<&'static str> {
+        let joins_a_person = self
+            .fields
             .iter()
-            .filter(|group| *group != BUCKET_COLUMN)
-            .cloned()
-            .collect();
+            .any(|field| handle_of(field, over).is_some());
+
+        joins_a_person.then_some(FACT_ALIAS)
+    }
+
+    fn grouping(&self, bucketed: bool) -> Vec<String> {
+        let mut groups: Vec<String> = self.column_groups().map(str::to_owned).collect();
         if bucketed && self.groups_its_rows() {
             groups.insert(0, BUCKET_COLUMN.to_owned());
         }
 
         groups
+    }
+
+    fn ordering(&self, as_names: &HashSet<&str>) -> Result<Option<&OrderBy>, MetricQueryError> {
+        match &self.order_by {
+            Some(order) if as_names.contains(order.field.as_str()) => Ok(Some(order)),
+            Some(order) if order.field == BUCKET_COLUMN => Ok(None),
+            Some(order) => Err(MetricQueryError::OrderBy(order.field.clone())),
+            None => Ok(None),
+        }
     }
 
     fn grid(&self, window: &Window, bucketed: bool) -> Result<Option<Grid>, MetricQueryError> {
@@ -755,7 +763,7 @@ impl MetricQuery {
         };
 
         effective_clock(self, over.declaration)
-            .map(|(field, _)| over.read_as(Some(field), "time", None, Form::Raw))
+            .map(|(field, _)| over.read_as(Some(field), "time", None, Form::Recorded))
             .transpose()
     }
 
@@ -1283,7 +1291,7 @@ fn join_person(
     qualifier: Option<&str>,
     joins: &mut String,
 ) -> Result<String, MetricQueryError> {
-    let read = person_read(field, over, qualifier, Form::Raw)?;
+    let read = person_read(field, over, qualifier, Form::Recorded)?;
     let alias = person_alias(index);
     let _ = write!(
         joins,
@@ -1308,8 +1316,8 @@ fn shown_person(
     ))
 }
 
-// WORKAROUND: an unmatched LEFT JOIN gives '' in `person_id`, so the raw handle counts in its
-// place.
+// WORKAROUND: an unmatched LEFT JOIN gives '' in `person_id`, so the recorded
+// handle counts in its place.
 fn distinct_person(
     field: &Field,
     alias: &str,
@@ -1317,11 +1325,11 @@ fn distinct_person(
     over: Option<Over<'_>>,
     qualifier: Option<&str>,
 ) -> Result<String, MetricQueryError> {
-    let raw = person_read(field, over, qualifier, Form::Raw)?;
+    let recorded = person_read(field, over, qualifier, Form::Recorded)?;
 
     Ok(format!(
         "coalesce(nullIf(`{alias}`.`person_id`, ''), {})",
-        handle.key(&raw)
+        handle.key(&recorded)
     ))
 }
 
@@ -1416,16 +1424,7 @@ pub(crate) fn bound_by(
         None => groups.iter().map(|group| format!("`{group}`")).collect(),
     };
     if bound == Bound::Paged {
-        let named: Vec<&str> = match ordering {
-            Some(order) => vec![order.field.as_str()],
-            None => groups.iter().map(String::as_str).collect(),
-        };
-        terms.extend(
-            columns
-                .iter()
-                .filter(|column| !named.contains(&column.as_str()))
-                .map(|column| format!("`{column}`")),
-        );
+        terms.extend(tiebreak_terms(ordering, groups, columns));
     }
 
     // INVARIANT: a run that fills no grid and groups by its bucket first can lose buckets to its
@@ -1449,4 +1448,20 @@ pub(crate) fn bound_by(
         sql.push_str(&terms.join(", "));
     }
     let _ = write!(sql, " LIMIT {limit}");
+}
+
+fn tiebreak_terms<'a>(
+    ordering: Option<&'a OrderBy>,
+    groups: &'a [String],
+    columns: &'a [String],
+) -> impl Iterator<Item = String> + 'a {
+    let named: Vec<&str> = match ordering {
+        Some(order) => vec![order.field.as_str()],
+        None => groups.iter().map(String::as_str).collect(),
+    };
+
+    columns
+        .iter()
+        .filter(move |column| !named.contains(&column.as_str()))
+        .map(|column| format!("`{column}`"))
 }

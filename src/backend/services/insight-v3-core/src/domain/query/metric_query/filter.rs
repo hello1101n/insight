@@ -5,14 +5,16 @@ use super::MetricQueryError;
 use super::field::{FieldType, Source};
 use super::over::Over;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
-use crate::domain::kinds::dataset::read::Form;
+use crate::domain::kinds::dataset::read::{Form, lenient_datetime};
 
 const MAX_LISTED_VALUES: usize = 1000;
 
-fn placeholder(declared: DeclaredType) -> &'static str {
+fn placeholder(declared: DeclaredType) -> String {
     match declared {
-        DeclaredType::Datetime => "parseDateTime64BestEffortOrNull(?, 3, 'UTC')",
-        DeclaredType::String | DeclaredType::Int | DeclaredType::Float | DeclaredType::Bool => "?",
+        DeclaredType::Datetime => lenient_datetime("?"),
+        DeclaredType::String | DeclaredType::Int | DeclaredType::Float | DeclaredType::Bool => {
+            "?".to_owned()
+        }
     }
 }
 
@@ -54,12 +56,17 @@ impl Filter {
         qualifier: Option<&str>,
     ) -> Result<(String, FilterBind), MetricQueryError> {
         if let Some(over) = over {
-            let read = over.read_as(self.declared.as_deref(), "a filter", qualifier, Form::Raw)?;
+            let read = over.read_as(
+                self.declared.as_deref(),
+                "a filter",
+                qualifier,
+                Form::Recorded,
+            )?;
             let declared = over.type_of(self.declared.as_deref(), "a filter")?;
             let named = self.declared.as_deref().unwrap_or("a filter");
             let bound = self.declared_bind(declared, named)?;
 
-            return Ok((self.compare(&read, placeholder(declared)), bound));
+            return Ok((self.compare(&read, &placeholder(declared)), bound));
         }
 
         let source = self.source()?;

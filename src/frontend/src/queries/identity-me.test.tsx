@@ -94,6 +94,18 @@ describe("useIsAdmin", () => {
     expect(result.current.isError).toBe(false);
   });
 
+  it("keeps the last answer when a later re-check fails", async () => {
+    getMe.mockResolvedValueOnce(me([{ role_id: ADMIN_ROLE_ID, name: "admin" }]));
+    getMe.mockRejectedValueOnce(new Error("identity is down"));
+
+    const { result } = renderHook(() => useIsAdmin(), harness());
+    await waitFor(() => expect(result.current.isAdmin).toBe(true));
+
+    result.current.retry();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.isAdmin).toBe(true);
+  });
+
   it("reports no error for a confirmed non-admin", async () => {
     getMe.mockResolvedValueOnce(me([]));
 

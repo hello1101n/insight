@@ -86,7 +86,7 @@ pub(crate) enum ColumnKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Aggregate {
     Arithmetic,
-    Ordering,
+    AnyType,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,6 +126,22 @@ pub(crate) struct Ranking<'a> {
     pub(crate) column: &'a str,
     pub(crate) by: &'a str,
     pub(crate) other: Option<&'a str>,
+}
+
+#[derive(Debug)]
+enum GroupKey<'a> {
+    Bucket,
+    Column(&'a str),
+}
+
+impl<'a> GroupKey<'a> {
+    fn of(group: &'a str) -> Self {
+        if group == BUCKET_COLUMN {
+            Self::Bucket
+        } else {
+            Self::Column(group)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -364,8 +380,17 @@ impl MetricQuery {
         self.cap = Some(rows);
     }
 
+    fn column_groups(&self) -> impl Iterator<Item = &str> {
+        self.group_by
+            .iter()
+            .filter_map(|group| match GroupKey::of(group) {
+                GroupKey::Bucket => None,
+                GroupKey::Column(column) => Some(column),
+            })
+    }
+
     pub(crate) fn answers_one_row_per_bucket(&self) -> bool {
-        let splits = self.group_by.iter().any(|group| group != BUCKET_COLUMN);
+        let splits = self.column_groups().next().is_some();
         !splits && !self.names_a_limit() && self.groups_its_rows()
     }
 

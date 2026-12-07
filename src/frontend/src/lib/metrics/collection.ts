@@ -61,12 +61,17 @@ export interface MetricCollectionConfig {
   metrics: MetricCollectionMetricConfig[];
 }
 
+export type CatalogRead<T> =
+  | { status: "pending" }
+  | { status: "unreadable" }
+  | { status: "ready"; value: T };
+
 export function filterCollectionToAvailable(
   collection: MetricCollectionConfig,
-  available: ReadonlySet<string> | null,
+  available: CatalogRead<ReadonlySet<string>>,
 ): MetricCollectionConfig {
-  if (!available) return collection;
-  return filterCollectionByKey(collection, (key) => available.has(key));
+  if (available.status !== "ready") return collection;
+  return filterCollectionByKey(collection, (key) => available.value.has(key));
 }
 
 export function filterCollectionByKey(
@@ -79,13 +84,13 @@ export function filterCollectionByKey(
 
 export function filterCollectionToDeclaredDimensions(
   collection: MetricCollectionConfig,
-  declared: ReadonlyMap<string, ReadonlySet<string>> | null,
+  declared: CatalogRead<ReadonlyMap<string, ReadonlySet<string>>>,
 ): MetricCollectionConfig {
-  if (!declared) return collection;
+  if (declared.status !== "ready") return collection;
   const kept = collection.metrics.filter((metric) => {
     const asked = metric.filters ?? [];
     if (!asked.length) return true;
-    const supported = declared.get(metric.key);
+    const supported = declared.value.get(metric.key);
     return asked.every((filter) => supported?.has(filter.dimension) ?? false);
   });
   return kept.length === collection.metrics.length ? collection : { metrics: kept };

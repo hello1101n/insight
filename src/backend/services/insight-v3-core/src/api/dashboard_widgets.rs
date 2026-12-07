@@ -11,6 +11,7 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::custom_error;
 use super::errors::ApiErrors;
 use super::{metric_drilldown, metric_run};
@@ -152,7 +153,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/dashboards/{id}/widgets")
         .operation_id("insight_v3_core.dashboards.widgets.list")
         .summary("Read the widgets a dashboard the caller sees draws, in its order")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .json_response(
@@ -171,7 +172,7 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/run")
         .operation_id("insight_v3_core.dashboards.widgets.run")
         .summary("Run the metric a widget of a dashboard the caller sees draws")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .param(widget())
@@ -190,7 +191,7 @@ pub(crate) fn register_routes(
     let drilldown = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/drilldown")
         .operation_id("insight_v3_core.dashboards.widgets.drilldown")
         .summary("Read the rows behind a widget of a dashboard, one ordered page at a time: its detail metric, else the metric it draws")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .param(widget())
