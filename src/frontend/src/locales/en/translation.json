@@ -895,7 +895,24 @@
     "no_longer_configured": "no longer configured",
     "never_synced": "never synced",
     "so_far": "{{duration}} so far",
+    "actions": {
+      "column": "Actions",
+      "start": "Sync now",
+      "starting": "Starting…",
+      "cancel": "Cancel sync",
+      "confirm_start": "Start sync now?",
+      "confirm_cancel": "Cancel this sync?",
+      "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
+      "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
+      "changed": "The connection or run state changed. Close this dialog and check the row.",
+      "resume_to_start": "Resume the schedule to start a sync.",
+      "unavailable": "This connection is unavailable for sync.",
+      "start_failed": "Could not start the sync.",
+      "cancel_failed": "Could not cancel the sync."
+    },
     "runs": {
+      "cancelling": "Cancelling",
+      "coalesced": "Skipped",
       "running": "Running",
       "running_step": "{{step}} · Running",
       "queued": "Queued",
@@ -945,6 +962,7 @@
         "clickhouse_server_memory_pressure": "ClickHouse ran out of available server memory",
         "workflow_not_found": "The sync record could not be found",
         "wait_timeout": "Waited over 6 hours",
+        "airbyte_cancellation_timeout": "Airbyte did not confirm cancellation within 10 minutes",
         "unknown_identifier": "A calculation refers to an unknown field",
         "query_error": "A calculation could not be completed"
       },

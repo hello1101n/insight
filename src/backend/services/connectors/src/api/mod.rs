@@ -2,6 +2,7 @@ mod connector_health;
 mod connector_schedules;
 mod error;
 mod ingestion;
+mod sync_actions;
 
 pub(crate) use ingestion::MAX_CONCURRENT_READS;
 
@@ -146,7 +147,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(ingestion::get_ingestion_intensity)
         .register(router, openapi);
 
-    connector_schedules::register(router, openapi)
+    sync_actions::register(connector_schedules::register(router, openapi), openapi)
 }
 
 pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
