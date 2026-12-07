@@ -45,7 +45,8 @@ def templates(chart: dict[tuple[str, str], dict], workflow: str) -> dict[str, di
 def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, dict]) -> None:
     default = charts["defaults"]
     pipeline = templates(default, "ingestion-pipeline")
-    assert all("synchronization" not in spec for spec in pipeline.values())
+    assert pipeline["pipeline"]["synchronization"]["mutexes"] == [{"name": "{{inputs.parameters.connection_name}}"}]
+    assert "synchronization" not in pipeline["transform"]
     assert ("WorkflowTemplate", "stage-admission") not in default
     groups = {
         "transform-jira-staging": "staging",
@@ -68,12 +69,18 @@ def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, 
     assert templates(default, "identity-seed-run")["run"]["synchronization"]["mutexes"] == [{"name": "ch-identity"}]
 
 
-def test_bronze_and_checks_run_without_argo_synchronization(charts: dict[str, dict]) -> None:
+def test_bronze_and_checks_do_not_acquire_a_second_connection_lock(charts: dict[str, dict]) -> None:
     for chart in charts.values():
         bronze = templates(chart, "airbyte-sync")
         pipeline = templates(chart, "ingestion-pipeline")["pipeline"]
         sync = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "sync")
         assert sync["templateRef"] == {"name": "airbyte-sync", "template": "main"}
+        transform = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "transform")
+        assert "tasks.sync.outputs.parameters.sync_admission" in transform["when"]
+        assert (
+            "steps.resolve-connection-by-name.outputs.parameters.sync_admission"
+            in bronze["main"]["steps"][1][0]["when"]
+        )
         assert "synchronization" not in templates(chart, "connector-checks")["run"]
         assert ("ConfigMap", "insight-sync" + "-limits") not in chart
         assert all("synchronization" not in spec for spec in bronze.values())

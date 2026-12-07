@@ -28,6 +28,7 @@ from pydantic import (
 
 ANNOTATION = "insight.cyberfabric.com/airbyte-launch"
 CAPACITY_WAIT = "insight.cyberfabric.com/airbyte-capacity-wait"
+CANCEL = "insight.cyberfabric.com/sync-cancel"
 REQUEST_TIMEOUT_SECONDS = 30
 MAX_READ_BACKOFF_SECONDS = 30
 CLAIM_WRITE_TIMEOUT_SECONDS = 5
@@ -122,6 +123,22 @@ class WorkflowMetadata(BaseModel):
     version: str = Field(alias="resourceVersion")
     annotations: dict[str, str] = Field(default_factory=dict)
     started_at: datetime | None = None
+
+
+class Cancellation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    uid: UUID
+    execution: AwareDatetime
+    terminating: bool
+
+
+def cancellation_requested(metadata: WorkflowMetadata) -> bool:
+    raw = metadata.annotations.get(CANCEL)
+    if raw is None:
+        return False
+    marker = Cancellation.model_validate_json(raw)
+    return marker.uid == metadata.uid and marker.execution == metadata.started_at
 
 
 class WorkflowStatus(BaseModel):

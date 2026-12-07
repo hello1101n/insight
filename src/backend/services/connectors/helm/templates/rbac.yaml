@@ -12,7 +12,7 @@ rules:
     verbs: [get, list, watch, patch]
   - apiGroups: [argoproj.io]
     resources: [workflows]
-    verbs: [list, watch, patch]
+    verbs: [get, list, watch, create, patch]
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]

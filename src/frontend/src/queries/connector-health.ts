@@ -5,11 +5,13 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   getConnectorHealth,
   getConnectorSyncs,
+  requestConnectorSync,
+  type ConnectorSyncAction,
   getConnectorSchedule,
   putConnectorSchedule,
   putConnectorScheduleSuspension,
@@ -25,11 +27,13 @@ import { ConnectorsApiError, isScheduleBusy } from "@/api/connectors-client";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 import { useAuth } from "@/auth/use-auth";
 import { instanceKey } from "@/lib/portal/connector-health";
+import { isActiveRun } from "@/lib/portal/connector-runs";
 
 const KEY = ["connector-health"] as const;
 
 const RECHECK_MS = 60_000;
 const PENDING_POLL_MS = 30_000;
+const ACTIVE_RUN_POLL_MS = 3_000;
 
 export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
   const { session } = useAuth();
@@ -92,12 +96,14 @@ export function useConnectorHealth(): UseQueryResult<ConnectorHealthSummary> {
     },
     staleTime: 0,
     refetchOnMount: "always",
-    refetchInterval: (query) =>
-      query.state.data?.connectors.some((row) =>
-        scheduleNeedsPolling(row.schedule_request?.last_observation?.status)
-      )
+    refetchInterval: (query) => {
+      const rows = query.state.data?.connectors;
+      if (query.state.data?.sync_actions_available && rows?.some((row) => row.latest_run && isActiveRun(row.latest_run)))
+        return ACTIVE_RUN_POLL_MS;
+      return rows?.some((row) => scheduleNeedsPolling(row.schedule_request?.last_observation?.status))
         ? PENDING_POLL_MS
-        : RECHECK_MS,
+        : RECHECK_MS;
+    },
   });
 }
 
@@ -362,6 +368,45 @@ export function useConnectorSyncs(
     queryFn: () => getConnectorSyncs(instance as ConnectorInstanceRef),
     enabled: instance !== null,
     staleTime: 0,
-    refetchInterval: RECHECK_MS,
+    refetchInterval: (query) =>
+      query.state.data?.runs?.some(isActiveRun)
+        ? ACTIVE_RUN_POLL_MS
+        : RECHECK_MS,
   });
+}
+
+export function useConnectorSyncAction(
+  instance: ConnectorInstanceRef,
+  observedRunId?: string
+) {
+  const { session } = useAuth();
+  const client = useQueryClient();
+  const scope = sessionAuthorizationScope(session);
+  const [unobservedId, setUnobservedId] = useState<string>();
+  const mutation = useMutation({
+    mutationFn: (action: ConnectorSyncAction) => requestConnectorSync(instance, action),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: [...KEY, "summary", scope] }),
+        client.invalidateQueries({ queryKey: [...KEY, "syncs", instanceKey(instance), scope] }),
+      ]);
+    },
+  });
+
+  const acceptedId = mutation.variables?.kind === "start" ? mutation.data?.sync_id : undefined;
+  const awaitingObservation = acceptedId !== undefined &&
+    acceptedId !== observedRunId && acceptedId !== unobservedId;
+  useEffect(() => {
+    if (!awaitingObservation) return;
+    const poll = setInterval(() => {
+      void client.invalidateQueries({ queryKey: [...KEY, "summary", scope] });
+    }, ACTIVE_RUN_POLL_MS);
+    const stop = setTimeout(() => setUnobservedId(acceptedId), 30_000);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(stop);
+    };
+  }, [acceptedId, awaitingObservation, client, scope]);
+
+  return { ...mutation, awaitingObservation };
 }

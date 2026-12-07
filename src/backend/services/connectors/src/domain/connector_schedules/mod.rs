@@ -126,6 +126,18 @@ pub(crate) enum Change {
     Delete,
 }
 
+pub(crate) async fn require_configured(
+    ch: &insight_clickhouse::Client,
+    instance: &Instance,
+    tenant: &str,
+) -> Result<(), Error> {
+    membership::require_for_tenant(ch, instance, tenant).await
+}
+
+pub(crate) async fn is_paused(db: &DatabaseConnection, instance: &Instance) -> Result<bool, Error> {
+    Ok(suspension::read(db, instance).await?.expected())
+}
+
 pub(crate) async fn get(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,

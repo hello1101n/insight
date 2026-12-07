@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::{airbyte, nodes, pods::PodState};
 use crate::domain::{
     connector_schedules::resources::Resources,
-    run_history::{StageSnapshot, StageWait, WaitKind},
+    run_history::{RunSnapshot, StageSnapshot, StageWait, WaitKind},
 };
 
 const LAUNCH_ANNOTATION: &str = "insight.cyberfabric.com/airbyte-launch";
@@ -22,6 +22,10 @@ struct LaunchReceipt {
     attempt: u32,
     connection: uuid::Uuid,
     outcome: LaunchOutcome,
+    #[serde(default)]
+    previous_job: u64,
+    #[serde(default)]
+    deadline: Option<f64>,
     job_id: Option<u64>,
     outcome_at: Option<DateTime<Utc>>,
     pod_request: Option<PodRequest>,
@@ -81,6 +85,35 @@ enum LaunchOutcome {
     Unreadable,
     PodTooLarge,
     CapacityWaitExceeded,
+}
+
+pub(super) struct CancellationClaim {
+    pub connection: uuid::Uuid,
+    pub previous_job: u64,
+    pub deadline: f64,
+}
+
+pub(super) fn pending_cancellation_claim(
+    wf: &DynamicObject,
+    run: &RunSnapshot,
+) -> Option<CancellationClaim> {
+    let raw = wf.metadata.annotations.as_ref()?.get(LAUNCH_ANNOTATION)?;
+    let receipt: LaunchReceipt = serde_json::from_str(raw).ok()?;
+    let pending = matches!(
+        receipt.outcome,
+        LaunchOutcome::Pending | LaunchOutcome::Unreadable | LaunchOutcome::Unconfirmed
+    );
+    if !pending
+        || receipt.workflow_uid.to_string() != run.uid
+        || receipt.workflow_started_at != run.execution
+    {
+        return None;
+    }
+    Some(CancellationClaim {
+        connection: receipt.connection,
+        previous_job: receipt.previous_job,
+        deadline: receipt.deadline?,
+    })
 }
 
 fn latest_node<'a>(

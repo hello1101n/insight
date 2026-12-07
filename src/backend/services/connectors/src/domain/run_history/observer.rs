@@ -1,5 +1,6 @@
 mod airbyte;
 mod bronze;
+pub(crate) mod cancellation;
 mod nodes;
 mod pods;
 mod query_failures;
@@ -23,6 +24,7 @@ use self::resources::observe_resources;
 use super::{RunSnapshot, StageSnapshot, WaitKind, store};
 use crate::api::AppState;
 use crate::domain::connector_health::{ConnectorName, SourceId, TenantId};
+use crate::infra::cluster::Cluster;
 
 const PERIOD: Duration = Duration::from_secs(5);
 const RELIST_SECONDS: u32 = 30;
@@ -35,16 +37,24 @@ pub(crate) async fn run(state: Arc<AppState>, cancel: CancellationToken) {
     );
 }
 
-async fn watch_workflows(state: &AppState, cancel: &CancellationToken) {
-    let Some(client) = state.cluster.client.clone() else {
-        return;
-    };
+pub(crate) fn workflow_api(cluster: &Cluster) -> Option<Api<DynamicObject>> {
+    let client = cluster.client.clone()?;
     let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
         "argoproj.io",
         "v1alpha1",
         "Workflow",
     ));
-    let api = Api::<DynamicObject>::namespaced_with(client, &state.cluster.namespace, &resource);
+    Some(Api::namespaced_with(client, &cluster.namespace, &resource))
+}
+
+pub(crate) fn identify(workflow: &DynamicObject) -> Option<RunSnapshot> {
+    identity(workflow, Utc::now(), false).map(|(run, _)| run)
+}
+
+async fn watch_workflows(state: &AppState, cancel: &CancellationToken) {
+    let Some(api) = workflow_api(&state.cluster) else {
+        return;
+    };
     let Some(http) = insight_http_client::client_builder()
         .and_then(|builder| {
             Ok(builder
@@ -193,6 +203,9 @@ async fn record(
     }
     observe_resources(workflow, &mut run.stages);
     timeout::apply(workflow, &mut run);
+    if let Err(error) = cancellation::reconcile(state, api, http, workflow, &mut run).await {
+        tracing::warn!(%error, "Sync cancellation is awaiting confirmation.");
+    }
     if let Err(error) = store::save(&state.db, namespace, &run, now).await {
         tracing::warn!(%error, "Workflow history write failed.");
         return;
@@ -201,7 +214,9 @@ async fn record(
         if let Some(version) = &workflow.metadata.resource_version {
             completed.insert(run.uid, version.clone());
         }
-    } else if let Err(error) = timeout::stop(api, workflow, &run, now).await {
+    } else if cancellation::requested(workflow, &run).is_none()
+        && let Err(error) = timeout::stop(api, workflow, &run, now).await
+    {
         tracing::warn!(%error, "Workflow timeout patch failed.");
     }
 }
@@ -282,6 +297,16 @@ fn identity(wf: &DynamicObject, now: DateTime<Utc>, deleted: bool) -> Option<(Ru
     let tenant = TenantId::parse(tenant)?;
     let status = &wf.data["status"];
     let phase = match nodes::phase(status) {
+        Some("Succeeded")
+            if wf
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|values| values.get("insight.cyberfabric.com/sync-admission"))
+                .is_some_and(|value| value == "coalesced") =>
+        {
+            Some("coalesced")
+        }
         Some("Succeeded") => Some("succeeded"),
         Some("Failed" | "Error") => Some("failed"),
         _ if deleted => Some("cancelled"),
@@ -310,7 +335,7 @@ fn identity(wf: &DynamicObject, now: DateTime<Utc>, deleted: bool) -> Option<(Ru
             status: phase.filter(|_| finished_at.is_some()),
             stages: Vec::new(),
         },
-        has_bronze,
+        has_bronze && phase != Some("coalesced"),
     ))
 }
 

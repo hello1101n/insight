@@ -1,0 +1,318 @@
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
+use kube::{
+    Api,
+    api::{DynamicObject, Patch, PatchParams},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{airbyte, bronze};
+use crate::{api::AppState, domain::run_history::RunSnapshot};
+
+const ANNOTATION: &str = "insight.cyberfabric.com/sync-cancel";
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Request {
+    uid: String,
+    execution: DateTime<Utc>,
+    requested_at: DateTime<Utc>,
+    terminating: bool,
+    #[serde(default)]
+    before_start: bool,
+}
+
+pub(crate) fn requested(workflow: &DynamicObject, run: &RunSnapshot) -> Option<Request> {
+    let raw = workflow.metadata.annotations.as_ref()?.get(ANNOTATION)?;
+    let request: Request = serde_json::from_str(raw).ok()?;
+    let matching_execution = request.execution == run.execution
+        || (request.before_start && workflow.data["spec"]["shutdown"] == "Terminate");
+    (request.uid == run.uid && matching_execution).then_some(request)
+}
+
+pub(crate) fn request_patch(workflow: &DynamicObject, run: &RunSnapshot) -> Option<Value> {
+    let before_start = workflow.data["status"]["startedAt"].is_null();
+    let request = Request {
+        uid: run.uid.clone(),
+        execution: run.execution,
+        requested_at: Utc::now(),
+        terminating: before_start,
+        before_start,
+    };
+    patch(workflow, &request)
+}
+
+fn patch(workflow: &DynamicObject, request: &Request) -> Option<Value> {
+    let spec = if request.terminating {
+        json!({"shutdown": "Terminate", "suspend": false, "activeDeadlineSeconds": 0})
+    } else {
+        json!({"suspend": true})
+    };
+    Some(json!({
+        "metadata": {
+            "uid": workflow.metadata.uid.as_deref()?,
+            "resourceVersion": workflow.metadata.resource_version.as_deref()?,
+            "annotations": {ANNOTATION: serde_json::to_string(request).ok()?}
+        },
+        "spec": spec,
+    }))
+}
+
+pub(super) async fn reconcile(
+    state: &AppState,
+    api: &Api<DynamicObject>,
+    http: &reqwest::Client,
+    workflow: &DynamicObject,
+    run: &mut RunSnapshot,
+) -> Result<()> {
+    let Some(mut request) = requested(workflow, run) else {
+        return Ok(());
+    };
+    if request.terminating && run.finished_at.is_some() {
+        if run.status != Some("succeeded")
+            && run.ready_at().is_none()
+            && run
+                .finished_at
+                .is_some_and(|at| at.timestamp() >= request.requested_at.timestamp())
+        {
+            run.status = Some("cancelled");
+            for stage in &mut run.stages {
+                if stage
+                    .finished_at
+                    .is_none_or(|at| at.timestamp() >= request.requested_at.timestamp())
+                    && !matches!(stage.status, "succeeded" | "cancelled")
+                {
+                    stage.status = "cancelled";
+                    stage.reason = None;
+                    stage.finished_at = run.finished_at;
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    run.status = Some("cancelling");
+    run.finished_at = None;
+    if request.terminating {
+        return Ok(());
+    }
+
+    if !settle_airbyte(state, http, workflow, run).await? {
+        return Ok(());
+    }
+    request.terminating = true;
+    let data = patch(workflow, &request).context("Missing sync workflow version")?;
+    tokio::time::timeout(
+        TIMEOUT,
+        api.patch(&run.name, &PatchParams::default(), &Patch::Merge(data)),
+    )
+    .await??;
+    Ok(())
+}
+
+async fn settle_airbyte(
+    state: &AppState,
+    http: &reqwest::Client,
+    workflow: &DynamicObject,
+    run: &RunSnapshot,
+) -> Result<bool> {
+    if let Some(claim) = bronze::pending_cancellation_claim(workflow, run) {
+        let job = airbyte::new_job(state, http, claim.connection, claim.previous_job).await?;
+        ensure!(job.is_none(), "Awaiting a confirmed Airbyte launch receipt");
+        return Ok(observed_after_deadline(claim.deadline));
+    }
+    let Some((load, job)) = run.stages.iter().find_map(|load| {
+        (load.stage == "bronze")
+            .then_some(load)
+            .and_then(|load| load.job.map(|job| (load, job)))
+    }) else {
+        return Ok(true);
+    };
+    if load.status == "succeeded" && load.finished_at.is_some() {
+        return Ok(true);
+    }
+    let connection = load
+        .connection
+        .as_deref()
+        .context("Missing Airbyte connection")?
+        .parse()?;
+    ensure!(job > 0, "Invalid Airbyte job ID");
+    airbyte::stop_job(state, http, job, connection).await
+}
+
+fn observed_after_deadline(deadline: f64) -> bool {
+    let now = Utc::now();
+    Duration::try_from_secs_f64(deadline).is_ok_and(|deadline| {
+        u64::try_from(now.timestamp_millis())
+            .is_ok_and(|millis| Duration::from_millis(millis) > deadline + TIMEOUT)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::identify, *};
+
+    fn fixture() -> Result<DynamicObject> {
+        Ok(serde_json::from_value(json!({
+            "apiVersion":"argoproj.io/v1alpha1",
+            "kind":"Workflow",
+            "metadata":{
+                "name":"example-sync",
+                "namespace":"example",
+                "uid":"00000000-0000-4000-8000-000000000001",
+                "resourceVersion":"17",
+                "creationTimestamp":"2026-01-15T12:00:00Z"
+            },
+            "spec":{
+                "workflowTemplateRef":{"name":"ingestion-pipeline"},
+                "arguments":{"parameters":[
+                    {"name":"connection_name","value":"example-main-example-tenant-conn"},
+                    {"name":"data_source","value":"example"},
+                    {"name":"insight_source_id","value":"main"}
+                ]}
+            },
+            "status":{"startedAt":"2026-01-15T12:00:03Z","phase":"Running"}
+        }))?)
+    }
+
+    #[test]
+    fn cancellation_fences_the_workflow_uid_version_and_execution() -> Result<()> {
+        let mut workflow = fixture()?;
+        let run = identify(&workflow).context("missing run")?;
+        let patch = request_patch(&workflow, &run).context("missing patch")?;
+        assert_eq!(patch["metadata"]["resourceVersion"], "17");
+        assert_eq!(
+            patch["metadata"]["uid"],
+            "00000000-0000-4000-8000-000000000001"
+        );
+        assert_eq!(patch["spec"]["suspend"], true);
+        let marker = patch["metadata"]["annotations"][ANNOTATION]
+            .as_str()
+            .context("missing marker")?;
+        workflow.metadata.annotations = Some([(ANNOTATION.into(), marker.into())].into());
+        assert!(requested(&workflow, &run).is_some());
+        workflow.data["status"]["startedAt"] = json!("2026-01-15T12:01:00Z");
+        let retry = identify(&workflow).context("missing retry")?;
+        assert!(requested(&workflow, &retry).is_none());
+        Ok(())
+    }
+    #[test]
+    fn a_queued_cancellation_terminates_without_a_start_timestamp() -> Result<()> {
+        let mut workflow = fixture()?;
+        workflow.data["status"] = json!({});
+        let run = identify(&workflow).context("missing queued run")?;
+        let patch = request_patch(&workflow, &run).context("missing patch")?;
+        assert_eq!(patch["spec"]["shutdown"], "Terminate");
+        assert_eq!(patch["spec"]["suspend"], false);
+
+        let marker = patch["metadata"]["annotations"][ANNOTATION]
+            .as_str()
+            .context("missing marker")?;
+        workflow.metadata.annotations = Some([(ANNOTATION.into(), marker.into())].into());
+        workflow.data["spec"]["shutdown"] = json!("Terminate");
+        workflow.data["status"]["startedAt"] = json!("2026-01-15T12:00:10Z");
+        let started = identify(&workflow).context("missing started run")?;
+        assert!(requested(&workflow, &started).is_some());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn cancellation_waits_for_the_exact_airbyte_job_before_terminating() -> Result<()> {
+        use crate::{
+            domain::run_history::StageSnapshot,
+            infra::{cluster::Cluster, identity::IdentityClient},
+        };
+        use axum::{
+            Json, Router,
+            routing::{get, patch, post},
+        };
+        use sea_orm::{DatabaseBackend, MockDatabase};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tokio::{net::TcpListener, sync::Mutex};
+
+        let connection = "10000000-0000-4000-8000-000000000001";
+        let stopped = Arc::new(AtomicBool::new(false));
+        let confirmed = Arc::clone(&stopped);
+        let patches = Arc::new(Mutex::new(Vec::new()));
+        let sent = Arc::clone(&patches);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let routes = Router::new()
+            .route("/api/v1/namespaces/example/secrets/airbyte-test", get(|| async {
+                Json(json!({"apiVersion":"v1","kind":"Secret","data":{"id":"ZXhhbXBsZQ==","secret":"ZXhhbXBsZQ=="}}))
+            }))
+            .route("/api/v1/applications/token", post(|| async { Json(json!({"access_token":"example"})) }))
+            .route("/api/v1/jobs/get", post(move |Json(body): Json<Value>| {
+                let confirmed = Arc::clone(&confirmed);
+                async move {
+                    assert_eq!(body["id"], 51);
+                    let status = if confirmed.load(Ordering::Relaxed) { "cancelled" } else { "running" };
+                    Json(json!({"job":{"id":51,"configId":connection,"configType":"sync","status":status}}))
+                }
+            }))
+            .route("/api/v1/jobs/cancel", post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["id"], 51);
+                Json(json!({}))
+            }))
+            .route("/apis/argoproj.io/v1alpha1/namespaces/example/workflows/example-sync", patch(move |Json(body): Json<Value>| {
+                let sent = Arc::clone(&sent);
+                async move {
+                    sent.lock().await.push(body);
+                    Json(json!({"apiVersion":"argoproj.io/v1alpha1","kind":"Workflow","metadata":{"name":"example-sync"}}))
+                }
+            }));
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await });
+        let config = kube::Config::new(url.parse()?);
+        let mut cluster =
+            Cluster::new(kube::Client::try_from(config)?, "example", "example-tenant");
+        cluster.airbyte_namespace = "example".into();
+        cluster.airbyte_reader = crate::config::AirbyteReader {
+            url,
+            secret: "airbyte-test".into(),
+            client_id_key: "id".into(),
+            client_secret_key: "secret".into(),
+        };
+        let state = AppState {
+            db: MockDatabase::new(DatabaseBackend::MySql).into_connection(),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                "http://127.0.0.1:9",
+                "example",
+            )),
+            identity: IdentityClient::new("")?,
+            cluster,
+            schedule_slots: tokio::sync::Semaphore::new(1),
+            ingestion_read_slots: tokio::sync::Semaphore::new(1),
+        };
+        let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;
+        let http = insight_http_client::client_builder()?.build()?;
+        let mut workflow = fixture()?;
+        let mut run = identify(&workflow).context("missing run")?;
+        let mut bronze = StageSnapshot::new("bronze", 1, run.created_at);
+        bronze.job = Some(51);
+        bronze.connection = Some(connection.into());
+        run.stages.push(bronze);
+        let request = request_patch(&workflow, &run).context("missing cancellation patch")?;
+        let marker = request["metadata"]["annotations"][ANNOTATION]
+            .as_str()
+            .context("missing request marker")?;
+        workflow.metadata.annotations = Some([(ANNOTATION.into(), marker.into())].into());
+
+        reconcile(&state, &api, &http, &workflow, &mut run).await?;
+        assert_eq!(run.status, Some("cancelling"));
+        assert!(patches.lock().await.is_empty());
+
+        stopped.store(true, Ordering::Relaxed);
+        reconcile(&state, &api, &http, &workflow, &mut run).await?;
+        let patches = patches.lock().await;
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0]["spec"]["shutdown"], "Terminate");
+        assert_eq!(patches[0]["metadata"]["resourceVersion"], "17");
+        server.abort();
+        Ok(())
+    }
+}
