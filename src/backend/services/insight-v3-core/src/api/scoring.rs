@@ -685,7 +685,7 @@ async fn published_cohort_run(
             )
             .await?;
             let version = match relabel {
-                Some(config) => Some(store_config(state, caller, *config, version).await?),
+                Some(config) => Some(store_relabel(state, caller, *config, version).await?),
                 None => version,
             };
             let mut body = scored.store(state, by, version).await?;
@@ -738,15 +738,7 @@ async fn plan_for_publish(
         },
     };
     let Some(stored) = stored else {
-        return Ok(PublishPlan::Ready {
-            relabel: None,
-            version: None,
-            plan: Box::new(with_label(
-                crate::domain::scoring::plan::from_v1(default_config()),
-                default_config().label(),
-            )),
-            v2: false,
-        });
+        return v1_ready(state, default_config(), None, request).await;
     };
     if crate::domain::scoring::plan::is_v2_document(&stored.document) {
         let plan = crate::domain::scoring::plan::ScoringPlan::parse(stored.document)
@@ -759,11 +751,23 @@ async fn plan_for_publish(
         });
     }
     let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
+    v1_ready(state, config, Some(stored.version), request).await
+}
+
+async fn v1_ready(
+    state: &AppState,
+    config: ScoringConfig,
+    version: Option<u64>,
+    request: &RecalculateRequest,
+) -> Result<PublishPlan, CanonicalError> {
     let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
     let relabel = (relabelled && !request.dry_run).then(|| Box::new(config.clone()));
+    if relabel.is_some() {
+        require_chosen(state, version).await?;
+    }
     let label = config.label().to_owned();
     Ok(PublishPlan::Ready {
-        version: Some(stored.version),
+        version,
         plan: Box::new(with_label(
             crate::domain::scoring::plan::from_v1(config),
             &label,
@@ -771,6 +775,35 @@ async fn plan_for_publish(
         v2: false,
         relabel,
     })
+}
+
+async fn require_chosen(state: &AppState, version: Option<u64>) -> Result<(), CanonicalError> {
+    let chosen = match choose_saved_plan(state).await? {
+        SavedChoice::Config(config) => Some(config.version),
+        SavedChoice::Missing => None,
+        SavedChoice::Inactive => return Err(store_error(&StoreError::Conflict)),
+    };
+    if chosen == version {
+        Ok(())
+    } else {
+        Err(store_error(&StoreError::Conflict))
+    }
+}
+
+async fn store_relabel(
+    state: &AppState,
+    caller: &Caller,
+    config: ScoringConfig,
+    version: Option<u64>,
+) -> Result<u64, CanonicalError> {
+    require_chosen(state, version).await?;
+    let latest = state
+        .scoring()
+        .latest_any()
+        .await
+        .map_err(|error| store_error(&error))?
+        .map_or(0, |stored| stored.version);
+    store_config(state, caller, config, Some(latest)).await
 }
 
 enum SavedChoice {
@@ -1771,7 +1804,7 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    use super::register_routes;
+    use super::{PublishPlan, RecalculateRequest, plan_for_publish, register_routes};
     use crate::api::AppState;
     use crate::chat::ChatClient;
     use crate::domain::query::metric_query::{MetricRunner, People};
@@ -2253,6 +2286,63 @@ mod tests {
         assert_eq!(read["config"]["scoring_version"], "1.5", "{read}");
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[tokio::test]
+    async fn a_new_scoring_version_is_saved_over_an_inactive_draft() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let draft = state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"scoring_version": "2.0"}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["scoring_version"], "2.0", "{run}");
+        assert_eq!(run["config_version"], draft + 1, "{run}");
+        let active = state.scoring().active_version().await.ok().flatten();
+        assert_eq!(active, Some(draft + 1));
+    }
+
+    #[tokio::test]
+    async fn the_first_run_with_no_saved_config_keeps_the_requested_scoring_version() {
+        let state = state();
+        let request: RecalculateRequest =
+            serde_json::from_value(window(serde_json::json!({"scoring_version": "1.7"})))
+                .unwrap_or_else(|error| panic!("{error}"));
+
+        let chosen = plan_for_publish(&state, &request).await;
+
+        let Ok(PublishPlan::Ready { plan, relabel, .. }) = chosen else {
+            panic!("no plan to publish");
+        };
+        assert_eq!(
+            relabel.map(|config| config.label().to_owned()),
+            Some("1.7".to_owned())
+        );
+        assert_eq!(
+            plan.cohorts[0].formula.label(),
+            "1.7",
+            "{:?}",
+            plan.cohorts[0].formula.scoring_version
+        );
     }
 
     #[tokio::test]
