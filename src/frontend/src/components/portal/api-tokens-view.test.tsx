@@ -7,63 +7,59 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 
 vi.mock("@/auth/use-auth", () => ({ useAuth: () => ({ session: null }) }));
-vi.mock("@/api/api-tokens-client", () => ({
+vi.mock("@/api/api-tokens-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/api-tokens-client")>()),
   listApiTokens: vi.fn(),
   createApiToken: vi.fn(),
-  removeApiToken: vi.fn(),
-}));
-vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({ onPick }: { onPick: (person: unknown) => void }) => (
-    <button
-      type="button"
-      onClick={() =>
-        onPick({
-          person_id: "00000000-0000-4000-8000-000000000003",
-          display_name: "Picked Person",
-        })
-      }
-    >
-      pick Picked Person
-    </button>
-  ),
+  revokeApiToken: vi.fn(),
 }));
 
+import { CustomApiError } from "@/api/custom-client";
 import * as client from "@/api/api-tokens-client";
+import type { ApiTokenEntry, ApiTokenPage } from "@/api/api-tokens-client";
 
 import { ApiTokensView } from "./api-tokens-view";
 
 const list = vi.mocked(client.listApiTokens);
 const create = vi.mocked(client.createApiToken);
-const remove = vi.mocked(client.removeApiToken);
+const revoke = vi.mocked(client.revokeApiToken);
 
-const ENTRY = {
-  token_id: "t-1",
-  label: "laptop",
-  created_at: "2026-11-12T10:00:00Z",
-  expires_at: "2027-11-12T10:00:00Z",
-  person: {
-    person_id: "00000000-0000-4000-8000-000000000001",
-    display_name: "Example Holder",
-    username: "holder",
-    email: "holder@example.com",
-  },
-  created_by: {
-    person_id: "00000000-0000-4000-8000-000000000002",
-    display_name: "Example Admin",
-    username: "admin",
-    email: "admin@example.com",
-  },
-};
+const DAY_MS = 86_400_000;
+
+function inDays(days: number): string {
+  return new Date(Date.now() + days * DAY_MS).toISOString();
+}
+
+function entry(overrides: Partial<ApiTokenEntry> = {}): ApiTokenEntry {
+  return {
+    token_id: "t-1",
+    label: "laptop",
+    hint: "iapi_v1_…k3Fq",
+    status: "active",
+    created_at: "2026-11-12T10:00:00Z",
+    expires_at: "2099-11-12T10:00:00Z",
+    revoked_at: null,
+    revoke_reason: null,
+    ...overrides,
+  };
+}
+
+function page(
+  items: ApiTokenEntry[],
+  next_cursor: string | null = null
+): ApiTokenPage {
+  return { items, next_cursor };
+}
 
 const SECRET = "iapi_synthetic-token-shown-once";
 
 const CREATED = {
   token_id: "t-2",
   token: SECRET,
-  person_id: "00000000-0000-4000-8000-000000000003",
   label: "ci",
+  hint: "iapi_v1_…once",
   created_at: "2026-11-12T10:00:00Z",
-  expires_at: "2027-11-12T10:00:00Z",
+  expires_at: "2026-12-12T10:00:00Z",
 };
 
 function renderView() {
@@ -80,51 +76,153 @@ function renderView() {
   );
 }
 
+function rowOf(label: string): HTMLElement {
+  const row = screen.getByText(label).closest("tr");
+  if (row === null) throw new Error(`no row for ${label}`);
+  return row;
+}
+
 async function openCreateDialog(user: ReturnType<typeof userEvent.setup>) {
   renderView();
   await user.click(await screen.findByRole("button", { name: "Create token" }));
   return screen.findByRole("dialog");
 }
 
-async function submitToken(
+async function chooseOption(
+  user: ReturnType<typeof userEvent.setup>,
+  combobox: HTMLElement,
+  option: string
+) {
+  await user.click(combobox);
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+async function fillAndSubmit(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement
 ) {
-  await user.click(
-    within(dialog).getByRole("button", { name: "pick Picked Person" })
+  await user.type(within(dialog).getByLabelText("Name"), "  ci  ");
+  await chooseOption(
+    user,
+    within(dialog).getByRole("combobox", { name: "Expires" }),
+    "30 days"
   );
-  await user.type(within(dialog).getByLabelText("Label"), "ci");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Create token" })
+  );
 }
 
 beforeEach(() => {
   list.mockReset();
   create.mockReset();
-  remove.mockReset();
+  revoke.mockReset();
 });
 
 describe("ApiTokensView", () => {
-  it("lists each token's person, label, creation day, expiry day and creator", async () => {
-    list.mockResolvedValue({ items: [ENTRY] });
+  it("lists each token's name, creation day, hint, status and expiry day", async () => {
+    list.mockResolvedValue(page([entry()]));
 
     renderView();
 
-    const row = (await screen.findByText("laptop")).closest("tr");
-    if (row === null) throw new Error("no row for the token");
-    expect(within(row).getByText("Example Holder")).toBeInTheDocument();
-    expect(within(row).getByText("Example Admin")).toBeInTheDocument();
-    expect(within(row).getByText("12 Nov 2026")).toBeInTheDocument();
-    expect(within(row).getByText("12 Nov 2027")).toBeInTheDocument();
+    await screen.findByText("laptop");
+    const row = rowOf("laptop");
+    expect(within(row).getByText("Created 12 Nov 2026")).toBeInTheDocument();
+    expect(within(row).getByText("iapi_v1_…k3Fq")).toBeInTheDocument();
+    expect(within(row).getByText("Active")).toBeInTheDocument();
+    expect(within(row).getByText("12 Nov 2099")).toBeInTheDocument();
+    expect(list).toHaveBeenCalledWith(
+      { includeInactive: false, cursor: undefined },
+      expect.anything()
+    );
   });
 
-  it("says so when the stand has no tokens", async () => {
-    list.mockResolvedValue({ items: [] });
+  it.each([
+    [entry({ expires_at: inDays(3.5) }), "Expires in 4 d"],
+    [
+      entry({ status: "expired", expires_at: "2026-01-01T00:00:00Z" }),
+      "Expired",
+    ],
+    [
+      entry({
+        status: "revoked",
+        revoked_at: "2026-11-20T10:00:00Z",
+        revoke_reason: "key_compromise",
+      }),
+      "Revoked",
+    ],
+  ])("marks the token's standing: %s", async (token, badge) => {
+    list.mockResolvedValue(page([token]));
 
     renderView();
 
+    await screen.findByText("laptop");
+    expect(within(rowOf("laptop")).getByText(badge)).toBeInTheDocument();
+  });
+
+  it("names the revocation reason and day under a revoked token, with no actions", async () => {
+    list.mockResolvedValue(
+      page([
+        entry({
+          status: "revoked",
+          revoked_at: "2026-11-20T10:00:00Z",
+          revoke_reason: "superseded",
+        }),
+      ])
+    );
+
+    renderView();
+
+    await screen.findByText("laptop");
+    const row = rowOf("laptop");
     expect(
-      await screen.findByText("No personal tokens yet")
+      within(row).getByText("Revoked: Replaced by a new token · 20 Nov 2026")
     ).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("asks for expired and revoked tokens only when the switch is on", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([entry()]));
+
+    renderView();
+    await screen.findByText("laptop");
+    await user.click(screen.getByRole("switch"));
+
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(
+        { includeInactive: true, cursor: undefined },
+        expect.anything()
+      )
+    );
+  });
+
+  it("loads the next page only while the server names a cursor", async () => {
+    const user = userEvent.setup();
+    list
+      .mockResolvedValueOnce(page([entry()], "c-2"))
+      .mockResolvedValueOnce(
+        page([entry({ token_id: "t-9", label: "older" })])
+      );
+
+    renderView();
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+
+    expect(await screen.findByText("older")).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith(
+      { includeInactive: false, cursor: "c-2" },
+      expect.anything()
+    );
+    expect(
+      screen.queryByRole("button", { name: "Load more" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("says so when the admin has no tokens", async () => {
+    list.mockResolvedValue(page([]));
+
+    renderView();
+
+    expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
   });
 
   it("says so when the list cannot be read", async () => {
@@ -137,29 +235,35 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
   });
 
-  it("creates a token for a picked person and shows it once", async () => {
+  it("creates a token only once a name and a lifetime are chosen, and shows it once", async () => {
     const user = userEvent.setup();
-    list.mockResolvedValue({ items: [] });
+    list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
 
     const dialog = await openCreateDialog(user);
+    const submit = within(dialog).getByRole("button", { name: "Create token" });
+    expect(submit).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("Name"), "ci");
+    expect(submit).toBeDisabled();
     expect(
-      within(dialog).getByRole("button", { name: "Create" })
-    ).toBeDisabled();
-    const lifetime = within(dialog).getByRole("combobox", { name: "Lifetime" });
-    expect(lifetime).toHaveTextContent("1 year");
-    await user.click(lifetime);
-    await user.click(await screen.findByRole("option", { name: "30 days" }));
+      within(dialog).getByText(/POST \/api\/sql\/query/)
+    ).toBeInTheDocument();
 
-    await submitToken(user, dialog);
+    await user.clear(within(dialog).getByLabelText("Name"));
+    await fillAndSubmit(user, dialog);
 
-    expect(create).toHaveBeenCalledWith({
-      person_id: "00000000-0000-4000-8000-000000000003",
-      label: "ci",
-      lifetime_days: 30,
-    });
+    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 30 });
     expect(await within(dialog).findByDisplayValue(SECRET)).toBeInTheDocument();
-    expect(within(dialog).getByText(/not shown again/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("You see this token only once")
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        new RegExp(
+          `${window.location.origin}/api/sql/query[\\s\\S]*Bearer ${SECRET}[\\s\\S]*SELECT 1 AS answer`
+        )
+      )
+    ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() =>
@@ -169,61 +273,150 @@ describe("ApiTokensView", () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
 
-
-  it("keeps the shown token on screen until Done and copies it", async () => {
+  it("sends the whole days up to a custom expiry date", async () => {
     const user = userEvent.setup();
-    list.mockResolvedValue({ items: [] });
+    list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
 
     const dialog = await openCreateDialog(user);
-    await submitToken(user, dialog);
+    await user.type(within(dialog).getByLabelText("Name"), "ci");
+    await chooseOption(
+      user,
+      within(dialog).getByRole("combobox", { name: "Expires" }),
+      "Custom date…"
+    );
+    const date = within(dialog).getByLabelText("Expiry date");
+    const target = new Date();
+    target.setDate(target.getDate() + 10);
+    const value = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(target.getDate()).padStart(2, "0")}`;
+    await user.type(date, value);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create token" })
+    );
+
+    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 10 });
+  });
+
+  it("keeps the shown token on screen until the admin closes it", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
     await within(dialog).findByDisplayValue(SECRET);
 
     await user.keyboard("{Escape}");
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", { name: "Close" })
     ).not.toBeInTheDocument();
+  });
 
-    await user.click(within(dialog).getByRole("button", { name: "Copy" }));
+  it("copies the token and closes", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Copy to clipboard and close",
+      })
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
     expect(await navigator.clipboard.readText()).toBe(SECRET);
   });
 
+  it("stays open and asks for a manual copy when the clipboard refuses", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
+      new Error("blocked")
+    );
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Copy to clipboard and close",
+      })
+    );
+
+    expect(
+      await within(dialog).findByText(/copy it by hand/)
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
+  });
+
+  it("shows a name already in use on the Name field", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockRejectedValue(new CustomApiError(409, null));
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+
+    expect(
+      await within(dialog).findByText(
+        "You already have an active token with this name."
+      )
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveAttribute(
+      "aria-invalid",
+      "true"
+    );
+    expect(
+      within(dialog).queryByText("The token could not be created")
+    ).not.toBeInTheDocument();
+  });
 
   it("keeps the dialog open with the reason when creation is refused", async () => {
     const user = userEvent.setup();
-    list.mockResolvedValue({ items: [] });
+    list.mockResolvedValue(page([]));
     create.mockRejectedValue(new Error("refused"));
 
     const dialog = await openCreateDialog(user);
-    await submitToken(user, dialog);
+    await fillAndSubmit(user, dialog);
 
     expect(
       await within(dialog).findByText("The token could not be created")
     ).toBeInTheDocument();
   });
 
-  it("removes a token only after it is confirmed", async () => {
+  it("revokes a token only once a reason is chosen", async () => {
     const user = userEvent.setup();
-    list
-      .mockResolvedValueOnce({ items: [ENTRY] })
-      .mockResolvedValue({ items: [] });
-    remove.mockResolvedValue(undefined);
+    list.mockResolvedValueOnce(page([entry()])).mockResolvedValue(page([]));
+    revoke.mockResolvedValue(entry({ status: "revoked" }));
 
     renderView();
     await user.click(
-      await screen.findByRole("button", { name: "Remove laptop" })
+      await screen.findByRole("button", { name: "Actions for laptop" })
     );
-    expect(remove).not.toHaveBeenCalled();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Revoke token…" })
+    );
 
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(within(dialog).getByText(/within 30 seconds/)).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "Revoke" });
+    expect(confirm).toBeDisabled();
+    await chooseOption(
+      user,
+      within(dialog).getByRole("combobox", { name: "Reason" }),
+      "Token leaked or compromised"
+    );
+    await user.click(confirm);
 
-    expect(remove).toHaveBeenCalledWith("t-1");
-    expect(
-      await screen.findByText("No personal tokens yet")
-    ).toBeInTheDocument();
+    expect(revoke).toHaveBeenCalledWith("t-1", "key_compromise");
+    expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
   });
 });

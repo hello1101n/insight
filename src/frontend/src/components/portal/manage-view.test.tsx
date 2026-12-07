@@ -83,7 +83,7 @@ describe("Manage · Connectors", () => {
 });
 
 describe("Manage · API tokens", () => {
-  it("refuses a non-admin, since only an admin creates or removes tokens", () => {
+  it("refuses a non-admin, since only an admin manages API tokens", () => {
     render(<ManageView item="api-tokens" />);
 
     expect(screen.queryByTestId("api-tokens-view")).not.toBeInTheDocument();

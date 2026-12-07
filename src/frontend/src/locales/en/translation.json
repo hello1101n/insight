@@ -692,43 +692,80 @@
   },
   "api_tokens": {
     "title": "API tokens",
-    "subtitle": "Personal tokens for the SQL API. A token opens the SQL API only. It works until it expires or an admin removes it.",
+    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you and reads only the data of your tenant. Today a token opens the SQL API only.",
     "create_token": "Create token",
     "list": {
       "load_failed": "Tokens could not be loaded",
-      "empty": "No personal tokens yet",
-      "person": "Person",
-      "label": "Label",
-      "created": "Created",
-      "created_by": "Created by",
+      "load_more": "Load more",
+      "show_inactive": "Show expired and revoked",
+      "empty_title": "No tokens to show",
+      "empty_description": "Create a token to call the SQL API from a script or an agent. You can create as many tokens as you need, each with its own name.",
+      "name": "Name",
+      "token": "Token",
+      "status": "Status",
       "expires": "Expires",
-      "remove": "Remove",
-      "remove_named": "Remove {{label}}"
+      "actions": "Actions",
+      "actions_named": "Actions for {{label}}",
+      "created_on": "Created {{date}}",
+      "revoked_on": "Revoked: {{reason}} · {{date}}",
+      "revoke": "Revoke token…"
     },
-    "remove": {
-      "title": "Remove {{label}}?",
-      "description": "{{person}} loses SQL API access with this token. The next query with it is refused.",
-      "confirm": "Remove",
-      "failed": "The token could not be removed"
+    "status": {
+      "active": "Active",
+      "expiring": "Expires in {{count}} d",
+      "expired": "Expired",
+      "revoked": "Revoked"
+    },
+    "reason": {
+      "no_longer_needed": "No longer needed",
+      "superseded": "Replaced by a new token",
+      "key_compromise": "Token leaked or compromised"
+    },
+    "revoke": {
+      "title": "Revoke “{{label}}”?",
+      "description": "Scripts that use {{hint}} stop working within 30 seconds. You cannot undo this.",
+      "reason": "Reason",
+      "reason_placeholder": "Choose a reason",
+      "confirm": "Revoke",
+      "cancel": "Cancel",
+      "not_active": "This token is not active now. Refresh the list.",
+      "failed": "The token could not be revoked"
     },
     "create": {
       "title": "Create an API token",
-      "description": "The token is shown once. Send it to the person. It works until it expires or an admin removes it.",
-      "change_person": "Change",
-      "label": "Label",
-      "label_placeholder": "laptop, CI job, …",
-      "lifetime": "Lifetime",
+      "description": "The token belongs to you and acts with your access. You see the token one time, immediately after you create it.",
+      "name": "Name",
+      "name_placeholder": "e.g. Laptop — weekly report script",
+      "name_hint": "Say where the token lives. Then you can find it later and revoke it.",
+      "name_in_use": "You already have an active token with this name.",
+      "expires": "Expires",
+      "expires_placeholder": "Choose a lifetime",
+      "expires_hint": "Required. The longest lifetime is one year.",
+      "expires_on": "The token stops working on {{date}}.",
+      "lifetime_7": "7 days",
       "lifetime_30": "30 days",
       "lifetime_90": "90 days",
-      "lifetime_365": "1 year",
-      "lifetime_730": "2 years",
+      "lifetime_180": "180 days",
+      "lifetime_365": "1 year (maximum)",
+      "lifetime_custom": "Custom date…",
+      "custom_date": "Expiry date",
+      "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
+      "scope_title": "What the token can do",
+      "scope_body": "The token calls <code>POST /api/sql/query</code> as you. It reads only the data of your tenant. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
       "failed": "The token could not be created",
-      "submit": "Create",
-      "done": "Done"
+      "cancel": "Cancel",
+      "submit": "Create token"
     },
     "shown": {
-      "token": "Token",
-      "once": "Copy it now. It is not shown again."
+      "title": "Copy your new token",
+      "description": "“{{label}}” works until {{date}}.",
+      "once_title": "You see this token only once",
+      "once_body": "Insight keeps only a hash of the token. If you lose the token, revoke it and create a new one.",
+      "token": "New token",
+      "try_it": "Try it",
+      "copy_failed": "The browser blocked the clipboard. Select the token and copy it by hand.",
+      "done": "Done",
+      "copy_and_close": "Copy to clipboard and close"
     }
   },
   "worth_a_look": {
