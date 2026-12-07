@@ -95,9 +95,31 @@ pub(crate) async fn publish_cohort_run(
     request: &RecalculateRequest,
     kind: &str,
 ) -> Result<Value, CanonicalError> {
+    score_cohort_run(state, caller, plan, request, kind)
+        .await?
+        .store(state, by, version)
+        .await
+}
+
+pub(crate) struct ScoredRun {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    id: String,
+    document: Value,
+    scoring_version: String,
+    scored: u32,
+    dry_run: bool,
+}
+
+pub(crate) async fn score_cohort_run(
+    state: &AppState,
+    caller: &Caller,
+    plan: &ScoringPlan,
+    request: &RecalculateRequest,
+    kind: &str,
+) -> Result<ScoredRun, CanonicalError> {
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent scoring runs at MAX_CONCURRENT_RUNS.
-    let _permit = std::sync::Arc::clone(state.scoring_slots())
+    let permit = std::sync::Arc::clone(state.scoring_slots())
         .try_acquire_owned()
         .map_err(|_| {
             ScoringApiError::resource_exhausted(
@@ -132,7 +154,6 @@ pub(crate) async fn publish_cohort_run(
     let id = Uuid::now_v7().to_string();
     let mut document = run_document(&id, plan, request, &assignments, &names, &runs);
     document["kind"] = Value::String(kind.to_owned());
-    document["config_version"] = version.map_or(Value::Null, Value::from);
     if let Some(baseline) = &baseline {
         document["baseline_run_id"] = Value::String(baseline.run_id.clone());
         document["baseline_as_of"] = Value::String(baseline.as_of.clone());
@@ -161,20 +182,39 @@ pub(crate) async fn publish_cohort_run(
             "nobody has enough factors to score".to_owned(),
         ));
     }
-    if !request.dry_run {
-        state
-            .scoring()
-            .insert_run(&id, &document, by)
-            .await
-            .map_err(|error| store_error(&error))?;
+    Ok(ScoredRun {
+        _permit: permit,
+        id,
+        document,
+        scoring_version,
+        scored,
+        dry_run: request.dry_run,
+    })
+}
+
+impl ScoredRun {
+    pub(crate) async fn store(
+        mut self,
+        state: &AppState,
+        by: &str,
+        version: Option<u64>,
+    ) -> Result<Value, CanonicalError> {
+        self.document["config_version"] = version.map_or(Value::Null, Value::from);
+        if !self.dry_run {
+            state
+                .scoring()
+                .insert_run(&self.id, &self.document, by)
+                .await
+                .map_err(|error| store_error(&error))?;
+        }
+        Ok(json!({
+            "run_id": self.id,
+            "config_version": version,
+            "schema_version": 2,
+            "scoring_version": self.scoring_version,
+            "scored": self.scored,
+        }))
     }
-    Ok(json!({
-        "run_id": id,
-        "config_version": version,
-        "schema_version": 2,
-        "scoring_version": scoring_version,
-        "scored": scored,
-    }))
 }
 
 pub(crate) fn cohort_list(document: &Value, visible: &HashSet<PersonId>) -> Value {

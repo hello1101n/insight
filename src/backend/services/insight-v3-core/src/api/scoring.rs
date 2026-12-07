@@ -657,7 +657,7 @@ async fn published_cohort_run(
     by: &str,
     request: &RecalculateRequest,
 ) -> Result<Publish, CanonicalError> {
-    match plan_for_publish(state, caller, request).await? {
+    match plan_for_publish(state, request).await? {
         PublishPlan::NoActivePlan => Ok(Publish::Answered(json!({
             "published": false,
             "skipped": true,
@@ -665,22 +665,30 @@ async fn published_cohort_run(
             "scored": 0,
             "dry_run": request.dry_run,
         }))),
-        PublishPlan::Ready { version, plan, v2 } => {
+        PublishPlan::Ready {
+            version,
+            plan,
+            v2,
+            relabel,
+        } => {
             if request.dry_run && !v2 {
                 return Ok(Publish::V1DryRun { version });
             }
             super::scoring_cohorts::ensure_baseline(state, caller, by, version, &plan, request)
                 .await?;
-            let mut body = super::scoring_cohorts::publish_cohort_run(
+            let scored = super::scoring_cohorts::score_cohort_run(
                 state,
                 caller,
-                by,
-                version,
                 &plan,
                 request,
                 "published",
             )
             .await?;
+            let version = match relabel {
+                Some(config) => Some(store_config(state, caller, *config, version).await?),
+                None => version,
+            };
+            let mut body = scored.store(state, by, version).await?;
             if request.dry_run {
                 body["dry_run"] = json!(true);
                 body["published"] = json!(false);
@@ -700,13 +708,13 @@ enum PublishPlan {
         version: Option<u64>,
         plan: Box<crate::domain::scoring::plan::ScoringPlan>,
         v2: bool,
+        relabel: Option<Box<ScoringConfig>>,
     },
     NoActivePlan,
 }
 
 async fn plan_for_publish(
     state: &AppState,
-    caller: &Caller,
     request: &RecalculateRequest,
 ) -> Result<PublishPlan, CanonicalError> {
     let stored = match request.config_version {
@@ -731,6 +739,7 @@ async fn plan_for_publish(
     };
     let Some(stored) = stored else {
         return Ok(PublishPlan::Ready {
+            relabel: None,
             version: None,
             plan: Box::new(with_label(
                 crate::domain::scoring::plan::from_v1(default_config()),
@@ -746,23 +755,21 @@ async fn plan_for_publish(
             version: Some(stored.version),
             plan: Box::new(plan),
             v2: true,
+            relabel: None,
         });
     }
     let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
     let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
-    let version = if relabelled && !request.dry_run {
-        store_config(state, caller, config.clone(), Some(stored.version)).await?
-    } else {
-        stored.version
-    };
+    let relabel = (relabelled && !request.dry_run).then(|| Box::new(config.clone()));
     let label = config.label().to_owned();
     Ok(PublishPlan::Ready {
-        version: Some(version),
+        version: Some(stored.version),
         plan: Box::new(with_label(
             crate::domain::scoring::plan::from_v1(config),
             &label,
         )),
         v2: false,
+        relabel,
     })
 }
 
@@ -2145,6 +2152,32 @@ mod tests {
         assert_eq!(run["config_version"], 1, "{run}");
         assert_eq!(run["scoring_version"], "1.4", "{run}");
         assert_eq!(current_config(app).await["version"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_run_saves_no_new_scoring_version() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(5, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"scoring_version": "1.2"}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{run}");
+        let latest = state.scoring().latest_any().await.ok().flatten();
+        assert_eq!(latest.map(|stored| stored.version), Some(1));
     }
 
     #[tokio::test]
