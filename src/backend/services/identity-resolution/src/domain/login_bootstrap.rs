@@ -413,9 +413,9 @@ mod tests {
     fn an_address_is_asked_about_only_when_every_confinement_is_present() -> R {
         let tenant = Uuid::from_u128(7);
 
-        let asked = parse_roster_email("  ivan@vz.com  ", " bamboohr ", tenant)
+        let asked = parse_roster_email("  user@example.com  ", " bamboohr ", tenant)
             .map_err(|r| format!("a well-formed address was refused: {r:?}"))?;
-        assert_eq!(asked.address, "ivan@vz.com", "trimmed, never re-cased");
+        assert_eq!(asked.address, "user@example.com", "trimmed, never re-cased");
         assert_eq!(asked.source_type, "bamboohr");
         assert_eq!(asked.tenant_id, tenant);
 
@@ -427,13 +427,13 @@ mod tests {
                 RosterEmailRefusal::AddressMissing,
             ),
             (
-                "ivan@vz.com",
+                "user@example.com",
                 "  ",
                 tenant,
                 RosterEmailRefusal::RosterUnconfigured,
             ),
             (
-                "ivan@vz.com",
+                "user@example.com",
                 "bamboohr",
                 Uuid::nil(),
                 RosterEmailRefusal::TenantUnresolved,
