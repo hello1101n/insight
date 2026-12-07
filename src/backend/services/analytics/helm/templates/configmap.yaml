@@ -115,6 +115,19 @@ data:
       analytics:
         config:
           visibility_policy: {{ .Values.visibilityPolicy | default "org_chart" | quote }}
+          {{- $chQuery := merge (deepCopy (.Values.clickhouseQuery | default dict)) (deepCopy (((.Values.global).clickhouseQuery) | default dict)) }}
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
           sql_api:
             enabled: {{ .Values.global.sqlApi.enabled }}
           mcp:

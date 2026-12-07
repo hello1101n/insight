@@ -147,3 +147,8 @@ clickhouseLogin:
   user: ""
   passwordSecret: ""
   passwordKey: ""
+
+# Bounds of each ClickHouse query: timeoutSecs, maxThreads, maxMemoryBytes.
+# A key left out keeps the default of the insight-clickhouse library
+# (30 s, 4 threads, 1.5 GiB). These keys override global.clickhouseQuery.
+clickhouseQuery: {}

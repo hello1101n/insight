@@ -338,9 +338,7 @@ fn client_or_skip() -> Option<insight_clickhouse::Client> {
         eprintln!("skipping: {URL_VAR} not set");
         return None;
     }
-    let mut config = insight_clickhouse::Config::new(url, "default")
-        .with_query_max_threads(4)
-        .with_query_max_memory_bytes(1_610_612_736);
+    let mut config = insight_clickhouse::Config::new(url, "default");
     if let (Ok(user), Ok(password)) = (
         std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER"),
         std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD"),

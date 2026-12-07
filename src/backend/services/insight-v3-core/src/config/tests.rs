@@ -17,6 +17,7 @@ fn valid_config() -> GearConfig {
         clickhouse_password: Some(SecretString::from("writer-secret")),
         clickhouse_query_user: Some("reader".to_owned()),
         clickhouse_query_password: Some(SecretString::from("reader-secret")),
+        clickhouse_query: insight_clickhouse::QueryBounds::default(),
         ingest_token: SecretString::from("test-ingest-token-0123456789abcdef"),
         anthropic_token: SecretString::from("test-anthropic-token"),
         mcp: McpConfig::default(),
@@ -604,6 +605,49 @@ fn the_service_refuses_to_start_without_a_complete_reader_credential() {
     }
 }
 
+#[test]
+fn the_configured_query_bounds_reach_every_clickhouse_client() -> Result<(), serde_json::Error> {
+    let bounds = serde_json::from_value(json!({
+        "timeout_secs": 300,
+        "max_threads": 2,
+        "max_memory_bytes": 1_073_741_824_u64,
+    }))?;
+    let mut config = valid_config();
+    config.clickhouse_query = bounds;
+    let mut stores_config = valid_config();
+    stores_config.clickhouse_query = bounds;
+    let stores = stores_config
+        .validate_stores()
+        .unwrap_or_else(|error| panic!("stores must be valid: {error}"));
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
+
+    for (name, client) in [
+        ("query", validated.clickhouse_query_client()),
+        ("datasets", validated.datasets_client()),
+        ("stores", stores.clickhouse().clone()),
+    ] {
+        let bounds = client.config();
+        assert_eq!(
+            bounds.query_timeout,
+            Some(std::time::Duration::from_secs(300)),
+            "timeout of the {name} client"
+        );
+        assert_eq!(
+            bounds.query_max_threads,
+            Some(2),
+            "threads of the {name} client"
+        );
+        assert_eq!(
+            bounds.query_max_memory_bytes,
+            Some(1_073_741_824),
+            "memory of the {name} client"
+        );
+    }
+    Ok(())
+}
 fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
     McpConfig {
         enabled,
