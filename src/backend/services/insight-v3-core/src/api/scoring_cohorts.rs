@@ -43,25 +43,47 @@ pub(crate) async fn store_activation_snapshot(
     let (Some(from), Some(to)) = (window.compare_from, window.compare_to) else {
         return Ok(json!({ "snapshot": false }));
     };
+    let by = caller.person.to_string();
+    store_snapshot(state, caller, &by, Some(version), plan, (from, to)).await
+}
+
+pub(crate) async fn ensure_baseline(
+    state: &AppState,
+    caller: &Caller,
+    by: &str,
+    version: Option<u64>,
+    plan: &ScoringPlan,
+    request: &RecalculateRequest,
+) -> Result<(), CanonicalError> {
+    let Some(compare) = request.compare_from.clone().zip(request.compare_to.clone()) else {
+        return Ok(());
+    };
+    if request.dry_run || baseline_for(state, plan, Some(&compare)).await?.is_some() {
+        return Ok(());
+    }
+    store_snapshot(state, caller, by, version, plan, compare)
+        .await
+        .map(|_| ())
+}
+
+async fn store_snapshot(
+    state: &AppState,
+    caller: &Caller,
+    by: &str,
+    version: Option<u64>,
+    plan: &ScoringPlan,
+    (from, to): (String, String),
+) -> Result<Value, CanonicalError> {
     let request = RecalculateRequest {
         from,
         to,
         compare_from: None,
         compare_to: None,
-        config_version: Some(version),
+        config_version: version,
         scoring_version: None,
         dry_run: false,
     };
-    publish_cohort_run(
-        state,
-        caller,
-        &caller.person.to_string(),
-        Some(version),
-        plan,
-        &request,
-        "snapshot",
-    )
-    .await
+    publish_cohort_run(state, caller, by, version, plan, &request, "snapshot").await
 }
 
 pub(crate) async fn publish_cohort_run(

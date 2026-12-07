@@ -668,6 +668,8 @@ async fn published_cohort_run(
             if request.dry_run && !v2 {
                 return Ok(None);
             }
+            super::scoring_cohorts::ensure_baseline(state, caller, by, version, &plan, request)
+                .await?;
             let mut body = super::scoring_cohorts::publish_cohort_run(
                 state,
                 caller,
@@ -2559,6 +2561,37 @@ mod tests {
         assert_eq!(run.document["config_version"], Value::Null);
         assert_eq!(run.document["cohorts"][0]["id"], "general");
         assert_eq!(run.document["kind"], "published");
+    }
+
+    #[tokio::test]
+    async fn the_first_nightly_run_of_a_v1_install_shows_a_change() {
+        let now = [2.0, 3.0, 4.0, 5.0];
+        let prior = [5.0, 4.0, 3.0, 2.0];
+        let readings = |values: [f64; 4]| {
+            [MANAGER, REPORT, INDIRECT, STRANGER]
+                .into_iter()
+                .zip(values)
+                .map(|(id, value)| engineer(id, value))
+                .collect()
+        };
+        let state = state().with_preset_scores(PresetReadings {
+            now: readings(now),
+            prior: readings(prior),
+        });
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_ok(), "{ran:?}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["kind"], "published");
+        let people = run.document["cohorts"][0]["report"]["people"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            people.iter().any(|person| person["change"].is_object()),
+            "{people:?}"
+        );
     }
 
     #[tokio::test]
