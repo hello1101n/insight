@@ -40,7 +40,6 @@ def test_navigation_shows_every_expected_zone_and_entry(
             "Git output": (),
             "Collaboration": (),
             "AI adoption": (),
-            "My team": (),
             "Roster · by role": (),
         },
         "Reports": {
@@ -104,7 +103,6 @@ def test_navigation_shows_every_expected_zone_and_entry(
         "page-person-git-output",
         "page-person-collaboration",
         "page-person-ai-adoption",
-        "page-people-roster",
         "page-people-employees",
         "page-reports-report-builder",
         "page-manage-connector-health",

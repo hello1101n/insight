@@ -33,6 +33,11 @@
       "default": "wrap",
       "description": "How the cell frame draws a title too long for its line. wrap shows the whole title on as many lines as it needs. truncate keeps the title on one line and ends it in an ellipsis; the full title is its hover title, and the cell's accessible name stays the full title. Without it, wrap. The larger view always wraps its title."
     },
+    "subtitle_overflow": {
+      "enum": ["clamp", "truncate"],
+      "default": "clamp",
+      "description": "How the cell frame draws a subtitle too long for its lines. clamp shows at most two lines, and a longer subtitle becomes a control that shows the full text. truncate keeps the subtitle on one line and ends it in an ellipsis; the full text is its hover title, and the cell's accessible description stays the full text. A subtitle that overflows the line becomes the same control. Without it, clamp. The larger view always shows its subtitle in full."
+    },
     "render": {
       "$ref": "gts://gts.frontx.dashboard.widget.render.v1~",
       "description": "Presentation fields, closed by each concrete widget type through its own render type or inline."

@@ -55,6 +55,7 @@ pub async fn get_connector_health(
     }
 
     if state.cluster.client.is_some() {
+        response.sync_actions_available = true;
         enrich_history(&state.db, &state.cluster.namespace, &mut response).await;
     }
     if let Some(error) = ledger_error {

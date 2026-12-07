@@ -51,6 +51,7 @@ impl Gear for ConnectorsGear {
         let state = api::AppState {
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(4),
+            ingestion_read_slots: tokio::sync::Semaphore::new(api::MAX_CONCURRENT_READS),
             db,
             ch: insight_clickhouse::Client::new(ch_config),
             identity: infra::identity::IdentityClient::new(&config.identity_url)?,

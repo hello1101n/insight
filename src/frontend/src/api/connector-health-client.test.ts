@@ -4,7 +4,7 @@ vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth: vi.fn() }));
 
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
-import { getConnectorHealth, getConnectorSyncs } from "./connector-health-client";
+import { getConnectorHealth, getConnectorSyncs, requestConnectorSync } from "./connector-health-client";
 import { ConnectorsApiError } from "./connectors-client";
 
 const mockFetch = fetchWithAuth as unknown as ReturnType<typeof vi.fn>;
@@ -108,5 +108,50 @@ describe("getConnectorSyncs", () => {
     await expect(getConnectorSyncs({ connector: "example-tracker" })).rejects.toBeInstanceOf(
       ConnectorsApiError,
     );
+  });
+});
+
+
+describe("requestConnectorSync", () => {
+  const instance = { connector: "example-tracker", source_id: "main" };
+  const path = "/api/connectors/v1/connectors/example-tracker/main/syncs";
+
+  it("posts a start request for the chosen connection with an idempotency key", async () => {
+    mockFetch.mockResolvedValueOnce(response({ sync_id: "started-run" }, { status: 202 }));
+
+    await expect(
+      requestConnectorSync(instance, { kind: "start", requestId: "example-request" })
+    ).resolves.toEqual({ sync_id: "started-run" });
+    expect(mockFetch).toHaveBeenCalledWith(path, {
+      method: "POST",
+      headers: { "Idempotency-Key": "example-request" },
+    });
+  });
+
+  it("cancels the selected run with the execution timestamp from the row", async () => {
+    const started = "2026-01-15T12:00:00Z";
+    mockFetch.mockResolvedValueOnce(response({ sync_id: "run/older" }, { status: 202 }));
+
+    await expect(
+      requestConnectorSync(instance, {
+        kind: "cancel",
+        runId: "run/older",
+        executionStartedAt: started,
+      })
+    ).resolves.toEqual({ sync_id: "run/older" });
+    expect(mockFetch).toHaveBeenCalledWith(path + "/run%2Folder/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ execution_started_at: started }),
+    });
+  });
+
+  it("keeps the problem returned for a sync conflict", async () => {
+    const problem = { detail: "The connector is paused." };
+    mockFetch.mockResolvedValueOnce(response(problem, { ok: false, status: 409 }));
+
+    await expect(
+      requestConnectorSync(instance, { kind: "start", requestId: "example-request" })
+    ).rejects.toMatchObject({ status: 409, body: problem });
   });
 });

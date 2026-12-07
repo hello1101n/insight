@@ -45,10 +45,20 @@ use super::error::{
     config_error, db_error, evidence_unavailable, invalid, invalid_error, parse_date,
 };
 
+#[derive(Debug)]
+pub(crate) struct AuthorizedEntity(MetricDrilldownEntity);
+
+impl AuthorizedEntity {
+    pub(crate) fn granted(entity: &MetricDrilldownEntity) -> Self {
+        Self(entity.clone())
+    }
+}
+
 pub async fn validate_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
     ctx: &SecurityContext,
+    entity: AuthorizedEntity,
     req: MetricDrilldownRequest,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
     validate_common(
@@ -57,7 +67,7 @@ pub async fn validate_request(
         ctx,
         CommonRequest {
             metric_key: req.metric_key,
-            entity: req.entity,
+            entity: entity.0,
             period: req.period,
             filters: req.filters,
             display_dimensions: req.display_dimensions,
@@ -75,6 +85,7 @@ pub async fn validate_export_request(
     db: &DatabaseConnection,
     ch: &insight_clickhouse::Client,
     ctx: &SecurityContext,
+    entity: AuthorizedEntity,
     req: &MetricDrilldownExportRequest,
     limit: usize,
 ) -> Result<ValidatedDrilldown, CanonicalError> {
@@ -84,7 +95,7 @@ pub async fn validate_export_request(
         ctx,
         CommonRequest {
             metric_key: req.metric_key.clone(),
-            entity: req.entity.clone(),
+            entity: entity.0,
             period: req.period.clone(),
             filters: req.filters.clone(),
             display_dimensions: req.display_dimensions.clone(),

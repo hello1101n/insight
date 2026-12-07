@@ -123,22 +123,31 @@ fn explicit_url_takes_precedence_over_database_leaves() -> R {
 }
 
 #[test]
-fn printed_configuration_masks_every_service_secret() -> R {
+fn printed_configuration_hides_every_secret_field() -> R {
     let raw = serde_json::json!({
-        "database_url": "mysql://user:example-url-secret@localhost/connectors",
-        "database_password": "example-db-secret",
-        "clickhouse_password": "example-ch-secret",
+        "database_url": "mysql://user:sentinel-database-url@localhost/connectors",
+        "database_password": "sentinel-database-password",
+        "clickhouse_password": "sentinel-clickhouse-password",
         "database_host": "localhost"
     });
-    let output = redacted_yaml(&app(raw))?;
-    for value in [
-        "example-url-secret",
-        "example-db-secret",
-        "example-ch-secret",
-    ] {
-        assert!(!output.contains(value), "leaked {value}: {output}");
-    }
-    assert!(output.contains("localhost"));
+    let typed: GearConfig = serde_json::from_value(raw.clone())?;
+    let secret_fields = [
+        typed.database_url.expose_secret(),
+        typed.database_password.expose_secret(),
+        typed.clickhouse_password.expose_secret(),
+    ];
+    assert!(
+        secret_fields.iter().all(|field| field.contains("sentinel")),
+        "the fixture should fill every secret field: {secret_fields:?}"
+    );
+
+    let printed = insight_print_config::redacted_yaml(&app(raw))?;
+
+    assert!(
+        !printed.contains("sentinel"),
+        "a secret printed in clear:\n{printed}"
+    );
+    assert!(printed.contains("localhost"), "{printed}");
     Ok(())
 }
 

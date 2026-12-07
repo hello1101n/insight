@@ -74,8 +74,10 @@
 -- extracted_at. This is extraction intensity; true insert times would need
 -- system.part_log, which is disabled on the clusters.
 {% if bronze_tables > 0 %}
+-- INVARIANT: lowercased by hand, not through bronze_tenant(): its guard fails the read on one
+-- invalid row, and this ops view counts every row. A tenant-scoped read matches the lowercase UUID.
 SELECT
-    insight_tenant_id                                  AS insight_tenant_id,
+    lower(toString(insight_tenant_id))                 AS insight_tenant_id,
     toString(_database)                                AS source_database,
     replaceOne(toString(_database), 'bronze_', '')     AS connector,
     toString(_table)                                   AS stream,
