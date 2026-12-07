@@ -44,8 +44,8 @@ identity_env() {
   env \
     "APP__gears__identity_resolution__config__database_url=${MARIADB_URL}/identity" \
     "APP__gears__identity_resolution__config__clickhouse_url=${RIG_PROXY}" \
-    "APP__gears__identity_resolution__config__clickhouse_user=${CLICKHOUSE_USER}" \
-    "APP__gears__identity_resolution__config__clickhouse_password=${CLICKHOUSE_PASSWORD}" \
+    "APP__gears__identity_resolution__config__clickhouse_user=insight_identity" \
+    "APP__gears__identity_resolution__config__clickhouse_password=${CLICKHOUSE_IDENTITY_PASSWORD}" \
     "APP__gears__identity_resolution__config__clickhouse_cluster_mode=${CLICKHOUSE_CLUSTER_MODE}" \
     "APP__gears__identity_resolution__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}" \
     "APP__gears__identity_resolution__config__tenant_default_id=${RIG_TENANT}" \
@@ -60,8 +60,10 @@ v3_core_env() {
     "APP__gears__insight_v3_core__config__database_url=${MARIADB_URL}/insight_v3"
     "APP__gears__insight_v3_core__config__clickhouse_url=${RIG_PROXY}"
     "APP__gears__insight_v3_core__config__clickhouse_database=${CLICKHOUSE_DATABASE}"
-    "APP__gears__insight_v3_core__config__clickhouse_user=${CLICKHOUSE_USER}"
-    "APP__gears__insight_v3_core__config__clickhouse_password=${CLICKHOUSE_PASSWORD}"
+    "APP__gears__insight_v3_core__config__clickhouse_user=insight_v3"
+    "APP__gears__insight_v3_core__config__clickhouse_password=${CLICKHOUSE_V3_PASSWORD}"
+    "APP__gears__insight_v3_core__config__clickhouse_query_user=insight_v3_reader"
+    "APP__gears__insight_v3_core__config__clickhouse_query_password=${CLICKHOUSE_V3_READER_PASSWORD}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_mode=${CLICKHOUSE_CLUSTER_MODE}"
     "APP__gears__insight_v3_core__config__clickhouse_cluster_name=${CLICKHOUSE_CLUSTER_NAME}"
     "APP__gears__insight_v3_core__config__ingest_token=${V3_CORE_INGEST_TOKEN}"

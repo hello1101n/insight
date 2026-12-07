@@ -21,6 +21,8 @@
 #   ch_scalar        — one numeric answer of a SELECT, or failure.
 #   ch_string_literal — `ch_string_literal <value>`; the value as a quoted SQL
 #                      string literal, safe to splice into one statement.
+#   ch_identifier    — `ch_identifier <name>`; the name as a backquoted SQL
+#                      identifier.
 #   ch_cluster_mode  — succeeds where the install declared itself clustered.
 #
 # Required env:
@@ -142,6 +144,13 @@ ch_string_literal() {
   local value="${1//\\/\\\\}"
   value="${value//$quote/$escaped_quote}"
   printf "'%s'" "${value}"
+}
+
+ch_identifier() {
+  local tick='`' escaped_tick='\`'
+  local name="${1//\\/\\\\}"
+  name="${name//$tick/$escaped_tick}"
+  printf '`%s`' "${name}"
 }
 
 # The rows of a SELECT, as the query's FORMAT spells them. Fails when the

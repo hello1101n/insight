@@ -13,10 +13,10 @@ fn valid_config() -> GearConfig {
         datasets_database: "insight_datasets".to_owned(),
         clickhouse_cluster_mode: false,
         clickhouse_cluster_name: String::new(),
-        clickhouse_user: None,
-        clickhouse_password: None,
-        clickhouse_query_user: None,
-        clickhouse_query_password: None,
+        clickhouse_user: Some("writer".to_owned()),
+        clickhouse_password: Some(SecretString::from("writer-secret")),
+        clickhouse_query_user: Some("reader".to_owned()),
+        clickhouse_query_password: Some(SecretString::from("reader-secret")),
         ingest_token: SecretString::from("test-ingest-token-0123456789abcdef"),
         anthropic_token: SecretString::from("test-anthropic-token"),
         mcp: McpConfig::default(),
@@ -474,7 +474,6 @@ fn a_stand_without_an_anthropic_token_still_serves_everything_else() {
 #[test]
 fn secrets_are_redacted_from_debug_output() {
     let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
     config.clickhouse_password = Some(SecretString::from("database-secret"));
 
     let rendered = format!("{config:?}");
@@ -484,15 +483,56 @@ fn secrets_are_redacted_from_debug_output() {
     assert!(!rendered.contains("test-anthropic-token"));
 }
 
-#[test]
-fn credentials_must_be_complete() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
+const INCOMPLETE_CREDENTIALS: [(Option<&str>, Option<&str>); 5] = [
+    (None, None),
+    (Some(""), Some("")),
+    (Some("user"), None),
+    (None, Some("secret")),
+    (Some("  "), Some("secret")),
+];
 
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::IncompleteCredentials)
-    ));
+#[test]
+fn the_service_refuses_to_start_without_a_complete_dataset_writer_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_user = user.map(str::to_owned);
+        config.clickhouse_password = password.map(SecretString::from);
+
+        assert!(
+            matches!(config.validate(), Err(ConfigError::MissingCredentials)),
+            "should refuse writer user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
+}
+
+#[test]
+fn migrate_refuses_to_run_without_a_complete_dataset_writer_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_user = user.map(str::to_owned);
+        config.clickhouse_password = password.map(SecretString::from);
+
+        assert!(
+            matches!(
+                config.validate_stores(),
+                Err(ConfigError::MissingCredentials)
+            ),
+            "should refuse writer user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
+}
+
+#[test]
+fn the_dataset_client_runs_as_the_writer() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
+    let client = validated.datasets_client();
+
+    assert_eq!(client.config().user.as_deref(), Some("writer"));
+    assert_eq!(client.config().password.as_deref(), Some("writer-secret"));
 }
 
 #[test]
@@ -539,29 +579,8 @@ fn ingest_token_accepts_the_minimum_size_boundary() {
 }
 
 #[test]
-fn the_query_client_falls_back_to_the_ordinary_credentials_when_no_reader_is_configured() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-
-    let validated = config
-        .validate()
-        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
-    let client = validated.clickhouse_query_client();
-
-    assert_eq!(client.config().user.as_deref(), Some("writer"));
-    assert_eq!(client.config().password.as_deref(), Some("writer-secret"));
-}
-
-#[test]
-fn the_query_client_uses_the_reader_when_it_is_configured() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-    config.clickhouse_query_user = Some("reader".to_owned());
-    config.clickhouse_query_password = Some(SecretString::from("reader-secret"));
-
-    let validated = config
+fn the_query_client_runs_as_the_reader_and_never_as_the_dataset_writer() {
+    let validated = valid_config()
         .validate()
         .unwrap_or_else(|error| panic!("config must be valid: {error}"));
     let client = validated.clickhouse_query_client();
@@ -571,31 +590,20 @@ fn the_query_client_uses_the_reader_when_it_is_configured() {
 }
 
 #[test]
-fn a_blank_reader_setting_reads_as_unset_rather_than_as_a_credential() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-    config.clickhouse_query_user = Some(String::new());
-    config.clickhouse_query_password = Some(SecretString::from(String::new()));
+fn the_service_refuses_to_start_without_a_complete_reader_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_query_user = user.map(str::to_owned);
+        config.clickhouse_query_password = password.map(SecretString::from);
 
-    let validated = config
-        .validate()
-        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
-    let client = validated.clickhouse_query_client();
-
-    assert_eq!(client.config().user.as_deref(), Some("writer"));
+        assert!(
+            matches!(config.validate(), Err(ConfigError::MissingQueryCredentials)),
+            "should refuse reader user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
 }
 
-#[test]
-fn half_a_reader_credential_is_refused_instead_of_falling_back() {
-    let mut config = valid_config();
-    config.clickhouse_query_user = Some("reader".to_owned());
-
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::IncompleteQueryCredentials)
-    ));
-}
 fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
     McpConfig {
         enabled,
@@ -719,7 +727,6 @@ fn a_clustered_warehouse_carries_its_cluster_into_every_client() {
     .unwrap_or_else(|error| panic!("a named cluster is valid: {error}"));
 
     for client in [
-        validated.clickhouse_client(),
         validated.clickhouse_query_client(),
         validated.datasets_client(),
     ] {

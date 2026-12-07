@@ -52,6 +52,7 @@ render_chart() {
     --set clickhouse.host=127.0.0.1 --set "clickhouse.port=${RIG_PROXY##*:}" \
     --set "clickhouse.database=${CLICKHOUSE_DATABASE}" --set "clickhouse.username=${CLICKHOUSE_USER}" \
     --set "clickhouse.clusterMode=${CLICKHOUSE_CLUSTER_MODE}" --set "clickhouse.clusterName=${CLICKHOUSE_CLUSTER_NAME}" \
+    --set global.insightV3Core.deploy=true \
     "$@" --show-only "${template}"
 }
 
@@ -66,6 +67,11 @@ rig_secret() {
     clickhouse-password) printf '%s' "${CLICKHOUSE_PASSWORD}" ;;
     clickhouse-presentation-password) printf '%s' "${CLICKHOUSE_PRESENTATION_PASSWORD}" ;;
     clickhouse-sync-password | password) printf '%s' "${CLICKHOUSE_SYNC_PASSWORD}" ;;
+    clickhouse-connectors-password) printf '%s' "${CLICKHOUSE_CONNECTORS_PASSWORD}" ;;
+    clickhouse-identity-password) printf '%s' "${CLICKHOUSE_IDENTITY_PASSWORD}" ;;
+    clickhouse-reconcile-password) printf '%s' "${CLICKHOUSE_RECONCILE_PASSWORD}" ;;
+    clickhouse-v3-password) printf '%s' "${CLICKHOUSE_V3_PASSWORD}" ;;
+    clickhouse-v3-reader-password) printf '%s' "${CLICKHOUSE_V3_READER_PASSWORD}" ;;
     *) return 1 ;;
   esac
 }

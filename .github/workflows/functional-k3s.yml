@@ -49,6 +49,11 @@ env:
   CLICKHOUSE_PRESENTATION_PASSWORD: presentationpass123
   CLICKHOUSE_GRAFANA_PASSWORD: grafanapass123
   CLICKHOUSE_SYNC_PASSWORD: syncpass123
+  CLICKHOUSE_CONNECTORS_PASSWORD: connectorspass123
+  CLICKHOUSE_IDENTITY_PASSWORD: identitypass123
+  CLICKHOUSE_RECONCILE_PASSWORD: reconcilepass123
+  CLICKHOUSE_V3_PASSWORD: v3pass123
+  CLICKHOUSE_V3_READER_PASSWORD: v3readerpass123
   MARIADB_PASSWORD: insightpass123
   MARIADB_ROOT_PASSWORD: insightroot123
   REDIS_PASSWORD: insightpass123
@@ -187,6 +192,11 @@ jobs:
             --from-literal=clickhouse-presentation-password="${CLICKHOUSE_PRESENTATION_PASSWORD}" \
             --from-literal=clickhouse-grafana-password="${CLICKHOUSE_GRAFANA_PASSWORD}" \
             --from-literal=clickhouse-sync-password="${CLICKHOUSE_SYNC_PASSWORD}" \
+            --from-literal=clickhouse-connectors-password="${CLICKHOUSE_CONNECTORS_PASSWORD}" \
+            --from-literal=clickhouse-identity-password="${CLICKHOUSE_IDENTITY_PASSWORD}" \
+            --from-literal=clickhouse-reconcile-password="${CLICKHOUSE_RECONCILE_PASSWORD}" \
+            --from-literal=clickhouse-v3-password="${CLICKHOUSE_V3_PASSWORD}" \
+            --from-literal=clickhouse-v3-reader-password="${CLICKHOUSE_V3_READER_PASSWORD}" \
             --from-literal=mariadb-password="${MARIADB_PASSWORD}" \
             --from-literal=mariadb-root-password="${MARIADB_ROOT_PASSWORD}" \
             --from-literal=redis-password="${REDIS_PASSWORD}" \

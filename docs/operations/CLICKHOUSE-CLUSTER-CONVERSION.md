@@ -47,7 +47,7 @@ conversion has to leave each database as if that creator had made it:
 | the nine the release owns: `staging`, `silver`, `identity`, `config`, `product_usage`, `ingestion_history`, `insight_datasets`, the app database (`clickhouse.database`, gold) and `presentation` | `Atomic`, created on one node; plain `MergeTree` / `ReplacingMergeTree` tables | `ENGINE = Replicated(...)`, created `ON CLUSTER`, so every later DDL replays on every replica; `Replicated*` tables |
 | every `bronze_<connector>` the Airbyte destination creates | `Atomic` on one node; plain tables | still `Atomic`, but created `ON CLUSTER` on every replica; `Replicated*` tables, each DDL carrying `ON CLUSTER` |
 | the Bronze destination's own database (`ingestion.reconcile.destinationDatabase`) | the app database | `default`, `Atomic` on every replica |
-| SQL-created roles and users (`presentation`, `grafana`, the MCP and the assistant readers) | the node's local access directory | a replicated access directory in Keeper, or provisioned by the operator on every replica |
+| SQL-created roles and users (`presentation`, `grafana`, the MCP reader, and the service users in the chart README table) | the node's local access directory | a replicated access directory in Keeper, or provisioned by the operator on every replica |
 
 Nothing is rebuilt; every table is copied. The dbt layers look rebuildable
 (a connector's next sync builds every model its selector reaches), but about
@@ -172,7 +172,9 @@ hand. Pick one:
   Keeper. With the local directory gone, every SQL-created user and role the
   standalone node held disappears from the server's view, and step 6
   re-provisions the release's own (`presentation`, `grafana`, the MCP reader
-  and the assistant's reader, from `insight-db-creds`). A user the operator
+  and the service users `insight_connectors`, `insight_identity`,
+  `insight_reconcile`, `insight_v3` and `insight_v3_reader`, from
+  `insight-db-creds`; see the service user table in `charts/insight/README.md`). A user the operator
   created by hand must be recreated after the restart; so must the deploy
   user itself if it was SQL-created rather than listed in `users.xml`.
 
