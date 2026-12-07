@@ -59,3 +59,23 @@ async fn the_baseline_is_the_exact_window_and_else_the_latest_snapshot() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_snapshot_after_the_compared_window_is_no_baseline() {
+    let Some(db) = database_or_skip().await else {
+        return;
+    };
+    let store = MariaScoring::new(db);
+    let compat = unique("compat");
+
+    let snapshot = stored(&store, "snapshot", "2026-03-01", "2026-06-01", &compat).await;
+
+    assert_eq!(
+        baseline(&store, "2026-02-01", "2026-05-01", &compat).await,
+        None
+    );
+    assert_eq!(
+        baseline(&store, "2026-03-03", "2026-06-03", &compat).await,
+        Some(snapshot)
+    );
+}

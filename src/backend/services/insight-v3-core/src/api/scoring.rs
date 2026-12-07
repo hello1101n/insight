@@ -2787,7 +2787,7 @@ mod tests {
         let caller = crate::domain::access::Caller::administrator(
             crate::domain::access::PersonId::new(Uuid::nil()),
         );
-        let request = crate::api::scoring_nightly::nightly_request(day("2026-12-03"));
+        let request = crate::api::scoring_nightly::nightly_request(chrono::Utc::now().date_naive());
         let snap =
             crate::api::scoring_cohorts::store_activation_snapshot(&state, &caller, version, &plan)
                 .await;

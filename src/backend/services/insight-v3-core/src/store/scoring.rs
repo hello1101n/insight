@@ -148,7 +148,8 @@ impl ScoringStore for MemoryScoring {
         let candidates = state.runs.iter().enumerate().filter(|(_, run)| {
             let exact = field(run, "from").as_deref() == Some(from)
                 && field(run, "to").as_deref() == Some(to);
-            let snapshot = field(run, "kind").as_deref() == Some("snapshot");
+            let snapshot = field(run, "kind").as_deref() == Some("snapshot")
+                && field(run, "to").is_some_and(|end| end.as_str() <= to);
             field(run, "scoring_compat_id").as_deref() == Some(compat_id) && (exact || snapshot)
         });
         Ok(candidates
@@ -334,13 +335,14 @@ impl ScoringStore for MariaScoring {
             "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
              FROM scoring_run
              WHERE run_compat_id = ?
-               AND ((run_from = ? AND run_to = ?) OR run_kind = 'snapshot')
+               AND ((run_from = ? AND run_to = ?) OR (run_kind = 'snapshot' AND run_to <= ?))
              ORDER BY (run_from = ? AND run_to = ?) DESC, run_kind = 'snapshot' DESC,
                created_at DESC, id DESC
              LIMIT 1",
             [
                 compat_id.into(),
                 from.into(),
+                to.into(),
                 to.into(),
                 from.into(),
                 to.into(),
@@ -532,5 +534,33 @@ mod tests {
         let latest = store.latest_run().await.unwrap_or(None);
 
         assert_eq!(latest.map(|run| run.id), Some("run-2".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_after_the_compared_window_is_no_baseline() {
+        let store = MemoryScoring::default();
+        let snapshot = json!({
+            "kind": "snapshot",
+            "from": "2026-03-01",
+            "to": "2026-06-01",
+            "scoring_compat_id": "compat",
+        });
+        store
+            .insert_run("snapshot", &snapshot, "system")
+            .await
+            .unwrap_or(());
+
+        let before = store
+            .baseline_run("2026-02-01", "2026-05-01", "compat")
+            .await;
+        let after = store
+            .baseline_run("2026-03-03", "2026-06-03", "compat")
+            .await;
+
+        assert_eq!(before.unwrap_or(None).map(|run| run.id), None);
+        assert_eq!(
+            after.unwrap_or(None).map(|run| run.id),
+            Some("snapshot".to_owned())
+        );
     }
 }
