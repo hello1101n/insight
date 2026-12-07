@@ -29,7 +29,7 @@ This document lists the code, configuration, data models and documents in this r
 
 - **Baseline.** The audit reads commit `4647bb9f0` of `main` (umbrella chart 0.7.249). Line numbers are not given where they change often. Symbol names and file paths are given instead.
 - **Areas.** The audit covers seven areas: the Rust backend, the frontend, the connectors, the dbt models and the ClickHouse deploy hook, the Helm chart and compose, CI and documentation, and the contracts between components.
-- **Readers.** A reader is any committed code, chart template, workflow, script or test that uses the item. Deployment overlays outside this repository are also readers. The audit read those overlays too, and it reports them here only in generic terms.
+- **Readers.** A reader is any committed code, chart template, workflow, script or test in this repository that uses the item.
 - **Tools.** The audit used grep, an import graph for the TypeScript sources, `dbt parse` with a ref graph that includes tag-based discovery, and `helm template` renders.
 - **Limit.** `insight-v3-core` and the MCP explorer show every ClickHouse table to metric authors. "No reader" for a warehouse relation therefore means "no committed reader". A metric that a user writes can still read it.
 
@@ -48,7 +48,7 @@ These items can break a deploy, hide code from git, or let a change ship without
 
 | Item | Location | Evidence | Level | Action |
 |---|---|---|---|---|
-| The chart fails the render when `authenticator.oidc.tenantClaim` is present. Overlays that still set the key fail on their first bump past 0.7.242. | `charts/insight/templates/_helpers.tpl:389` | The `fail` call names the key. | CONFIRMED | Remove the key from every overlay before the next chart bump. |
+| From 0.7.242, the chart fails the render when the values contain `authenticator.oidc.tenantClaim`. An upgrade from an older chart with this key stops at the render. | `charts/insight/templates/_helpers.tpl:389` | The `fail` call names the key. | CONFIRMED | Remove the key from the values before an upgrade past 0.7.242. State this in the upgrade notes. |
 | The pattern `access` in `.gitignore` ignores every path with that name. A new file in `insight-v3-core/src/domain/access/` does not go into a commit. | `.gitignore` | `git check-ignore` matches a new file in that folder. | CONFIRMED | Anchor the pattern to the folder that holds the secrets. Do the same for `local`. |
 | The path filters for image builds omit shared libraries. A change in only a library does not rebuild the services that link it. | `.github/workflows/build-images.yml` | The filters for analytics, identity-resolution, insight-v3-core, git-cli-proxy and authenticator omit `insight-http-client`, `insight-http-metrics`, `insight-log-context`, `insight-openapi` and `insight-migration`. | CONFIRMED | Add each linked library to the filter of each image. |
 | Three libraries are not CI components. Their fmt, clippy and unit tests do not run in CI. | `scripts/ci/components.py` | No entry for `insight-http-client`, `insight-http-metrics`, `insight-log-context`. | CONFIRMED | Add the three components. |
@@ -83,28 +83,22 @@ These items can break a deploy, hide code from git, or let a change ship without
   - It has no root `additionalProperties: false`, so a dead override passes without an error.
   - Level: CONFIRMED. Action: add `false` tombstones for the retired keys, as the schema already does for some keys.
 - **`global.security.allowInsecureImages` has no reader,** and the Bitnami comments near it are stale. Level: CONFIRMED.
-- **The top-level `observability` block is merged but no overlay sets it.** Level: LIKELY.
 - **`global.insightV3Core.deploy` defaults to `false`, but the SPA always calls `/api/v3`.** With the chart defaults, dashboards, alerts and chat return 404. The authenticator also advertises `/mcp/v3` metadata when v3 is off. Level: LIKELY. Action: default it to `true` or give the SPA a capability flag.
 - **Chart values that have no effect when `credentials.autoGenerate=false`.**
-  - In that mode the chart skips the whole block of config Secrets in `secrets.yaml`, and a script outside the chart writes them.
-  - These keys do not reach the services: `analytics.aiAssist.*`, the visibility policy, `redpanda.brokers` for audit, and `authenticator.experimentsEnabled`.
-  - Two copies of that script exist, and they differ. One copy is `deploy/gitops/scripts/compose-app-secrets.sh`.
+  - In that mode the chart skips the whole block of config Secrets in `secrets.yaml`. The sample script `deploy/gitops/scripts/compose-app-secrets.sh` writes them instead.
+  - The script does not write these keys, so they do not reach the services: `analytics.aiAssist.*`, the visibility policy, `redpanda.brokers` for audit, and `authenticator.experimentsEnabled`.
   - Level: CONFIRMED / DECISION. Action: move the Secret composition into the chart.
-- **Overriding `gateway.routes` freezes the route list.** An overlay that copies the list does not get new routes from a chart bump, such as `/api/connectors`, `/api/v3`, `/api/core` and `/mcp/v3`. Level: CONFIRMED. Action: give the chart a way to add routes without a full copy.
+- **Overriding `gateway.routes` freezes the route list.** A values file that sets the list replaces the chart list, so it does not get new routes from a chart upgrade, such as `/api/connectors`, `/api/v3`, `/api/core` and `/mcp/v3`. Level: CONFIRMED. Action: give the chart a way to add routes without a full copy.
 - **The `ingestion.tenantCutover.*` values are retired.** A `--set` of `ingestion.tenantCutover.helmTimeoutSeconds` in the sample Makefile does nothing. Level: CONFIRMED.
-- **Features that no overlay turns on:**
-  - `analytics.aiAssist.enabled` (UNFINISHED);
-  - `frontend.route.enabled`;
-  - `clickhouse.clusterMode`;
-  - `authenticator.networkPolicy` and `tokenPort`. These are not in the umbrella values, and if enabled they also block the JWKS port.
-- **Defaults that every overlay sets to the opposite value:** `keycloakConfig.allowInsecureUrl`, `gateway.metrics.enabled`, `gitCliProxy.networkPolicy.enabled`. Level: DECISION. Action: change the defaults.
-- **The in-repo `deploy/gitops` is a diverged copy.**
-  - CI uses it (functional-k3s, deploy-test-stand, release-helm), so it is not abandoned.
-  - Its Makefile, its target names and its RBAC template differ from the maintained overlay repository.
-  - Its observability values (grafana, loki, tempo, alloy, alloy-metrics, victoriametrics, kube-state-metrics, redpanda-console) are installed by no environment or workflow.
-  - Level: DECISION. Action: reduce it to what CI and the `local` environment use.
+- **Unfinished features that are off by default:**
+  - `analytics.aiAssist.enabled`;
+  - `authenticator.networkPolicy` and `tokenPort`. The umbrella values do not expose them. When enabled, the policy also blocks the JWKS port.
+  - Level: UNFINISHED.
+- **`deploy/gitops` is a sample that CI uses in part.**
+  - CI uses its `functional-ci` and `test-stand` environments and its scripts (functional-k3s, deploy-test-stand, release-helm, the keycloak workflows). The `local` environment is a sample for developers.
+  - No environment or workflow in this repository installs its observability values: grafana, loki, tempo, alloy, alloy-metrics, victoriametrics, kube-state-metrics and redpanda-console.
+  - Level: DECISION. Action: mark the parts that CI does not use as sample-only, or remove them.
 - **Stale toggle in a README.** `deploy/gitops/system/README.md` describes a `mariadb.deploy` toggle that no longer exists. Level: CONFIRMED.
-- **Links to a deleted specification.** `docs/components/deployment/gitops/SPEC.md` is deleted, but deployment overlays outside this repository still link it. Only `.github/trufflehog-allowlist.txt` names it in this repository. Level: CONFIRMED.
 
 ## 4. Backend services
 
@@ -125,12 +119,14 @@ Action: remove each dependency, then run `cargo build` and `cargo clippy` for th
 
 ### 4.2 Routes that only tests call
 
-The routes below have no caller in the frontend, in another service, or in an MCP tool. Only the stand tests call them. For each group, decide to remove it, to build a UI, or to document it as an operator API.
+The routes below have no caller in the frontend, in another service, or in an MCP tool. Only the stand tests call them.
+
+Keep these routes. The product roadmap is the source of truth for each route. Do not remove a route before the roadmap states its future. This table is an input for the roadmap only.
 
 | Service | Routes | Note |
 |---|---|---|
-| analytics | `/v1/metrics` CRUD, import and export (7 operations) | The frontend metric screens use insight-v3-core. This catalog looks superseded. |
-| identity-resolution | `POST /v1/profiles`, `/v1/roles`, `/v1/visibility`, `/v1/subchart`, `persons-seed`, `persons-sync`, `GET /v1/visible-persons` | The frontend client `listVisiblePersons` and two MSW handlers are dead too. |
+| analytics | `/v1/metrics` CRUD, import and export (7 operations) | The frontend metric screens use insight-v3-core. |
+| identity-resolution | `POST /v1/profiles`, `/v1/roles`, `/v1/visibility`, `/v1/subchart`, `persons-seed`, `persons-sync`, `GET /v1/visible-persons` | The frontend client `listVisiblePersons` and two MSW handlers have no caller. |
 | insight-v3-core | `GET /v1/tables`, `GET /v1/tables/{db}/{table}` | A document says that the editor uses them. It does not. MCP tools read the catalogue in-process. |
 | insight-v3-core | `POST /v1/metrics/{id}/drilldown` | No caller. |
 | insight-v3-core | `GET /v1/dashboards/{id}/dependents` | Nothing can depend on a dashboard, so the answer is always empty. |
@@ -180,7 +176,7 @@ The routes below have no caller in the frontend, in another service, or in an MC
   - The `sales` and `support` directions show placeholder notes in every lens.
   - The developer lenses Activity, Continuity and Elements show placeholder notes (`src/lib/portal/lens-configs.ts`). For Activity, the metric `git.default_branch_active_days` already exists.
   - The README says that an entry not in `nav.planned` is live. An install with an empty `nav` value therefore shows all of these dead ends.
-- **Navigation ids that match nothing.** The `frontend.nav` parser checks only the syntax of an id. An overlay can name an id that does not exist, and the parser ignores it without a warning. Level: CONFIRMED. Action: make the parser reject an unknown id.
+- **Navigation ids that match nothing.** The `frontend.nav` parser checks only the syntax of an id. A values file can name an id that does not exist, and the parser ignores it without a warning. Level: CONFIRMED. Action: make the parser reject an unknown id.
 - **Unreachable branch.** `src/components/portal/people-view.tsx` handles `median-by-role`, but no item or URL resolves to it. It also renders a fixed English string. Level: CONFIRMED.
 - **Speculative field.** `OrgScope.attrFilter` ("Phase 2", no UI). Nothing sets it. Level: LIKELY.
 - **Unused i18n keys.** 44 keys have no reader. 18 of them are `common.metrics.*` names, and AGENTS.md says that metric semantics are server-owned. Level: CONFIRMED / LIKELY.
@@ -403,14 +399,15 @@ Some INVARIANT lines are wrong:
 
 ## 11. Suggested order of work
 
-1. Remove `authenticator.oidc.tenantClaim` from every deployment overlay before the next chart bump.
+1. State in the upgrade notes that `authenticator.oidc.tenantClaim` must be removed from the values before an upgrade past 0.7.242.
 2. Anchor the `access` and `local` patterns in `.gitignore`.
 3. Add the shared libraries to the image path filters and to `scripts/ci/components.py`.
 4. Delete `testdisk.log`, `src/ingestion/cleanup.sh` and `src/ingestion/down.sh`. Fix `run-sync.sh`.
 5. Rewrite `docs/testing/REFERENCE-ORGS.md` and the Slack descriptor changelog with synthetic values.
 6. Remove the dead ConfigMap keys, the dead values and the stale schema entries. Add `false` tombstones to `values.schema.json`.
 7. Retire the heals in section 7.1 and drop the legacy git chain.
-8. Make decisions on the DECISION items: Redpanda, the silver domains with no reader, the routes that only tests call, the placeholder screens and `inbox/`.
-9. Remove the unused Cargo and npm dependencies, the dead exports and the dead test code.
+8. Make decisions on the DECISION items: Redpanda, the silver domains with no reader, the placeholder screens and `inbox/`.
+9. Give the routes in section 4.2 to the roadmap owner. Change them only after the roadmap decides.
+10. Remove the unused Cargo and npm dependencies, the dead exports and the dead test code.
 
 Changes to `src/backend/`, `src/frontend/`, the dbt models or `charts/` are in the scope of the compose stand suite. Run the suite before you open each pull request.
