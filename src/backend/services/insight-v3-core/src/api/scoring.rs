@@ -168,10 +168,9 @@ pub(crate) fn register_routes(
             ParamSpec::query("schema")
                 .description("v1 keeps one cohort. Omit it to read every cohort."),
         )
-        .param(
-            ParamSpec::query("cohort_id")
-                .description("The cohort for a v1 list. Omit it when schema is not v1."),
-        )
+        .param(ParamSpec::query("cohort_id").description(
+            "The cohort for a v1 read. Omit it when the run has one cohort or schema is not v1.",
+        ))
         .json_response(
             StatusCode::OK,
             "The latest run: a list, or one person's score when `person` is set",
@@ -584,14 +583,7 @@ async fn read_scores(
             &plan,
         )
     {
-        return Err(ScoringApiError::failed_precondition()
-            .with_precondition_violation(
-                "cohort_id",
-                "Choose one scoring cohort.".to_owned(),
-                "cohort_selection_required",
-            )
-            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
-            .create());
+        return Err(cohort_selection_required());
     }
     let stored = state
         .scoring()
@@ -879,6 +871,13 @@ async fn read_cohort_run(
     query: &PersonQuery,
     document: &Value,
 ) -> Result<Response, CanonicalError> {
+    if query.schema.as_deref() == Some("v1") {
+        let cohort_id = match query.cohort_id.as_deref() {
+            Some(cohort_id) => cohort_id,
+            None => sole_cohort(document).ok_or_else(cohort_selection_required)?,
+        };
+        return v1_cohort_list(state, headers, document, cohort_id, query.person.as_deref()).await;
+    }
     let mut ids = Vec::new();
     if let Some(members) = document["members"].as_array() {
         for member in members {
@@ -888,11 +887,6 @@ async fn read_cohort_run(
         }
     }
     let visible = visible_people(state, headers, &ids).await?;
-    if query.schema.as_deref() == Some("v1")
-        && let Some(cohort_id) = query.cohort_id.as_deref()
-    {
-        return v1_cohort_list(state, headers, document, cohort_id, query.person.as_deref()).await;
-    }
     if let Some(person) = query.person.as_deref() {
         let in_run = document["members"]
             .as_array()
@@ -907,6 +901,24 @@ async fn read_cohort_run(
         return Ok(Json(detail).into_response());
     }
     Ok(Json(super::scoring_cohorts::cohort_list(document, &visible)).into_response())
+}
+
+fn sole_cohort(document: &Value) -> Option<&str> {
+    match document["cohorts"].as_array()?.as_slice() {
+        [only] => only["id"].as_str(),
+        _ => None,
+    }
+}
+
+fn cohort_selection_required() -> CanonicalError {
+    ScoringApiError::failed_precondition()
+        .with_precondition_violation(
+            "cohort_id",
+            "Choose one scoring cohort.".to_owned(),
+            "cohort_selection_required",
+        )
+        .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+        .create()
 }
 
 async fn v1_cohort_list(
@@ -2401,6 +2413,48 @@ mod tests {
             factors,
             context: BTreeMap::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_v1_read_of_a_single_cohort_run_keeps_the_v1_shape() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({}))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        let (status, list) = send(app.clone(), "GET", "/v1/scoring?schema=v1", None).await;
+        let (detail_status, detail) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?schema=v1&person={REPORT}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["pillars"][0]["id"], "flow", "{list}");
+        assert!(list["cohorts"].is_null(), "{list}");
+        assert_eq!(detail_status, StatusCode::OK, "{detail}");
+        assert!(detail["cohort"].is_null(), "{detail}");
+        assert!(detail["bands"].is_array(), "{detail}");
+        assert_eq!(detail["person"]["person_id"], REPORT, "{detail}");
     }
 
     async fn latest_run(state: &AppState) -> crate::store::scoring::StoredRun {
