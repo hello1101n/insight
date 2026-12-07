@@ -2,10 +2,11 @@ version: 7.0.4
 
 type: DeclarativeSource
 
+# INVARIANT: no stream check. Each check reads the rate-limited report API, and
+# a 429 there fails the whole sync. Bad credentials fail the first request instead.
 check:
   type: CheckStream
-  stream_names:
-    - joined_meetings
+  stream_names: []
 
 streams:
   - type: DeclarativeStream

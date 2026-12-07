@@ -1,3 +1,5 @@
+{#- WORKAROUND: small spill blocks keep the merge of spilled parts small. Functions run before the sorts, so no sort
+    carries long text. -#}
 {{ config(
     materialized='table',
     schema='staging',
@@ -8,6 +10,9 @@
     query_settings=instance_query_settings({
         'max_bytes_before_external_group_by': 300000000,
         'max_bytes_before_external_sort': 300000000,
+        'prefer_external_sort_block_bytes': 2000000,
+        'query_plan_execute_functions_after_sorting': 0,
+        'min_insert_block_size_bytes': 67108864,
         'join_algorithm': 'hash',
         'max_threads': 4,
     }),
@@ -59,8 +64,7 @@ WITH changes AS (
                 s.known_at IS NULL, s.created_at,
                 assumeNotNull(s.known_at) + toIntervalMillisecond(1)) AS event_at,
         'snapshot_diff' AS event_kind,
-        toUInt32(row_number() OVER (PARTITION BY s.insight_tenant_id, s.insight_source_id, s.issue_id, s.observed_at
-            ORDER BY s.field_id)) AS _seq,
+        s.field_rank AS _seq,
         CAST(NULL AS Nullable(String)) AS author_id, s.field_id, s.field_name,
         s.field_cardinality, s.pairs, s.observed_at AS collected_at, 'set' AS delta_action
     FROM bounded_snapshots AS s
@@ -107,8 +111,9 @@ WITH changes AS (
     INNER JOIN feed_starts AS f ON f.insight_tenant_id = s.insight_tenant_id AND f.insight_source_id = s.insight_source_id
     WHERE i.created_at >= f.feed_start_at
 ), origins AS (
+    -- INVARIANT: not `changes`, because a CTE runs again for each reference. activity_order holds every change event.
     SELECT insight_tenant_id, insight_source_id, issue_id, min(event_at) AS first_event_at
-    FROM changes GROUP BY insight_tenant_id, insight_source_id, issue_id
+    FROM {{ ref('youtrack__activity_order') }} GROUP BY insight_tenant_id, insight_source_id, issue_id
 ), rows AS (
     SELECT * FROM changes
     UNION ALL

@@ -18,15 +18,15 @@ pub(crate) struct PersonName {
     pub(crate) username: String,
 }
 
-pub(crate) async fn lookup(
+pub(crate) async fn lookup_or_empty(
     ch: &insight_clickhouse::Client,
     ctx: &SecurityContext,
     ids: &[Uuid],
 ) -> HashMap<Uuid, PersonName> {
-    lookup_bounded(ch, ctx, ids, Ok).await
+    lookup_bounded_or_empty(ch, ctx, ids, Ok).await
 }
 
-pub(crate) async fn lookup_bounded(
+pub(crate) async fn lookup_bounded_or_empty(
     ch: &insight_clickhouse::Client,
     ctx: &SecurityContext,
     ids: &[Uuid],
@@ -116,7 +116,7 @@ mod tests {
     #[tokio::test]
     async fn nobody_to_name_asks_the_server_nothing() {
         let ctx = crate::domain::metric_results::test_ctx(Uuid::now_v7());
-        let names = lookup(&offline_client(), &ctx, &[]).await;
+        let names = lookup_or_empty(&offline_client(), &ctx, &[]).await;
 
         assert!(names.is_empty());
     }

@@ -102,6 +102,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
             identity: IdentityClient::new("")?,
             cluster: stub.cluster.clone(),
             schedule_slots: tokio::sync::Semaphore::new(4),
+            ingestion_read_slots: tokio::sync::Semaphore::new(4),
         });
         let instance = Instance::parse(&connector, "main")?;
         history.add(handlers::provide([Member {

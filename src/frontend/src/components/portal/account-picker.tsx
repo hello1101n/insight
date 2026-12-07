@@ -9,7 +9,8 @@ import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey } from "@/lib/identities/account-key";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
+import { searchListState } from "@/lib/identities/search-list";
 import {
   listsAnyAccount,
   SEARCH_DEBOUNCE_MS,
@@ -38,10 +39,8 @@ export function AccountPicker({
         .flatMap((page) => page.items)
         .filter((item) => !excluded.has(accountKey(item)))
     : [];
-  const loading = search.isFetching && !search.isFetchingNextPage;
-  const answersPreviousTerm = query !== debounced || search.isPlaceholderData;
-  const exhausted = !search.hasNextPage;
-  const unreadPage = asked && search.hasNextPage;
+  const { loading, answersPreviousTerm, unreadPage, noMatches } =
+    searchListState(search, { query, debounced, asked, shown: items.length });
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
@@ -69,12 +68,7 @@ export function AccountPicker({
           {t("identities.accounts.failed")}
         </p>
       ) : null}
-      {asked &&
-      search.data &&
-      items.length === 0 &&
-      !loading &&
-      !answersPreviousTerm &&
-      exhausted ? (
+      {noMatches ? (
         <p className="text-sm text-muted-foreground">
           {t("identities.accounts.no_matches")}
         </p>
@@ -129,15 +123,7 @@ function AccountOption({
     // WORKAROUND: a <button> may not nest the copy control and blocks text selection.
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onPick();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onPick();
-      }}
+      {...rowActivation(onPick)}
       aria-label={[
         label,
         item.source,

@@ -5,6 +5,11 @@
   "timezone": "UTC",
   "concurrencyPolicy": "Forbid",
   "startingDeadlineSeconds": 300,
+  "workflowMetadata": {
+    "labels": {
+      "insight.cyberfabric.com/sync-instance": "example-connector-example-sync"
+    }
+  },
   "workflowSpec": {
     "serviceAccountName": "insight-reconcile",
     "workflowTemplateRef": {
@@ -12,6 +17,10 @@
     },
     "arguments": {
       "parameters": [
+        {
+          "name": "sync_dedup",
+          "value": "true"
+        },
         {
           "name": "connection_name",
           "value": "example-connector-main-example-conn"

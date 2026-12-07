@@ -9,7 +9,7 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
     let paths = json["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paths object missing"))?;
-    assert_eq!(paths.len(), 5);
+    assert_eq!(paths.len(), 7);
     for (path, operation_id) in [
         (
             "/v1/connector-health",
@@ -102,5 +102,30 @@ fn openapi_document_preserves_the_moved_operations() -> anyhow::Result<()> {
         schemas["ScheduleStatus"]["enum"],
         serde_json::json!(["applied", "pending", "inherited", "paused"])
     );
+    Ok(())
+}
+
+#[test]
+fn openapi_registers_admin_sync_actions() -> anyhow::Result<()> {
+    let paths = serde_json::to_value(super::openapi_document()?)?["paths"].clone();
+    for (path, operation_id) in [
+        (
+            "/v1/connectors/{connector}/{source_id}/syncs",
+            "connectors_api.sync.start",
+        ),
+        (
+            "/v1/connectors/{connector}/{source_id}/syncs/{run_id}/cancel",
+            "connectors_api.sync.cancel",
+        ),
+    ] {
+        let operation = &paths[path]["post"];
+        assert_eq!(operation["operationId"], operation_id);
+        assert!(operation["responses"]["202"].is_object());
+        assert_eq!(
+            operation["security"],
+            serde_json::json!([{ "bearerAuth": [] }])
+        );
+    }
+
     Ok(())
 }

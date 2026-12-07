@@ -29,6 +29,7 @@ import {
 import {
   columnFormula,
   formulaUnit,
+  type MetricAbout,
   type MetricGroup,
   type MetricsRow,
   type SortDirection,
@@ -168,7 +169,7 @@ export function MetricsTable({
                         <ArrowUp className="size-3 shrink-0" aria-hidden />
                       ) : null}
                     </button>
-                    {definition ? <PersonalInfo definition={definition} /> : null}
+                    {definition ? <MetricInfo metric={definition} /> : null}
                   </div>
                 </th>
               );
@@ -319,10 +320,17 @@ function personalFormula(definition: PersonalMetricDefinition): string {
   return unit == null ? word : `${word} · ${unit}`;
 }
 
-function PersonalInfo({ definition }: { definition: PersonalMetricDefinition }) {
+export function MetricInfo({
+  metric,
+  align = "end",
+}: {
+  metric: MetricAbout;
+  align?: "start" | "end";
+}) {
   const { t } = useTranslation();
-  const description = definition.description?.trim();
-  const shared = definition.shared_by;
+  const description = metric.description?.trim();
+  const explanation = metric.explanation?.trim();
+  const shared = metric.shared_by;
 
   return (
     <Popover>
@@ -330,20 +338,26 @@ function PersonalInfo({ definition }: { definition: PersonalMetricDefinition }) 
         render={
           <button
             type="button"
-            aria-label={t("metrics_view.about_metric", { label: definition.label })}
+            aria-label={t("metrics_view.about_metric", { label: metric.label })}
             className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
           />
         }
       >
         <Info className="size-3.5" aria-hidden />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 gap-2 p-3">
-        <PopoverTitle className={TEXT_NAME}>{definition.label}</PopoverTitle>
+      <PopoverContent align={align} className="max-h-80 w-80 gap-2 overflow-y-auto p-3">
+        <PopoverTitle className={TEXT_NAME}>{metric.label}</PopoverTitle>
         {description ? (
           <PopoverDescription className={TEXT_BODY}>{description}</PopoverDescription>
         ) : null}
+        {explanation ? (
+          <div className={TEXT_BODY}>
+            <p className="font-medium">{t("metrics_view.metric_how")}</p>
+            <p className="text-muted-foreground">{explanation}</p>
+          </div>
+        ) : null}
         <p className={cn(TEXT_BODY, "text-muted-foreground")}>
-          {t(`metrics_view.direction.${definition.direction}`)}
+          {t(`metrics_view.direction.${metric.direction}`)}
         </p>
         {shared ? (
           <p className={cn(TEXT_BODY, "text-muted-foreground")}>

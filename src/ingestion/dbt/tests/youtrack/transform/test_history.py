@@ -303,6 +303,42 @@ def test_link_removal_and_readdition_are_separate_intervals(case: Warehouse) -> 
     assert all(r["valid_from_known"] == 0 and r["evidence"] == "observation" for r in rows)
 
 
+def test_links_of_a_long_history_build_under_a_memory_cap(case: Warehouse, monkeypatch: pytest.MonkeyPatch) -> None:
+    # INVARIANT: the cost stays linear in links x versions. A lambda that captures the versions array
+    # copies it per element, and then this issue needs gigabytes.
+    versions, targets, gap = 40, 150, 5
+    case.issue([])
+    case.build()
+    first_observation = "(SELECT min(observed_at) FROM staging.youtrack__issue_observations)"
+    for version in range(1, versions + 1):
+        issues = [{"id": f"issue-{t}", "idReadable": f"EX-{t}"} for t in range(targets) if (t + version) % gap]
+        case.client.command(
+            "INSERT INTO staging.youtrack__issue_observations SELECT * REPLACE ("
+            " concat(unique_key, '-', toString({version:UInt32})) AS unique_key,"
+            " observed_at + toIntervalDay({version:UInt32}) AS observed_at,"
+            " {payload:String} AS payload)"
+            f" FROM staging.youtrack__issue_observations WHERE observed_at = {first_observation}",
+            parameters={
+                "version": version,
+                "payload": json.dumps(
+                    {"links": [{"linkType": {"id": "depends"}, "direction": "OUTWARD", "issues": issues}]}
+                ),
+            },
+        )
+
+    monkeypatch.setenv("DBT_QUERY_MEMORY_BYTES", str(300_000_000))
+    case.build("youtrack__task_links")
+
+    present = [version for version in range(1, versions + 1) if (7 + version) % gap]
+    starts = [version for version in present if version - 1 not in present]
+    assert list(
+        case.rows(
+            "SELECT count() AS spans, countIf(valid_to IS NULL) AS open FROM staging.youtrack__task_links"
+            " WHERE target_id = 'issue-7'"
+        )
+    ) == [{"spans": len(starts), "open": 1}]
+
+
 def test_link_preview_alongside_the_full_set_still_yields_intervals(case: Warehouse) -> None:
     target = {"id": "issue-2", "idReadable": "EX-2"}
     case.issue(

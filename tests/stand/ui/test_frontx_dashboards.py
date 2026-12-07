@@ -73,8 +73,11 @@ def test_turning_on_planned_sections_draws_a_seeded_board_through_frontx(
     admin_dashboard.close_settings()
 
     for widget in board.widgets:
-        expect(admin_dashboard.cell(widget.name), f"the FrontX cell of {widget.id}").to_be_visible()
-        expect(admin_dashboard.card_menu(widget.name)).to_have_count(0)
+        cell = admin_dashboard.cell(widget.name)
+        menu = admin_dashboard.card_menu(widget.name)
+        expect(cell, f"the FrontX cell of {widget.id}").to_be_visible()
+        expect(cell.locator(menu), "the menu belongs to the FrontX cell").to_be_visible()
+        expect(menu, "each widget shows one menu").to_have_count(1)
 
 
 def test_details_opens_the_drilldown_of_a_frontx_cell_for_an_admin(

@@ -27,7 +27,9 @@ function hasScheduledRun(crons: string[], now: Date): boolean {
   }
 }
 
-export function createConnectorScheduleMocks() {
+export function createConnectorScheduleMocks(
+  onSuspensionChanged?: (connector: string, sourceId: string, suspended: boolean) => void
+) {
   const states = new Map<string, MockSchedule>();
   const suspensionChanges = new Set<string>();
   const failures = new Map<string, 400 | 412 | 500 | 503>();
@@ -356,6 +358,7 @@ export function createConnectorScheduleMocks() {
               : "pending";
         state.pending_reason =
           state.status === "pending" ? "different_schedule" : null;
+        onSuspensionChanged?.(connector, sourceId, suspended);
         return reply(state);
       }),
       http.delete(PATH, ({ request, params }) =>

@@ -16,6 +16,7 @@ authenticator-sdk = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
+insight-print-config = { workspace = true }
 
 toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }
@@ -67,3 +68,4 @@ insight-log-context = { workspace = true, features = ["test-support"] }
 p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 tower = { version = "0.5", features = ["util"] }
 serde_yaml = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

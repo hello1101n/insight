@@ -10,9 +10,9 @@ use tokio::sync::{Mutex, OnceCell};
 use toolkit_security::crypto::hash::Sha256;
 
 use crate::engine::metrics::{self, AuthorIndexFailure};
-use crate::engine::read::authors::AuthorRow;
 
 pub use book::AuthorChange;
+pub(crate) use book::Fold;
 pub use cursor::{ChangesCursor, MalformedCursor, format_stamp, ordinal_of_us, parse_instant_us};
 
 use book::{Book, Observation, Window};
@@ -98,11 +98,7 @@ impl AuthorIndex {
             .needs_fold(&refresh.dir_name, &refresh.incarnation, refresh.generation)
     }
 
-    pub async fn record(
-        &self,
-        refresh: Refresh,
-        authors: Option<Vec<AuthorRow>>,
-    ) -> std::io::Result<()> {
+    pub(crate) async fn record(&self, refresh: Refresh, fold: Fold) -> std::io::Result<()> {
         let loaded = self.loaded(&refresh.tenant_id, &refresh.source_id).await;
         let mut loaded = loaded.lock_owned().await;
 
@@ -115,7 +111,7 @@ impl AuthorIndex {
                 incarnation: refresh.incarnation,
                 generation: refresh.generation,
                 fingerprints: refresh.fingerprints,
-                authors,
+                fold,
             };
             let Loaded { shelf, book } = &mut *loaded;
             let applied = book.apply(observation, cursor::now_us());
@@ -206,6 +202,7 @@ fn book_name(tenant_id: &str, source_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::read::authors::AuthorRow;
 
     fn temp_dir(tag: &str) -> PathBuf {
         // nosemgrep: rust.lang.security.temp-dir.temp-dir -- test fixture; names carry pid/counter and hold no secrets
@@ -248,7 +245,7 @@ mod tests {
     }
 
     async fn record(index: &AuthorIndex, refresh: Refresh, authors: Vec<AuthorRow>) {
-        if let Err(e) = index.record(refresh, Some(authors)).await {
+        if let Err(e) = index.record(refresh, Fold::Rows(authors)).await {
             panic!("record: {e}");
         }
     }

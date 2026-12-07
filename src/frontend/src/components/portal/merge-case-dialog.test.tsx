@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -299,6 +299,72 @@ describe("MergeCaseDialog", () => {
 
     expect(screen.getByText("person not found")).toBeInTheDocument();
     expect(toastsOf(hooks.toast.add, "error")).toContainEqual(expect.objectContaining({ title: "person not found", description: "2 accounts had already moved." }));
+  });
+
+  it("names what had already moved when a later call is refused", async () => {
+    hooks.merge.mutateAsync
+      .mockResolvedValueOnce(applied(2))
+      .mockResolvedValueOnce({
+        applied: 0,
+        already_decided: 0,
+        items: [{ ...ACCOUNT, outcome: "refused" }],
+      } satisfies CorrectionResponse);
+    render(
+      <MergeCaseDialog
+        survivor={BOB}
+        absorbed={[CAROL, DAN]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(confirm());
+
+    expect(screen.getByText(/1 account was refused/i)).toBeInTheDocument();
+    expect(toastsOf(hooks.toast.add, "error")).toEqual([
+      expect.objectContaining({
+        title: "1 account was refused — it kept its binding.",
+        description: "2 accounts had already moved.",
+      }),
+    ]);
+  });
+
+  it("still reports a failure by toast once the dialog is gone", async () => {
+    const { IdentityApiError } = await import("@/api/identity-client");
+    let landFirst: (result: CorrectionResponse) => void = () => {};
+    hooks.merge.mutateAsync
+      .mockImplementationOnce(
+        () =>
+          new Promise<CorrectionResponse>((resolve) => (landFirst = resolve)),
+      )
+      .mockRejectedValueOnce(
+        new IdentityApiError(400, {
+          context: {
+            field_violations: [
+              { field: "source_person_id", description: "person not found" },
+            ],
+          },
+        }),
+      );
+    const view = render(
+      <MergeCaseDialog
+        survivor={BOB}
+        absorbed={[CAROL, DAN]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(confirm());
+    view.unmount();
+    landFirst(applied(2));
+
+    await waitFor(() =>
+      expect(toastsOf(hooks.toast.add, "error")).toEqual([
+        expect.objectContaining({
+          title: "person not found",
+          description: "2 accounts had already moved.",
+        }),
+      ]),
+    );
   });
 
   it("reports a refusal by toast and keeps the dialog open", async () => {
