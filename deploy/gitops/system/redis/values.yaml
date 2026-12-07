@@ -25,8 +25,8 @@ image:
   registry: docker.io
   repository: bitnamilegacy/redis
 
-# Standalone (no replicas) — analytics only needs a cache; a Redis
-# failover topology adds complexity without buying much for this use.
+# Standalone (no replicas) — a Redis failover topology adds complexity
+# without buying much here.
 # Flip in a per-env overlay (architecture: replication, replica: …) if
 # a customer requires HA.
 architecture: standalone

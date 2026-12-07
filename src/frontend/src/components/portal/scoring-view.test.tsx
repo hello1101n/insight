@@ -17,8 +17,11 @@ const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false },
   listArgs: [] as unknown[][],
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
-  definitions: {} as Record<string, { description: string | null; explanation: string | null }>,
-  personal: [] as Array<{ metric_key: string; description: string | null; explanation: string | null }>,
+  definitions: {} as Record<
+    string,
+    { description: string | null; explanation: string | null; drilldown?: { granularity: string[] } }
+  >,
+  personal: [] as Array<{ metric_key: string; label?: string; description: string | null; explanation: string | null }>,
 }));
 
 vi.mock("@/queries/scoring", () => ({
@@ -36,6 +39,23 @@ vi.mock("@/queries/metric-definitions", () => ({
 vi.mock("@/queries/metrics-view", () => ({
   usePersonalMetricDefinitions: () => ({ data: mocks.personal }),
 }));
+
+vi.mock("@/components/portal/personal-records-dialog", () => ({
+  PersonalRecordsDialog: ({
+    target,
+    range,
+  }: {
+    target: { metric: { label: string }; personId: string; personName: string; value: string } | null;
+    range: { from: string; to: string };
+  }) =>
+    target ? (
+      <div role="dialog" aria-label={target.metric.label}>
+        {`${target.personId} ${target.personName} ${target.value} ${range.from}..${range.to}`}
+      </div>
+    ) : null,
+}));
+
+import { EvidenceDialogContext } from "@/components/metric-evidence-context";
 
 import { ScoringScreen } from "./scoring-view";
 
@@ -225,6 +245,84 @@ describe("ScoringScreen", () => {
     expect(
       screen.getByText("Median percentage of open-to-merge time elapsed before the first submitted review."),
     ).toBeInTheDocument();
+  });
+
+  it("opens the records behind a metric on a person's work profile", async () => {
+    const user = userEvent.setup();
+    const openEvidenceTargets = vi.fn();
+    portalRouter.set({ focus: REPORT });
+    mocks.definitions["git.review_wait_share"]!.drilldown = { granularity: ["event"] };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(
+      <EvidenceDialogContext.Provider
+        value={{ openEvidence: vi.fn(), openEvidenceTargets, openEvidencePeople: vi.fn() }}
+      >
+        <ScoringScreen person={MANAGER} />
+      </EvidenceDialogContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
+
+    expect(openEvidenceTargets).toHaveBeenCalledTimes(1);
+    expect(openEvidenceTargets.mock.calls[0][0]).toEqual([
+      {
+        label: "Review wait",
+        selection: {
+          metric_key: "git.review_wait_share",
+          entity: { type: "person", id: REPORT },
+          period: { from: "2026-06-06", to: "2026-07-06" },
+          filters: [],
+          display_dimensions: [],
+        },
+      },
+    ]);
+  });
+
+  it("opens the records of a personal metric on a person's work profile", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const personal = detail();
+    personal.person.pillars[0].factors[0] = {
+      ...personal.person.pillars[0].factors[0],
+      label: "Tasks shipped",
+      source: { kind: "personal", metric_id: "7b0c3d1e-0000-4000-8000-000000000009" },
+    };
+    mocks.personal = [
+      {
+        metric_key: "personal.7b0c3d1e-0000-4000-8000-000000000009",
+        label: "Tasks shipped",
+        description: "Tasks I shipped",
+        explanation: null,
+      },
+    ];
+    mocks.detail = { data: personal, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "Records behind Tasks shipped" }));
+
+    expect(screen.getByRole("dialog", { name: "Tasks shipped" })).toHaveTextContent(
+      `${REPORT} Bea Report`,
+    );
+    expect(screen.getByRole("dialog", { name: "Tasks shipped" })).toHaveTextContent("2026-06-06..2026-07-06");
+  });
+
+  it("keeps a metric value as plain text when the metric has no records", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(
+      <EvidenceDialogContext.Provider
+        value={{ openEvidence: vi.fn(), openEvidenceTargets: vi.fn(), openEvidencePeople: vi.fn() }}
+      >
+        <ScoringScreen person={MANAGER} />
+      </EvidenceDialogContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+
+    expect(screen.queryByRole("button", { name: "Records behind Review wait" })).toBeNull();
   });
 
   it("explains a personal metric with its own description", async () => {

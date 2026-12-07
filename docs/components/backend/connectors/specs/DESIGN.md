@@ -181,7 +181,7 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
-| Intensity read | `api/ingestion.rs` moved as is: `insight.bronze_insert_events`, 4-permit semaphore, per-query limits `with_query_max_threads(4)`, `with_query_max_memory_bytes(1_610_612_736)` |
+| Intensity read | `api/ingestion.rs`: `insight.bronze_insert_events` through `Client::scoped`, so the caller sees only the rows of its tenant. Every bronze row must carry a tenant, and the dbt `bronze_tenant` guard rejects a NULL one. A row with a NULL tenant counts for no tenant; 4-permit semaphore, per-query limits `with_query_max_threads(4)`, `with_query_max_memory_bytes(1_610_612_736)` |
 | Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
 | Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
 

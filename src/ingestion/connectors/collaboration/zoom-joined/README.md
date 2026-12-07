@@ -48,4 +48,5 @@ first data request.
 Gold shows external meetings as meeting kind `zoom_external`. The dbt models
 are in the `zoom` connector. `zoom__collab_meeting_activity` reads
 `joined_meetings`, so it also has the tag `zoom-joined`: the hourly pipeline
-selects `tag:zoom-joined+`.
+selects `tag:zoom-joined+`. `zoom__guest_identity_inputs` reads that model, so
+it has the tag too.

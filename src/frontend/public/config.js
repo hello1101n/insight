@@ -1,1 +1,1 @@
-window.__INSIGHT_CONFIG__ = { nav: { planned: [] } };
+window.__INSIGHT_CONFIG__ = { nav: { planned: ["zone:people/item:roster"] } };

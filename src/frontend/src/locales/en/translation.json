@@ -1230,6 +1230,7 @@
     "people_count": "{{count}} people",
     "exit_compare": "Exit compare",
     "about_metric": "About {{label}}",
+    "metric_how": "How it is calculated",
     "shared_by": "Shared by {{name}}, {{date}}",
     "direction": {
       "higher_is_better": "Higher is better",
@@ -1273,6 +1274,7 @@
     "org_relative": "org-relative · {{period}}",
     "of_100": "of 100",
     "person_title": "Work profile · {{name}}",
+    "open_records": "Records behind {{label}}",
     "rank_column": "Rank",
     "loading": "Loading scores.",
     "load_failed": "The scores could not be loaded.",

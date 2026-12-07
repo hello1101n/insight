@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use authenticator_sdk::Bearer;
@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::extract::Extension;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, Response};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
@@ -16,14 +16,14 @@ use super::AppState;
 use crate::api::error::MetricError;
 use crate::domain::metric_access::authorize_tenant_metrics;
 use crate::domain::metric_drilldown::{
-    EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow, MAX_EXPORT_BYTES, MAX_EXPORT_ROWS,
-    MetricDrilldownColumn, MetricDrilldownEntity, MetricDrilldownExportFormat,
-    MetricDrilldownExportRequest, MetricDrilldownRequest, MetricDrilldownResponse,
-    MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown, ValidatedMetricDrilldown,
-    build_export, build_response, compile_query, decode_evidence_rows, export_filename,
-    export_internal, export_limit, parse_person_entity, parse_person_ids, presentation,
-    presents_person, validate_export_request, validate_request, verify_evidence_snapshot,
-    with_evidence_query_limits,
+    AuthorizedEntity, EVIDENCE_QUERY_TIMEOUT_SECS, EvidencePlan, EvidenceQueryRow,
+    MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, MetricDrilldownColumn, MetricDrilldownEntity,
+    MetricDrilldownExportFormat, MetricDrilldownExportRequest, MetricDrilldownRequest,
+    MetricDrilldownResponse, MetricDrilldownRow, MetricDrilldownSelection, ValidatedDrilldown,
+    ValidatedMetricDrilldown, build_export, build_response, compile_query, decode_evidence_rows,
+    export_filename, export_internal, export_limit, parse_person_entity, parse_person_ids,
+    presentation, presents_person, validate_export_request, validate_request,
+    verify_evidence_snapshot, with_evidence_query_limits,
 };
 use crate::domain::not_ready::NotReadyReason;
 use crate::domain::person_visibility::authorize_person_ids;
@@ -36,12 +36,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(EVIDENCE_QUERY_TIMEOUT_SECS)
 const EXPORT_TIMEOUT: Duration = Duration::from_mins(1);
 const EXPORT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 const QUERY_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_CONCURRENT_EXPORTS: usize = 2;
-const MAX_CONCURRENT_QUERIES: usize = 8;
-static EXPORT_SEMAPHORE: LazyLock<Semaphore> =
-    LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_EXPORTS));
-static QUERY_SEMAPHORE: LazyLock<Semaphore> =
-    LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_QUERIES));
+pub(crate) const MAX_CONCURRENT_EXPORTS: usize = 2;
+pub(crate) const MAX_CONCURRENT_QUERIES: usize = 8;
 
 pub async fn query_metric_drilldown(
     Extension(state): Extension<Arc<AppState>>,
@@ -50,9 +46,9 @@ pub async fn query_metric_drilldown(
     Json(req): Json<MetricDrilldownRequest>,
 ) -> Result<Json<MetricDrilldownResponse>, CanonicalError> {
     let started = Instant::now();
-    authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
+    let entity = authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
 
-    let mut req = match validate_request(&state.db, &state.ch, &ctx, req).await? {
+    let mut req = match validate_request(&state.db, &state.ch, &ctx, entity, req).await? {
         ValidatedDrilldown::Ready(req) => *req,
         ValidatedDrilldown::NotReady(page) => {
             return Ok(Json(MetricDrilldownResponse::not_ready(
@@ -94,13 +90,20 @@ pub async fn export_metric_drilldown(
     Json(req): Json<MetricDrilldownExportRequest>,
 ) -> Result<Response<Body>, CanonicalError> {
     let started = Instant::now();
-    authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
+    let entity = authorize_metric_entity(&state, &ctx, &headers, &req.entity).await?;
 
-    let permit = acquire_export_permit().await?;
+    let permit = acquire_export_permit(&state.drilldown_exports).await?;
     let deadline = tokio::time::Instant::now() + EXPORT_TIMEOUT;
 
-    let validated =
-        validate_export_request(&state.db, &state.ch, &ctx, &req, MAX_EXPORT_ROWS + 1).await?;
+    let validated = validate_export_request(
+        &state.db,
+        &state.ch,
+        &ctx,
+        entity,
+        &req,
+        MAX_EXPORT_ROWS + 1,
+    )
+    .await?;
     let mut validated = match validated {
         ValidatedDrilldown::Ready(validated) => *validated,
         ValidatedDrilldown::NotReady(page) => {
@@ -181,10 +184,10 @@ async fn roster_names(
     // INVARIANT: the permit is held across the awaited lookup below — the hold
     // is this endpoint's share of MAX_CONCURRENT_QUERIES, which the identity
     // scan belongs to as much as the evidence read does.
-    let _permit = acquire_query_permit().await?;
+    let _permit = acquire_query_permit(&state.drilldown_queries).await?;
     let names = tokio::time::timeout(
         QUERY_TIMEOUT,
-        person_names::lookup_bounded(&state.ch, ctx, &ids, with_evidence_query_limits),
+        person_names::lookup_bounded_or_empty(&state.ch, ctx, &ids, with_evidence_query_limits),
     )
     .await
     .unwrap_or_else(|_| {
@@ -224,14 +227,16 @@ async fn authorize_metric_entity(
     ctx: &SecurityContext,
     headers: &HeaderMap,
     entity: &MetricDrilldownEntity,
-) -> Result<(), CanonicalError> {
+) -> Result<AuthorizedEntity, CanonicalError> {
     match entity {
         MetricDrilldownEntity::Tenant {} => {
-            authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)
+            authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
         }
-        MetricDrilldownEntity::Unknown => Err(MetricError::invalid_argument()
-            .with_field_violation("entity.type", "unsupported entity type", "INVALID")
-            .create()),
+        MetricDrilldownEntity::Unknown => {
+            return Err(MetricError::invalid_argument()
+                .with_field_violation("entity.type", "unsupported entity type", "INVALID")
+                .create());
+        }
         MetricDrilldownEntity::Person { .. } => {
             let (_, person_id) = parse_person_entity(entity)?;
 
@@ -241,7 +246,7 @@ async fn authorize_metric_entity(
                 &Bearer::forwarded(headers)?,
                 &[person_id],
             )
-            .await
+            .await?;
         }
         MetricDrilldownEntity::Persons { .. } => {
             let person_ids = parse_person_ids(entity)?;
@@ -252,20 +257,23 @@ async fn authorize_metric_entity(
                 &Bearer::forwarded(headers)?,
                 &person_ids,
             )
-            .await
+            .await?;
         }
     }
+    Ok(AuthorizedEntity::granted(entity))
 }
 
-async fn acquire_export_permit() -> Result<tokio::sync::SemaphorePermit<'static>, CanonicalError> {
+async fn acquire_export_permit(
+    slots: &Arc<Semaphore>,
+) -> Result<OwnedSemaphorePermit, CanonicalError> {
     // INVARIANT: the caller holds this permit across validation, fetch, and the
     // blocking serialization — the hold is the MAX_CONCURRENT_EXPORTS cap.
-    tokio::time::timeout(EXPORT_ACQUIRE_TIMEOUT, EXPORT_SEMAPHORE.acquire())
+    tokio::time::timeout(EXPORT_ACQUIRE_TIMEOUT, Arc::clone(slots).acquire_owned())
         .await
         .map_err(|_| {
             tracing::warn!(
                 capacity = MAX_CONCURRENT_EXPORTS,
-                available = EXPORT_SEMAPHORE.available_permits(),
+                available = slots.available_permits(),
                 "metric drilldown export capacity exhausted"
             );
             export_busy()
@@ -273,13 +281,13 @@ async fn acquire_export_permit() -> Result<tokio::sync::SemaphorePermit<'static>
         .map_err(|_| export_busy())
 }
 
-async fn acquire_query_permit() -> Result<tokio::sync::SemaphorePermit<'static>, CanonicalError> {
-    tokio::time::timeout(QUERY_ACQUIRE_TIMEOUT, QUERY_SEMAPHORE.acquire())
+async fn acquire_query_permit(slots: &Semaphore) -> Result<SemaphorePermit<'_>, CanonicalError> {
+    tokio::time::timeout(QUERY_ACQUIRE_TIMEOUT, slots.acquire())
         .await
         .map_err(|_| {
             tracing::warn!(
                 capacity = MAX_CONCURRENT_QUERIES,
-                available = QUERY_SEMAPHORE.available_permits(),
+                available = slots.available_permits(),
                 "metric drilldown query capacity exhausted"
             );
             query_busy()
@@ -343,7 +351,7 @@ fn enforce_export_row_limit(rows: usize) -> Result<(), CanonicalError> {
 }
 
 async fn serialize_export(
-    permit: tokio::sync::SemaphorePermit<'static>,
+    permit: OwnedSemaphorePermit,
     format: MetricDrilldownExportFormat,
     columns: Vec<MetricDrilldownColumn>,
     rows: Vec<MetricDrilldownRow>,
@@ -380,7 +388,7 @@ fn export_name(
 }
 
 async fn empty_export(
-    permit: tokio::sync::SemaphorePermit<'static>,
+    permit: OwnedSemaphorePermit,
     format: MetricDrilldownExportFormat,
     columns: Vec<MetricDrilldownColumn>,
     plan: &EvidencePlan,
@@ -469,7 +477,7 @@ async fn fetch_rows_inner(
 ) -> Result<EvidenceRead, CanonicalError> {
     // INVARIANT: the permit is held across the awaited ClickHouse execution and
     // byte collection below — the hold is the MAX_CONCURRENT_QUERIES cap.
-    let _permit = acquire_query_permit().await?;
+    let _permit = acquire_query_permit(&state.drilldown_queries).await?;
     let (sql, params) = compile_query(req)?;
     let scoped = state
         .ch
@@ -655,12 +663,13 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn export_permits_refuse_past_the_concurrency_cap() {
+        let slots = Arc::new(Semaphore::new(MAX_CONCURRENT_EXPORTS));
         let mut held = Vec::new();
         for _ in 0..MAX_CONCURRENT_EXPORTS {
-            held.extend(acquire_export_permit().await.ok());
+            held.extend(acquire_export_permit(&slots).await.ok());
         }
         assert_eq!(held.len(), MAX_CONCURRENT_EXPORTS);
-        let refused = acquire_export_permit()
+        let refused = acquire_export_permit(&slots)
             .await
             .err()
             .map(|error| error.status_code());
@@ -669,17 +678,18 @@ mod tests {
             Some(axum::http::StatusCode::TOO_MANY_REQUESTS.as_u16())
         );
         drop(held);
-        assert!(acquire_export_permit().await.is_ok());
+        assert!(acquire_export_permit(&slots).await.is_ok());
     }
 
     #[tokio::test(start_paused = true)]
     async fn query_permits_refuse_past_the_concurrency_cap() {
+        let slots = Semaphore::new(MAX_CONCURRENT_QUERIES);
         let mut held = Vec::new();
         for _ in 0..MAX_CONCURRENT_QUERIES {
-            held.extend(acquire_query_permit().await.ok());
+            held.extend(acquire_query_permit(&slots).await.ok());
         }
         assert_eq!(held.len(), MAX_CONCURRENT_QUERIES);
-        let refused = acquire_query_permit()
+        let refused = acquire_query_permit(&slots)
             .await
             .err()
             .map(|error| error.status_code());
@@ -688,7 +698,7 @@ mod tests {
             Some(axum::http::StatusCode::TOO_MANY_REQUESTS.as_u16())
         );
         drop(held);
-        assert!(acquire_query_permit().await.is_ok());
+        assert!(acquire_query_permit(&slots).await.is_ok());
     }
 
     #[test]

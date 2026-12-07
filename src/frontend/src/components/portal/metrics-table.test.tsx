@@ -268,6 +268,32 @@ describe("MetricsTable header", () => {
   });
 });
 
+describe("MetricsTable info button", () => {
+  it("offers no info button on a built-in column, even one with a description", () => {
+    const days = {
+      ...metaFor("collab.meeting_hours"),
+      label: "Active days",
+      description: "Days with at least one commit.",
+      explanation: "A day counts once, however many commits it has.",
+      period: { view: "period", values: [] },
+    } as NormalizedMetricResult;
+    render(
+      <MetricsTable
+        rows={[]}
+        groups={[{ family: "collab", name: "Collaboration", keys: ["collab.days"] }]}
+        byKey={new Map([["collab.days", days]])}
+        roles={new Map()}
+        sort={null}
+        onSort={vi.fn()}
+        onToggle={vi.fn()}
+        onScope={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: "About Active days" })).not.toBeInTheDocument();
+  });
+});
+
 describe("MetricsTable duration cell", () => {
   it("writes a duration under an hour as minutes only", () => {
     const hours = {

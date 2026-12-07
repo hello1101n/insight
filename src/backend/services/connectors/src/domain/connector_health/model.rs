@@ -177,7 +177,7 @@ impl AppliedSchedule {
         };
         Some(Self {
             crons,
-            timezone: label(timezone),
+            timezone: none_if_empty(timezone),
             origin,
             suspended,
         })
@@ -284,7 +284,7 @@ pub(crate) fn stamp(moment: DateTime<Utc>) -> String {
     moment.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn label(value: String) -> Option<String> {
+fn none_if_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
@@ -304,8 +304,8 @@ impl From<ConnectorSummary> for ConnectorHealth {
     fn from(summary: ConnectorSummary) -> Self {
         Self {
             connector: summary.instance.connector,
-            tenant_id: label(summary.instance.tenant_id),
-            source_id: label(summary.instance.source_id),
+            tenant_id: none_if_empty(summary.instance.tenant_id),
+            source_id: none_if_empty(summary.instance.source_id),
             configured: summary.configured,
             schedule: summary.schedule,
             schedule_request: None,

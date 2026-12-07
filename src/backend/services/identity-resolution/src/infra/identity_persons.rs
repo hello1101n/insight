@@ -114,6 +114,8 @@ fn layout_of(keys: &TableKeys, columns: &[TableColumn]) -> Layout {
     }
 }
 
+// SAFETY: reads go through `system_query`: the persons-sync job, not a request, reads back
+// the partitions it writes, for one tenant or for all of them.
 pub struct ClickHouseIdentityPersonsWriter {
     client: Client,
     target: String,
