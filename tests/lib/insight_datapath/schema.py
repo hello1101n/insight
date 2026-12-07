@@ -45,6 +45,7 @@ DATABASES = (
     "product_usage",
     "ingestion_history",
     "insight_datasets",
+    "dbt_test__audit",
 )
 
 

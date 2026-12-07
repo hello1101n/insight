@@ -59,7 +59,8 @@ source "$SCRIPT_DIR/lib/ch-topology.sh"
 # sources, `presentation` the writable namespace for saved results (#1964),
 # `product_usage` adoption events (#2573), `ingestion_history` what the sweep
 # copies out of the data mover, `insight_datasets` the record tables
-# insight-v3-core declares a dataset into.
+# insight-v3-core declares a dataset into, `dbt_test__audit` the failing rows
+# a `store_failures` test keeps.
 DATABASES=(
   "${CLICKHOUSE_DATABASE}"
   staging
@@ -70,6 +71,7 @@ DATABASES=(
   product_usage
   ingestion_history
   insight_datasets
+  dbt_test__audit
 )
 
 # Nothing is created or granted until the server can serve the topology the

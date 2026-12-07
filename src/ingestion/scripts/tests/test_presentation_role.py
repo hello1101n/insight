@@ -165,9 +165,10 @@ def test_presentation_is_create_insert_only(probe) -> None:
         "DROP TABLE presentation.scratch",
         "TRUNCATE TABLE presentation.scratch",
         "ALTER TABLE presentation.scratch ADD COLUMN y UInt8",
+        "CREATE DATABASE IF NOT EXISTS presentation",
     ):
         ok, resp = probe(sql)
-        assert not ok, f"presentation must reject destructive DDL: {sql!r}"
+        assert not ok, f"presentation must reject database DDL and destructive DDL: {sql!r}"
         assert "ACCESS_DENIED" in resp, resp
 
 

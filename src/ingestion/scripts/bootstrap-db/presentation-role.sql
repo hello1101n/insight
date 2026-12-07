@@ -16,7 +16,10 @@ GRANT SELECT ON identity.* TO presentation_ro;
 GRANT SELECT ON insight.* TO presentation_ro;
 
 -- presentation (writable): no destructive DDL.
-GRANT SELECT, INSERT, CREATE ON presentation.* TO presentation_ro;
+-- INVARIANT: no bare CREATE: it includes CREATE DATABASE, and create-databases.sh owns the database.
+GRANT SELECT, INSERT, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY ON presentation.* TO presentation_ro;
+-- INVARIANT: repairs releases without #4445 (main before 0.7.253); delete once every CH_FLOOR_RELEASES release runs it.
+REVOKE CREATE DATABASE ON presentation.* FROM presentation_ro;
 
 -- product_usage (append-only): adoption events (#2573). No CREATE — the table
 -- comes from migrations/20260816000000_usage-events.sql. SELECT serves the

@@ -29,6 +29,7 @@ and holds both replicas to the row counts the standalone install had.
 - [Step 2 — Stop the writers](#step-2--stop-the-writers)
 - [Step 3 — Access storage](#step-3--access-storage)
 - [Step 4 — Convert the owned databases](#step-4--convert-the-owned-databases)
+  - [A cluster converted with nine owned databases](#a-cluster-converted-with-nine-owned-databases)
 - [Step 5 — Convert the bronze databases](#step-5--convert-the-bronze-databases)
 - [Step 6 — Deploy with the pair set, and compare the replicas](#step-6--deploy-with-the-pair-set-and-compare-the-replicas)
 - [Step 7 — Resume the writers and drop the copies](#step-7--resume-the-writers-and-drop-the-copies)
@@ -44,7 +45,7 @@ conversion has to leave each database as if that creator had made it:
 
 | Database | Standalone | Cluster mode |
 | --- | --- | --- |
-| the nine the release owns: `staging`, `silver`, `identity`, `config`, `product_usage`, `ingestion_history`, `insight_datasets`, the app database (`clickhouse.database`, gold) and `presentation` | `Atomic`, created on one node; plain `MergeTree` / `ReplacingMergeTree` tables | `ENGINE = Replicated(...)`, created `ON CLUSTER`, so every later DDL replays on every replica; `Replicated*` tables |
+| the ten the release owns: `staging`, `silver`, `identity`, `config`, `product_usage`, `ingestion_history`, `insight_datasets`, the app database (`clickhouse.database`, gold), `presentation` and `dbt_test__audit` | `Atomic`, created on one node; plain `MergeTree` / `ReplacingMergeTree` tables | `ENGINE = Replicated(...)`, created `ON CLUSTER`, so every later DDL replays on every replica; `Replicated*` tables |
 | every `bronze_<connector>` the Airbyte destination creates | `Atomic` on one node; plain tables | still `Atomic`, but created `ON CLUSTER` on every replica; `Replicated*` tables, each DDL carrying `ON CLUSTER` |
 | the Bronze destination's own database (`ingestion.reconcile.destinationDatabase`) | the app database | `default`, `Atomic` on every replica |
 | SQL-created roles and users (`presentation`, `grafana`, the MCP reader, and the service users in the chart README table) | the node's local access directory | a replicated access directory in Keeper, or provisioned by the operator on every replica |
@@ -79,7 +80,7 @@ before anything else.
 | Keeper is reachable | a `<zookeeper>` (or `<keeper_server>`) section on every node, pointing at one Keeper ensemble | `SELECT count() FROM system.zookeeper WHERE path = '/'` answers on every node |
 | `{shard}` and `{replica}` are defined | `<macros>` on every node, unique per replica | `SELECT * FROM system.macros` on every node |
 | access storage is replicated | step 3 | `SELECT type FROM system.user_directories` lists `replicated` |
-| every owned database is `Replicated` or absent | step 4; one of the nine that still stands as `Atomic` is refused by name | `SELECT name, engine FROM system.databases WHERE name IN (<the nine>)` shows `Replicated` or no row |
+| every owned database is `Replicated` or absent | step 4; one of the ten that still stands as `Atomic` is refused by name | `SELECT name, engine FROM system.databases WHERE name IN (<the ten>)` shows `Replicated` or no row |
 | every owned database is complete | step 4 again: a `Replicated` database must have joined every replica the cluster lists, unless its `CREATE DATABASE` is still queued in `system.distributed_ddl_queue` for an inactive host; a replica it never reached answers every read empty | `SELECT count() FROM system.zookeeper WHERE path = '<keeper path>/replicas'` equals the replica count, the path being the first argument of the database's `engine_full` in `system.databases` |
 | every bronze table is `Replicated*` | step 5; the probe runs on every replica as the deploy user (`clickhouse.username`), which needs `REMOTE ON *.*` and `SHOW` on every `bronze_*` table (a full-access admin has both) | `SHOW GRANTS` for the deploy user lists `REMOTE ON *.*` and a `SHOW` that covers `bronze_*`, or `GRANT ALL ON *.*` |
 | — | a load-balancer endpoint for `clickhouse.host` once the install is clustered. Until step 6 every command here reaches the standalone node directly, never the balancer. | — |
@@ -96,7 +97,7 @@ and [`macros-ch2.xml`](../../src/ingestion/tests/cluster-rig/config/macros-ch2.x
 Adding `<zookeeper>`, `<macros>`, `<remote_servers>` or the access storage of
 step 3 to the standalone node takes a server restart; plan it into the window.
 The other replicas must hold none of the Insight databases, neither one of the
-nine nor a `bronze_*`: the script's `CREATE DATABASE ... ON CLUSTER` has no
+ten nor a `bronze_*`: the script's `CREATE DATABASE ... ON CLUSTER` has no
 `IF NOT EXISTS`, so a replica that already has the name fails that database's
 conversion.
 
@@ -209,14 +210,14 @@ where the server requires it for `ON CLUSTER` DDL
 (`on_cluster_queries_require_cluster_grant`). A full-access admin holds them
 all.
 
-Run it over the nine owned databases in this order, which is the order the
+Run it over the ten owned databases in this order, which is the order the
 views between them read (a view is validated against what it reads when it is
-created); the last but one is the app database named by `clickhouse.database`,
+created); the third from the end is the app database named by `clickhouse.database`,
 substitute it:
 
 ```sh
 src/ingestion/scripts/convert-database-to-cluster.sh \
-  staging silver identity config product_usage ingestion_history insight_datasets <clickhouse.database> presentation
+  staging silver identity config product_usage ingestion_history insight_datasets <clickhouse.database> presentation dbt_test__audit
 ```
 
 For each database, the script:
@@ -262,6 +263,20 @@ unless set.
 
 The `standalone_<name>` databases stay on the node. They are the rollback
 until step 7 drops them.
+
+### A cluster converted with nine owned databases
+
+A cluster converted before release 0.7.253 can hold `dbt_test__audit` as an
+`Atomic` database. The deploy then refuses that database by name. It holds
+only the failing rows of the last dbt test run. Drop it on every replica, then
+deploy again:
+
+```sql
+DROP DATABASE IF EXISTS dbt_test__audit ON CLUSTER <clusterName> SYNC;
+```
+
+The deploy creates it as `Replicated`. The next dbt test run writes its rows
+again.
 
 ## Step 5 — Convert the bronze databases
 
@@ -363,7 +378,8 @@ SELECT database, name, groupArray((hostName(), total_rows)) AS rows_per_replica
 FROM clusterAllReplicas('<clusterName>', system.tables)
 WHERE endsWith(engine, 'MergeTree')
   AND (database IN ('staging', 'silver', 'identity', 'config', 'product_usage',
-                    'ingestion_history', 'insight_datasets', '<clickhouse.database>', 'presentation')
+                    'ingestion_history', 'insight_datasets', '<clickhouse.database>', 'presentation',
+                    'dbt_test__audit')
        OR startsWith(database, 'bronze_'))
 GROUP BY database, name
 HAVING uniqExact(total_rows) > 1
@@ -427,7 +443,7 @@ every converted database, not only flipping the pair off.
 
 While the `standalone_<name>` copies exist and the writers have not resumed
 (step 7), on the standalone node, for each database the script converted —
-the owned nine and every bronze one it was given:
+the owned ten and every bronze one it was given:
 
 ```sql
 DROP DATABASE <name> ON CLUSTER <clusterName>;
