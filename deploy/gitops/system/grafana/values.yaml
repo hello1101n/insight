@@ -12033,7 +12033,13 @@ alerting:
                                    WHERE event = 'sweep.completed')
               ),
               landed AS (
-                  SELECT _database AS db, max(_airbyte_extracted_at) AS last_row
+                  -- INVARIANT: each table a connector writes into the namespace of another
+                  -- connector gets one arm. tests/datapath/meta/test_stale_alert_maps_shared_streams.py
+                  -- compares the arms with the descriptors.
+                  SELECT multiIf(
+                          (_database, _table) = ('bronze_zoom', 'joined_meetings'), 'bronze_zoom_joined',
+                          _database) AS db,
+                      max(_airbyte_extracted_at) AS last_row
                   FROM merge(REGEXP('^bronze_'), '.*')
                   -- Slack answers a refused admin.analytics.getFile day with HTTP 200
                   -- {"ok":false}; the sync stores it as an all-NULL row keyed
@@ -12043,7 +12049,7 @@ alerting:
                     -- and would hide a stalled Activity. `users_details` is the main stream on
                     -- B+ and Enterprise, `messages` on Free and Pro.
                     AND (_database != 'bronze_slack' OR _table IN ('users_details', 'messages'))
-                  GROUP BY _database
+                  GROUP BY db
               ),
               first_seen AS (
                   SELECT connector, min(ts) AS since FROM ingestion_history.sync_events
