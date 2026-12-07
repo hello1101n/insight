@@ -69,8 +69,7 @@ if [[ "$CLICKHOUSE_SYNC_PASSWORD" == *$'\n'* || "$CLICKHOUSE_SYNC_PASSWORD" == *
   exit 1
 fi
 
-password="${CLICKHOUSE_SYNC_PASSWORD//\\/\\\\}"
-password="${password//\'/\\\'}"
+password="$(ch_string_literal "${CLICKHOUSE_SYNC_PASSWORD}")"
 database="${CLICKHOUSE_DATABASE//\\/\\\\}"
 database="${database//\`/\\\`}"
 settings="max_memory_usage_for_user = $total CONST, memory_usage_overcommit_max_wait_microseconds = 0"
@@ -80,7 +79,7 @@ if [[ -n "$per_query" ]]; then
     max_bytes_before_external_group_by = $spill, max_bytes_before_external_sort = $spill,
     max_bytes_ratio_before_external_group_by = 0, max_bytes_ratio_before_external_sort = 0"
 fi
-auth="IDENTIFIED WITH sha256_password BY '$password'"
+auth="IDENTIFIED WITH sha256_password BY $password"
 
 printf 'CREATE USER IF NOT EXISTS `%s` %s SETTINGS %s' "$user" "$auth" "$settings" | _ch_http_query
 if ! login_error="$(printf 'SELECT 1' | CLICKHOUSE_USER="$user" CLICKHOUSE_PASSWORD="$CLICKHOUSE_SYNC_PASSWORD" _ch_http_query 2>/dev/null)"; then
