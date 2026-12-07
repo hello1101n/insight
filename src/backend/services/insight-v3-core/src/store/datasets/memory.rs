@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::domain::datasets::{
     Attempt, Dataset, DatasetPage, DatasetStoreError, Datasets, Finish, Held, Lease,
-    OperationToken, Owning, Refused, Taken, Taking, finishing, taking,
+    OperationToken, Owning, Refused, Replaced, Taken, Taking, finishing, taking,
 };
 use crate::domain::definition::{DefinitionId, Page};
 use crate::domain::kinds::dataset::state::{DatasetState, Operation};
@@ -150,19 +150,19 @@ impl Datasets for MemoryDatasets {
         &self,
         name: &DefinitionId,
         declaration: &Value,
-    ) -> Result<bool, DatasetStoreError> {
+    ) -> Result<Replaced, DatasetStoreError> {
         let now = self.now();
         let mut stored = self.lock();
         let Some(dataset) = stored
             .get_mut(name.as_str())
             .filter(|dataset| dataset.state == DatasetState::Ready)
         else {
-            return Ok(false);
+            return Ok(Replaced::Gone);
         };
         dataset.declaration = declaration.clone();
         dataset.updated_at = now;
 
-        Ok(true)
+        Ok(Replaced::Done)
     }
 
     async fn finish(

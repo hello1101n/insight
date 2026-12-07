@@ -53,6 +53,7 @@ clap = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
 redis = { workspace = true }
+secrecy = { workspace = true }
 url = "2.5"
 openidconnect = "4"
 axum-extra = { version = "0.12", features = ["cookie"] }
@@ -68,3 +69,4 @@ insight-log-context = { workspace = true, features = ["test-support"] }
 p256 = { version = "0.14", features = ["pkcs8", "pem", "ecdsa", "getrandom"] }
 tower = { version = "0.5", features = ["util"] }
 serde_yaml = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

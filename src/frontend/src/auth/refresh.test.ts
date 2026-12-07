@@ -22,6 +22,12 @@ function session(overrides: { refreshAt?: number | null; expiresAt?: number | nu
   return makeSession({ refreshAt: T0 + 100, expiresAt: T0 + 205, ...overrides });
 }
 
+function signedIn(overrides: Parameters<typeof session>[0] = {}) {
+  const signed = session(overrides);
+  authStore.setAuthenticated(signed);
+  return signed;
+}
+
 describe("session refresh driver", () => {
   let assign: ReturnType<typeof vi.fn>;
   let stop: (() => void) | null = null;
@@ -51,9 +57,9 @@ describe("session refresh driver", () => {
   });
 
   it("POSTs /auth/refresh at refresh_at with the CSRF header, then reschedules from the server's refresh_at", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock().mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(99_000);
     expect(fetchMock()).not.toHaveBeenCalled();
@@ -79,26 +85,26 @@ describe("session refresh driver", () => {
   });
 
   it("refreshes immediately when refresh_at is already in the past", async () => {
-    authStore.setAuthenticated(session({ refreshAt: T0 - 5 }));
+    const signed = signedIn({ refreshAt: T0 - 5 });
     fetchMock().mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock()).toHaveBeenCalledTimes(1);
   });
 
   it("never schedules when the backend sent no refresh_at", async () => {
-    authStore.setAuthenticated(session({ refreshAt: null }));
-    stop = startSessionRefresh();
+    const signed = signedIn({ refreshAt: null });
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(3_600_000);
     expect(fetchMock()).not.toHaveBeenCalled();
   });
 
   it("on 401 clears the session, publishes the expiry, and bounces into login", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock().mockResolvedValueOnce(new Response(null, { status: 401 }));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
 
@@ -115,9 +121,9 @@ describe("session refresh driver", () => {
       close(): void {}
     }
     vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock().mockResolvedValueOnce(new Response(null, { status: 401 }));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
 
@@ -126,11 +132,11 @@ describe("session refresh driver", () => {
   });
 
   it("on 429 retries after the Retry-After hint", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock()
       .mockResolvedValueOnce(jsonResponse({}, 429, { "Retry-After": "7" }))
       .mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(fetchMock()).toHaveBeenCalledTimes(1);
@@ -143,11 +149,11 @@ describe("session refresh driver", () => {
   });
 
   it("on a network error retries and recovers", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock()
       .mockRejectedValueOnce(new Error("network down"))
       .mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(fetchMock()).toHaveBeenCalledTimes(1);
@@ -159,13 +165,13 @@ describe("session refresh driver", () => {
   });
 
   it("on 403 re-primes the CSRF token and schedule via /auth/me", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock()
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(
         jsonResponse({ user: "p-1", csrf_token: "csrf-2", ...REFRESH_OK_1 }),
       );
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(fetchMock()).toHaveBeenCalledTimes(2);
@@ -182,14 +188,14 @@ describe("session refresh driver", () => {
   });
 
   it("floors the retry when a persistent 403 re-primes an already-due refresh_at", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock()
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(
         jsonResponse({ user: "p-1", csrf_token: "csrf-2", expires_at: T0 + 180, refresh_at: T0 + 99 }),
       )
       .mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(fetchMock()).toHaveBeenCalledTimes(2);
@@ -202,11 +208,11 @@ describe("session refresh driver", () => {
   });
 
   it("clears the session when the 403 re-probe finds it dead", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock()
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(new Response(null, { status: 401 }));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
 
@@ -218,9 +224,9 @@ describe("session refresh driver", () => {
 
   it("stays quiet while another tab holds a fresh lease, then takes over once it goes stale", async () => {
     localStorage.setItem(LEASE_KEY, JSON.stringify({ id: "other-tab", ts: T0 * 1000 }));
-    authStore.setAuthenticated(session({ refreshAt: T0 + 2 }));
+    const signed = signedIn({ refreshAt: T0 + 2 });
     fetchMock().mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetchMock()).not.toHaveBeenCalled();
@@ -234,9 +240,9 @@ describe("session refresh driver", () => {
 
   it("treats an unreadable lease as no leader and refreshes on schedule", async () => {
     localStorage.setItem(LEASE_KEY, "{not json");
-    authStore.setAuthenticated(session({ refreshAt: T0 + 2 }));
+    const signed = signedIn({ refreshAt: T0 + 2 });
     fetchMock().mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(2_000);
     expect(fetchMock()).toHaveBeenCalledTimes(1);
@@ -244,8 +250,8 @@ describe("session refresh driver", () => {
 
   it("a follower applies a 'refreshed' fan-out message instead of refreshing itself", () => {
     localStorage.setItem(LEASE_KEY, JSON.stringify({ id: "other-tab", ts: T0 * 1000 }));
-    authStore.setAuthenticated(session());
-    stop = startSessionRefresh();
+    const signed = signedIn();
+    stop = startSessionRefresh(signed);
 
     window.dispatchEvent(
       new StorageEvent("storage", {
@@ -263,8 +269,8 @@ describe("session refresh driver", () => {
 
   it("a follower clears the session on an 'expired' fan-out message", () => {
     localStorage.setItem(LEASE_KEY, JSON.stringify({ id: "other-tab", ts: T0 * 1000 }));
-    authStore.setAuthenticated(session());
-    stop = startSessionRefresh();
+    const signed = signedIn();
+    stop = startSessionRefresh(signed);
 
     window.dispatchEvent(
       new StorageEvent("storage", {
@@ -278,8 +284,8 @@ describe("session refresh driver", () => {
 
   it("ignores unknown and malformed fan-out messages", () => {
     localStorage.setItem(LEASE_KEY, JSON.stringify({ id: "other-tab", ts: T0 * 1000 }));
-    authStore.setAuthenticated(session());
-    stop = startSessionRefresh();
+    const signed = signedIn();
+    stop = startSessionRefresh(signed);
 
     for (const newValue of [
       JSON.stringify({ kind: "some-v2-message" }),
@@ -295,14 +301,14 @@ describe("session refresh driver", () => {
   });
 
   it("discards a refresh result that lands after signOut cleared the store", async () => {
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     let resolveFetch: (res: Response) => void = () => {};
     fetchMock().mockReturnValueOnce(
       new Promise<Response>((resolve) => {
         resolveFetch = resolve;
       }),
     );
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(fetchMock()).toHaveBeenCalledTimes(1);
@@ -316,8 +322,8 @@ describe("session refresh driver", () => {
   });
 
   it("stops (and releases the lease) when the store goes unauthenticated, e.g. signOut", async () => {
-    authStore.setAuthenticated(session());
-    stop = startSessionRefresh();
+    const signed = signedIn();
+    stop = startSessionRefresh(signed);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(localStorage.getItem(LEASE_KEY)).toContain('"id"');
 
@@ -339,9 +345,9 @@ describe("session refresh driver", () => {
     }
     vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
 
-    authStore.setAuthenticated(session());
+    const signed = signedIn();
     fetchMock().mockResolvedValueOnce(jsonResponse(REFRESH_OK_1));
-    stop = startSessionRefresh();
+    stop = startSessionRefresh(signed);
 
     await vi.advanceTimersByTimeAsync(100_000);
     expect(posted).toEqual([{ kind: "refreshed", expiresAt: T0 + 700, refreshAt: T0 + 617 }]);

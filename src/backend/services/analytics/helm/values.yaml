@@ -23,6 +23,12 @@ sqlApi:
   tokenSecret: insight-sql-api-creds
   tokenKey: token
 
+aiAssist:
+  enabled: false
+  # Secret with `token-encryption-key` and, optionally, `api-key`. Empty means
+  # the keys come from `existingSecret`.
+  credentialsSecret: ""
+
 mcp:
   port: 8086
   maxConcurrentQueries: 16

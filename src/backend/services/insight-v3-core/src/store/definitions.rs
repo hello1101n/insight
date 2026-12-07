@@ -53,18 +53,13 @@ const SELECT_IDS: &str = "SELECT id FROM {table} ORDER BY id";
 /// No ESCAPE clause: backslash is already the default LIKE escape here, and
 /// spelling it out needs a lone backslash in a string literal, which MariaDB
 /// reads as escaping the closing quote (error 1064).
-const PAGE: &str = "SELECT {columns} FROM {table}
-WHERE name LIKE ? OR body LIKE ?
-ORDER BY name, id
-LIMIT ? OFFSET ?";
+const MATCHING: &str = "FROM {table}
+WHERE name LIKE ? OR body LIKE ?";
 
 const LISTED_COLUMNS: &str = "id, name";
 const ENTRY_COLUMNS: &str = "id, name, body, updated_at";
 
 const NAMES_OF: &str = "SELECT id, name FROM {table} WHERE id IN ({ids})";
-
-const COUNT_MATCHES: &str = "SELECT COUNT(*) AS total FROM {table}
-WHERE name LIKE ? OR body LIKE ?";
 
 const SET_PERSONAL: &str = "UPDATE metrics SET personal = ? WHERE id = ?";
 const PERSONAL_OF: &str = "SELECT personal FROM metrics WHERE id = ?";
@@ -89,7 +84,14 @@ fn like_pattern(needle: &str) -> String {
 }
 
 fn page_sql(columns: &str, kind: DefinitionKind) -> String {
-    sql(&PAGE.replace("{columns}", columns), kind)
+    sql(
+        &format!("SELECT {columns} {MATCHING}\nORDER BY name, id\nLIMIT ? OFFSET ?"),
+        kind,
+    )
+}
+
+fn count_matches_sql(kind: DefinitionKind) -> String {
+    sql(&format!("SELECT COUNT(*) AS total {MATCHING}"), kind)
 }
 
 fn page_statement(columns: &str, kind: LibraryKind, pattern: &str, page: Page) -> Statement {
@@ -513,7 +515,7 @@ impl MariaDefinitions {
     ) -> Result<u64, DefinitionStoreError> {
         let counted = TotalRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::MySql,
-            sql(COUNT_MATCHES, kind.kind()),
+            count_matches_sql(kind.kind()),
             [pattern.clone().into(), pattern.into()],
         ))
         .one(&self.db)

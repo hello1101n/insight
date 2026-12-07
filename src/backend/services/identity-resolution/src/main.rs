@@ -64,8 +64,10 @@ enum Commands {
         /// and the tenant guard (seeding a new tenant beside others).
         #[arg(long)]
         force: bool,
-        /// Exit 0 when another run holds the lock: connectors finishing
-        /// together race their seed steps over the same inputs.
+        /// Exit 0 when another run holds the lock. Only the backstop cron job
+        /// passes this: its next run covers what the holder missed. A pipeline
+        /// seed step must not, since a holder that read `identity_inputs`
+        /// before the step's rows landed does not cover them.
         #[arg(long)]
         busy_ok: bool,
         /// Exit 0 when the input guard refuses the run: an empty

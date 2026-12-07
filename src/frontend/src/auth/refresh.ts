@@ -1,5 +1,6 @@
 import { authStore } from "./auth-store";
 import { loadSession, unixSeconds } from "./session";
+import type { Session } from "./types";
 import { signIn } from "./use-auth";
 
 const LEASE_KEY = "insight.auth.refresh.leader";
@@ -157,17 +158,17 @@ class RefreshDriver {
         return;
       }
       if (res.status === 403) {
-        if ((await loadSession()) !== "authenticated") {
+        const reprimed = await loadSession();
+        if (!reprimed) {
           publishExpiry();
           this.expire();
           return;
         }
-        const refreshAt = authStore.getSnapshot().session?.refreshAt;
-        if (refreshAt == null) {
+        if (reprimed.refreshAt == null) {
           this.refreshing = false;
           return;
         }
-        this.retryIn(retryDelayAfterReprime(refreshAt, Date.now()));
+        this.retryIn(retryDelayAfterReprime(reprimed.refreshAt, Date.now()));
         return;
       }
       if (!res.ok) {
@@ -279,7 +280,7 @@ function retryAfterMs(res: Response): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
 }
 
-export function startSessionRefresh(): () => void {
+export function startSessionRefresh(_signedIn: Session): () => void {
   const driver = new RefreshDriver();
   driver.start();
   return () => {

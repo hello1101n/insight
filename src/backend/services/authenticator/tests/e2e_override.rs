@@ -6,6 +6,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 
 const COOKIE: &str = "__Host-sid";
+// INVARIANT: tests/identity-stub.py resolves no person for an email with this prefix.
+const UNKNOWN_PERSON_PREFIX: &str = "unknown-";
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
@@ -300,7 +302,8 @@ async fn override_with_unknown_target_is_denied() {
     let user = "viewer-unknown@example.com";
     let http = client();
 
-    let cb = login_flow(&http, &auth_base, user, Some("unknown-nobody@example.com")).await;
+    let unknown_target = format!("{UNKNOWN_PERSON_PREFIX}nobody@example.com");
+    let cb = login_flow(&http, &auth_base, user, Some(&unknown_target)).await;
     assert_eq!(
         cb.status(),
         302,

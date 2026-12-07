@@ -154,6 +154,8 @@ describe("computeAttentionFlags", () => {
     expect(flags).toHaveLength(1);
     expect(flags[0]!.kind).toBe("decline");
     expect(flags[0]!.reason).toBe("down 50% from last period");
+    const cohortIqr = 10.25 - 9;
+    expect(flags[0]!.severity).toBeCloseTo((16 - 8) / cohortIqr);
   });
 
   it("suppresses decline flags when only the previous period overlaps leave", () => {
@@ -187,6 +189,18 @@ describe("computeAttentionFlags", () => {
     expect(flags).toHaveLength(1);
     expect(flags[0]!.personId).toBe("person-b1");
     expect(flags[0]!.kind).toBe("decline");
+    expect(flags[0]!.severity).toBeCloseTo(0.5);
+  });
+
+  it("judges a person at zero as a collapse or not at all, even after a fall", () => {
+    const flat: Array<[string, number]> = BASE.map(([id]) => [id, 1e-10]);
+    const flags = computeAttentionFlags(
+      params({
+        byKey: new Map([["t.metric", fixture([...flat, ["x", 0]])]]),
+        previousByKey: new Map([["t.metric", fixture([...BASE, ["x", 5]])]]),
+      }),
+    );
+    expect(flags).toEqual([]);
   });
 
   it("treats an INCREASE as adverse when lower is better", () => {

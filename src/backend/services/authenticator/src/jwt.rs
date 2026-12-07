@@ -9,11 +9,12 @@ use jsonwebtoken::{DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
 use toolkit_security::crypto::hash::Sha256;
 use toolkit_security::crypto::signature::EcdsaP256KeyPair;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayClaims {
     pub sub: String,
-    pub tenant_id: String,
+    pub tenant_id: Uuid,
     /// Serialized as one space-delimited string (OAuth `scope` convention): the downstream
     /// verifier (`cf-gears-oidc-authn-plugin`) reads `token_scopes` via
     /// `as_str().split_whitespace()`, so a JSON array would be dropped.
@@ -31,7 +32,7 @@ pub struct GatewayClaims {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpAccessClaims {
     pub sub: String,
-    pub tenant_id: String,
+    pub tenant_id: Uuid,
     #[serde(with = "space_delimited")]
     pub roles: Vec<String>,
     pub sub_type: String,
@@ -42,6 +43,10 @@ pub struct McpAccessClaims {
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
+}
+
+pub(crate) fn signable_tenant(stored: &str) -> anyhow::Result<Uuid> {
+    Uuid::parse_str(stored).context("refusing to sign a token whose tenant_id is not a UUID")
 }
 
 struct LoadedKey {
@@ -137,11 +142,6 @@ impl KeyStore {
     }
 
     pub fn sign(&self, claims: &GatewayClaims) -> anyhow::Result<String> {
-        anyhow::ensure!(
-            uuid::Uuid::parse_str(&claims.tenant_id).is_ok(),
-            "refusing to sign a gateway JWT whose tenant_id is not a UUID (sub={})",
-            claims.sub
-        );
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(self.current.kid.clone());
         toolkit_security::jwt::encode(&header, claims, &self.current.signing)
@@ -149,10 +149,6 @@ impl KeyStore {
     }
 
     pub fn sign_mcp_access_token(&self, claims: &McpAccessClaims) -> anyhow::Result<String> {
-        anyhow::ensure!(
-            uuid::Uuid::parse_str(&claims.tenant_id).is_ok(),
-            "refusing to sign an MCP access token whose tenant_id is not a UUID"
-        );
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some(self.current.kid.clone());
         toolkit_security::jwt::encode(&header, claims, &self.current.signing)
@@ -220,7 +216,7 @@ mod tests {
     fn sample_claims() -> GatewayClaims {
         GatewayClaims {
             sub: "person-123".to_owned(),
-            tenant_id: TENANT.to_owned(),
+            tenant_id: Uuid::parse_str(TENANT).unwrap(),
             roles: vec!["user".to_owned(), "admin".to_owned()],
             sub_type: "user".to_owned(),
             sid: "sid-xyz".to_owned(),
@@ -243,20 +239,31 @@ mod tests {
 
         let claims = store.verify(&jwt, "internal-services").unwrap();
         assert_eq!(claims.sub, "person-123");
-        assert_eq!(claims.tenant_id, TENANT);
+        assert_eq!(claims.tenant_id.to_string(), TENANT);
         assert_eq!(claims.roles, vec!["user", "admin"]);
         assert_eq!(claims.sub_type, "user");
         assert_eq!(claims.aud, "internal-services");
     }
 
     #[test]
-    fn sign_refuses_a_tenant_that_is_not_a_uuid() {
-        let store = KeyStore::from_pem_for_test(&gen_pem()).unwrap();
+    fn no_token_is_signed_for_a_tenant_that_is_not_a_uuid() {
         for bad in ["", "   ", "t-a", "tenant-a,tenant-b"] {
-            let mut claims = sample_claims();
-            claims.tenant_id = bad.to_owned();
-            assert!(store.sign(&claims).is_err(), "{bad:?} must be refused");
+            assert!(signable_tenant(bad).is_err(), "{bad:?} must be refused");
+
+            let mut json = serde_json::to_value(sample_claims()).unwrap();
+            json["tenant_id"] = serde_json::json!(bad);
+            assert!(
+                serde_json::from_value::<GatewayClaims>(json).is_err(),
+                "a decoded token must not carry {bad:?} as its tenant"
+            );
         }
+        assert_eq!(signable_tenant(TENANT).unwrap().to_string(), TENANT);
+    }
+
+    #[test]
+    fn the_tenant_claim_is_the_hyphenated_uuid_string() {
+        let json = serde_json::to_value(sample_claims()).unwrap();
+        assert_eq!(json["tenant_id"], serde_json::json!(TENANT));
     }
 
     #[test]

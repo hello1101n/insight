@@ -27,16 +27,6 @@ if [[ -z "${CLICKHOUSE_V3_READER_PASSWORD:-}" ]]; then
   exit 0
 fi
 
-# The password rides the SQL body (run_ch splits on `;`), so reject chars that
-# could break or inject past the `IDENTIFIED BY '...'` literal. Auto-gen is
-# alphanumeric; this only trips a hand-set BYO password.
-case "${CLICKHOUSE_V3_READER_PASSWORD}" in
-  *"'"* | *"\\"* | *";"*)
-    echo "  WARN: CLICKHOUSE_V3_READER_PASSWORD has a quote/backslash/semicolon; skipping user (use alphanumeric)"
-    exit 0
-    ;;
-esac
-
 case "${reader_user}" in
   *[^A-Za-z0-9_]*)
     echo "  WARN: CLICKHOUSE_V3_READER_USER is not an identifier; skipping user" >&2
@@ -46,9 +36,10 @@ esac
 
 # Grant-less user: every privilege comes via insight_v3_ro. ALTER converges the
 # password on warm clusters (rotation-safe).
+password="$(ch_string_literal "${CLICKHOUSE_V3_READER_PASSWORD}")"
+printf 'CREATE USER IF NOT EXISTS %s IDENTIFIED BY %s' "${reader_user}" "${password}" | _ch_http_query >&2
+printf 'ALTER USER %s IDENTIFIED BY %s' "${reader_user}" "${password}" | _ch_http_query >&2
 run_ch <<SQL
-CREATE USER IF NOT EXISTS ${reader_user} IDENTIFIED BY '${CLICKHOUSE_V3_READER_PASSWORD}';
-ALTER USER ${reader_user} IDENTIFIED BY '${CLICKHOUSE_V3_READER_PASSWORD}';
 GRANT insight_v3_ro TO ${reader_user};
 ALTER USER ${reader_user} DEFAULT ROLE insight_v3_ro;
 SQL

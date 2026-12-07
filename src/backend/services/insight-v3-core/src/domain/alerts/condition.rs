@@ -19,11 +19,18 @@ pub(crate) use parse::ConditionError;
 pub(crate) use parse::Problem;
 pub(crate) use shape::ConditionShape;
 pub(crate) use witness::Witness;
+#[cfg(test)]
+pub(crate) use witness::WitnessRows;
 
 pub(crate) const MAX_GROUP_DEPTH: usize = 3;
 pub(crate) const MAX_LEAVES: usize = 20;
 pub(crate) const MAX_LIST_VALUES: usize = 50;
 pub(crate) const MAX_TEXT_CHARS: usize = 256;
+
+const _: () = assert!(
+    MAX_GROUP_DEPTH >= 3 && MAX_LEAVES >= 20 && MAX_LIST_VALUES >= 50 && MAX_TEXT_CHARS >= 256,
+    "a stored condition is read back through these bounds, so they only widen"
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Condition {
@@ -223,7 +230,8 @@ impl Witness {
             matched: u64::from(breached),
             answered: 1,
             columns: vec![column.to_owned()],
-            rows: vec![vec![value]],
+            rows: WitnessRows::new(1, vec![vec![value]])
+                .unwrap_or_else(|| panic!("one cell fits one column")),
         }
     }
 }

@@ -108,6 +108,23 @@ fn a_filter_compares_the_declared_field_and_binds_its_value() {
 }
 
 #[test]
+fn a_date_filter_reads_the_bound_moment_as_leniently_as_the_record_s_own() {
+    let mut body = lines_per_author();
+    body["filters"] =
+        json!([{ "field": "merged", "type": "string", "op": "gte", "value": "2026-09-01" }]);
+
+    let sql = compiled(body, &Window::legacy());
+
+    assert!(
+        sql.contains(
+            "parseDateTime64BestEffortOrNull(JSONExtract(raw_data, 'merged', 'Nullable(String)'), 3, 'UTC') \
+             >= parseDateTime64BestEffortOrNull(?, 3, 'UTC')"
+        ),
+        "{sql}"
+    );
+}
+
+#[test]
 fn a_window_selects_by_the_datasets_main_date_when_the_metric_names_none() {
     let sql = compiled(lines_per_author(), &requested("P7D"));
 

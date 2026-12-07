@@ -1098,3 +1098,13 @@ async fn a_grant_change_lands_only_while_its_maker_stands_to_share_it() -> R {
     assert_eq!(store.grants_of(shared).await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_memory_store_reads_the_same_carried_visibility_as_the_sql_store() {
+    let store = MemoryDefinitions::new();
+
+    crate::ownership_live_tests::carrying_folders_count_in_visibility_and_the_last_change_leads(
+        &store, "carried",
+    )
+    .await;
+}

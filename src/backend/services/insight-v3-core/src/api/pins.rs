@@ -9,6 +9,7 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::listed_json;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
@@ -82,7 +83,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/pins")
         .operation_id("insight_v3_core.pins.list")
         .summary("List the dashboards the caller pinned and still sees")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(
             StatusCode::OK,
@@ -99,7 +100,7 @@ pub(crate) fn register_routes(
     let pin = OperationBuilder::put("/v1/pins/{dashboard_id}")
         .operation_id("insight_v3_core.pins.pin")
         .summary("Pin a dashboard for the caller; a pinned one keeps its place")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Pinned")
@@ -117,7 +118,7 @@ pub(crate) fn register_routes(
     let unpin = OperationBuilder::delete("/v1/pins/{dashboard_id}")
         .operation_id("insight_v3_core.pins.unpin")
         .summary("Unpin a dashboard for the caller, whether or not it was pinned")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Not pinned")

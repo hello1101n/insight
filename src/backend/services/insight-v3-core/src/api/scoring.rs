@@ -16,6 +16,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
@@ -153,7 +154,7 @@ pub(crate) fn register_routes(
     let read = OperationBuilder::get("/v1/scoring")
         .operation_id("insight_v3_core.scoring.read")
         .summary("Read the latest scoring run for the people the caller can see")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(
             ParamSpec::query("person")
@@ -174,7 +175,7 @@ pub(crate) fn register_routes(
     let config = OperationBuilder::get("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config")
         .summary("Read the latest scoring config, or the built-in default when none is saved")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(StatusCode::OK, "The config and its version")
         .error_401(openapi)
@@ -187,7 +188,7 @@ pub(crate) fn register_routes(
     let save = OperationBuilder::put("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config.put")
         .summary("Save a new scoring config version. Older versions stay as they were")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<ScoringConfig>(openapi, "The scoring config")
         .json_response(StatusCode::OK, "The new version number")
@@ -202,7 +203,7 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/scoring/runs")
         .operation_id("insight_v3_core.scoring.runs")
         .summary("Calculate a new scoring run for a window. Earlier runs stay as they were")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<RecalculateRequest>(openapi, "The window and an optional config version")
         .json_response(
