@@ -402,9 +402,10 @@ pub(crate) async fn run_calculation_by(
     request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
     check_run_windows(&request)?;
-    if let Some(published) = published_cohort_run(state, &caller, by, &request).await? {
-        return Ok(published);
-    }
+    let chosen = match published_cohort_run(state, &caller, by, &request).await? {
+        Publish::Answered(body) => return Ok(body),
+        Publish::V1DryRun { version } => version,
+    };
     check_window(&request.from, &request.to).map_err(field("from"))?;
     let compare = match (&request.compare_from, &request.compare_to) {
         (None, None) => None,
@@ -438,7 +439,7 @@ pub(crate) async fn run_calculation_by(
             .with_quota_violation("scoring runs", "concurrency limit reached")
             .create()
         })?;
-    let (version, config) = load_config(state, request.config_version).await?;
+    let (version, config) = load_config(state, chosen).await?;
     let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
     let (now, prior) = readings(
         state,
@@ -655,9 +656,9 @@ async fn published_cohort_run(
     caller: &Caller,
     by: &str,
     request: &RecalculateRequest,
-) -> Result<Option<Value>, CanonicalError> {
+) -> Result<Publish, CanonicalError> {
     match plan_for_publish(state, caller, request).await? {
-        PublishPlan::NoActivePlan => Ok(Some(json!({
+        PublishPlan::NoActivePlan => Ok(Publish::Answered(json!({
             "published": false,
             "skipped": true,
             "reason": "no_active_plan",
@@ -666,7 +667,7 @@ async fn published_cohort_run(
         }))),
         PublishPlan::Ready { version, plan, v2 } => {
             if request.dry_run && !v2 {
-                return Ok(None);
+                return Ok(Publish::V1DryRun { version });
             }
             super::scoring_cohorts::ensure_baseline(state, caller, by, version, &plan, request)
                 .await?;
@@ -684,9 +685,14 @@ async fn published_cohort_run(
                 body["dry_run"] = json!(true);
                 body["published"] = json!(false);
             }
-            Ok(Some(body))
+            Ok(Publish::Answered(body))
         }
     }
+}
+
+enum Publish {
+    Answered(Value),
+    V1DryRun { version: Option<u64> },
 }
 
 enum PublishPlan {
@@ -3173,6 +3179,29 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK, "{run}");
         assert_eq!(run["config_version"], saved["version"], "{run}");
+    }
+
+    #[tokio::test]
+    async fn a_v1_dry_run_uses_the_active_config() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        for body in [sample(2, 100), labelled("1.2")] {
+            let (status, saved) = send(app.clone(), "PUT", "/v1/scoring/config", Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+        }
+        let activated = state.scoring().activate(1, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+
+        let (status, run) = send(
+            app,
+            "POST",
+            "/v1/scoring/runs",
+            Some(window(serde_json::json!({"dry_run": true}))),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["config_version"], 1, "{run}");
     }
 
     #[tokio::test]
