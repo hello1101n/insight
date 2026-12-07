@@ -320,8 +320,7 @@ pub(crate) fn cohort_detail(
                 .collect()
         })
         .unwrap_or_default();
-    let show_ranks = document["show_ranks"].as_bool().unwrap_or(true);
-    let hide_rank = !show_ranks
+    let hide_rank = !ranks_shown(document, report.as_ref())
         || viewed
             .as_ref()
             .is_none_or(|item| u64::from(item.scored) < min_visible);
@@ -341,7 +340,7 @@ pub(crate) fn cohort_detail(
         "compare_to": document["compare_to"].clone(),
         "scoring_version": report.as_ref().map_or_else(|| "2.0".to_owned(), |item| item.scoring_version.clone()),
         "config_version": document["config_version"].clone(),
-        "show_ranks": document["show_ranks"].as_bool().unwrap_or(true) && !hide_rank,
+        "show_ranks": !hide_rank,
         "normalization": report.as_ref().map_or_else(|| "cohort_relative".to_owned(), |item| item.normalization.clone()),
         "winsor_low": report.as_ref().and_then(|item| item.winsor_low),
         "winsor_high": report.as_ref().and_then(|item| item.winsor_high),
@@ -412,18 +411,18 @@ fn append_cohort(
         .map(str::to_owned)
         .or_else(|| report.as_ref().map(|item| item.scoring_version.clone()))
         .unwrap_or_else(|| "2.0".to_owned());
+    let show_ranks = ranks_shown(document, report.as_ref());
     cohorts.push(json!({
         "id": id,
         "label": label,
         "scoring_version": version,
-        "show_ranks": document["show_ranks"].as_bool().unwrap_or(true),
+        "show_ranks": show_ranks,
         "pillars": pillars,
     }));
     let Some(report) = report else {
         return;
     };
     let viewed = view_for(&report, &visible_strings(visible));
-    let show_ranks = document["show_ranks"].as_bool().unwrap_or(true);
     let hide_rank = !show_ranks || u64::from(viewed.scored) < min_visible;
     for person in viewed.people {
         if !person_visible(&person.id, visible) {
@@ -447,6 +446,10 @@ fn append_cohort(
         }
         people.push(row);
     }
+}
+
+fn ranks_shown(document: &Value, report: Option<&Report>) -> bool {
+    document["show_ranks"].as_bool().unwrap_or(true) && report.is_none_or(|item| item.show_ranks)
 }
 
 fn person_row(
@@ -785,7 +788,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{cohort_detail, percentile_rank};
+    use super::{cohort_detail, cohort_list, percentile_rank};
     use crate::domain::access::PersonId;
 
     const SEEN: &str = "00000000-0000-4000-8000-000000000011";
@@ -875,6 +878,58 @@ mod tests {
         let factor = &detail["person"]["pillars"][0]["factors"][0];
         assert_eq!(factor["raw"], json!(4.0), "{detail}");
         assert!(factor["median"].is_null(), "{detail}");
+    }
+
+    fn ranked_by_plan_not_by_formula() -> serde_json::Value {
+        json!({
+            "run_id": "run",
+            "show_ranks": true,
+            "min_visible_stats": 1,
+            "cohorts": [{
+                "id": "developer",
+                "label": "Developer",
+                "report": {
+                    "scoring_version": "2.0",
+                    "show_ranks": false,
+                    "normalization": "cohort_relative",
+                    "winsor_low": 0,
+                    "winsor_high": 100,
+                    "scored": 1,
+                    "median": 75,
+                    "bands": [],
+                    "pillars": [],
+                    "people": [
+                        {"id": SEEN, "name": "Seen", "scored": true, "score": 75, "rank": 1, "pillars": [], "context": []}
+                    ]
+                }
+            }],
+            "members": [
+                {"person_id": SEEN, "cohort_id": "developer", "status": "scored"}
+            ]
+        })
+    }
+
+    #[test]
+    fn a_cohort_formula_that_hides_ranks_hides_them_in_the_list() {
+        let visible: HashSet<PersonId> = PersonId::parse(SEEN).into_iter().collect();
+
+        let list = cohort_list(&ranked_by_plan_not_by_formula(), &visible);
+
+        assert_eq!(list["cohorts"][0]["show_ranks"], json!(false), "{list}");
+        assert!(list["people"][0]["rank"].is_null(), "{list}");
+    }
+
+    #[test]
+    fn a_cohort_formula_that_hides_ranks_hides_them_in_the_detail() {
+        let visible: HashSet<PersonId> = PersonId::parse(SEEN).into_iter().collect();
+
+        let detail =
+            cohort_detail(&ranked_by_plan_not_by_formula(), SEEN, &visible).unwrap_or_default();
+
+        assert_eq!(detail["show_ranks"], json!(false), "{detail}");
+        assert!(detail["person"]["rank"].is_null(), "{detail}");
+        assert!(detail["person"]["percentile"].is_null(), "{detail}");
+        assert!(detail["median"].is_null(), "{detail}");
     }
 
     #[test]
