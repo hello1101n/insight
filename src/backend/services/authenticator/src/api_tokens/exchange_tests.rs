@@ -19,6 +19,7 @@ use super::entity::api_tokens;
 use super::exchange::{ExchangeEnv, respond};
 use super::mint;
 use crate::config::AuthenticatorConfig;
+use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
 use crate::jwt::KeyStore;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -54,9 +55,38 @@ fn row(expires_at: DateTime<Utc>) -> api_tokens::Model {
         token_hash: vec![0; 32],
         person_id: PERSON,
         label: "laptop".to_owned(),
-        created_by: Uuid::nil(),
+        hint: "iapi_v1_...aaaa".to_owned(),
+        created_by: PERSON,
         created_at: now() - Duration::days(1),
         expires_at,
+        revoked_at: None,
+        revoked_by: None,
+        revoke_reason: None,
+    }
+}
+
+enum Roles {
+    Admin,
+    Member,
+    Failing,
+}
+
+#[async_trait::async_trait]
+impl PersonResolver for Roles {
+    async fn resolve(&self, _: &IdpIdentity) -> anyhow::Result<Option<PersonResolution>> {
+        Ok(None)
+    }
+
+    async fn active_roles(&self, person_id: &str, tenant_id: &str) -> anyhow::Result<Vec<String>> {
+        assert_eq!(
+            (person_id, tenant_id),
+            (PERSON.to_string().as_str(), TENANT.to_string().as_str())
+        );
+        match self {
+            Self::Admin => Ok(vec!["admin".to_owned()]),
+            Self::Member => Ok(vec!["member".to_owned()]),
+            Self::Failing => anyhow::bail!("synthetic identity outage"),
+        }
     }
 }
 
@@ -65,10 +95,27 @@ fn bearer(token: &str) -> String {
 }
 
 fn minted_token() -> Result<String, Box<dyn std::error::Error>> {
-    Ok(mint()?.token.expose_secret().to_owned())
+    let minted = mint()?;
+    let (_, secret) = minted
+        .token
+        .expose_secret()
+        .rsplit_once('.')
+        .ok_or("a minted token has a secret")?;
+    Ok(format!("iapi_v1_{}.{secret}", TOKEN_ID.simple()))
 }
 
 async fn answer(
+    db: Option<&sea_orm::DatabaseConnection>,
+    slots: &Semaphore,
+    cfg: &AuthenticatorConfig,
+    keystore: &KeyStore,
+    authorization: Option<&str>,
+) -> Response {
+    answer_as(&Roles::Admin, db, slots, cfg, keystore, authorization).await
+}
+
+async fn answer_as(
+    resolver: &Roles,
     db: Option<&sea_orm::DatabaseConnection>,
     slots: &Semaphore,
     cfg: &AuthenticatorConfig,
@@ -81,6 +128,7 @@ async fn answer(
             slots,
             keystore,
             cfg,
+            resolver,
         },
         authorization,
         now(),
@@ -201,6 +249,15 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
     let expired = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_results([[row(now())]])
         .into_connection();
+    let mut revoked_row = row(now() + Duration::days(1));
+    revoked_row.revoked_at = Some(now() - Duration::hours(1));
+    let revoked = MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([[revoked_row]])
+        .into_connection();
+    let other_key = MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([[row(now() + Duration::days(1))]])
+        .into_connection();
+    let another_key_id = mint()?.token.expose_secret().to_owned();
     let untouched = MockDatabase::new(DatabaseBackend::MySql).into_connection();
     let minted = minted_token()?;
     let session_cookie_like = bearer("0123456789abcdef");
@@ -217,6 +274,17 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
         ("empty", Some("Bearer ".to_owned()), &untouched),
         ("unknown", Some(bearer(&minted)), &unknown),
         ("expired", Some(bearer(&minted)), &expired),
+        ("revoked", Some(bearer(&minted)), &revoked),
+        (
+            "key id of another token",
+            Some(bearer(&another_key_id)),
+            &other_key,
+        ),
+        (
+            "earlier unversioned format",
+            Some(bearer(&format!("iapi_{}", "a".repeat(43)))),
+            &untouched,
+        ),
     ];
 
     for (name, authorization, db) in cases {
@@ -268,6 +336,36 @@ async fn tokens_off_or_a_failing_database_answers_503_not_401() -> R {
         .await;
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response.headers().get("x-gateway-jwt").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_without_the_admin_role_gets_401_and_a_failed_role_check_gets_503() -> R {
+    let keystore = keystore()?;
+    let cfg = config();
+
+    for (roles, expected) in [
+        (Roles::Member, StatusCode::UNAUTHORIZED),
+        (Roles::Failing, StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([[row(now() + Duration::days(1))]])
+            .into_connection();
+
+        let response = answer_as(
+            &roles,
+            Some(&db),
+            &Semaphore::new(8),
+            &cfg,
+            &keystore,
+            Some(&bearer(&minted_token()?)),
+        )
+        .await;
+
+        assert_eq!(response.status(), expected);
+        assert_eq!(cache_control(&response), "no-store");
         assert!(response.headers().get("x-gateway-jwt").is_none());
     }
     Ok(())

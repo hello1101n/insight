@@ -610,6 +610,7 @@ pub async fn api_token_authz(
             slots: &state.api_token_lookup_slots,
             keystore: &state.keystore,
             cfg: &state.cfg,
+            resolver: state.resolver.as_ref(),
         },
         authorization,
         chrono::Utc::now(),

@@ -304,15 +304,33 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
 
     router = OperationBuilder::get("/v1/api-tokens")
         .operation_id("authenticator.api_tokens.list")
-        .summary("Personal API tokens of the caller's tenant")
+        .summary("The caller's personal API tokens")
         .tag("api-tokens")
         .authenticated()
         .no_license_required()
+        .query_param_typed(
+            "include_inactive",
+            false,
+            "Also return expired and revoked tokens (default false)",
+            "boolean",
+        )
+        .query_param_typed(
+            "limit",
+            false,
+            "Tokens on one page (1..=100, default 100)",
+            "integer",
+        )
+        .query_param(
+            "cursor",
+            false,
+            "Opaque `next_cursor` from the previous page",
+        )
         .json_response_with_schema::<api::ApiTokenListResponse>(
             openapi,
             StatusCode::OK,
-            "At most 1000 tokens, newest first; never the token itself",
+            "Newest first; never the token itself",
         )
+        .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
@@ -322,11 +340,11 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
 
     router = OperationBuilder::post("/v1/api-tokens")
         .operation_id("authenticator.api_tokens.create")
-        .summary("Create a personal API token")
+        .summary("Create a personal API token for the caller")
         .tag("api-tokens")
         .authenticated()
         .no_license_required()
-        .json_request::<api::ApiTokenRequest>(openapi, "Who the token is for")
+        .json_request::<api::ApiTokenRequest>(openapi, "The token's label and lifetime")
         .json_response_with_schema::<api::CreatedApiToken>(
             openapi,
             StatusCode::CREATED,
@@ -335,26 +353,51 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_409(openapi)
         .error_415(openapi)
         .error_500(openapi)
         .error_503(openapi)
         .handler(api::create_api_token)
         .register(router, openapi);
 
-    OperationBuilder::delete("/v1/api-tokens/{token_id}")
-        .operation_id("authenticator.api_tokens.remove")
-        .summary("Remove a personal API token")
+    router = OperationBuilder::get("/v1/api-tokens/{token_id}")
+        .operation_id("authenticator.api_tokens.get")
+        .summary("One personal API token of the caller")
         .tag("api-tokens")
         .authenticated()
         .no_license_required()
         .path_param("token_id", "Token id from the list")
-        .no_content_response(StatusCode::NO_CONTENT, "Removed")
+        .json_response_with_schema::<api::ApiTokenEntry>(openapi, StatusCode::OK, "The token")
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
         .error_503(openapi)
-        .handler(api::remove_api_token)
+        .handler(api::get_api_token)
+        .register(router, openapi);
+
+    OperationBuilder::post("/v1/api-tokens/{token_id}/revoke")
+        .operation_id("authenticator.api_tokens.revoke")
+        .summary("Revoke a personal API token of the caller")
+        .tag("api-tokens")
+        .authenticated()
+        .no_license_required()
+        .path_param("token_id", "Token id from the list")
+        .json_request::<api::RevokeApiTokenRequest>(openapi, "Why the token is revoked")
+        .json_response_with_schema::<api::ApiTokenEntry>(
+            openapi,
+            StatusCode::OK,
+            "The revoked token",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_404(openapi)
+        .error_409(openapi)
+        .error_415(openapi)
+        .error_500(openapi)
+        .error_503(openapi)
+        .handler(api::revoke_api_token)
         .register(router, openapi)
 }
 

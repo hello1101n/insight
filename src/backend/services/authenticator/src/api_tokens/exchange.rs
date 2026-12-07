@@ -9,9 +9,11 @@ use sea_orm::DatabaseConnection;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::{TokenHash, looks_minted, store};
+use super::api::has_admin_role;
+use super::{TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
 use crate::config::AuthenticatorConfig;
+use crate::identity::PersonResolver;
 use crate::jwt::{ApiTokenClaims, KeyStore};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -23,6 +25,7 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) slots: &'a Semaphore,
     pub(crate) keystore: &'a KeyStore,
     pub(crate) cfg: &'a AuthenticatorConfig,
+    pub(crate) resolver: &'a dyn PersonResolver,
 }
 
 enum Refusal {
@@ -76,8 +79,8 @@ async fn exchange(
 ) -> Result<Exchanged, Refusal> {
     let token = authorization
         .and_then(bearer_token)
-        .filter(|token| looks_minted(token))
         .ok_or(Refusal::Unauthenticated)?;
+    let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
 
     let Some(db) = env.db else {
         tracing::warn!("API token exchange refused: personal API tokens are off");
@@ -99,7 +102,11 @@ async fn exchange(
     )
     .await
     {
-        Ok(Ok(Some(holder))) => holder,
+        Ok(Ok(Some(holder))) if holder.token_id == key_id => holder,
+        Ok(Ok(Some(_))) => {
+            tracing::warn!(%key_id, "API token exchange refused: the key id does not match the stored token");
+            return Err(Refusal::Unauthenticated);
+        }
         Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
         Ok(Err(error)) => {
             tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
@@ -113,6 +120,8 @@ async fn exchange(
             return Err(Refusal::Unavailable);
         }
     };
+
+    require_admin_owner(env, &holder, deadline).await?;
 
     let iat = seconds(now);
     let exp = (iat + env.cfg.jwt_ttl_seconds).min(seconds(holder.expires_at));
@@ -140,6 +149,36 @@ async fn exchange(
         "personal API token exchanged"
     );
     Ok(Exchanged { jwt, exp })
+}
+
+async fn require_admin_owner(
+    env: &ExchangeEnv<'_>,
+    holder: &TokenHolder,
+    deadline: tokio::time::Instant,
+) -> Result<(), Refusal> {
+    let check = has_admin_role(env.resolver, holder.person_id, holder.tenant_id);
+    match tokio::time::timeout_at(deadline, check).await {
+        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(false)) => {
+            tracing::info!(
+                token_id = %holder.token_id,
+                person_id = %holder.person_id,
+                "API token exchange refused: the owner has no admin role in the tenant"
+            );
+            Err(Refusal::Unauthenticated)
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "API token exchange refused: the admin role check failed");
+            Err(Refusal::Unavailable)
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+                "API token exchange refused: the admin role check passed its time bound"
+            );
+            Err(Refusal::Unavailable)
+        }
+    }
 }
 
 fn bearer_token(authorization: &str) -> Option<&str> {

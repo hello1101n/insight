@@ -6,17 +6,33 @@
           "created_at": {
             "type": "string"
           },
-          "created_by": {
-            "$ref": "#/components/schemas/ApiTokenPerson"
-          },
           "expires_at": {
+            "type": "string"
+          },
+          "hint": {
             "type": "string"
           },
           "label": {
             "type": "string"
           },
-          "person": {
-            "$ref": "#/components/schemas/ApiTokenPerson"
+          "revoke_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RevokeReason"
+              }
+            ]
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/TokenStatus"
           },
           "token_id": {
             "type": "string"
@@ -25,10 +41,10 @@
         "required": [
           "token_id",
           "label",
+          "hint",
+          "status",
           "created_at",
-          "expires_at",
-          "person",
-          "created_by"
+          "expires_at"
         ],
         "type": "object"
       },
@@ -39,6 +55,12 @@
               "$ref": "#/components/schemas/ApiTokenEntry"
             },
             "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -46,54 +68,22 @@
         ],
         "type": "object"
       },
-      "ApiTokenPerson": {
-        "properties": {
-          "display_name": {
-            "type": "string"
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "person_id": {
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "person_id",
-          "display_name",
-          "username"
-        ],
-        "type": "object"
-      },
       "ApiTokenRequest": {
+        "additionalProperties": false,
         "properties": {
           "label": {
             "type": "string"
           },
           "lifetime_days": {
-            "default": 365,
             "format": "int64",
-            "maximum": 730,
+            "maximum": 365,
             "minimum": 1,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "person_id": {
-            "format": "uuid",
-            "type": "string"
+            "type": "integer"
           }
         },
         "required": [
-          "person_id",
-          "label"
+          "label",
+          "lifetime_days"
         ],
         "type": "object"
       },
@@ -105,10 +95,10 @@
           "expires_at": {
             "type": "string"
           },
-          "label": {
+          "hint": {
             "type": "string"
           },
-          "person_id": {
+          "label": {
             "type": "string"
           },
           "token": {
@@ -122,8 +112,8 @@
         "required": [
           "token_id",
           "token",
-          "person_id",
           "label",
+          "hint",
           "created_at",
           "expires_at"
         ],
@@ -163,6 +153,34 @@
           "context"
         ],
         "type": "object"
+      },
+      "RevokeApiTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/RevokeReason"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "RevokeReason": {
+        "enum": [
+          "no_longer_needed",
+          "superseded",
+          "key_compromise"
+        ],
+        "type": "string"
+      },
+      "TokenStatus": {
+        "enum": [
+          "active",
+          "expired",
+          "revoked"
+        ],
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -818,6 +836,35 @@
     "/v1/api-tokens": {
       "get": {
         "operationId": "authenticator.api_tokens.list",
+        "parameters": [
+          {
+            "description": "Also return expired and revoked tokens (default false)",
+            "in": "query",
+            "name": "include_inactive",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Tokens on one page (1..=100, default 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque `next_cursor` from the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -827,7 +874,17 @@
                 }
               }
             },
-            "description": "At most 1000 tokens, newest first; never the token itself"
+            "description": "Newest first; never the token itself"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -875,7 +932,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Personal API tokens of the caller's tenant",
+        "summary": "The caller's personal API tokens",
         "tags": [
           "api-tokens"
         ]
@@ -890,7 +947,7 @@
               }
             }
           },
-          "description": "Who the token is for",
+          "description": "The token's label and lifetime",
           "required": true
         },
         "responses": {
@@ -934,6 +991,16 @@
             },
             "description": "Forbidden"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "415": {
             "content": {
               "application/problem+json": {
@@ -970,15 +1037,15 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Create a personal API token",
+        "summary": "Create a personal API token for the caller",
         "tags": [
           "api-tokens"
         ]
       }
     },
     "/v1/api-tokens/{token_id}": {
-      "delete": {
-        "operationId": "authenticator.api_tokens.remove",
+      "get": {
+        "operationId": "authenticator.api_tokens.get",
         "parameters": [
           {
             "description": "Token id from the list",
@@ -991,8 +1058,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Removed"
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenEntry"
+                }
+              }
+            },
+            "description": "The token"
           },
           "401": {
             "content": {
@@ -1050,7 +1124,135 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Remove a personal API token",
+        "summary": "One personal API token of the caller",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/v1/api-tokens/{token_id}/revoke": {
+      "post": {
+        "operationId": "authenticator.api_tokens.revoke",
+        "parameters": [
+          {
+            "description": "Token id from the list",
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeApiTokenRequest"
+              }
+            }
+          },
+          "description": "Why the token is revoked",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenEntry"
+                }
+              }
+            },
+            "description": "The revoked token"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Revoke a personal API token of the caller",
         "tags": [
           "api-tokens"
         ]

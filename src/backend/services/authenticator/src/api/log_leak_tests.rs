@@ -1,8 +1,7 @@
 use insight_log_context::test_support::capture_output;
 
 use crate::api_tokens::http_tests::{
-    ADMIN, KNOWN_PERSON, KNOWN_PERSON_EMAIL, KNOWN_PERSON_NAME, R, StubSpec, app, body_json,
-    env_or_skip, request, spawn_identity,
+    ADMIN, R, StubSpec, app, body_json, create_body, env_or_skip, request, spawn_identity,
 };
 use crate::config::{HostIdpConfig, IdpConfig};
 use crate::session::{LoginState, SessionRecord};
@@ -103,7 +102,7 @@ fn a_logged_idp_config_renders_a_marker_never_the_client_secret() {
 
 #[test]
 #[ignore = "requires MariaDB and Redis; set INTEGRATION_TESTS_MARIADB_URL and INTEGRATION_TESTS_REDIS_URL"]
-fn the_api_token_routes_log_neither_the_token_nor_the_label_nor_a_name() -> R {
+fn the_api_token_routes_log_neither_the_token_nor_the_label() -> R {
     use crate::api_tokens::exchange_tests::SEEDED_LABEL;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -133,14 +132,7 @@ fn the_api_token_routes_log_neither_the_token_nor_the_label_nor_a_name() -> R {
             let created = body_json(
                 tower::ServiceExt::oneshot(
                     app.clone(),
-                    request(
-                        "POST",
-                        "/v1/api-tokens",
-                        Some(&serde_json::json!({
-                            "person_id": KNOWN_PERSON.to_string(),
-                            "label": SEEDED_LABEL,
-                        })),
-                    )?,
+                    request("POST", "/v1/api-tokens", Some(&create_body(SEEDED_LABEL)))?,
                 )
                 .await?,
             )
@@ -152,7 +144,11 @@ fn the_api_token_routes_log_neither_the_token_nor_the_label_nor_a_name() -> R {
                 .await?;
             tower::ServiceExt::oneshot(
                 app,
-                request("DELETE", &format!("/v1/api-tokens/{token_id}"), None)?,
+                request(
+                    "POST",
+                    &format!("/v1/api-tokens/{token_id}/revoke"),
+                    Some(&serde_json::json!({"reason": "superseded"})),
+                )?,
             )
             .await?;
             Ok(())
@@ -164,26 +160,17 @@ fn the_api_token_routes_log_neither_the_token_nor_the_label_nor_a_name() -> R {
         return Ok(());
     }
     assert!(token.starts_with("iapi_"), "no token was created");
-    for seeded in [
-        token.as_str(),
-        SEEDED_LABEL,
-        KNOWN_PERSON_NAME,
-        KNOWN_PERSON_EMAIL,
-    ] {
+    for seeded in [token.as_str(), SEEDED_LABEL] {
         assert!(!output.contains(seeded), "leaked: {seeded} in {output}");
     }
-    let removal = output
+    let revocation = output
         .lines()
-        .find(|line| line.contains("api_token_removed"))
-        .ok_or("no removal audit line")?;
-    for named in [
-        KNOWN_PERSON.to_string(),
-        ADMIN.to_string(),
-        token_id.clone(),
-    ] {
+        .find(|line| line.contains("api_token_revoked"))
+        .ok_or("no revocation audit line")?;
+    for named in [ADMIN.to_string(), token_id.clone()] {
         assert!(
-            removal.contains(&named),
-            "removal line lacks {named}: {removal}"
+            revocation.contains(&named),
+            "revocation line lacks {named}: {revocation}"
         );
     }
     assert!(

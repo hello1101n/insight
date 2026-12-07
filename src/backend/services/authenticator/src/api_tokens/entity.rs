@@ -10,9 +10,13 @@ pub(crate) mod api_tokens {
         pub token_hash: Vec<u8>,
         pub person_id: Uuid,
         pub label: String,
+        pub hint: String,
         pub created_by: Uuid,
         pub created_at: ChronoDateTimeUtc,
         pub expires_at: ChronoDateTimeUtc,
+        pub revoked_at: Option<ChronoDateTimeUtc>,
+        pub revoked_by: Option<Uuid>,
+        pub revoke_reason: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
