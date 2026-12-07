@@ -279,7 +279,14 @@ export function ScoreDetailView({
             </p>
           </div>
           <div className="text-right text-sm">
-            <p className="text-muted-foreground">
+            <p
+              className="text-muted-foreground"
+              title={
+                cohort && detail.baseline_as_of
+                  ? t("scoring.baseline_as_of", { date: detail.baseline_as_of })
+                  : undefined
+              }
+            >
               {cohort
                 ? t("scoring.formula.cohort", {
                     version: detail.scoring_version,
@@ -287,18 +294,7 @@ export function ScoreDetailView({
                   })
                 : t("scoring.formula.version", { version: detail.scoring_version })}
             </p>
-            {cohort ? (
-              <p
-                className="text-muted-foreground"
-                title={
-                  detail.baseline_as_of
-                    ? t("scoring.baseline_as_of", { date: detail.baseline_as_of })
-                    : undefined
-                }
-              >
-                {t("scoring.within_cohort", { cohort: cohort.label })}
-              </p>
-            ) : reason ? null : (
+            {cohort || reason ? null : (
               <p className="text-muted-foreground">
                 {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
               </p>

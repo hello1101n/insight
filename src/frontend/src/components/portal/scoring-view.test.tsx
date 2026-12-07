@@ -942,11 +942,11 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.getByText("Backend Developer")).toBeInTheDocument();
-    expect(screen.getByText("Formula 2.0 · Developer")).toBeInTheDocument();
-    expect(screen.getByText("within Developer")).toHaveAttribute(
+    expect(screen.getByText("Formula 2.0 · Developer")).toHaveAttribute(
       "title",
       "Baseline uses roles as of 2026-06-06",
     );
+    expect(screen.queryByText("within Developer")).not.toBeInTheDocument();
     expect(screen.getByText("Median of the 8 is 50")).toBeInTheDocument();
     expect(screen.getByText("Rank 2 of 8 in Developer")).toBeInTheDocument();
     expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();

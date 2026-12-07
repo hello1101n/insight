@@ -1340,7 +1340,6 @@
     "cohorts": "Scoring cohorts",
     "all_cohorts": "All",
     "cohort_column": "Scoring cohort",
-    "within_cohort": "within {{cohort}}",
     "rank_among": "rank among visible {{cohort}} reports",
     "rank_of": "Rank {{rank}} of {{scored}} in {{cohort}}",
     "baseline_as_of": "Baseline uses roles as of {{date}}",
