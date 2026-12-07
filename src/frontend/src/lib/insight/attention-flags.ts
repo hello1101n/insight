@@ -46,6 +46,90 @@ function severityIn(severityUnit: number | null, adverseDistance: number): numbe
   return Number.isFinite(sev) && sev > 0 ? sev : null;
 }
 
+interface CohortStats {
+  p25: number;
+  p75: number;
+  p50: number;
+  loFence: number;
+  hiFence: number;
+  iqr: number;
+  denom: number;
+  severityUnit: number | null;
+  medianText: string;
+}
+
+interface Standing {
+  value: number;
+  cohort: CohortStats | undefined;
+  higherIsBetter: boolean;
+}
+
+type Finding = Pick<AttentionFlag, "kind" | "moved" | "reason"> & {
+  severity: number | null;
+};
+
+function collapseFinding(
+  { value, cohort, higherIsBetter }: Standing,
+  label: string,
+  cohortLabel: string
+): Finding | null {
+  if (!(higherIsBetter && value === 0 && cohort && cohort.p50 > 0)) {
+    return null;
+  }
+  return {
+    kind: "collapse",
+    moved: "down",
+    reason: `no ${label.toLowerCase()} — the ${cohortLabel} median is ${cohort.medianText}`,
+    severity: severityIn(cohort.severityUnit, cohort.p50 - value),
+  };
+}
+
+function outlierFinding(
+  { value, cohort, higherIsBetter }: Standing,
+  cohortLabel: string
+): Finding | null {
+  if (!cohort || cohort.iqr <= 1e-9) return null;
+  const beyondFence = higherIsBetter
+    ? value < cohort.loFence
+    : value > cohort.hiFence;
+  const fromMedian = higherIsBetter ? cohort.p50 - value : value - cohort.p50;
+  const farFromMedian = fromMedian / cohort.denom >= OUTLIER_MIN_REL_GAP;
+  if (!beyondFence || !farFromMedian) return null;
+  return {
+    kind: "outlier",
+    moved: higherIsBetter ? "down" : "up",
+    reason: `${higherIsBetter ? "well below" : "well above"} the ${cohortLabel} median of ${cohort.medianText}`,
+    severity: severityIn(cohort.severityUnit, fromMedian),
+  };
+}
+
+function declineFinding(
+  { value, cohort, higherIsBetter }: Standing,
+  previous: number | null
+): Finding | null {
+  if (
+    previous == null ||
+    !Number.isFinite(previous) ||
+    Math.abs(previous) <= 1e-9
+  ) {
+    return null;
+  }
+  const change = (value - previous) / Math.abs(previous);
+  const adverse = higherIsBetter ? -change : change;
+  const bigMove = adverse >= DELTA_MIN;
+  const outOfPack =
+    !cohort || (higherIsBetter ? value < cohort.p25 : value > cohort.p75);
+  if (!bigMove || !outOfPack) return null;
+
+  const moved = higherIsBetter ? previous - value : value - previous;
+  return {
+    kind: "decline",
+    moved: higherIsBetter ? "down" : "up",
+    reason: `${higherIsBetter ? "down" : "up"} ${Math.round(adverse * 100)}% from last period`,
+    severity: severityIn(cohort?.severityUnit ?? null, moved) ?? adverse,
+  };
+}
+
 export function computeAttentionFlags({
   headlineKeys,
   byKey,
@@ -73,20 +157,7 @@ export function computeAttentionFlags({
     const byCohort = new Map<string, number[]>();
     for (const pt of points)
       (byCohort.get(pt.c) ?? byCohort.set(pt.c, []).get(pt.c)!).push(pt.v);
-    const stats = new Map<
-      string,
-      {
-        p25: number;
-        p75: number;
-        p50: number;
-        loFence: number;
-        hiFence: number;
-        iqr: number;
-        denom: number;
-        severityUnit: number | null;
-        medianText: string;
-      }
-    >();
+    const stats = new Map<string, CohortStats>();
     for (const [c, vals] of byCohort) {
       if (vals.length < MIN_COHORT) continue;
       const sorted = [...vals].sort((a, b) => a - b);
@@ -110,67 +181,30 @@ export function computeAttentionFlags({
     for (const { id, v, c } of points) {
       const absence = forEntity(r, id).absence;
       if (absence?.period_overlap) continue;
-      const st = stats.get(c);
-      const name = nameOf(id);
-      const personId = personIdOf(id);
-      const valueText = formatMetricValue(v, r.format, r.unit);
-      const label = r.label;
-      const relGap = st
-        ? higherIsBetter
-          ? (st.p50 - v) / st.denom
-          : (v - st.p50) / st.denom
-        : 0;
+      const standing: Standing = {
+        value: v,
+        cohort: stats.get(c),
+        higherIsBetter,
+      };
+      const previous =
+        prev && !absence?.compare_to_overlap
+          ? forEntity(prev, id).value
+          : null;
+      const finding =
+        collapseFinding(standing, r.label, cohortLabel) ??
+        outlierFinding(standing, cohortLabel) ??
+        declineFinding(standing, previous);
+      if (finding?.severity == null) continue;
 
-      if (higherIsBetter && v === 0 && st && st.p50 > 0) {
-        const sev = severityIn(st.severityUnit, st.p50 - v);
-        if (sev != null) {
-          out.push({
-            personId, name, metricKey: key, metricLabel: label, kind: "collapse",
-            moved: "down", valueText, reason: `no ${label.toLowerCase()} — the ${cohortLabel} median is ${st.medianText}`,
-            severity: sev,
-          });
-        }
-        continue;
-      }
-      if (
-        st &&
-        st.iqr > 1e-9 &&
-        (higherIsBetter ? v < st.loFence : v > st.hiFence) &&
-        relGap >= OUTLIER_MIN_REL_GAP
-      ) {
-        const sev = severityIn(st.severityUnit, higherIsBetter ? st.p50 - v : v - st.p50);
-        if (sev != null) {
-          out.push({
-            personId, name, metricKey: key, metricLabel: label, kind: "outlier",
-            moved: higherIsBetter ? "down" : "up", valueText,
-            reason: `${higherIsBetter ? "well below" : "well above"} the ${cohortLabel} median of ${st.medianText}`,
-            severity: sev,
-          });
-        }
-        continue;
-      }
-      if (prev && !absence?.compare_to_overlap) {
-        const pv = forEntity(prev, id).value;
-        if (pv != null && Number.isFinite(pv) && Math.abs(pv) > 1e-9) {
-          const change = (v - pv) / Math.abs(pv);
-          const adverse = higherIsBetter ? -change : change;
-          const outOfPack = st
-            ? higherIsBetter
-              ? v < st.p25
-              : v > st.p75
-            : true;
-          if (adverse >= DELTA_MIN && outOfPack) {
-            const moved = higherIsBetter ? pv - v : v - pv;
-            const sev = st ? severityIn(st.severityUnit, moved) : null;
-            out.push({
-              personId, name, metricKey: key, metricLabel: label, kind: "decline",
-              moved: higherIsBetter ? "down" : "up", valueText,
-              reason: `${higherIsBetter ? "down" : "up"} ${Math.round(adverse * 100)}% from last period`,
-              severity: sev ?? adverse,
-            });
-          }
-        }
-      }
+      out.push({
+        personId: personIdOf(id),
+        name: nameOf(id),
+        metricKey: key,
+        metricLabel: r.label,
+        valueText: formatMetricValue(v, r.format, r.unit),
+        ...finding,
+        severity: finding.severity,
+      });
     }
   }
   const best = new Map<string, AttentionFlag>();

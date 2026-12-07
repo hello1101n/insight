@@ -53,21 +53,12 @@ if [[ -z "${CLICKHOUSE_PRESENTATION_PASSWORD:-}" ]]; then
   exit 0
 fi
 
-# The password rides the SQL body (run_ch splits on `;`), so reject chars that
-# could break or inject past the `IDENTIFIED BY '...'` literal. Auto-gen is
-# alphanumeric; this only trips a hand-set BYO password.
-case "${CLICKHOUSE_PRESENTATION_PASSWORD}" in
-  *"'"* | *"\\"* | *";"*)
-    echo "  WARN: CLICKHOUSE_PRESENTATION_PASSWORD has a quote/backslash/semicolon; skipping user (use alphanumeric)"
-    exit 0
-    ;;
-esac
-
 # Grant-less user: every privilege comes via presentation_ro. ALTER converges
 # the password on warm clusters (rotation-safe).
+password="$(ch_string_literal "${CLICKHOUSE_PRESENTATION_PASSWORD}")"
+printf 'CREATE USER IF NOT EXISTS presentation IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
+printf 'ALTER USER presentation IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
 run_ch <<SQL
-CREATE USER IF NOT EXISTS presentation IDENTIFIED BY '${CLICKHOUSE_PRESENTATION_PASSWORD}';
-ALTER USER presentation IDENTIFIED BY '${CLICKHOUSE_PRESENTATION_PASSWORD}';
 GRANT presentation_ro TO presentation;
 ALTER USER presentation DEFAULT ROLE presentation_ro;
 SQL

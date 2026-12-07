@@ -16,7 +16,7 @@ describe("loadSession", () => {
     authStore.reset();
   });
 
-  it("populates the store from a 200 /auth/me and returns authenticated", async () => {
+  it("populates the store from a 200 /auth/me and returns that session", async () => {
     fetchMock().mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -30,11 +30,11 @@ describe("loadSession", () => {
       }),
     });
 
-    const status = await loadSession();
+    const session = await loadSession();
 
-    expect(status).toBe("authenticated");
     const snap = authStore.getSnapshot();
     expect(snap.status).toBe("authenticated");
+    expect(session).toBe(snap.session);
     expect(snap.session).toEqual({
       personId: "p-1",
       email: "bob@example.com",
@@ -118,27 +118,27 @@ describe("loadSession", () => {
       }),
     });
 
-    const status = await loadSession();
+    const session = await loadSession();
 
-    expect(status).toBe("unauthenticated");
+    expect(session).toBeNull();
     expect(authStore.getSnapshot().status).toBe("unauthenticated");
   });
 
   it("fails closed to unauthenticated on a non-ok response", async () => {
     fetchMock().mockResolvedValueOnce({ ok: false, json: async () => ({}) });
 
-    const status = await loadSession();
+    const session = await loadSession();
 
-    expect(status).toBe("unauthenticated");
+    expect(session).toBeNull();
     expect(authStore.getSnapshot().status).toBe("unauthenticated");
   });
 
   it("fails closed on a network error reaching the authenticator", async () => {
     fetchMock().mockRejectedValueOnce(new Error("network down"));
 
-    const status = await loadSession();
+    const session = await loadSession();
 
-    expect(status).toBe("unauthenticated");
+    expect(session).toBeNull();
     expect(authStore.getSnapshot().status).toBe("unauthenticated");
   });
 });

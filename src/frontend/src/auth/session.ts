@@ -1,5 +1,5 @@
 import { authStore } from "./auth-store";
-import type { AuthStatus } from "./types";
+import type { Session } from "./types";
 
 export function unixSeconds(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -9,7 +9,7 @@ export function unixSeconds(value: unknown): number | null {
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-export async function loadSession(): Promise<AuthStatus> {
+export async function loadSession(): Promise<Session | null> {
   try {
     const res = await fetch("/auth/me", {
       credentials: "include",
@@ -18,7 +18,7 @@ export async function loadSession(): Promise<AuthStatus> {
     });
     if (!res.ok) {
       authStore.setUnauthenticated();
-      return "unauthenticated";
+      return null;
     }
     const body = (await res.json()) as {
       user?: string;
@@ -35,9 +35,9 @@ export async function loadSession(): Promise<AuthStatus> {
         "/auth/me returned no csrf_token; treating as unauthenticated"
       );
       authStore.setUnauthenticated();
-      return "unauthenticated";
+      return null;
     }
-    authStore.setAuthenticated({
+    const session: Session = {
       personId: body.user ?? "",
       email: body.email ?? "",
       tenantId: body.tenant_id ?? "",
@@ -46,10 +46,11 @@ export async function loadSession(): Promise<AuthStatus> {
       expiresAt: unixSeconds(body.expires_at),
       refreshAt: unixSeconds(body.refresh_at),
       impersonatorEmail: body.impersonator_email || null,
-    });
-    return "authenticated";
+    };
+    authStore.setAuthenticated(session);
+    return session;
   } catch {
     authStore.setUnauthenticated();
-    return "unauthenticated";
+    return null;
   }
 }

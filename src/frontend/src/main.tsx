@@ -40,10 +40,10 @@ function bootstrap(): void {
   const authError = consumeAuthErrorParam();
   void enableMocking()
     .then(() => loadSession())
-    .then((status) => {
-      if (status === "authenticated") {
+    .then((session) => {
+      if (session) {
         clearAuthErrorAttempts();
-        startSessionRefresh();
+        startSessionRefresh(session);
         startUsageCollection();
         renderApp();
         return;

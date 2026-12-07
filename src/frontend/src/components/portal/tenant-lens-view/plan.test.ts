@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TenantLensConfig } from "@/lib/portal/lens-configs";
 
-import { planTenantRequests, sectionNeeds } from "./plan";
+import { planTenantRequests, sectionNeeds, type TenantViewNeed } from "./plan";
 
 function lens(sections: TenantLensConfig["sections"]): TenantLensConfig {
   return {
@@ -19,6 +19,16 @@ function viewsOf(
   metric: string
 ) {
   return plan.collections[index]?.metrics.find((m) => m.key === metric)?.views;
+}
+
+function servedViews(
+  plan: ReturnType<typeof planTenantRequests>,
+  need: TenantViewNeed
+) {
+  const at = plan.locate(need);
+  return at?.at === "collection"
+    ? viewsOf(plan, at.index, need.metric)
+    : undefined;
 }
 
 describe("planTenantRequests", () => {
@@ -89,24 +99,86 @@ describe("planTenantRequests", () => {
     }
   });
 
-  it("widens mergeable breakdowns instead of duplicating them", () => {
+  const WIDE = {
+    kind: "composition",
+    metric: "ci.runs",
+    dimension: "repository",
+    splitBy: "outcome",
+    title: "c",
+  } as const;
+  const NARROW = {
+    kind: "decomposition",
+    metric: "ci.runs",
+    splitBy: "outcome",
+    title: "d",
+  } as const;
+
+  it.each([
+    {
+      order: "wide first",
+      sections: [WIDE, NARROW],
+      dims: ["repository", "outcome"],
+    },
+    {
+      order: "narrow first",
+      sections: [NARROW, WIDE],
+      dims: ["outcome", "repository"],
+    },
+  ])(
+    "widens mergeable breakdowns instead of duplicating them ($order)",
+    ({ sections, dims }) => {
+      const config = lens(sections);
+      const plan = planTenantRequests(config, "day");
+      expect(plan.collections).toHaveLength(1);
+      expect(viewsOf(plan, 0, "ci.runs")).toEqual([
+        { view: "breakdown", dimensions: dims },
+      ]);
+      for (const section of config.sections) {
+        const [need] = sectionNeeds(section, "day");
+        expect(plan.locate(need), section.kind).toEqual({
+          at: "collection",
+          index: 0,
+        });
+      }
+    }
+  );
+
+  it("never widens a breakdown an exact consumer reads", () => {
     const config = lens([
       {
-        kind: "composition",
-        metric: "ci.runs",
-        dimension: "repository",
-        splitBy: "outcome",
+        kind: "cumulative",
+        metric: "ci.run_hours",
+        dimension: "pipeline",
         title: "c",
       },
-      { kind: "decomposition", metric: "ci.runs", splitBy: "outcome", title: "d" },
+      {
+        kind: "scatter",
+        x: "ci.run_duration_min",
+        y: "ci.gate_pass_rate",
+        size: "ci.run_hours",
+        dimension: "pipeline",
+        title: "s",
+      },
+      {
+        kind: "composition",
+        metric: "ci.run_hours",
+        dimension: "pipeline",
+        splitBy: "outcome",
+        title: "w",
+      },
     ]);
     const plan = planTenantRequests(config, "day");
-    expect(plan.collections).toHaveLength(1);
-    expect(viewsOf(plan, 0, "ci.runs")).toEqual([
-      { view: "breakdown", dimensions: ["repository", "outcome"] },
+    const [cumulative] = sectionNeeds(config.sections[0], "day");
+    const [, , size] = sectionNeeds(config.sections[1], "day");
+    const [composition] = sectionNeeds(config.sections[2], "day");
+    expect(servedViews(plan, size!)).toEqual([
+      { view: "breakdown", dimensions: ["pipeline"] },
     ]);
-    const [decompositionNeed] = sectionNeeds(config.sections[1], "day");
-    expect(plan.locate(decompositionNeed)).toEqual({ at: "collection", index: 0 });
+    for (const mergeable of [cumulative, composition]) {
+      expect(servedViews(plan, mergeable)).toEqual([
+        { view: "breakdown", dimensions: ["pipeline", "outcome"] },
+      ]);
+    }
   });
 
   it("keeps exact breakdowns apart — a rate cannot be re-aggregated", () => {

@@ -20,7 +20,7 @@ gears:
       openapi:
         title: "Insight v3 Core API"
         version: "0.1.0"
-        description: "Insight v3 Core"
+        description: "Raw-data ingestion under a static instance token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
       auth_disabled: false
 
   service-discovery:

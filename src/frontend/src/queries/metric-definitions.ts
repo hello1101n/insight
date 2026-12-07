@@ -7,6 +7,7 @@ import {
   type MetricDefinitionListResponse,
 } from "@/api/metric-definitions-client";
 import type { MetricEvidenceSelection } from "@/api/metric-drilldown-client";
+import type { CatalogRead } from "@/lib/metrics/collection";
 import { withTypeDimension } from "@/lib/metrics/provider-links";
 
 export interface MetricDefinitionGroup {
@@ -78,9 +79,17 @@ export interface CollectionBoundary {
   settledThrough: string | null;
 }
 
-export interface DeclaredMetricDimensions {
-  byMetricKey: ReadonlyMap<string, ReadonlySet<string>> | null;
-  isPending: boolean;
+export type DeclaredMetricDimensions = CatalogRead<
+  ReadonlyMap<string, ReadonlySet<string>>
+>;
+
+function catalogRead<T>(
+  data: MetricDefinitionListResponse | undefined,
+  isPending: boolean,
+  read: (catalog: MetricDefinitionListResponse) => T
+): CatalogRead<T> {
+  if (data) return { status: "ready", value: read(data) };
+  return isPending ? { status: "pending" } : { status: "unreadable" };
 }
 
 export function useDeclaredMetricDimensions(): DeclaredMetricDimensions {
@@ -89,33 +98,37 @@ export function useDeclaredMetricDimensions(): DeclaredMetricDimensions {
     queryFn: listMetricDefinitions,
     staleTime: 5 * 60 * 1000,
   });
-  const byMetricKey = useMemo(
+  return useMemo(
     () =>
-      data
-        ? new Map(
-            data.metrics.map((m) => [
+      catalogRead(
+        data,
+        isPending,
+        (catalog) =>
+          new Map(
+            catalog.metrics.map((m) => [
               m.metric_key,
               new Set(m.dimensions) as ReadonlySet<string>,
             ])
           )
-        : null,
-    [data]
+      ),
+    [data, isPending]
   );
-  return { byMetricKey, isPending };
 }
 
 export function useTypedEvidenceSelection<S extends MetricEvidenceSelection>(
   base: S | null
 ): S | null {
-  const { byMetricKey, isPending } = useDeclaredMetricDimensions();
-  if (!base || isPending) return null;
-  return withTypeDimension(base, byMetricKey?.get(base.metric_key));
+  const declared = useDeclaredMetricDimensions();
+  if (!base || declared.status === "pending") return null;
+  return withTypeDimension(
+    base,
+    declared.status === "ready"
+      ? declared.value.get(base.metric_key)
+      : undefined
+  );
 }
 
-export interface AvailableMetricKeys {
-  keys: ReadonlySet<string> | null;
-  isPending: boolean;
-}
+export type AvailableMetricKeys = CatalogRead<ReadonlySet<string>>;
 
 export function useAvailableMetricKeys(): AvailableMetricKeys {
   const { data, isPending } = useQuery({
@@ -123,16 +136,18 @@ export function useAvailableMetricKeys(): AvailableMetricKeys {
     queryFn: listMetricDefinitions,
     staleTime: 5 * 60 * 1000,
   });
-  const keys = useMemo(
+  return useMemo(
     () =>
-      data
-        ? new Set(
-            data.metrics
+      catalogRead(
+        data,
+        isPending,
+        (catalog) =>
+          new Set(
+            catalog.metrics
               .filter((m) => m.is_enabled && m.schema_status !== "error")
               .map((m) => m.metric_key)
           )
-        : null,
-    [data]
+      ),
+    [data, isPending]
   );
-  return { keys, isPending };
 }
