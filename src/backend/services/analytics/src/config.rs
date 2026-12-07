@@ -63,6 +63,8 @@ pub struct GearConfig {
 
     pub clickhouse_password: Option<SecretString>,
 
+    pub clickhouse_query: insight_clickhouse::QueryBounds,
+
     pub identity_url: String,
 
     pub visibility_policy: VisibilityPolicy,
@@ -89,6 +91,7 @@ impl Default for GearConfig {
             clickhouse_database: default_clickhouse_database(),
             clickhouse_user: None,
             clickhouse_password: None,
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             identity_url: String::new(),
             visibility_policy: VisibilityPolicy::default(),
             metric_catalog: MetricCatalogConfig::default(),

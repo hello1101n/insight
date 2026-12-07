@@ -77,12 +77,7 @@ async fn run_locked(
     }
 
     let reader = MariaDbPersonsLogReader::new(db);
-    let writer = ClickHouseIdentityPersonsWriter::connect(
-        &config.clickhouse_url,
-        &config.clickhouse_user,
-        config.clickhouse_password.expose_secret(),
-        config.topology(),
-    );
+    let writer = ClickHouseIdentityPersonsWriter::connect(config.clickhouse_config());
     let now = || chrono::Utc::now().naive_utc();
 
     let tenants = tenants_to_sync(&reader, force).await?;

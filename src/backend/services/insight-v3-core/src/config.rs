@@ -289,6 +289,7 @@ pub(crate) struct GearConfig {
     pub(crate) clickhouse_password: Option<SecretString>,
     pub(crate) clickhouse_query_user: Option<String>,
     pub(crate) clickhouse_query_password: Option<SecretString>,
+    pub(crate) clickhouse_query: insight_clickhouse::QueryBounds,
     pub(crate) ingest_token: SecretString,
     pub(crate) anthropic_token: SecretString,
     pub(crate) chat_model: String,
@@ -320,6 +321,7 @@ impl Default for GearConfig {
             clickhouse_password: None,
             clickhouse_query_user: None,
             clickhouse_query_password: None,
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             ingest_token: SecretString::from(String::new()),
             anthropic_token: SecretString::from(String::new()),
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
@@ -376,6 +378,7 @@ pub(crate) struct ValidatedConfig {
     topology: insight_clickhouse::Topology,
     clickhouse_writer: Credentials,
     clickhouse_query: Credentials,
+    query_bounds: insight_clickhouse::QueryBounds,
     ingest_token: IngestToken,
     anthropic_token: SecretString,
     chat_model: String,
@@ -409,6 +412,7 @@ impl ValidatedConfig {
     pub(crate) fn clickhouse_query_client(&self) -> insight_clickhouse::Client {
         let config =
             insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
+                .with_query_bounds(self.query_bounds)
                 .with_topology(self.topology)
                 .with_auth(
                     &self.clickhouse_query.user,
@@ -492,6 +496,7 @@ impl ValidatedConfig {
 
     pub(crate) fn datasets_client(&self) -> insight_clickhouse::Client {
         let config = insight_clickhouse::Config::new(&self.clickhouse_url, &self.datasets_database)
+            .with_query_bounds(self.query_bounds)
             .with_topology(self.topology)
             .with_auth(
                 &self.clickhouse_writer.user,
@@ -523,6 +528,7 @@ impl GearConfig {
         )?;
         let clickhouse =
             insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
+                .with_query_bounds(self.clickhouse_query)
                 .with_topology(topology)
                 .with_auth(&writer.user, writer.password.expose_secret());
 
@@ -580,6 +586,7 @@ impl GearConfig {
             topology,
             clickhouse_writer,
             clickhouse_query,
+            query_bounds: self.clickhouse_query,
             ingest_token,
             anthropic_token: self.anthropic_token,
             chat_model: self.chat_model,

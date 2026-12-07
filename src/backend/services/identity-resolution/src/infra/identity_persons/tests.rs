@@ -1,3 +1,5 @@
+use insight_clickhouse::Topology;
+
 use super::*;
 use crate::domain::sync_service::PersonsLogRow;
 
@@ -31,7 +33,9 @@ fn maps_log_row_preserving_micros_and_nulls() -> anyhow::Result<()> {
 }
 
 fn writer(topology: Topology) -> ClickHouseIdentityPersonsWriter {
-    ClickHouseIdentityPersonsWriter::connect("http://ch:8123", "", "", topology)
+    ClickHouseIdentityPersonsWriter::connect(
+        Config::new("http://ch:8123", "identity").with_topology(topology),
+    )
 }
 
 fn swap(state: Target) -> anyhow::Result<String> {

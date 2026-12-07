@@ -38,8 +38,11 @@ impl Live {
         }
         let user = std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER").unwrap_or_default();
         let password = std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD").unwrap_or_default();
-        let mut writer =
-            ClickHouseIdentityPersonsWriter::connect(&url, &user, &password, Topology::Standalone);
+        let mut config = Config::new(url, DATABASE);
+        if !user.is_empty() {
+            config = config.with_auth(user, password);
+        }
+        let mut writer = ClickHouseIdentityPersonsWriter::connect(config);
         writer.target = format!("identity_persons_live_{}", Uuid::now_v7().simple());
         Some(Self { writer })
     }

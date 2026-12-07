@@ -1,4 +1,4 @@
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -30,6 +30,7 @@ pub struct GearConfig {
     pub clickhouse_password: SecretString,
     pub clickhouse_cluster_mode: bool,
     pub clickhouse_cluster_name: String,
+    pub clickhouse_query: insight_clickhouse::QueryBounds,
     pub tenant_default_id: String,
     pub bootstrap_admin_person_id: String,
     pub visibility_policy: VisibilityPolicy,
@@ -41,6 +42,22 @@ impl GearConfig {
         insight_clickhouse::Topology::new(
             self.clickhouse_cluster_mode,
             &self.clickhouse_cluster_name,
+        )
+    }
+
+    #[must_use]
+    pub fn clickhouse_config(&self) -> insight_clickhouse::Config {
+        let config =
+            insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
+                .with_query_bounds(self.clickhouse_query)
+                .with_topology(self.topology());
+        if self.clickhouse_user.is_empty() {
+            return config;
+        }
+
+        config.with_auth(
+            &self.clickhouse_user,
+            self.clickhouse_password.expose_secret(),
         )
     }
 }
@@ -59,6 +76,7 @@ impl Default for GearConfig {
             clickhouse_password: SecretString::default(),
             clickhouse_cluster_mode: false,
             clickhouse_cluster_name: String::new(),
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             tenant_default_id: String::new(),
             bootstrap_admin_person_id: String::new(),
             visibility_policy: VisibilityPolicy::OrgChart,
@@ -116,6 +134,23 @@ mod tests {
         let config = config(serde_json::json!({}))?;
 
         assert_eq!(config.topology(), insight_clickhouse::Topology::Standalone);
+        Ok(())
+    }
+
+    #[test]
+    fn the_configured_query_bounds_reach_the_clickhouse_client() -> anyhow::Result<()> {
+        let config = config(serde_json::json!({
+            "clickhouse_query": { "timeout_secs": 300, "max_threads": 2, "max_memory_bytes": 1_073_741_824_u64 },
+        }))?;
+
+        let client = config.clickhouse_config();
+
+        assert_eq!(
+            client.query_timeout,
+            Some(std::time::Duration::from_secs(300))
+        );
+        assert_eq!(client.query_max_threads, Some(2));
+        assert_eq!(client.query_max_memory_bytes, Some(1_073_741_824));
         Ok(())
     }
 

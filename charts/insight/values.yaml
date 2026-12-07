@@ -129,6 +129,14 @@ global:
   #     webBaseUrl: https://github.example.com
   # An entry that is not valid stops both services at startup.
   externalSources: []
+  # Bounds of each ClickHouse query that analytics, connectors,
+  # identity-resolution and insight-v3-core send: timeoutSecs, maxThreads,
+  # maxMemoryBytes. A key left out keeps the default of the insight-clickhouse
+  # library (30 s, 4 threads, 1.5 GiB). A service's own clickhouseQuery wins.
+  # Example:
+  #   clickhouseQuery:
+  #     maxMemoryBytes: 3221225472
+  clickhouseQuery: {}
   security:
     # bitnami charts check that the image belongs to their "secure images"
     # list. We use bitnamilegacy (see mariadb.image / redis.image) so we

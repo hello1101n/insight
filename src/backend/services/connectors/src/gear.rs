@@ -25,8 +25,7 @@ impl Gear for ConnectorsGear {
 
         let mut ch_config =
             insight_clickhouse::Config::new(&config.clickhouse_url, &config.clickhouse_database)
-                .with_query_max_threads(4)
-                .with_query_max_memory_bytes(1_610_612_736);
+                .with_query_bounds(config.clickhouse_query);
         if !config.clickhouse_user.is_empty() {
             ch_config = ch_config.with_auth(
                 &config.clickhouse_user,
