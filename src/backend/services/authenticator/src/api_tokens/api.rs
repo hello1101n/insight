@@ -10,20 +10,18 @@ use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 use toolkit::api::odata::ODataParams;
 use toolkit_canonical_errors::CanonicalError;
-use toolkit_odata::{Page as ResultPage, PageInfo};
+use toolkit_odata::{ODataLimits, Page as ResultPage, PageInfo};
 use toolkit_security::SecurityContext;
 use toolkit_security::crypto::CryptoError;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::store::{self, Inserted, NewToken, PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX, Page, Revoked};
+use super::store::{self, Inserted, NewToken, Page, Revoked};
 use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
 use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
-
-const ADMIN_ROLE: &str = "admin";
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -125,7 +123,13 @@ pub async fn create_api_token(
     let lifetime = TokenLifetime::parse(req.lifetime_days)
         .map_err(|rejected| violation("lifetime_days", &rejected.to_string()))?;
 
-    let minted = mint().map_err(mint_failed)?;
+    let minted = tokio::task::spawn_blocking(mint)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "API token mint task stopped. The request returns 500.");
+            CanonicalError::internal("failed to create the token").create()
+        })?
+        .map_err(mint_failed)?;
     let created_at = Utc::now().trunc_subsecs(0);
     let expires_at = lifetime.expiry_from(created_at);
     let new = NewToken {
@@ -214,10 +218,16 @@ fn page_of(query: &ODataParams, now: DateTime<Utc>) -> Result<Page, CanonicalErr
         }
     }
 
-    let limit = query
-        .limit
-        .unwrap_or(PAGE_LIMIT_DEFAULT)
-        .clamp(1, PAGE_LIMIT_MAX);
+    let limits = ODataLimits::default();
+    let max_top = u64::try_from(limits.max_top).unwrap_or(u64::MAX);
+    let limit = query.limit.unwrap_or(max_top);
+    let within = usize::try_from(limit).is_ok_and(|top| limits.validate_top(top).is_ok());
+    if limit == 0 || !within {
+        return Err(violation(
+            "limit",
+            &format!("limit must be from 1 to {max_top}"),
+        ));
+    }
     let after = match query.cursor.as_deref() {
         None => None,
         Some(raw) => Some(
@@ -299,7 +309,7 @@ pub(crate) async fn has_admin_role(
     let roles = resolver
         .active_roles(&person_id.to_string(), &tenant_id.to_string())
         .await?;
-    Ok(roles.iter().any(|role| role == ADMIN_ROLE))
+    Ok(crate::identity::holds_admin_role(&roles))
 }
 
 fn entry(row: api_tokens::Model) -> ApiTokenEntry {

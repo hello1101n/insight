@@ -23,6 +23,8 @@ toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }
 toolkit-canonical-errors = { workspace = true }
 toolkit-odata = { workspace = true }
+pbkdf2 = { workspace = true }
+sha2 = { workspace = true }
 
 api_gateway = { workspace = true }
 authn-resolver = { workspace = true }

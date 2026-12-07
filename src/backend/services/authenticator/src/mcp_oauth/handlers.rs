@@ -31,7 +31,6 @@ use super::types::{
     validated_registration,
 };
 
-const ADMIN_ROLE: &str = "admin";
 // INVARIANT: pending clients are uncapped; only REGISTRATION_RATE_LIMIT x this TTL bounds how many exist.
 const PENDING_CLIENT_TTL_SECONDS: u64 = 24 * 60 * 60;
 const ACTIVE_CLIENT_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
@@ -596,7 +595,7 @@ async fn exchange_refresh(
         .active_roles(&grant.person_id, &grant.tenant_id.to_string())
         .await
     {
-        Ok(roles) if roles.iter().any(|role| role == ADMIN_ROLE) => {}
+        Ok(roles) if crate::identity::holds_admin_role(&roles) => {}
         Ok(_) => return invalid_grant(),
         Err(error) => {
             tracing::warn!(error = %error, "could not refresh MCP admin authorization");
@@ -712,7 +711,7 @@ fn token_response(
     let claims = McpAccessClaims {
         sub: grant.person_id.clone(),
         tenant_id: grant.tenant_id,
-        roles: vec![ADMIN_ROLE.to_owned()],
+        roles: vec![crate::identity::ADMIN_ROLE.to_owned()],
         sub_type: "user".to_owned(),
         sid: grant.grant_id.clone(),
         iss: public_origin(state),
@@ -827,7 +826,7 @@ async fn fresh_admin(state: &AppState, record: &SessionRecord) -> bool {
         .active_roles(&record.person_id, &record.tenant_id)
         .await
     {
-        Ok(roles) => roles.iter().any(|role| role == ADMIN_ROLE),
+        Ok(roles) => crate::identity::holds_admin_role(&roles),
         Err(error) => {
             tracing::warn!(error = %error, "could not refresh MCP admin authorization");
             false

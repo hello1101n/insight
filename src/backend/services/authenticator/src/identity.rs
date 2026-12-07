@@ -31,6 +31,12 @@ pub struct PersonResolution {
     pub tenant_id: String,
 }
 
+pub(crate) const ADMIN_ROLE: &str = "admin";
+
+pub(crate) fn holds_admin_role(roles: &[String]) -> bool {
+    roles.iter().any(|role| role == ADMIN_ROLE)
+}
+
 #[async_trait]
 pub trait PersonResolver: Send + Sync {
     async fn resolve(&self, id: &IdpIdentity) -> anyhow::Result<Option<PersonResolution>>;

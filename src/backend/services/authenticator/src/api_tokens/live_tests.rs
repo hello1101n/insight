@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::entity::api_tokens;
 use super::store::{self, Inserted, NewToken, Page, Revoked};
-use super::{Owner, TokenHash, TokenLabel, mint};
+use super::{Owner, TokenLabel, mint};
 use crate::migration::Migrator;
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
@@ -78,7 +78,7 @@ fn someone() -> Owner {
 fn page(now: DateTime<Utc>) -> Page {
     Page {
         after: None,
-        limit: store::PAGE_LIMIT_MAX,
+        limit: 1000,
         now,
     }
 }
@@ -283,13 +283,9 @@ async fn an_expired_token_is_hidden_at_once_and_the_purge_deletes_its_row() -> R
     )
     .await?;
 
-    let holder = store::holder(&db, &TokenHash::of(&active_token), now).await?;
+    let holder = super::holder_of(&db, &active_token, now).await?;
     assert_eq!(holder.map(|holder| holder.token_id), Some(active));
-    assert!(
-        store::holder(&db, &TokenHash::of(&expired_token), now)
-            .await?
-            .is_none()
-    );
+    assert!(super::holder_of(&db, &expired_token, now).await?.is_none());
     assert_eq!(ids(&db, owner, page(now)).await?, vec![active]);
     assert!(store::get(&db, owner, expired, now).await?.is_none());
 

@@ -6,6 +6,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
+use secrecy::{ExposeSecret as _, SecretString};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -91,17 +92,8 @@ async fn exchange(
         return Err(Refusal::Unavailable);
     };
 
-    let holder = match tokio::time::timeout_at(
-        deadline,
-        store::holder(env.db, &TokenHash::of(token), now),
-    )
-    .await
-    {
-        Ok(Ok(Some(holder))) if holder.token_id == key_id => holder,
-        Ok(Ok(Some(_))) => {
-            tracing::warn!(%key_id, "API token exchange refused: the key id does not match the stored token");
-            return Err(Refusal::Unauthenticated);
-        }
+    let stored = match tokio::time::timeout_at(deadline, store::holder(env.db, key_id, now)).await {
+        Ok(Ok(Some(stored))) => stored,
         Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
         Ok(Err(error)) => {
             tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
@@ -115,6 +107,12 @@ async fn exchange(
             return Err(Refusal::Unavailable);
         }
     };
+
+    if !secret_matches(token, key_id, &stored.hash, deadline).await? {
+        tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
+        return Err(Refusal::Unauthenticated);
+    }
+    let holder = stored.holder;
 
     require_admin_owner(env, &holder, deadline).await?;
 
@@ -143,6 +141,31 @@ async fn exchange(
         "personal API token exchanged"
     );
     Ok(Exchanged { jwt, exp })
+}
+
+async fn secret_matches(
+    token: &str,
+    key_id: Uuid,
+    stored: &[u8],
+    deadline: tokio::time::Instant,
+) -> Result<bool, Refusal> {
+    let presented = SecretString::from(token.to_owned());
+    let derive =
+        tokio::task::spawn_blocking(move || TokenHash::derive(key_id, presented.expose_secret()));
+    match tokio::time::timeout_at(deadline, derive).await {
+        Ok(Ok(hash)) => Ok(hash.matches(stored)),
+        Ok(Err(error)) => {
+            tracing::error!(%error, "API token exchange refused: the hash task stopped");
+            Err(Refusal::Unavailable)
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+                "API token exchange refused: the hash passed its time bound"
+            );
+            Err(Refusal::Unavailable)
+        }
+    }
 }
 
 async fn require_admin_owner(

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::entity::api_tokens;
 use super::exchange::{ExchangeEnv, respond};
-use super::mint;
+use super::{TokenHash, mint};
 use crate::config::AuthenticatorConfig;
 use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
 use crate::jwt::KeyStore;
@@ -52,7 +52,7 @@ fn row(expires_at: DateTime<Utc>) -> api_tokens::Model {
     api_tokens::Model {
         id: TOKEN_ID,
         insight_tenant_id: TENANT,
-        token_hash: vec![0; 32],
+        token_hash: stored_hash(),
         person_id: PERSON,
         label: "laptop".to_owned(),
         hint: "iapi_v1_0123ab******aaaa".to_owned(),
@@ -91,14 +91,15 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
-fn minted_token() -> Result<String, Box<dyn std::error::Error>> {
-    let minted = mint()?;
-    let (_, secret) = minted
-        .token
-        .expose_secret()
-        .rsplit_once('.')
-        .ok_or("a minted token has a secret")?;
-    Ok(format!("iapi_v1_{}.{secret}", TOKEN_ID.simple()))
+const SECRET: &str = "syntheticSecretForExchangeTests0123456789ab";
+
+fn minted_token() -> String {
+    format!("iapi_v1_{}.{SECRET}", TOKEN_ID.simple())
+}
+
+fn stored_hash() -> Vec<u8> {
+    let token = format!("iapi_v1_{}.{SECRET}", TOKEN_ID.simple());
+    TokenHash::derive(TOKEN_ID, &token).as_bytes().to_vec()
 }
 
 async fn answer(
@@ -169,7 +170,7 @@ async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() 
         sql_api_audience: "custom-sql".to_owned(),
         ..config()
     };
-    let token = minted_token()?;
+    let token = minted_token();
 
     let response = answer(&db, &slots, &cfg, &keystore, Some(&bearer(&token))).await;
 
@@ -219,7 +220,7 @@ async fn the_jwt_and_its_cache_never_outlive_the_token() -> R {
             &Semaphore::new(8),
             &cfg,
             &keystore,
-            Some(&bearer(&minted_token()?)),
+            Some(&bearer(&minted_token())),
         )
         .await;
 
@@ -254,7 +255,7 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
         .into_connection();
     let another_key_id = mint()?.token.expose_secret().to_owned();
     let untouched = MockDatabase::new(DatabaseBackend::MySql).into_connection();
-    let minted = minted_token()?;
+    let minted = minted_token();
     let session_cookie_like = bearer("0123456789abcdef");
     let wrong_scheme = format!("Basic {minted}");
     let bare = minted.clone();
@@ -293,11 +294,11 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
 }
 
 #[tokio::test]
-async fn the_lookup_is_by_the_hash_of_the_token() -> R {
+async fn the_plain_token_never_reaches_the_query() -> R {
     let db = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_results([[row(now() + Duration::days(1))]])
         .into_connection();
-    let token = minted_token()?;
+    let token = minted_token();
 
     answer(
         &db,
@@ -314,6 +315,26 @@ async fn the_lookup_is_by_the_hash_of_the_token() -> R {
 }
 
 #[tokio::test]
+async fn a_known_key_id_with_a_wrong_secret_is_401() -> R {
+    let db = MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([[row(now() + Duration::days(1))]])
+        .into_connection();
+    let forged = format!("iapi_v1_{}.{}", TOKEN_ID.simple(), "x".repeat(43));
+
+    let response = answer(
+        &db,
+        &Semaphore::new(8),
+        &config(),
+        &keystore()?,
+        Some(&bearer(&forged)),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_failing_database_answers_503_not_401() -> R {
     let failing = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_errors([DbErr::Custom("boom".to_owned())])
@@ -324,7 +345,7 @@ async fn a_failing_database_answers_503_not_401() -> R {
         &Semaphore::new(8),
         &config(),
         &keystore()?,
-        Some(&bearer(&minted_token()?)),
+        Some(&bearer(&minted_token())),
     )
     .await;
 
@@ -352,7 +373,7 @@ async fn an_owner_without_the_admin_role_gets_401_and_a_failed_role_check_gets_5
             &Semaphore::new(8),
             &cfg,
             &keystore,
-            Some(&bearer(&minted_token()?)),
+            Some(&bearer(&minted_token())),
         )
         .await;
 
@@ -374,7 +395,7 @@ async fn no_free_lookup_slot_within_two_seconds_answers_503() -> R {
         &slots,
         &config(),
         &keystore()?,
-        Some(&bearer(&minted_token()?)),
+        Some(&bearer(&minted_token())),
     )
     .await;
 
@@ -405,7 +426,7 @@ pub(crate) async fn exchange_outcomes() -> Result<Vec<String>, Box<dyn std::erro
         .into_connection();
 
     for db in [&succeeding, &unknown, &failing] {
-        let token = minted_token()?;
+        let token = minted_token();
         answer(db, &slots, &cfg, &keystore, Some(&bearer(&token))).await;
         tokens.push(token);
     }

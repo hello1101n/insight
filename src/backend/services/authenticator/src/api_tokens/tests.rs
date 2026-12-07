@@ -1,19 +1,28 @@
 use chrono::{Duration, TimeZone as _, Utc};
 use secrecy::ExposeSecret as _;
-use toolkit_security::crypto::hash::Sha256;
 
 use super::*;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn a_minted_token_is_stored_as_its_sha256() -> R {
+fn a_minted_token_is_stored_as_its_key_derived_hash() -> R {
     let minted = mint()?;
 
-    let expected = Sha256::digest(minted.token.expose_secret().as_bytes());
+    let derived = TokenHash::derive(minted.token_id, minted.token.expose_secret());
 
-    assert_eq!(minted.hash.as_bytes(), &expected);
-    assert_eq!(TokenHash::of(minted.token.expose_secret()), minted.hash);
+    assert_eq!(derived, minted.hash);
+    assert!(derived.matches(minted.hash.as_bytes()));
+    Ok(())
+}
+
+#[test]
+fn the_same_token_under_another_key_id_derives_another_hash() -> R {
+    let minted = mint()?;
+
+    let elsewhere = TokenHash::derive(uuid::Uuid::now_v7(), minted.token.expose_secret());
+
+    assert!(!elsewhere.matches(minted.hash.as_bytes()));
     Ok(())
 }
 

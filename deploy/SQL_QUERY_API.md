@@ -61,10 +61,12 @@ each token, for example `iapi_v1_0190ab******k3Fq`: the start and the end of the
 token.
 
 The authenticator stores the tokens in MariaDB. Set its `database_url`. The
-authenticator does not start without it.
+authenticator does not start without it. MariaDB keeps a PBKDF2 hash of each
+token, never the token.
 `docs/components/backend/authenticator/openapi.json` has the contract of
 `/api/authenticator/v1/api-tokens`. The list uses the gears page contract:
 `limit` or `$top`, `cursor` or `$skiptoken`, and `page_info` in the answer.
+The default and the maximum page size is the gears `max_top`, 1000.
 
 A token stops working when it expires, when its owner revokes it, or when its
 owner loses the admin role. A revoke deletes the token at once. The audit event
@@ -117,6 +119,6 @@ no-store`. Database details and the token are not returned in errors.
 
 The instance token and a personal token give access to all SQL explorer data of
 the installation. There are no automatic tenant-row filters on this endpoint.
-Give a token only to operators authorized to access the entire allowed dataset,
-and require HTTPS. To revoke the instance token, rotate it or disable
+Give a token only to operators authorized to access the entire allowed dataset.
+To revoke the instance token, rotate it or disable
 `global.sqlApi.enabled`.

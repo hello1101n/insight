@@ -833,7 +833,7 @@
         "operationId": "authenticator.api_tokens.list",
         "parameters": [
           {
-            "description": "Tokens on one page, also spelled `$top` (default 25, at most 1000)",
+            "description": "Tokens on one page, also spelled `$top`; default and maximum: the gears `max_top` (1000)",
             "in": "query",
             "name": "limit",
             "required": false,

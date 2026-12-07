@@ -317,7 +317,7 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .query_param_typed(
             "limit",
             false,
-            "Tokens on one page, also spelled `$top` (default 25, at most 1000)",
+            "Tokens on one page, also spelled `$top`; default and maximum: the gears `max_top` (1000)",
             "integer",
         )
         .query_param(

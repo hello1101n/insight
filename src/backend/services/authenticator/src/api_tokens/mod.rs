@@ -2,7 +2,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
 use secrecy::SecretString;
-use toolkit_security::crypto::{CryptoError, hash::Sha256, rng};
+use toolkit_security::crypto::{CryptoError, constant_time_eq, rng};
 use uuid::Uuid;
 
 use crate::migration::api_token_schema;
@@ -30,17 +30,29 @@ const KEY_ID_CHARS: usize = 32;
 const HINT_HEAD_CHARS: usize = 6;
 const HINT_TAIL_CHARS: usize = 4;
 const HINT_MASK: &str = "******";
+const HASH_ROUNDS: u32 = if cfg!(test) { 1_000 } else { 100_000 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenHash([u8; 32]);
 
 impl TokenHash {
-    pub(crate) fn of(token: &str) -> Self {
-        Self(Sha256::digest(token.as_bytes()))
+    pub(crate) fn derive(key_id: Uuid, token: &str) -> Self {
+        let mut hash = [0_u8; 32];
+        pbkdf2::pbkdf2_hmac::<sha2::Sha256>(
+            token.as_bytes(),
+            key_id.as_bytes(),
+            HASH_ROUNDS,
+            &mut hash,
+        );
+        Self(hash)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    pub(crate) fn matches(&self, stored: &[u8]) -> bool {
+        constant_time_eq(stored, &self.0)
     }
 }
 
@@ -61,7 +73,7 @@ pub(crate) fn mint() -> Result<MintedToken, CryptoError> {
     let secret = URL_SAFE_NO_PAD.encode(entropy);
     let token = format!("{TOKEN_PREFIX}{FORMAT_VERSION}{key_id}.{secret}");
     let hint = hint_of(&key_id, &secret);
-    let hash = TokenHash::of(&token);
+    let hash = TokenHash::derive(token_id, &token);
 
     Ok(MintedToken {
         token_id,
@@ -211,4 +223,19 @@ impl PageCursor {
             id: Uuid::try_parse(id).ok()?,
         })
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn holder_of(
+    db: &impl sea_orm::ConnectionTrait,
+    token: &str,
+    at: DateTime<Utc>,
+) -> Result<Option<TokenHolder>, sea_orm::DbErr> {
+    let Some(key_id) = presented_key_id(token) else {
+        return Ok(None);
+    };
+    let stored = store::holder(db, key_id, at).await?;
+    Ok(stored
+        .filter(|stored| TokenHash::derive(key_id, token).matches(&stored.hash))
+        .map(|stored| stored.holder))
 }

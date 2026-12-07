@@ -17,7 +17,7 @@ use toolkit_security::SecurityContext;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use super::{MAX_LIFETIME_DAYS, Owner, TokenHash, store};
+use super::{MAX_LIFETIME_DAYS, Owner, store};
 use crate::api::AppState;
 use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
@@ -31,6 +31,10 @@ const OTHER_ADMIN: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0
 const CALLER_AUTHORIZATION: &str = "Bearer synthetic-caller-jwt";
 
 pub(crate) type R = Result<(), Box<dyn Error>>;
+
+fn gears_max_top() -> u64 {
+    u64::try_from(toolkit_odata::ODataLimits::default().max_top).unwrap_or(u64::MAX)
+}
 
 pub(crate) struct Env {
     pub(crate) db: DatabaseConnection,
@@ -189,7 +193,7 @@ async fn answer_json(
 async fn stored_for(db: &DatabaseConnection, tenant: Uuid) -> Result<usize, Box<dyn Error>> {
     let page = store::Page {
         after: None,
-        limit: store::PAGE_LIMIT_MAX,
+        limit: gears_max_top(),
         now: chrono::Utc::now(),
     };
     let owner = Owner {
@@ -217,6 +221,8 @@ async fn a_refused_request_stores_no_token() -> R {
     let one = format!("{TOKENS}/{}", Uuid::now_v7());
     let revoke_uri = format!("{one}/revoke");
     let list = || request("GET", TOKENS, None);
+    let query = |options: &str| request("GET", &format!("{TOKENS}?{options}"), None);
+    let over_top = format!("$top={}", gears_max_top() + 1);
     let get = || request("GET", &one, None);
     let post = |body: &Value| request("POST", TOKENS, Some(body));
     let revoke = || request("POST", &revoke_uri, Some(&revoke_body("superseded")));
@@ -244,25 +250,13 @@ async fn a_refused_request_stores_no_token() -> R {
         (admin, post(&over_max)?, invalid, days),
         (admin, post(&without_days)?, unprocessable, None),
         (admin, post(&with_person)?, unprocessable, None),
+        (admin, query("cursor=%21%21")?, invalid, Some("cursor")),
+        (admin, query("limit=0")?, invalid, Some("limit")),
+        (admin, query(&over_top)?, invalid, Some("limit")),
+        (admin, query("$skiptoken=%21%21")?, invalid, Some("cursor")),
         (
             admin,
-            request("GET", &format!("{TOKENS}?cursor=%21%21"), None)?,
-            invalid,
-            Some("cursor"),
-        ),
-        (
-            admin,
-            request("GET", &format!("{TOKENS}?$skiptoken=%21%21"), None)?,
-            invalid,
-            Some("cursor"),
-        ),
-        (
-            admin,
-            request(
-                "GET",
-                &format!("{TOKENS}?$filter=label%20eq%20%27x%27"),
-                None,
-            )?,
+            query("$filter=label%20eq%20%27x%27")?,
             invalid,
             Some("$filter"),
         ),
@@ -333,7 +327,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
         - DateTime::parse_from_rfc3339(str_of(&created, "created_at"))?;
     assert_eq!(lifetime.num_days(), 30, "created: {created}");
 
-    let holder = store::holder(&env.db, &TokenHash::of(&token), chrono::Utc::now()).await?;
+    let holder = super::holder_of(&env.db, &token, chrono::Utc::now()).await?;
     assert_eq!(
         holder.map(|holder| (
             holder.token_id.to_string(),
@@ -357,10 +351,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     let (_, read) = answer_json(&app, request("GET", &one, None)?).await?;
     assert_eq!(listed["items"], json!([read.clone()]), "listed: {listed}");
     assert_eq!(listed["page_info"]["next_cursor"], Value::Null);
-    assert_eq!(
-        listed["page_info"]["limit"],
-        json!(store::PAGE_LIMIT_DEFAULT)
-    );
+    assert_eq!(listed["page_info"]["limit"], json!(gears_max_top()));
     assert_eq!(read["hint"], created["hint"]);
     assert!(
         !listed.to_string().contains(&token),
@@ -415,7 +406,7 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
     )
     .await?;
     assert_eq!(again.status(), StatusCode::NOT_FOUND);
-    let holder = store::holder(&env.db, &TokenHash::of(&token), chrono::Utc::now()).await?;
+    let holder = super::holder_of(&env.db, &token, chrono::Utc::now()).await?;
     assert!(
         holder.is_none(),
         "a revoked token must not pass the exchange"
@@ -540,17 +531,5 @@ async fn the_list_pages_newest_first_and_the_cursor_continues_it() -> R {
     created.reverse();
     assert_eq!(seen, created);
 
-    for (asked, served) in [("0", 1), ("5000", store::PAGE_LIMIT_MAX)] {
-        let (_, page) = answer_json(
-            &app,
-            request("GET", &format!("{TOKENS}?limit={asked}"), None)?,
-        )
-        .await?;
-        assert_eq!(
-            page["page_info"]["limit"],
-            json!(served),
-            "limit {asked}: {page}"
-        );
-    }
     Ok(())
 }

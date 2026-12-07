@@ -9,8 +9,6 @@ use uuid::Uuid;
 use super::entity::api_tokens;
 use super::{Owner, PageCursor, TokenHash, TokenHolder, TokenLabel};
 
-pub(crate) const PAGE_LIMIT_DEFAULT: u64 = 25;
-pub(crate) const PAGE_LIMIT_MAX: u64 = 1000;
 pub(crate) const PURGE_BATCH_ROWS: u64 = 1000;
 
 #[derive(Debug)]
@@ -35,6 +33,12 @@ pub(crate) struct Page {
     pub(crate) after: Option<PageCursor>,
     pub(crate) limit: u64,
     pub(crate) now: DateTime<Utc>,
+}
+
+#[derive(Debug)]
+pub(crate) struct StoredToken {
+    pub(crate) holder: TokenHolder,
+    pub(crate) hash: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -160,23 +164,25 @@ pub(crate) async fn revoke(
 
 pub(crate) async fn holder(
     db: &impl ConnectionTrait,
-    hash: &TokenHash,
+    token_id: Uuid,
     at: DateTime<Utc>,
-) -> Result<Option<TokenHolder>, DbErr> {
-    let row = api_tokens::Entity::find()
-        .filter(api_tokens::Column::TokenHash.eq(hash.as_bytes().to_vec()))
+) -> Result<Option<StoredToken>, DbErr> {
+    let row = api_tokens::Entity::find_by_id(token_id)
         .filter(active_at(at))
         .one(db)
         .await?;
 
     Ok(row
         .filter(|row| row.expires_at > at)
-        .map(|row| TokenHolder {
-            token_id: row.id,
-            tenant_id: row.insight_tenant_id,
-            person_id: row.person_id,
-            label: TokenLabel(row.label),
-            expires_at: row.expires_at,
+        .map(|row| StoredToken {
+            holder: TokenHolder {
+                token_id: row.id,
+                tenant_id: row.insight_tenant_id,
+                person_id: row.person_id,
+                label: TokenLabel(row.label),
+                expires_at: row.expires_at,
+            },
+            hash: row.token_hash,
         }))
 }
 

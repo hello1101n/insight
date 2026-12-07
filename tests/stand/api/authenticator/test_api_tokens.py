@@ -55,7 +55,6 @@ READ_ONLY_QUERY: Final[str] = "SELECT 1 AS one"
 REVOCATION_DEADLINE_S: Final[float] = 35.0
 MAX_PAGES: Final[int] = 200
 TOKEN_SHAPE: Final[re.Pattern[str]] = re.compile(r"iapi_v1_([0-9a-f]{32})\.[A-Za-z0-9_-]{43}")
-GEARS_PAGE_LIMIT_DEFAULT: Final[int] = 25
 GEARS_PAGE_LIMIT_MAX: Final[int] = 1000
 UNKNOWN_TOKEN: Final[str] = "iapi_v1_" + "0" * 32 + "." + "A" * 43
 
@@ -236,24 +235,13 @@ def test_the_list_pages_newest_first_through_the_gears_cursor(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-@pytest.mark.parametrize(
-    ("asked", "served"),
-    [
-        (None, GEARS_PAGE_LIMIT_DEFAULT),
-        ("0", 1),
-        ("5000", GEARS_PAGE_LIMIT_MAX),
-    ],
-    ids=["limit-default", "limit-0", "limit-over-max"],
-)
-def test_a_page_size_is_clamped_to_the_gears_bounds(
-    admin_operator_session: PersonaSession, asked: str | None, served: int
+def test_a_page_without_a_size_gets_the_gears_maximum(
+    admin_operator_session: PersonaSession,
 ) -> None:
-    params = {} if asked is None else {"limit": asked}
-
-    response = admin_operator_session.client.get(TOKENS, params=params)
+    response = admin_operator_session.client.get(TOKENS)
 
     assert response.status_code == 200, f"list: {response.status_code} {response.text[:300]}"
-    assert response.parse(ApiTokenPage).page_info.limit == served
+    assert response.parse(ApiTokenPage).page_info.limit == GEARS_PAGE_LIMIT_MAX
 
 
 @pytest.mark.requires_seed("admin_operator")
@@ -264,8 +252,16 @@ def test_a_page_size_is_clamped_to_the_gears_bounds(
         ({"cursor": "!!"}, "cursor"),
         ({"$skiptoken": "!!"}, "cursor"),
         ({"$filter": "label eq 'x'"}, "$filter"),
+        ({"limit": "0"}, "limit"),
+        ({"$top": str(GEARS_PAGE_LIMIT_MAX + 1)}, "limit"),
     ],
-    ids=["cursor-not-base64", "skiptoken-not-base64", "filter-unsupported"],
+    ids=[
+        "cursor-not-base64",
+        "skiptoken-not-base64",
+        "filter-unsupported",
+        "limit-0",
+        "top-over-max",
+    ],
 )
 def test_a_list_request_outside_the_page_contract_is_refused(
     admin_operator_session: PersonaSession, params: dict[str, str], field: str
