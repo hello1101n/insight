@@ -17,7 +17,7 @@ import {
   Input,
   Switch,
 } from "@gears-frontx/ui-kit";
-import { conditionColumns } from "@/lib/alerts/condition";
+import { conditionColumns, type ColumnKind } from "@/lib/alerts/condition";
 import {
   CONTEXT_COLUMNS_MAX,
   contextColumnsOf,
@@ -41,6 +41,8 @@ import type { AlertPreviewState } from "./use-alert-preview";
 const ALL_TIME = "all-time";
 
 const UTC_NOTE = "Days, months and quarters end at midnight UTC.";
+
+const NO_KINDS: ReadonlyMap<string, ColumnKind> = new Map();
 
 const CALENDAR_WINDOWS = new Set(["PDC", "PMC", "PQC"]);
 
@@ -228,7 +230,7 @@ export function AlertFields({
           <ConditionBuilder
             condition={document.condition}
             columns={columns}
-            kinds={kinds}
+            kinds={kinds ?? NO_KINDS}
             manyRows={manyRows}
             errors={errors}
             onChange={(condition) => onChange({ condition })}

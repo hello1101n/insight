@@ -745,6 +745,7 @@ describe("grants", () => {
   });
 
   it("grants a level, then refreshes those grants", async () => {
+    vi.mocked(customClient.putGrant).mockResolvedValue(undefined);
     const { result, invalidated } = rendered(() => usePutGrant(FOLDER));
 
     await act(() =>
@@ -758,6 +759,7 @@ describe("grants", () => {
   });
 
   it("withdraws a grant, then refreshes those grants", async () => {
+    vi.mocked(customClient.deleteGrant).mockResolvedValue(undefined);
     const { result, invalidated } = rendered(() => useDeleteGrant(BOARD));
 
     await act(() => result.current.mutateAsync("everyone"));

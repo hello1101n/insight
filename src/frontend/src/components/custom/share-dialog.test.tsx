@@ -135,6 +135,11 @@ function renderDialog(target: GrantTarget, onClose = vi.fn()) {
   return userEvent.setup();
 }
 
+function refusedAfterAWhile(failure: unknown) {
+  return () =>
+    new Promise<never>((_, reject) => setTimeout(() => reject(failure), 20));
+}
+
 const sharedWith = () => screen.getByRole("region", { name: "Shared with" });
 
 async function pick(
@@ -333,11 +338,13 @@ describe.each(TARGETS)("<ShareDialog> for %s", (_label, target) => {
         granted(CAROL, "viewer"),
         granted("everyone", "editor"),
       ]);
-      vi.mocked(customClient.fetchGrants).mockRejectedValue(
-        new CustomApiError(403, {
-          detail: "You do not have permission to perform this operation",
-          context: { reason: REFUSALS[target.kind].reason },
-        })
+      vi.mocked(customClient.fetchGrants).mockImplementation(
+        refusedAfterAWhile(
+          new CustomApiError(403, {
+            detail: "You do not have permission to perform this operation",
+            context: { reason: REFUSALS[target.kind].reason },
+          })
+        )
       );
       const onClose = vi.fn();
       const user = renderDialog(target, onClose);
