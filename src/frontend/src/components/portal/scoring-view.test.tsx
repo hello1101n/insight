@@ -950,7 +950,8 @@ describe("ScoringScreen", () => {
     );
     expect(screen.queryByText("within Developer")).not.toBeInTheDocument();
     expect(screen.getByText("Median of the 8 is 50")).toBeInTheDocument();
-    expect(screen.getByText("Rank 2 of 8 in Developer")).toBeInTheDocument();
+    expect(screen.getByText("Rank 2 of 8")).toBeInTheDocument();
+    expect(screen.queryByText(/in Developer/)).not.toBeInTheDocument();
     expect(screen.queryByText("72nd percentile within Developer")).not.toBeInTheDocument();
     expect(screen.queryByText("Baseline uses roles as of 2026-06-06")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Manager is 30 points ahead")).not.toBeInTheDocument();
@@ -969,7 +970,7 @@ describe("ScoringScreen", () => {
     render(<ScoringScreen person={MANAGER} />);
 
     expect(screen.queryByText("Median of the 2 is 50")).not.toBeInTheDocument();
-    expect(screen.queryByText("Rank 2 of 8 in Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Rank /)).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Manager")).not.toBeInTheDocument();
   });
 

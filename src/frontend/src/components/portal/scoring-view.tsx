@@ -319,11 +319,7 @@ export function ScoreDetailView({
         ) : null}
         {cohort && ranksVisible && subject.rank != null ? (
           <p className="text-right text-sm text-muted-foreground">
-            {t("scoring.rank_of", {
-              rank: subject.rank,
-              scored: detail.scored,
-              cohort: cohort.label,
-            })}
+            {t("scoring.rank_of", { rank: subject.rank, scored: detail.scored })}
           </p>
         ) : null}
       </section>
