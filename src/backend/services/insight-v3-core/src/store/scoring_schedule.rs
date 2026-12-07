@@ -154,6 +154,14 @@ async fn score(nightly: &dyn NightlyRun, job: &Job) -> Result<Value, bullmq::Err
     let attempt = job.attempts_made().saturating_add(1);
 
     match nightly.run().await {
+        Ok(summary) if summary["skipped"] == true => {
+            tracing::warn!(
+                attempt,
+                reason = summary["reason"].as_str(),
+                "nightly scoring run skipped; nothing was stored"
+            );
+            Ok(summary)
+        }
         Ok(summary) => {
             tracing::info!(
                 attempt,

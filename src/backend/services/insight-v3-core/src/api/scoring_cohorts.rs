@@ -73,6 +73,8 @@ pub(crate) async fn publish_cohort_run(
     request: &RecalculateRequest,
     kind: &str,
 ) -> Result<Value, CanonicalError> {
+    // INVARIANT: the permit lives until the run answers; it is what caps
+    // concurrent scoring runs at MAX_CONCURRENT_RUNS.
     let _permit = std::sync::Arc::clone(state.scoring_slots())
         .try_acquire_owned()
         .map_err(|_| {
@@ -214,7 +216,10 @@ pub(crate) fn cohort_list(document: &Value, visible: &HashSet<PersonId>) -> Valu
         "cohorts": cohorts,
         "people": people,
     });
-    if let Some(date) = document.get("baseline_as_of").filter(|date| date.is_string()) {
+    if let Some(date) = document
+        .get("baseline_as_of")
+        .filter(|date| date.is_string())
+    {
         body["baseline_as_of"] = date.clone();
     }
     body
@@ -246,7 +251,12 @@ pub(crate) fn cohort_detail(
         .map(|report| view_for(report, &visible_strings(visible)));
     let seen_scores: Vec<i32> = viewed
         .as_ref()
-        .map(|item| item.people.iter().filter_map(|person| person.score).collect())
+        .map(|item| {
+            item.people
+                .iter()
+                .filter_map(|person| person.score)
+                .collect()
+        })
         .unwrap_or_default();
     let show_ranks = document["show_ranks"].as_bool().unwrap_or(true);
     let hide_rank = !show_ranks
@@ -298,7 +308,10 @@ pub(crate) fn cohort_detail(
             "context": found.map(|item| item.context.clone()).unwrap_or_default(),
         },
     });
-    if let Some(date) = document.get("baseline_as_of").filter(|date| date.is_string()) {
+    if let Some(date) = document
+        .get("baseline_as_of")
+        .filter(|date| date.is_string())
+    {
         detail["baseline_as_of"] = date.clone();
     }
     Some(detail)
@@ -448,7 +461,7 @@ fn member_rows(
             let status = match (&assignment.matched_by, assignment.cohort_id.as_deref()) {
                 (MatchedBy::Unmapped, _) => "role_not_mapped",
                 (_, Some(cohort)) if too_small.contains(cohort) => "cohort_too_small",
-                _ => "scored",
+                (MatchedBy::Override | MatchedBy::JobTitle | MatchedBy::Default, _) => "scored",
             };
             let label = assignment
                 .cohort_id
@@ -691,7 +704,7 @@ fn visible_strings(visible: &HashSet<PersonId>) -> HashSet<String> {
     visible.iter().map(ToString::to_string).collect()
 }
 
-fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
+pub(super) fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
     PersonId::parse(id).is_some_and(|person| visible.contains(&person))
 }
 
@@ -741,7 +754,9 @@ mod tests {
 
         let detail = cohort_detail(&document, SEEN, &visible);
 
-        let percentile = detail.as_ref().map(|item| item["person"]["percentile"].clone());
+        let percentile = detail
+            .as_ref()
+            .map(|item| item["person"]["percentile"].clone());
         assert_eq!(percentile, Some(json!(0)), "{detail:?}");
     }
 

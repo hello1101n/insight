@@ -61,6 +61,15 @@ pub(crate) enum Normalization {
     CohortRelative,
 }
 
+impl Normalization {
+    pub(crate) fn wire_name(self) -> &'static str {
+        match self {
+            Self::OrgRelative => "org_relative",
+            Self::CohortRelative => "cohort_relative",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Decomposition {

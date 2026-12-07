@@ -278,7 +278,7 @@ pub(crate) fn available_weight(
     sum / 100
 }
 
-pub(crate) fn metric_is_constant(people: &[InputPerson], factor: &str) -> bool {
+fn metric_is_constant(people: &[InputPerson], factor: &str) -> bool {
     let mut seen: Option<f64> = None;
     let mut count = 0usize;
     for person in people {
@@ -335,7 +335,6 @@ pub(crate) fn score_plan(
             let mut formula = cohort.formula.clone();
             formula.min_peers = formula.min_peers.max(plan.min_eligible);
             let mut report = score(&formula, &current, &earlier);
-            "cohort_relative".clone_into(&mut report.normalization);
             for person in &mut report.people {
                 let weight =
                     available_weight(&formula, &find_input(&current, &person.id), &current);
@@ -444,7 +443,7 @@ pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputP
     Report {
         scoring_version: config.label().to_owned(),
         show_ranks: config.show_ranks,
-        normalization: "org_relative".to_owned(),
+        normalization: config.normalization.wire_name().to_owned(),
         winsor_low: Some(config.winsor_low),
         winsor_high: Some(config.winsor_high),
         scored: count_scored(&people),
@@ -1045,6 +1044,15 @@ mod scale_gate {
             factors,
             context: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn a_report_names_the_scale_of_its_config() {
+        let people = [person("a", 1.0), person("b", 2.0), person("c", 3.0)];
+
+        let report = score(&config(2), &people, &[]);
+
+        assert_eq!(report.normalization, "cohort_relative");
     }
 
     #[test]

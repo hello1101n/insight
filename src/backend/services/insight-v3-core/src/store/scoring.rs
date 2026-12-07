@@ -62,7 +62,6 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn active_version(&self) -> Result<Option<u64>, StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
-    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError>;
 }
 
 #[derive(Debug, Default)]
@@ -207,16 +206,6 @@ impl ScoringStore for MemoryScoring {
             .iter()
             .rev()
             .find(|run| !is_snapshot(&run.document))
-            .cloned())
-    }
-
-    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
-        Ok(self
-            .lock()
-            .runs
-            .iter()
-            .rev()
-            .find(|run| is_snapshot(&run.document))
             .cloned())
     }
 }
@@ -441,11 +430,6 @@ impl ScoringStore for MariaScoring {
             "JSON_EXTRACT(document, '$.kind') IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) <> 'snapshot'",
         )
         .await
-    }
-
-    async fn latest_snapshot(&self) -> Result<Option<StoredRun>, StoreError> {
-        self.latest_of("JSON_UNQUOTE(JSON_EXTRACT(document, '$.kind')) = 'snapshot'")
-            .await
     }
 }
 

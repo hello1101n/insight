@@ -42,9 +42,11 @@ def accepted_value_types(schema: str) -> set[str]:
         r"name: value_type\n(?:.*\n)*?\s+values: \[([^\]]+)\]",
         schema,
     )
+
     found: set[str] = set()
     for block in blocks:
         found.update(re.findall(r"'([^']+)'", block))
+
     return found
 
 

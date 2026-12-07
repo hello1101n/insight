@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::errors::ApiErrors;
+use super::scoring_cohorts::person_visible;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
 use crate::domain::personal::values::ShareError;
@@ -269,10 +270,6 @@ async fn save_config(
     let caller = admin(&state, &headers).await?;
     let version = store_config(&state, &caller, config, query.expected_version).await?;
     Ok(Json(json!({ "version": version })).into_response())
-}
-
-pub(crate) async fn service_token(state: &AppState) -> Result<Bearer, CanonicalError> {
-    service_bearer(state).await
 }
 
 pub(crate) async fn store_plan(
@@ -901,9 +898,7 @@ async fn read_cohort_run(
             .as_array()
             .is_some_and(|members| members.iter().any(|member| member["person_id"] == person));
         guard_person(state, headers, person, &visible, in_run).await?;
-        let Some(detail) =
-            super::scoring_cohorts::cohort_detail(document, person, &visible)
-        else {
+        let Some(detail) = super::scoring_cohorts::cohort_detail(document, person, &visible) else {
             return Err(ScoringApiError::missing(
                 "person",
                 "this person is not in the run".to_owned(),
@@ -1608,10 +1603,6 @@ async fn guard_person(
         ));
     }
     Ok(())
-}
-
-fn person_visible(id: &str, visible: &HashSet<PersonId>) -> bool {
-    PersonId::parse(id).is_some_and(|person| visible.contains(&person))
 }
 
 fn finite_number(value: Option<&Value>) -> Option<f64> {
@@ -2771,7 +2762,17 @@ mod tests {
                 .and_then(|run| run.document["kind"].as_str()),
             Some("published")
         );
-        let snapshot = state.scoring().latest_snapshot().await.ok().flatten();
+        let today = crate::api::scoring_nightly::nightly_request(chrono::Utc::now().date_naive());
+        let snapshot = state
+            .scoring()
+            .baseline_run(
+                today.compare_from.as_deref().unwrap_or_default(),
+                today.compare_to.as_deref().unwrap_or_default(),
+                &plan.scoring_compat_id,
+            )
+            .await
+            .ok()
+            .flatten();
         assert_eq!(
             snapshot
                 .as_ref()
@@ -3138,12 +3139,7 @@ mod tests {
         let document = latest.map_or(Value::Null, |run| run.document);
         assert_eq!(document["baseline_run_id"], snapshot_id, "{document}");
         assert_eq!(document["baseline_as_of"], "2026-12-03", "{document}");
-        let people = document["cohorts"]
-            .as_array()
-            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
-            .and_then(|cohort| cohort["report"]["people"].as_array())
-            .cloned()
-            .unwrap_or_default();
+        let people = developer_people(&document);
         assert!(
             people.iter().any(|person| person["change"].is_object()),
             "{people:?}"
@@ -3205,12 +3201,7 @@ mod tests {
             .as_ref()
             .map_or(Value::Null, |run| run.document.clone());
         assert_eq!(document["baseline_run_id"], snapshot_id, "{document}");
-        let people = document["cohorts"]
-            .as_array()
-            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
-            .and_then(|cohort| cohort["report"]["people"].as_array())
-            .cloned()
-            .unwrap_or_default();
+        let people = developer_people(&document);
         let manager = people.iter().find(|person| person["id"] == MANAGER);
         assert!(
             manager.is_some_and(|person| person["change"].is_null()),
@@ -3243,12 +3234,7 @@ mod tests {
         let (status, list) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
         assert!(list.get("baseline_as_of").is_none(), "{list}");
-        let changes = document["cohorts"]
-            .as_array()
-            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
-            .and_then(|cohort| cohort["report"]["people"].as_array())
-            .cloned()
-            .unwrap_or_default();
+        let changes = developer_people(&document);
         assert!(
             changes.iter().all(|person| person["change"].is_null()),
             "{changes:?}"
@@ -3272,6 +3258,15 @@ mod tests {
             ],
         });
         ready
+    }
+
+    fn developer_people(document: &Value) -> Vec<Value> {
+        document["cohorts"]
+            .as_array()
+            .and_then(|cohorts| cohorts.iter().find(|cohort| cohort["id"] == "developer"))
+            .and_then(|cohort| cohort["report"]["people"].as_array())
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn two_cohort_plan() -> Value {

@@ -242,7 +242,7 @@ pub(crate) fn preview(
     }
 }
 
-pub(crate) fn effective_source(plan: &ScoringPlan, available_sources: &[&str]) -> Option<String> {
+fn effective_source(plan: &ScoringPlan, available_sources: &[&str]) -> Option<String> {
     if let Some(source) = &plan.hr_source {
         return Some(source.clone());
     }
@@ -588,7 +588,7 @@ pub(crate) fn carry_forward(
     Ok(())
 }
 
-pub(crate) fn formula_core(formula: &ScoringConfig) -> String {
+fn formula_core(formula: &ScoringConfig) -> String {
     let mut text = format!(
         "{:?}|{:?}|{}|{}|{}|{}",
         formula.normalization,
@@ -955,10 +955,14 @@ mod tests {
             object.remove("hr_source");
         }
 
-        let error = ScoringPlan::parse(body).err().map(|error| error.to_string());
+        let error = ScoringPlan::parse(body)
+            .err()
+            .map(|error| error.to_string());
 
         assert!(
-            error.as_deref().is_some_and(|text| text.contains("hr_source")),
+            error
+                .as_deref()
+                .is_some_and(|text| text.contains("hr_source")),
             "{error:?}"
         );
     }
