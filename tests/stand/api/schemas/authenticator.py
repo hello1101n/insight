@@ -28,20 +28,10 @@ Two consequences worth knowing while it stays this small:
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class ApiTokenPerson(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    display_name: str
-    email: str | None = None
-    person_id: str
-    username: str
 
 
 class ApiTokenRequest(BaseModel):
@@ -49,8 +39,7 @@ class ApiTokenRequest(BaseModel):
         extra='forbid',
     )
     label: str
-    lifetime_days: int | None = Field(365, ge=1, le=730)
-    person_id: UUID
+    lifetime_days: int = Field(..., ge=1, le=365)
 
 
 class CreatedApiToken(BaseModel):
@@ -59,8 +48,8 @@ class CreatedApiToken(BaseModel):
     )
     created_at: str
     expires_at: str
+    hint: str
     label: str
-    person_id: str
     token: str = Field(..., description='Shown in this response only; the service keeps its hash.')
     token_id: str
 
@@ -81,15 +70,29 @@ class Problem(BaseModel):
     type: str
 
 
+class RevokeReason(StrEnum):
+    no_longer_needed = 'no_longer_needed'
+    superseded = 'superseded'
+    key_compromise = 'key_compromise'
+
+
+class TokenStatus(StrEnum):
+    active = 'active'
+    expired = 'expired'
+    revoked = 'revoked'
+
+
 class ApiTokenEntry(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     created_at: str
-    created_by: ApiTokenPerson
     expires_at: str
+    hint: str
     label: str
-    person: ApiTokenPerson
+    revoke_reason: RevokeReason | None = None
+    revoked_at: str | None = None
+    status: TokenStatus
     token_id: str
 
 
@@ -98,3 +101,11 @@ class ApiTokenListResponse(BaseModel):
         extra='forbid',
     )
     items: list[ApiTokenEntry]
+    next_cursor: str | None = None
+
+
+class RevokeApiTokenRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reason: RevokeReason

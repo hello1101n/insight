@@ -188,7 +188,8 @@ IDENTITY_OPERATIONS: Final[tuple[Operation, ...]] = (
 AUTHENTICATOR_OPERATIONS: Final[tuple[Operation, ...]] = (
     _t("GET", "/v1/api-tokens"),
     _t("POST", "/v1/api-tokens"),
-    _t("DELETE", f"/v1/api-tokens/{SOME_ID}"),
+    _t("GET", f"/v1/api-tokens/{SOME_ID}"),
+    _t("POST", f"/v1/api-tokens/{SOME_ID}/revoke"),
 )
 
 CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(

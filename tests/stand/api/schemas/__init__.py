@@ -74,7 +74,13 @@ from .analytics import (
 from .analytics import (
     MetricResultViewDto8 as NotReadyView,
 )
-from .authenticator import ApiTokenListResponse, CreatedApiToken
+from .authenticator import (
+    ApiTokenEntry,
+    ApiTokenListResponse,
+    CreatedApiToken,
+    RevokeReason,
+    TokenStatus,
+)
 from .common import (
     EXTRACTOR_REJECTION_CONTENT_TYPE,
     PROBLEM_CONTENT_TYPE,
@@ -144,6 +150,7 @@ __all__: Sequence[str] = (
     "PROBLEM_CONTENT_TYPE",
     "AccountBindingResponse",
     "AccountSearchResponse",
+    "ApiTokenEntry",
     "ApiTokenListResponse",
     "AttentionResponse",
     "BatchProfilesResponse",
@@ -176,6 +183,7 @@ __all__: Sequence[str] = (
     "ProblemDocument",
     "Profile",
     "ReportPreviewResponse",
+    "RevokeReason",
     "Role",
     "RoleList",
     "RollupView",
@@ -186,6 +194,7 @@ __all__: Sequence[str] = (
     "SubchartNode",
     "SyncHistoryResponse",
     "SyncOperationList",
+    "TokenStatus",
     "UsageActionsResponse",
     "UsageConfigResponse",
     "UsagePage",
