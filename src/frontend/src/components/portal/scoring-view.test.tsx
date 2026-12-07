@@ -880,6 +880,25 @@ describe("ScoringScreen", () => {
     expect(screen.getByText("Ada Manager")).toBeInTheDocument();
   });
 
+  it("sorts the All tab by score, not by the hidden rank", () => {
+    mocks.list = { data: cohortList(), isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(rowNames()).toEqual(["Ada Manager", "Sam Seller", "Cy Developer", "Bea Report", "Una Mapped"]);
+  });
+
+  it("sorts by score when the sorted pillar leaves with its tab", async () => {
+    const user = userEvent.setup();
+    mocks.list = { data: cohortList(), isPending: false, isError: false };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("tab", { name: "Developer" }));
+    await user.click(screen.getByRole("button", { name: "Delivery" }));
+    await user.click(screen.getByRole("tab", { name: "All" }));
+
+    expect(rowNames()).toEqual(["Ada Manager", "Sam Seller", "Cy Developer", "Bea Report", "Una Mapped"]);
+  });
+
   it("switches cohort tabs on the list it already has", async () => {
     const user = userEvent.setup();
     mocks.list = { data: cohortList(), isPending: false, isError: false };
@@ -989,6 +1008,13 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
   });
 });
+
+function rowNames(): string[] {
+  return screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("button")[0]?.textContent ?? "");
+}
 
 function cohortList(): ScoreList {
   const base = list();

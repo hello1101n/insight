@@ -105,12 +105,18 @@ export function ScoreListView({
       : selected != null &&
         (selected.show_ranks ?? list.show_ranks) &&
         (floor == null || scored >= floor);
-  const rows = useMemo(() => sortRows(people, sort), [people, sort]);
+  const sortShown =
+    sort.key === "rank"
+      ? showRanks
+      : !sort.key.startsWith("pillar:") || pillars.some((pillar) => `pillar:${pillar.id}` === sort.key);
+  const sortKey: SortKey = sortShown ? sort.key : "score";
+  const sortDir = sortShown ? sort.dir : -1;
+  const rows = useMemo(() => sortRows(people, { key: sortKey, dir: sortDir }), [people, sortKey, sortDir]);
 
   function toggle(key: SortKey) {
-    setSort((current) =>
-      current.key === key
-        ? { key, dir: current.dir === 1 ? -1 : 1 }
+    setSort(
+      sortKey === key
+        ? { key, dir: sortDir === 1 ? -1 : 1 }
         : { key, dir: key === "name" || key === "rank" ? 1 : -1 },
     );
   }
