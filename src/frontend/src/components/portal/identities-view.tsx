@@ -40,7 +40,7 @@ import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
 import { type IdentitiesSearch, usePortalSearch } from "@/lib/portal/portal-search";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { itemKey } from "@/lib/identities/account-key";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import { DEFAULT_MODE, MODES, resolveMode } from "@/lib/portal/identity-modes";
 import { personDisplayName } from "@/lib/identities/person-display";
 import {
@@ -529,16 +529,8 @@ function CaseBlock({
               key={key}
               // WORKAROUND: a <button> may not nest the copy controls and blocks text selection.
               role="button"
-              tabIndex={0}
               data-queue-row={key}
-              onClick={(event) => {
-                if (activatesRow(event)) onSelect(key);
-              }}
-              onKeyDown={(event) => {
-                if (!activatesRowByKey(event)) return;
-                event.preventDefault();
-                onSelect(key);
-              }}
+              {...rowActivation(() => onSelect(key))}
               aria-pressed={selected}
               aria-label={[
                 label,

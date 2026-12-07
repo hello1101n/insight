@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Grid, GridItem, defaultGridConfig } from '@gears-frontx/ui-kit';
 
-import type { DashboardCell, DashboardLayout } from '../contract';
+import { instanceOfWidget, type DashboardCell, type DashboardLayout } from '../contract';
 import styles from '../frame/frame.module.css';
 
 type Placed = { cell: DashboardCell; index: number };
@@ -30,8 +30,9 @@ const initialGap = { '--dashboard-group-gap': gapOf(defaultGridConfig.steps[0]) 
  * Places the cells of a layout that passed the layout checks. A frameless cell (`frame: false`) breaks the cells into
  * groups: each run of framed cells is one ui-kit Grid with the kit's default config, and each frameless cell is a
  * full-width block between them whose height follows its content. Every framed cell is one direct GridItem keyed by
- * its widget id. The DOM keeps the order of `cells`, which is the reading and keyboard order. The Grid picks every span;
- * this component computes none, and never places a larger-view widget.
+ * the instance segment of its widget id, or by the whole id when another cell of its group has that segment. The DOM
+ * keeps the order of `cells`, which is the reading and keyboard order. The Grid picks every span; this component
+ * computes none, and never places a larger-view widget.
  *
  * The space between the groups is the Grid's own gap at the current width: the gap token of the default config's step
  * that the width reaches. The wrapper starts with the smallest step's gap, a layout effect measures the width and writes
@@ -65,11 +66,18 @@ export function DashboardGrid({ layout, renderCell }: { layout: DashboardLayout;
         // INVARIANT: a Grid is keyed by its place among the Grids, not by a widget id, so an edit of its cells keeps the others mounted.
         const grid = groups.slice(0, position).filter(Array.isArray).length;
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
-        const items = group.map(({ cell, index }) => (
-          <GridItem key={cell.widget.id} layoutId={cell.widget.id} size={cell.size} height={cell.height ?? 'low'}>
-            {renderCell(cell, index)}
-          </GridItem>
-        ));
+        const keys = new Set<string>();
+        const items = group.map(({ cell, index }) => {
+          // INVARIANT: a GridItem is keyed by the instance segment of its widget id, so a change of the widget type keeps its frame and its drawing.
+          const instance = instanceOfWidget(cell.widget.id);
+          const key = keys.has(instance) ? cell.widget.id : instance;
+          keys.add(key);
+          return (
+            <GridItem key={key} layoutId={key} size={cell.size} height={cell.height ?? 'low'}>
+              {renderCell(cell, index)}
+            </GridItem>
+          );
+        });
         // @cpt-end:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-grid
         return (

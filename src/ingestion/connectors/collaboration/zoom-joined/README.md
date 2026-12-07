@@ -41,5 +41,12 @@ Limits:
 - Zoom does not report guest joins (not signed in).
 - Zoom reports only meetings with 2 or more participants, for the last 6 months.
 
+The connection check sends no request to Zoom. A check request can get a 429,
+and then Airbyte stops the sync before it reads data. Bad credentials fail the
+first data request.
+
 Gold shows external meetings as meeting kind `zoom_external`. The dbt models
-are in the `zoom` connector.
+are in the `zoom` connector. `zoom__collab_meeting_activity` reads
+`joined_meetings`, so it also has the tag `zoom-joined`: the hourly pipeline
+selects `tag:zoom-joined+`. `zoom__guest_identity_inputs` reads that model, so
+it has the tag too.

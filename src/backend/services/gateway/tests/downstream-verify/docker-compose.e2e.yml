@@ -70,6 +70,7 @@ services:
       APP__gears__authenticator__config__idp__source_type: "keycloak"
       APP__gears__authenticator__config__authz_cache_max_age_seconds: "${AUTHZ_CACHE_MAX_AGE:-3}"
       APP__gears__authenticator__config__service_tokens__public_key_dir: "/keys"
+      APP__gears__authenticator__config__service_tokens__audience: "${SERVICE_TOKEN_AUDIENCE:-http://localhost:8093/internal/token}"
     volumes:
       - ./keys:/keys:ro
 
@@ -109,7 +110,6 @@ services:
       analytics-migrate: {condition: service_completed_successfully}
     environment:
       APP__gears__analytics__config__database_url: "mysql://insight:insight-local@mariadb:3306/analytics"
-      APP__gears__analytics__config__redis_url: "redis://redis:6379"
       APP__gears__analytics__config__clickhouse_url: "http://clickhouse.invalid:8123"
       APP__gears__analytics__config__clickhouse_database: "insight"
       APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"

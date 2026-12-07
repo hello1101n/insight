@@ -233,6 +233,17 @@ describe("a chart compared with the period before", () => {
     }
   );
 
+  it("keeps the period before beside a bar grey when the bar's colors name it, and colours the current series", () => {
+    const coloured: Widget = {
+      ...compared("bar"),
+      colors: { "Previous period": "#FF0000", Commits: "#2F80ED" },
+    } as Widget;
+    const { render } = cellOf(shown(coloured));
+
+    expect(render.series_tones).toEqual({ "Previous period": "neutral" });
+    expect(render.series_colors).toEqual({ Commits: "#2F80ED" });
+  });
+
   it("draws each value of the period before at the x of the period of the range it lines up with", () => {
     expect(
       drawn(shown(compared("line")), { drawn: WITH_A_GAP, previous: BEFORE })

@@ -61,10 +61,9 @@ PROBE_USER = "pres_role_probe"
 PROBE_PASSWORD = "probe"
 
 # The persistent grant-less user provision-presentation-access.sh creates and
-# that analytics connects as (#1964). Alphanumeric to satisfy the script's
-# quote/`;` guard.
+# that analytics connects as (#1964).
 PRES_USER = "presentation"
-PRES_PASSWORD = "presTest1964"
+PRES_PASSWORD = "pres';\\Test1964"
 
 
 def _query(sql: str, *, user: str, password: str) -> tuple[bool, str]:

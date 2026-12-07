@@ -277,6 +277,9 @@ describe("NewAlertPage", { timeout: 20_000 }, () => {
       items: [metricListed("m-1", "Lines per day")],
       total: 1,
     });
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(
+      storedMetric({ ...PRS_OPEN, name: "Lines per day" })
+    );
     vi.mocked(alertsClient.createAlert).mockResolvedValue(ALERT);
 
     render(<NewAlertPage />, { wrapper });

@@ -10,6 +10,7 @@ pub struct MissingRelation;
 const UNKNOWN_TABLE: u32 = 60;
 const UNKNOWN_DATABASE: u32 = 81;
 const ABSENT_RELATION_CODES: [u32; 2] = [UNKNOWN_TABLE, UNKNOWN_DATABASE];
+const CODE_MARKER: &str = "Code: ";
 
 impl MissingRelation {
     #[must_use]
@@ -26,23 +27,28 @@ impl MissingRelation {
 }
 
 pub(crate) fn reported_code(message: &str) -> Option<u32> {
-    const MARKER: &str = "Code: ";
-
-    let at = message.find(MARKER)? + MARKER.len();
-    let digits: &str = message[at..]
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .unwrap_or_default();
-    if digits.is_empty() {
-        return None;
-    }
-
-    let rest = message[at + digits.len()..].trim_end();
-    if !(rest.is_empty() || rest.starts_with('.')) {
+    let (digits, after_digits) = first_code_digits(message)?;
+    if !ends_at_code_boundary(after_digits) {
         return None;
     }
 
     digits.parse().ok()
+}
+
+fn first_code_digits(message: &str) -> Option<(&str, &str)> {
+    let at = message.find(CODE_MARKER)? + CODE_MARKER.len();
+    let after_marker = &message[at..];
+    let digits_end = after_marker
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after_marker.len());
+    let (digits, after_digits) = after_marker.split_at(digits_end);
+
+    (!digits.is_empty()).then_some((digits, after_digits))
+}
+
+fn ends_at_code_boundary(after_digits: &str) -> bool {
+    let rest = after_digits.trim_end();
+    rest.is_empty() || rest.starts_with('.')
 }
 
 #[cfg(test)]

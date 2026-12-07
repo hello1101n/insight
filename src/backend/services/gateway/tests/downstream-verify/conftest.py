@@ -40,7 +40,7 @@ AUTH_TOKEN = "http://localhost:18093"
 ANALYTICS_DIRECT = "http://localhost:18081"
 IDENTITY_DIRECT = "http://localhost:18082"
 
-SERVICE_TOKEN_AUDIENCE = "http://localhost:8093/internal/token"
+SERVICE_TOKEN_AUDIENCE = os.environ.setdefault("SERVICE_TOKEN_AUDIENCE", "http://localhost:8093/internal/token")
 
 REWRITES = {"http://gateway:8080": GW, "http://keycloak:8085": KEYCLOAK}
 

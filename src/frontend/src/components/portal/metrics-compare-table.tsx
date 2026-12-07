@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DateRange } from "@/api/period-to-date-range";
-import { MetricCell } from "@/components/portal/metrics-table";
+import { MetricCell, MetricInfo } from "@/components/portal/metrics-table";
 import {
   PersonalRecordsDialog,
   type PersonalRecordsTarget,
@@ -17,7 +17,7 @@ import {
   groupByTeam,
   sharedTeam,
 } from "@/lib/portal/metrics-compare";
-import { directionNote, type PersonTeam } from "@/lib/portal/metrics-view";
+import { aboutMetric, directionNote, type PersonTeam } from "@/lib/portal/metrics-view";
 import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { cn } from "@/lib/utils";
 
@@ -132,13 +132,17 @@ export function MetricsCompareTable({
               if (!result) return [];
 
               const values = columns.map((person) => finiteValue(result, person.entityId));
+              const about = aboutMetric(personal.get(key), result);
               return [
                 <tr key={key} className="hover:bg-muted/50">
                   <th
                     scope="row"
                     className={cn(STICKY_START, "border-b bg-card px-3 py-2 text-start font-normal")}
                   >
-                    {result.label}
+                    <span className="inline-flex items-center gap-1">
+                      {result.label}
+                      {about ? <MetricInfo metric={about} align="start" /> : null}
+                    </span>
                     <span className={MUTED_LINE}>{directionNote(result)}</span>
                   </th>
                   <BestCells

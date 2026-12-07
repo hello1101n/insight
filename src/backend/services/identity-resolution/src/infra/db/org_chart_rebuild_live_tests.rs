@@ -5,14 +5,18 @@ use uuid::Uuid;
 
 use super::seed_repo;
 use super::test_fixture::{FIXTURE_REASON, Fixture, SOURCE_TYPE, bytes, fixture_or_skip};
-use crate::domain::seed_service::ApplyCounts;
+use crate::domain::seed_service::{ApplyCounts, OrgChartRefresh};
 
 type TestResult = anyhow::Result<()>;
 
 type Edge = (Uuid, Option<Uuid>, Uuid);
 
 async fn rebuild(f: &Fixture, seed_author: Uuid) -> anyhow::Result<ApplyCounts> {
-    seed_repo::apply(&f.db, &f.service_ctx()?, seed_author, &[], &[], None).await
+    let lock = f.seed_lock().await?;
+    let counts =
+        seed_repo::apply(&f.db, &lock, &f.service_ctx()?, seed_author, &[], &[], None).await;
+    lock.release().await;
+    counts
 }
 
 async fn current_edges(f: &Fixture) -> anyhow::Result<BTreeSet<Edge>> {
@@ -53,7 +57,7 @@ async fn a_rebuild_links_reports_to_managers_and_roots_the_rest_as_the_seed_auth
 
     let counts = rebuild(&f, seed_author).await?;
 
-    assert_eq!(counts.org_chart_rows_rebuilt, 2);
+    assert_eq!(counts.org_chart, OrgChartRefresh::Rebuilt { rows: 2 });
     assert_eq!(
         current_edges(&f).await?,
         BTreeSet::from([

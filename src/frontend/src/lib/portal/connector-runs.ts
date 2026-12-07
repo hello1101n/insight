@@ -31,6 +31,8 @@ export const stepDetail = (step: RunStep) =>
 
 const states = {
   running: ["running", "active"],
+  cancelling: ["cancelling", "active"],
+  coalesced: ["coalesced", "idle"],
   queued: ["queued", "idle"],
   starting: ["queued", "idle"],
   loading: ["running", "active"],
@@ -58,7 +60,7 @@ export function describeRun(status: string) {
 }
 
 const failures = new Set(["failed", "not_started", "wait_timeout"]);
-const terminal = new Set(["succeeded", "cancelled", ...failures]);
+const terminal = new Set(["succeeded", "cancelled", "coalesced", ...failures]);
 export const isTerminalRunStatus = (status: string) => terminal.has(status);
 const HOUR_MS = 3_600_000;
 

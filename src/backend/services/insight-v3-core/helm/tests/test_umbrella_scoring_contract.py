@@ -17,11 +17,11 @@ SERVICE_KEY = {**KEY_SECRET, **REGISTERED}
 def test_the_nightly_job_gets_the_platform_redis_with_alerts_off(umbrella: Path) -> None:
     docs = rendered(umbrella)
     data = config_secret(docs)
-    (analytics,) = [
-        doc for doc in docs if doc.get("kind") == "Secret" and doc["metadata"]["name"] == "insight-analytics-config"
+    (authenticator,) = [
+        doc for doc in docs if doc.get("kind") == "Secret" and doc["metadata"]["name"] == "insight-authenticator-config"
     ]
 
-    platform_redis = analytics["stringData"]["APP__gears__analytics__config__redis_url"]
+    platform_redis = authenticator["stringData"]["APP__gears__authenticator__config__redis_url"]
     password = data[f"{PREFIX}scoring_nightly__redis_password"]
     assert data[f"{PREFIX}scoring_nightly__redis_url"] == "redis://redis:6379"
     assert platform_redis == f"redis://:{password}@redis:6379"

@@ -40,8 +40,7 @@ PROVISION_SCRIPT = BOOTSTRAP_DIR / "provision-grafana-access.sh"
 GRANTED_DBS = ("silver", "identity", "insight", "presentation", "product_usage", "ingestion_history", "config")
 
 GRAFANA_USER = "grafana"
-# Alphanumeric to satisfy the script's quote/`;` guard.
-GRAFANA_PASSWORD = "grafanaTest2888"
+GRAFANA_PASSWORD = "grafana';\\Test2888"
 
 
 def _query(sql: str, *, user: str, password: str) -> tuple[bool, str]:

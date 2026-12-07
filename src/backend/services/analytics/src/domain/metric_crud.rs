@@ -128,7 +128,7 @@ pub struct GraphViolation {
     pub reason: String,
 }
 
-pub fn normalize_observation_sql(sql: &str) -> String {
+pub fn strip_statement_terminators(sql: &str) -> String {
     sql.trim().trim_end_matches(';').trim_end().to_owned()
 }
 
@@ -1018,10 +1018,10 @@ mod tests {
     }
 
     #[test]
-    fn normalize_strips_trailing_terminator() {
-        assert_eq!(normalize_observation_sql("SELECT 1;"), "SELECT 1");
-        assert_eq!(normalize_observation_sql("  SELECT 1 ;  "), "SELECT 1");
-        assert_eq!(normalize_observation_sql("SELECT 1"), "SELECT 1");
+    fn strips_trailing_terminators_and_surrounding_whitespace() {
+        assert_eq!(strip_statement_terminators("SELECT 1;"), "SELECT 1");
+        assert_eq!(strip_statement_terminators("  SELECT 1 ;  "), "SELECT 1");
+        assert_eq!(strip_statement_terminators("SELECT 1"), "SELECT 1");
     }
 
     #[test]
