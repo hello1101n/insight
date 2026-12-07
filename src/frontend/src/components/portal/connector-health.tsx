@@ -2,10 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useId, useState, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  ConnectorHealth,
-  ConnectorInstanceRef,
-} from "@/api/connector-health-client";
+import type { ConnectorHealth } from "@/api/connector-health-client";
 import { useAuth } from "@/auth/use-auth";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
@@ -41,7 +38,6 @@ import {
   UNMEASURED,
   describeConnector,
   describeDuration,
-  describeInstance,
   describeNextRun,
   describeRecording,
   describeSchedule,
@@ -80,8 +76,12 @@ export function ConnectorHealthPane() {
   }
 
   const syncActions = data.sync_actions_available === true;
+  const tenantId = session?.tenantId;
+  const connectors = data.connectors.filter((row) =>
+    tenantId ? row.tenant_id === tenantId : !syncActions
+  );
   const recording = describeRecording(data);
-  const polling = data.connectors.some(
+  const polling = connectors.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
   );
 
@@ -119,11 +119,13 @@ export function ConnectorHealthPane() {
           {data.history_read_error}
         </p>
       )}
-      {data.connectors.length === 0 ? (
+      {connectors.length === 0 ? (
         <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          {recording.state === "never_read"
-            ? t("connectors.empty_never_read")
-            : t("connectors.empty_recorded")}
+          {data.connectors.length > 0
+            ? t("connectors.empty_tenant")
+            : recording.state === "never_read"
+              ? t("connectors.empty_never_read")
+              : t("connectors.empty_recorded")}
         </div>
       ) : (
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
@@ -157,7 +159,7 @@ export function ConnectorHealthPane() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.connectors.map((row) => {
+              {connectors.map((row) => {
                 const run = row.latest_run && projectRun(row.latest_run);
                 const showRun =
                   run &&
@@ -217,7 +219,7 @@ export function ConnectorHealthPane() {
                         {row.connector}
                       </span>
                     </TableCell>
-                    <InstanceCell instance={row} />
+                    <TableCell>{row.source_id || UNMEASURED}</TableCell>
                     <ScheduleCell row={row} />
                     <TableCell>
                       {showRun ? (
@@ -249,7 +251,7 @@ export function ConnectorHealthPane() {
                     </TableCell>
                     {syncActions && (
                       <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
-                        {session?.tenantId && row.tenant_id === session.tenantId && (
+                        {tenantId && row.tenant_id === tenantId && (
                           <ConnectorSyncAction row={row} run={run} />
                         )}
                       </TableCell>
@@ -298,28 +300,6 @@ export function ConnectorHealthPane() {
         </div>
       )}
     </div>
-  );
-}
-
-function InstanceCell({ instance }: { instance: ConnectorInstanceRef }) {
-  const label = describeInstance(instance);
-
-  return (
-    <TableCell aria-label={label}>
-      {label === UNMEASURED ? (
-        UNMEASURED
-      ) : (
-        <>
-          <span className="block">{instance.source_id || UNMEASURED}</span>
-          <span
-            className="block max-w-40 truncate text-xs text-muted-foreground"
-            title={instance.tenant_id || UNMEASURED}
-          >
-            {instance.tenant_id || UNMEASURED}
-          </span>
-        </>
-      )}
-    </TableCell>
   );
 }
 
