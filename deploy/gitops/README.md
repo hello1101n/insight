@@ -372,6 +372,31 @@ Exit non-zero on lookup failure.
 
 Per-service key shapes are in [`system/<svc>/SECRETS.md`](system/).
 
+### AI assist keys
+
+The analytics AI assist is off by default. To turn it on, do these steps:
+
+1. Seal an `insight-ai-assist` Secret with the key `token-encryption-key`.
+   If the install already has an encryption key, use that key.
+   Generate a new key (`openssl rand -base64 32`) only when you turn AI assist on for the first time.
+2. Optional: add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+3. Add `{ name: insight-ai-assist, enabled: true }` to `secrets.services` in the inventory.
+4. In `environments/<env>/values.yaml`, set `analytics.aiAssist.enabled: true`
+   and `analytics.aiAssist.credentialsSecret: insight-ai-assist`.
+   Set `adminOnly` and `model` there too, if the defaults do not apply.
+
+`scripts/compose-app-secrets.sh` writes `enabled`, `admin_only` and `model`
+into `insight-analytics-config`, with the same defaults as the chart. The
+analytics pod reads the two keys from `insight-ai-assist` by `secretKeyRef`.
+The script stops with an error when the Secret is missing, or when its
+`token-encryption-key` is not base64 of 32 bytes. A change to `enabled`,
+`adminOnly`, `model` or `credentialsSecret` restarts the analytics pods.
+
+Do not replace a `token-encryption-key` that is in use. Analytics then
+cannot read the API keys that people stored, and each person must paste
+theirs again. Do not put `tokenEncryptionKey` or
+`apiKey` in `values.yaml`. The script stops with an error when it finds them there.
+
 ### Sealed-secret templates in this directory
 
 The committed `*.yaml.template` files under

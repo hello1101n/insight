@@ -52,6 +52,14 @@
 #                                        identity-resolution source_type this
 #                                        IdP is seeded under, e.g. "ms-entra").
 #   .authenticator.oidc.externalIdClaim  optional; default "sub" (Entra: "oid").
+#   .analytics.aiAssist.enabled  .adminOnly  .model
+#   .analytics.aiAssist.credentialsSecret
+#                                optional; the chart's defaults (false, true,
+#                                "claude-sonnet-5"). With enabled=true,
+#                                credentialsSecret must name a sealed Secret
+#                                with token-encryption-key (required) and
+#                                api-key (optional). The pod reads them by
+#                                secretKeyRef. values.yaml must not carry them.
 #
 # Cleartext passwords live only in this shell's memory; they are never
 # written to disk and never echoed.
@@ -305,6 +313,51 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   unset CORE_TOKEN
 fi
 
+# Explaining a metric with an LLM. The same three plain keys and defaults as the
+# chart's credentials.autoGenerate path. The pod reads the two sealed keys from
+# analytics.aiAssist.credentialsSecret by secretKeyRef; this script only checks it.
+AI_ASSIST_ENABLED=$(yq -r '.analytics.aiAssist.enabled // false' "$VALUES")
+# yq's `//` also fires on false, so it cannot default a boolean that is true.
+AI_ASSIST_ADMIN_ONLY=$(yq -r '.analytics.aiAssist.adminOnly' "$VALUES")
+[ "$AI_ASSIST_ADMIN_ONLY" != "null" ] || AI_ASSIST_ADMIN_ONLY="true"
+AI_ASSIST_MODEL=$(yq -r '.analytics.aiAssist.model // ""' "$VALUES")
+[ -n "$AI_ASSIST_MODEL" ] || AI_ASSIST_MODEL="claude-sonnet-5"
+AI_ASSIST_SECRET=$(yq -r '.analytics.aiAssist.credentialsSecret // ""' "$VALUES")
+for key in tokenEncryptionKey apiKey; do
+  if [ -n "$(yq -r ".analytics.aiAssist.${key} // \"\"" "$VALUES")" ]; then
+    echo "ERROR: analytics.aiAssist.${key} is set in $VALUES. Seal it in the Secret that analytics.aiAssist.credentialsSecret names." >&2
+    exit 1
+  fi
+done
+if [ "$AI_ASSIST_ENABLED" = "true" ]; then
+  [ -n "$AI_ASSIST_SECRET" ] || {
+    echo "ERROR: analytics.aiAssist.enabled is true in $VALUES, but analytics.aiAssist.credentialsSecret is empty. Set it to the sealed Secret, for example insight-ai-assist." >&2
+    exit 1
+  }
+  for _ in $(seq 1 30); do
+    kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" >/dev/null 2>&1 || {
+    echo "ERROR: Secret $NS_APP/$AI_ASSIST_SECRET not found. Add { name: $AI_ASSIST_SECRET, enabled: true } to secrets.services in the inventory, then run make seal." >&2
+    exit 1
+  }
+  AI_ASSIST_TOKEN_KEY=$(kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" \
+    -o jsonpath='{.data.token-encryption-key}' | base64 -d)
+  [ -n "$AI_ASSIST_TOKEN_KEY" ] || {
+    echo "ERROR: Secret $NS_APP/$AI_ASSIST_SECRET has no token-encryption-key. Seal one: openssl rand -base64 32." >&2
+    exit 1
+  }
+  AI_ASSIST_TOKEN_KEY="${AI_ASSIST_TOKEN_KEY#"${AI_ASSIST_TOKEN_KEY%%[![:space:]]*}"}"
+  AI_ASSIST_TOKEN_KEY="${AI_ASSIST_TOKEN_KEY%"${AI_ASSIST_TOKEN_KEY##*[![:space:]]}"}"
+  # Padded standard base64 of exactly 32 bytes: the only form analytics accepts at boot.
+  [[ "$AI_ASSIST_TOKEN_KEY" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] || {
+    echo "ERROR: token-encryption-key in Secret $NS_APP/$AI_ASSIST_SECRET is not base64 of 32 bytes. Analytics refuses it at boot." >&2
+    exit 1
+  }
+  unset AI_ASSIST_TOKEN_KEY
+fi
+
 # Redis password is optional in principle; compose the URL without auth
 # if it's blank, matching the chart's helper logic.
 if [ -n "$RD_PW" ]; then
@@ -357,6 +410,9 @@ stringData:
   APP__gears__analytics__config__clickhouse_user: "${CH_ANALYTICS_USER}"
   APP__gears__analytics__config__clickhouse_password: "${CH_ANALYTICS_PW}"
   APP__gears__analytics__config__identity_url: "${IDENTITY_URL}"
+  APP__gears__analytics__config__ai_assist__enabled: "${AI_ASSIST_ENABLED}"
+  APP__gears__analytics__config__ai_assist__admin_only: "${AI_ASSIST_ADMIN_ONLY}"
+  APP__gears__analytics__config__ai_assist__model: "${AI_ASSIST_MODEL}"
 EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"

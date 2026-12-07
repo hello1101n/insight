@@ -24,6 +24,12 @@ sqlApi:
   tokenKey: token
   jwtAudience: sql-api
 
+aiAssist:
+  enabled: false
+  # Secret with `token-encryption-key` and, optionally, `api-key`. Empty means
+  # the keys come from `existingSecret`.
+  credentialsSecret: ""
+
 mcp:
   port: 8086
   maxConcurrentQueries: 16
