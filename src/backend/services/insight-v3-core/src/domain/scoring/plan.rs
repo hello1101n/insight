@@ -667,44 +667,41 @@ fn source_key(source: &super::FactorSource) -> String {
 fn compat_id(plan: &ScoringPlan) -> String {
     let mut cohorts: Vec<&Cohort> = plan.cohorts.iter().collect();
     cohorts.sort_by(|left, right| left.id.cmp(&right.id));
-    let mut text = format!(
-        "source={}|eligible={}|size={}|weight={}|default={}",
-        plan.hr_source.as_deref().unwrap_or(""),
+    let cohorts: Vec<Value> = cohorts
+        .into_iter()
+        .map(|cohort| {
+            let mut titles: Vec<String> = cohort
+                .job_titles
+                .iter()
+                .map(|title| title_key(title))
+                .collect();
+            titles.sort();
+            serde_json::json!([cohort.id, titles, formula_core(&cohort.formula)])
+        })
+        .collect();
+    let mut overrides = plan.person_overrides.clone();
+    overrides.sort_by_key(|item| item.person_id);
+    let overrides: Vec<Value> = overrides
+        .iter()
+        .map(|item| serde_json::json!([item.person_id.to_string(), item.cohort_id]))
+        .collect();
+    let mut aliases = plan.title_aliases.clone();
+    aliases.sort_by_key(|alias| title_key(&alias.from));
+    let aliases: Vec<Value> = aliases
+        .iter()
+        .map(|alias| serde_json::json!([title_key(&alias.from), title_key(&alias.to)]))
+        .collect();
+    let text = serde_json::json!([
+        plan.hr_source,
         plan.min_eligible,
         plan.min_cohort_size,
         plan.min_available_weight,
-        plan.default_cohort.as_deref().unwrap_or("")
-    );
-    for cohort in cohorts {
-        let mut titles: Vec<String> = cohort
-            .job_titles
-            .iter()
-            .map(|title| title_key(title))
-            .collect();
-        titles.sort();
-        text.push('|');
-        text.push_str(&cohort.id);
-        text.push('=');
-        text.push_str(&titles.join(","));
-        text.push('=');
-        text.push_str(&formula_core(&cohort.formula));
-    }
-    let mut overrides = plan.person_overrides.clone();
-    overrides.sort_by_key(|item| item.person_id);
-    for item in overrides {
-        text.push('|');
-        text.push_str(&item.person_id.to_string());
-        text.push(':');
-        text.push_str(&item.cohort_id);
-    }
-    let mut aliases = plan.title_aliases.clone();
-    aliases.sort_by_key(|alias| title_key(&alias.from));
-    for alias in aliases {
-        text.push('|');
-        text.push_str(&title_key(&alias.from));
-        text.push('>');
-        text.push_str(&title_key(&alias.to));
-    }
+        plan.default_cohort,
+        cohorts,
+        overrides,
+        aliases,
+    ])
+    .to_string();
     format!("{:016x}", fnv(text.as_bytes()))
 }
 
@@ -1031,6 +1028,17 @@ mod tests {
         let second = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
 
         assert_eq!(first.scoring_compat_id, second.scoring_compat_id);
+    }
+
+    #[test]
+    fn a_title_with_a_comma_and_two_titles_have_different_compatibility_ids() {
+        let first = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+        let mut one = first.clone();
+        one.cohorts[0].job_titles = vec!["Dev,Ops".to_owned()];
+        let mut two = first;
+        two.cohorts[0].job_titles = vec!["Dev".to_owned(), "Ops".to_owned()];
+
+        assert_ne!(compat_id(&one), compat_id(&two));
     }
 
     #[test]
