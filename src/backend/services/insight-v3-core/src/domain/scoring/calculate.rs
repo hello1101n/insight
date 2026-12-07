@@ -674,6 +674,9 @@ fn change_of(
     let now = now?;
     let prior_person = prior_person?;
     let was = score_person(config, &prior_person.factors, prior_scales)?;
+    if counted_metrics(&was.pillars) != counted_metrics(&now.pillars) {
+        return None;
+    }
     let total = now.score - was.score;
     let from_you = counterfactual(config, &person.factors, prior_scales);
     let from_team = counterfactual(config, &prior_person.factors, now_scales);
@@ -697,6 +700,18 @@ fn change_of(
         from_team,
         pillars: pillar_deltas(&was.pillars, &now.pillars),
     })
+}
+
+fn counted_metrics(pillars: &[PillarScore]) -> Vec<(&str, &str)> {
+    pillars
+        .iter()
+        .flat_map(|pillar| {
+            pillar
+                .factors
+                .iter()
+                .map(move |factor| (pillar.id.as_str(), factor.id.as_str()))
+        })
+        .collect()
 }
 
 fn counterfactual(

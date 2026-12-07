@@ -1126,6 +1126,32 @@ fn a_v1_plan_keeps_a_constant_metric_in_the_eligible_count() {
     assert_eq!(after, before);
 }
 
+#[test]
+fn a_change_needs_the_same_metrics_in_both_periods() {
+    let now = vec![
+        person("a", &[("left_heavy", 1.0), ("right_heavy", 2.0)]),
+        person("b", &[("left_heavy", 3.0), ("right_heavy", 5.0)]),
+        person("c", &[("left_heavy", 4.0), ("right_heavy", 9.0)]),
+    ];
+    let prior = vec![
+        person("a", &[("left_heavy", 2.0)]),
+        person("b", &[("left_heavy", 1.0), ("right_heavy", 4.0)]),
+        person("c", &[("left_heavy", 5.0), ("right_heavy", 1.0)]),
+    ];
+
+    let report = score(&coverage_formula(1), &now, &prior);
+    let changed = |id: &str| {
+        report
+            .people
+            .iter()
+            .find(|person| person.id == id)
+            .is_some_and(|person| person.change.is_some())
+    };
+
+    assert!(!changed("a"), "{report:?}");
+    assert!(changed("b"), "{report:?}");
+}
+
 fn placed(id: &str, cohort: &str, factors: &[(&str, f64)]) -> super::calculate::PlanPerson {
     super::calculate::PlanPerson {
         person: person(id, factors),
