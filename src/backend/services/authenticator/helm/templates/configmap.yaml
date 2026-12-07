@@ -16,6 +16,7 @@ data:
         # INSIGHT_LOG_FORMAT.
         console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
         console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
 
     opentelemetry:
       resource:
@@ -160,5 +161,12 @@ data:
             {{- end }}
             {{- with .Values.serviceTokens.services }}
             services:
-              {{- toYaml . | nindent 14 }}
+              {{- range $name, $entry := . }}
+              {{- $tenant := ((($.Values.oidc).defaultTenantId) | default "") }}
+              {{- if and (not $entry.tenants) $tenant }}
+              {{- $entry = merge (dict "tenants" (list $tenant)) $entry }}
+              {{- end }}
+              {{ $name }}:
+                {{- toYaml $entry | nindent 16 }}
+              {{- end }}
             {{- end }}

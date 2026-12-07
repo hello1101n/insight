@@ -1,11 +1,12 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useState, type CSSProperties } from 'react';
 import { Area, AreaChart } from 'recharts';
-import { Badge, ChartContainer, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
+import { Badge, ChartContainer, ChartTooltip, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
 import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
 import { intlLocaleOf, type RenderWidgetPayload, type ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatShare, formatValue, nonFiniteProblemOf, percentOfShare, relativeChangeOf } from '../format';
 import { isLaidOut, useElementSize } from '../chart/size';
+import { PlotTooltipContent } from '../chart/tooltip';
 import { SafeLink } from '../links';
 import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { MetricCardData, MetricCardRender } from '../types';
@@ -17,6 +18,25 @@ const SPARK_CONFIG: ChartConfig = { y: { color: 'var(--chart-5)' } };
 
 /** The headline of a null value under `null_value: dash`. */
 const DASH = '\u2014';
+
+/** The parts a card too short for them leaves out, in this order: the sparkline, the caption's second line, the link. The number always stays. */
+const SHED = ['sparkline', 'wrap', 'link'] as const;
+type ShedPart = (typeof SHED)[number];
+
+/**
+ * Whether a card leaves a part of SHED out. It starts with every part and leaves one more out on each render while its
+ * content is taller than its box, so it never scrolls. A new box size or a new payload starts again with every part.
+ * A card whose box follows its content, as in a frameless cell, never overflows and keeps every part.
+ */
+function useShed(element: HTMLElement | null, box: { width: number; height: number }, payload: unknown): (part: ShedPart) => boolean {
+  const [shed, setShed] = useState({ box, payload, count: 0 });
+  if (shed.box.width !== box.width || shed.box.height !== box.height || shed.payload !== payload) setShed({ box, payload, count: 0 });
+  useLayoutEffect(() => {
+    if (!element || shed.count >= SHED.length) return;
+    if (element.scrollHeight > element.clientHeight + 1) setShed((current) => ({ ...current, count: current.count + 1 }));
+  });
+  return (part) => SHED.indexOf(part) < shed.count;
+}
 
 /** How the headline sits against `previous_value`: the direction, and the relative change when there is one. */
 interface Trend {
@@ -43,13 +63,17 @@ const variantOf = (direction: Trend['direction'], better: MetricCardRender['bett
   return (direction === 'up') === (better !== 'lower') ? 'success' : 'danger';
 };
 
-/** The direction icon with its accessible name (English, gears-frontx-templates#105), beside the change it stands for. */
-function TrendBadge({ direction, change, better, texts }: { direction: Trend['direction']; change: string | null; better: MetricCardRender['better']; texts: WidgetTexts }) {
+/**
+ * The direction icon with its accessible name (English, gears-frontx-templates#105), beside the change it stands for.
+ * A `name` is the badge's hover title and the end of its accessible name, for a badge that shows no name beside it.
+ */
+function TrendBadge({ direction, change, better, texts, name }: { direction: Trend['direction']; change: string | null; better: MetricCardRender['better']; texts: WidgetTexts; name?: string }) {
   const Icon = ICON[direction];
   return (
-    <Badge variant={variantOf(direction, better)}>
+    <Badge variant={variantOf(direction, better)} title={name}>
       <Icon role="img" aria-label={texts.trend[direction]} />
       {change}
+      {name ? <VisuallyHidden> {name}</VisuallyHidden> : null}
     </Badge>
   );
 }
@@ -123,11 +147,13 @@ function ReferenceChange({ value, reference, render, valueFormat, texts, locale 
   const shown = Number.isFinite(change) ? (points ? whole.format(change) : formatShare(whole, change)) : null;
   const direction: Trend['direction'] = value === reference || shown === whole.format(0) ? 'flat' : value > reference ? 'up' : 'down';
   const text = shown !== null && points ? texts.metric.points(shown) : shown;
+  const name = render.reference_label ?? texts.metric.reference;
+  if (render.reference_display === 'badge') return <TrendBadge direction={direction} change={text} better={render.better} texts={texts} name={name} />;
   return (
     <>
       <TrendBadge direction={direction} change={text} better={render.better} texts={texts} />
       <Text typography="meta" tone="muted" render={<span />}>
-        {render.reference_label ?? texts.metric.reference}
+        {name}
       </Text>
     </>
   );
@@ -151,7 +177,8 @@ export function MetricCard({
 }) {
   const { render, data, value_format } = payload;
   // The sparkline is drawn only while the card is laid out (`isLaidOut`).
-  const [measure, box] = useElementSize();
+  const [measure, box, element] = useElementSize();
+  const leftOut = useShed(element, box, payload);
   if (!data) return <WidgetCannotBeShown texts={texts} problem="metric_card: no data" />;
   const nonFinite = nonFiniteProblemOf('metric_card', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -164,53 +191,94 @@ export function MetricCard({
   const trend = value === null ? null : trendOf(value, data.previous_value);
   const reference = value !== null && typeof data.reference_value === 'number' ? data.reference_value : null;
   // One point per step; a single point draws no line.
-  const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y }));
+  const labels = data.sparkline_labels;
+  const steps = leftOut('sparkline') ? [] : (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] }));
+  const headline = (
+    // The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole.
+    <Text typography="kpi" render={<strong />}>
+      {value === null ? (
+        <>
+          <span aria-hidden="true">{DASH}</span>
+          <VisuallyHidden>{texts.metric.noValue}</VisuallyHidden>
+        </>
+      ) : (
+        formatValue(value, numberFormat, locale)
+      )}
+      {unit && value !== null ? (
+        <>
+          {' '}
+          <span className={styles.metricUnit}>{unit}</span>
+        </>
+      ) : null}
+    </Text>
+  );
+  const trendBadge = trend ? <TrendBadge direction={trend.direction} change={trend.change === null ? null : formatValue(trend.change, { value_type: 'percent' }, locale)} better={render.better} texts={texts} /> : null;
+  const asChange = render.reference_display === 'change' || render.reference_display === 'badge';
+  const comparison =
+    value === null || reference === null ? null : asChange ? (
+      <ReferenceChange value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
+    ) : (
+      <Reference value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
+    );
+  // Under change_position headline, the trend and a comparison read as a change follow the number on its own line.
+  const besideNumber = render.change_position === 'headline' && (trendBadge || (asChange && comparison));
+  const metaTrend = besideNumber ? null : trendBadge;
+  const metaComparison = besideNumber && asChange ? null : comparison;
+  const oneLine = leftOut('wrap');
+  const truncatedCaption = oneLine || render.value_label_overflow === 'truncate';
   return (
-    <div ref={measure} className={styles.metric}>
+    <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
       <div className={styles.metricHead}>
-        {/* The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole. */}
-        <Text typography="kpi" render={<strong />}>
-          {value === null ? (
-            <>
-              <span aria-hidden="true">{DASH}</span>
-              <VisuallyHidden>{texts.metric.noValue}</VisuallyHidden>
-            </>
-          ) : (
-            formatValue(value, numberFormat, locale)
-          )}
-          {unit && value !== null ? (
-            <>
-              {' '}
-              <span className={styles.metricUnit}>{unit}</span>
-            </>
-          ) : null}
-        </Text>
+        {besideNumber ? (
+          <div className={styles.metricHeadline}>
+            {headline}
+            {trendBadge}
+            {asChange ? comparison : null}
+          </div>
+        ) : (
+          headline
+        )}
         {/* The trend, the caption and the reference share one line that wraps, so a low card keeps room for its foot. */}
-        {trend || render.value_label || reference !== null ? (
-          <div className={styles.metricMeta}>
-            {trend ? <TrendBadge direction={trend.direction} change={trend.change === null ? null : formatValue(trend.change, { value_type: 'percent' }, locale)} better={render.better} texts={texts} /> : null}
+        {metaTrend || render.value_label || metaComparison ? (
+          <div className={[styles.metricMeta, truncatedCaption && styles.metricMetaTruncated, oneLine && styles.metricMetaOneLine].filter(Boolean).join(' ')}>
+            {metaTrend}
             {render.value_label ? (
-              <Text typography="meta" tone="muted" render={<span />}>
+              <Text
+                typography="meta"
+                tone="muted"
+                render={<span />}
+                className={truncatedCaption ? styles.metricCaptionTruncated : undefined}
+                title={truncatedCaption ? render.value_label : undefined}
+              >
                 {render.value_label}
               </Text>
             ) : null}
-            {value === null || reference === null ? null : render.reference_display === 'change' ? (
-              <ReferenceChange value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
-            ) : (
-              <Reference value={value} reference={reference} render={render} valueFormat={value_format} texts={texts} locale={locale} />
-            )}
+            {metaComparison}
           </div>
         ) : null}
       </div>
       {steps.length > 1 && isLaidOut(box) ? (
         <ChartContainer config={SPARK_CONFIG} style={FILL} className={styles.spark}>
           <AreaChart data={steps} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+            {labels ? (
+              <ChartTooltip
+                content={(props) => (
+                  <PlotTooltipContent
+                    {...props}
+                    // A gap has no value, so it shows no tooltip.
+                    payload={props.payload?.filter((item) => typeof item.value === 'number')}
+                    labelFormatter={(_label, payload) => (payload?.[0]?.payload as { label?: string } | undefined)?.label}
+                    formatter={(point) => <span className={styles.tooltipValue}>{formatValue(Number(point), value_format, locale)}</span>}
+                  />
+                )}
+              />
+            ) : null}
             {/* connectNulls off draws a null point as a gap, not a straight line through it. */}
             <Area dataKey="y" type="monotone" stroke="var(--color-y)" fill="var(--color-y)" fillOpacity={0.12} strokeWidth={2} connectNulls={false} isAnimationActive={false} />
           </AreaChart>
         </ChartContainer>
       ) : null}
-      {render.link ? (
+      {render.link && !leftOut('link') ? (
         <Text typography="meta" render={<p />} className={styles.cardFoot}>
           <SafeLink text={render.link.text} href={render.link.href} texts={texts} />
         </Text>

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   RANGE_PRESETS,
+  bucketGrain,
   dailyBuckets,
   isRangeToken,
   rangeLabel,
   toInterval,
+  type Grain,
 } from "./time-range";
 
 describe("isRangeToken", () => {
@@ -74,5 +76,34 @@ describe("dailyBuckets", () => {
     [undefined, false],
   ])("buckets %s by day: %s", (range, daily) => {
     expect(dailyBuckets(range)).toBe(daily);
+  });
+
+  it.each<[string | undefined, Grain, boolean]>([
+    ["PQC", "day", true],
+    ["PMC", "month", false],
+    [undefined, "day", false],
+  ])("buckets %s by the %s its metric fixes", (range, fixed, daily) => {
+    expect(dailyBuckets(range, fixed)).toBe(daily);
+  });
+});
+
+describe("bucketGrain", () => {
+  it.each<[string, string | undefined]>([
+    ["PDC", "hour"],
+    ["P7D", "day"],
+    ["P30D", "day"],
+    ["PMC", "day"],
+    ["PQC", "week"],
+    ["P1Y", "month"],
+    ["inf", "month"],
+    ["2026-10-01/2026-10-02", "hour"],
+    ["2026-10-01/2026-10-03", "day"],
+    ["2026-10-01/2026-11-01", "day"],
+    ["2026-10-01/2026-11-02", "week"],
+    ["2026-10-01/2027-01-01", "week"],
+    ["2026-10-01/2027-01-02", "month"],
+    ["P14D", undefined],
+  ])("buckets %s by %s, as the server does", (range, grain) => {
+    expect(bucketGrain(range)).toBe(grain);
   });
 });

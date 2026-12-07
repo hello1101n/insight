@@ -221,7 +221,7 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
         if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "contract-test-connectors-gears-config"
     )
     config = yaml.safe_load(configmap["data"]["insight.yaml"])
-    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty"}
+    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty", "file": ""}
     assert config["gears"]["connectors"]["config"]["cluster"]["enabled"] is True
     assert "drift" not in config["gears"]["connectors"]["config"]
     assert config["gears"]["connectors"]["config"]["namespace"] == "default"
@@ -234,11 +234,15 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
     assert jwt["trusted_issuers"][0]["issuer"] == "https://contract-test-authenticator.default.svc.cluster.local:8443"
 
 
-def test_role_patches_schedules_and_stops_workflows_with_read_only_pod_access() -> None:
+def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access() -> None:
     documents = connectors_documents(CONNECTORS_CHART)
     assert workload(documents, "Role")["rules"] == [
         {"apiGroups": ["argoproj.io"], "resources": ["cronworkflows"], "verbs": ["get", "list", "watch", "patch"]},
-        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["list", "watch", "patch"]},
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["workflows"],
+            "verbs": ["get", "list", "watch", "create", "patch"],
+        },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]
     binding = workload(documents, "RoleBinding")

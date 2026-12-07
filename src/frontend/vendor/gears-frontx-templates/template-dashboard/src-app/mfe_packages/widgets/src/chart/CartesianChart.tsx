@@ -1,6 +1,6 @@
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useYAxisScale, type LabelProps } from 'recharts';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
-import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useXAxisScale, useYAxisScale, type LabelProps } from 'recharts';
+import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
+import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { legendOf, PALETTE } from './legend';
@@ -9,11 +9,12 @@ import { dateFormatOf, timeOf as timeOfText } from '../time';
 import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { CartesianData, CartesianRender, CartesianSeriesOption, ReferenceLineOption } from '../types';
 import styles from '../widgets.module.css';
-import { ChartShell } from './ChartShell';
+import { ChartShell, KeyboardPick } from './ChartShell';
+import { PlotTooltipContent } from './tooltip';
 import { FILL, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
-import { cutTicks } from './ticks';
+import { cutTicks, durationTicks, durationZeroTick } from './ticks';
 
 // A bar gets its value written above it from this width up, in `auto` mode.
 const MIN_LABELLED_BAR = 28;
@@ -30,6 +31,10 @@ const VALUE_TICK_GAP = 8;
 const VALUE_LABEL_HEIGHT = 12;
 const END_LABEL_HEIGHT = 12;
 const VALUE_LABEL_OFFSET = 4;
+// The height of a value label's text above its baseline.
+const VALUE_LABEL_ASCENT = 10;
+// The least room between two value labels side by side, so neither touches the other.
+const VALUE_LABEL_GAP = 4;
 // The room an axis title takes beside its ticks: one micro text line with a gap.
 const AXIS_TITLE = 16;
 const DAY = 86_400_000;
@@ -185,6 +190,81 @@ function EndLabel(props: LabelProps & { text?: string; last?: number; tops?: Lab
   );
 }
 
+/** A drawn point of a line or area, in pixels. */
+interface DrawnPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * The line that a point label keeps clear of, row by row: the y axis it is drawn on, each row's x, and the value it is
+ * drawn at. On a category axis, `steps` is the number of category steps across the plot.
+ */
+interface LabelLine {
+  axis: 'primary' | 'secondary';
+  xs: readonly (string | number | null)[];
+  values: readonly (number | undefined)[];
+  steps?: number;
+}
+
+/**
+ * The highest and the lowest y of a line between the x values left and right, with its points joined by straight
+ * segments and the point at y included. A missing point is a gap in the line.
+ */
+function spanOf(line: readonly (DrawnPoint | undefined)[], left: number, right: number, y: number) {
+  let top = y;
+  let bottom = y;
+  for (let at = 1; at < line.length; at += 1) {
+    const from = line[at - 1];
+    const to = line[at];
+    // INVARIANT: the rows are in axis order, so a segment runs from left to right.
+    if (!from || !to || to.x < left || from.x > right) continue;
+    for (const edge of [Math.max(left, from.x), Math.min(right, to.x)]) {
+      const edgeY = to.x === from.x ? to.y : from.y + ((edge - from.x) / (to.x - from.x)) * (to.y - from.y);
+      top = Math.min(top, edgeY);
+      bottom = Math.max(bottom, edgeY);
+    }
+  }
+  return { top, bottom };
+}
+
+/** A point label's halo in the card colour: a line or grid line that crosses the label stops at its text. */
+const LABEL_HALO = { stroke: 'var(--card)', strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
+
+// A value by a line or area point, on the side its own line leaves free: above a peak, below a trough, and at a rise or
+// fall on the side where the line climbs less under the label. It moves at most one label height off its point, or it
+// reads as another point's; there the halo keeps it readable. A label below stays inside the plot, and a label at an
+// edge of the plot ends at that edge. One component type for every render; LabelList clones it with the point's props.
+function PointLabel(props: LabelProps & { text?: (value: number) => string; line?: LabelLine }) {
+  const plot = usePlotArea();
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale(props.line?.axis);
+  if (typeof props.value !== 'number' || !props.text) return null;
+  const text = props.text(props.value);
+  const x = Number(props.x);
+  const y = Number(props.y);
+  const width = text.length * LABEL_CHAR_WIDTH;
+  const anchor = plot && x - width / 2 < plot.x ? 'start' : plot && x + width / 2 > plot.x + plot.width ? 'end' : 'middle';
+  const left = anchor === 'start' ? x : anchor === 'end' ? x - width : x - width / 2;
+  const row = Number(props.index);
+  const line = props.line;
+  // A category's rows stand evenly across the plot; a time or value axis places a row at its x.
+  const xOf = (at: number) => (line?.steps ? x + ((at - row) * (plot?.width ?? NaN)) / line.steps : x + Number(xScale?.(line?.xs[at])) - Number(xScale?.(line?.xs[row])));
+  const drawn = (line?.values ?? []).map((value, at): DrawnPoint | undefined => {
+    const point = { x: xOf(at), y: Number(value === undefined ? NaN : yScale?.(value)) };
+    return Number.isFinite(point.x) && Number.isFinite(point.y) ? point : undefined;
+  });
+  const { top, bottom } = spanOf(drawn, left - VALUE_LABEL_GAP, left + width + VALUE_LABEL_GAP, y);
+  const rise = Math.min(y - top, VALUE_LABEL_HEIGHT);
+  const fall = Math.min(bottom - y, VALUE_LABEL_HEIGHT);
+  const below = bottom - y < y - top && (!plot || y + fall + VALUE_LABEL_OFFSET + VALUE_LABEL_HEIGHT <= plot.y + plot.height);
+  return (
+    <text x={x} y={below ? y + fall + VALUE_LABEL_OFFSET + VALUE_LABEL_ASCENT : y - rise - VALUE_LABEL_OFFSET} textAnchor={anchor} className={styles.valueLabel} {...LABEL_HALO}>
+      {text}
+    </text>
+  );
+}
+
 /** The rows of a series' lowest and highest delivered values, on ties the first in axis order (the drawn order); a kind not asked for is absent. */
 export interface ExtremeRows {
   min?: number;
@@ -285,7 +365,7 @@ type Row = Record<string, string | number | null>;
 // One row per x position: in delivered order on a category axis, by value on a value or time axis,
 // where a point with a null x has no position and is left out. The key keeps "1" and 1 apart, and a
 // series that repeats an x gets one row per repeat, so no delivered point is overwritten. `v<i>` holds
-// a series' delivered value, `s<i>` the value it is drawn at (see `drawnValues`).
+// a series' delivered value, `s<i>` the value it is drawn at (see `drawnValues`), and `xLabel` the tooltip name of a category.
 function rowsOf(data: CartesianData, axis: 'category' | 'value' | 'time'): Row[] {
   const rows = new Map<string, Row>();
   data.series.forEach((series, index) => {
@@ -298,6 +378,7 @@ function rowsOf(data: CartesianData, axis: 'category' | 'value' | 'time'): Row[]
       repeats.set(value, repeat + 1);
       const key = `${value}#${repeat}`;
       const row = rows.get(key) ?? { x };
+      if (axis === 'category' && typeof point.x_label === 'string') row.xLabel ??= point.x_label;
       row[`v${index}`] = point.y;
       row[`s${index}`] = point.y;
       rows.set(key, row);
@@ -402,6 +483,7 @@ export function CartesianChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pick: sendPick,
 }: {
   payload: RenderWidgetPayload<CartesianRender, CartesianData>;
   locale?: string;
@@ -409,8 +491,11 @@ export function CartesianChart({
   /** The chart's accessible name; `texts.chart` when the cell gives none. */
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** Sends a picked mark to the host; used only when `drill_down` is `host`. */
+  pick?: (mark: PickedMark) => void;
 }) {
   const { render, data, value_format } = payload;
+  const pick = render.drill_down === 'host' ? sendPick : undefined;
   const label = labelProp ?? payload.title ?? texts.chart;
   const [measure, { width, height }] = useElementSize();
   const laidOut = isLaidOut({ width, height });
@@ -423,10 +508,15 @@ export function CartesianChart({
   if (data.series.length === 0 || data.series.every((series) => series.points.length === 0)) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
 
   const axis = render.x_axis?.type ?? 'category';
+  const xAxisTitle = data.x_axis_label ?? render.x_axis?.label;
   const optionOf = (name: string | null) => seriesOptionOf(render, name);
   const typeOf = (name: string | null) => optionOf(name)?.type ?? 'bar';
   const tones = render.series_tones ?? {};
-  const colorOf = (name: string | null, index: number) => (name !== null && Object.hasOwn(tones, name) ? TONE_COLORS[tones[name]] : PALETTE[index % PALETTE.length]);
+  const colors = render.series_colors ?? {};
+  const colorOf = (name: string | null, index: number) => {
+    if (name !== null && Object.hasOwn(colors, name)) return colors[name];
+    return name !== null && Object.hasOwn(tones, name) ? TONE_COLORS[tones[name]] : PALETTE[index % PALETTE.length];
+  };
   const config: ChartConfig = Object.fromEntries(data.series.map((series, index) => [`s${index}`, { label: series.name ?? '', color: colorOf(series.name, index) }]));
   const format = (value: string | number | null) => (typeof value === 'number' ? formatValue(value, value_format, locale) : (value ?? ''));
   const unit = render.y_axis_secondary?.unit ?? '';
@@ -434,6 +524,14 @@ export function CartesianChart({
   const onSecondary = (index: number) => optionOf(data.series[index]?.name ?? null)?.y_axis === 'secondary';
   const formatSeries = (index: number) => (value: string | number | null) =>
     onSecondary(index) && typeof value === 'number' ? `${formatValue(value, undefined, locale)}${unit}` : format(value);
+  // A label on the plot rounds a plain number to label_decimals; the marks, the tooltip and the data view keep the delivered value.
+  const plainFormat = value_format === undefined || (value_format.value_type === 'number' && value_format.decimals === undefined);
+  const labelSeries = (index: number) => (value: number) => {
+    const digits = render.label_decimals;
+    if (digits === undefined || !(plainFormat || onSecondary(index))) return formatSeries(index)(value);
+    const scale = 10 ** digits;
+    return formatSeries(index)((Math.sign(value) * Math.round(Math.abs(value) * scale)) / scale);
+  };
   // The tooltip names a series by its legend label and shows its value as the chart formats it.
   // A scatter entry is named by its axis: x by the x label, y by its series, which each point carries.
   const labelOf = (name: string, key: unknown, item: unknown) => {
@@ -475,9 +573,9 @@ export function CartesianChart({
   const xText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? fullDates(value) : textOf(value, xFormat, locale));
   const tickText = (value: string | number | null) => {
     if (typeof value !== 'number' || axis === 'category') return textOf(value, undefined, locale);
-    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, 'compact');
+    return axis === 'time' ? tickDates(value) : (durationZeroTick(value, xFormat, locale) ?? formatValue(value, xFormat, locale, 'compact'));
   };
-  const xLabel = render.x_axis?.label ?? texts.columns.x;
+  const xLabel = xAxisTitle ?? texts.columns.x;
   const sizeLabel = render.size_label ?? texts.columns.size;
   // Sized scatter points: the largest delivered size sets the largest bubble, so sizes of all series compare.
   const sizes = data.series.flatMap((series) => series.points.flatMap((point) => (typeof point.size === 'number' ? [point.size] : [])));
@@ -504,12 +602,10 @@ export function CartesianChart({
   const percentAxis = (side: 'primary' | 'secondary') =>
     percent && data.series.some((series, index) => optionOf(series.name)?.stack_group !== undefined && typeOf(series.name) !== 'scatter' && (onSecondary(index) ? 'secondary' : 'primary') === side);
   const valueTickText = (side: 'primary' | 'secondary') => (value: number) =>
-    side === 'primary' ? formatValue(value, value_format, locale, 'compact') : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
-  const valueAxisWidth = (side: 'primary' | 'secondary') => {
+    side === 'primary' ? (durationZeroTick(value, value_format, locale) ?? formatValue(value, value_format, locale, 'compact')) : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
+  // The lowest and the highest value an axis draws, from 0 unless the chart is scatter only or the axis is log; null for none.
+  const extentOf = (side: 'primary' | 'secondary'): [number, number] | null => {
     const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
-    const title = options?.label ? AXIS_TITLE : 0;
-    const base = side === 'primary' ? PRIMARY_AXIS_WIDTH : SECONDARY_AXIS_WIDTH;
-    if (percentAxis(side)) return base + title;
     const values: number[] = [];
     const sums = new Map<string, number>();
     data.series.forEach((series, index) => {
@@ -529,19 +625,34 @@ export function CartesianChart({
     });
     for (const line of render.reference_lines ?? []) if ((line.axis ?? 'y') === (side === 'primary' ? 'y' : 'y_secondary') && typeof line.value === 'number') values.push(line.value);
     const drawn = [...values, ...sums.values()].filter(Number.isFinite);
-    if (drawn.length === 0) return base + title;
-    const log = options?.type === 'log';
-    const fromZero = !scatterOnly && !log;
+    if (drawn.length === 0) return null;
+    const fromZero = !scatterOnly && options?.type !== 'log';
     const low = drawn.reduce((min, value) => Math.min(min, value), fromZero ? 0 : Infinity);
     const high = drawn.reduce((max, value) => Math.max(max, value), fromZero ? 0 : -Infinity);
+    return [low, high];
+  };
+  // A duration value axis with tick_steps duration ticks at whole steps of the duration; null for any other axis, which Recharts ticks itself.
+  const primaryExtent = extentOf('primary');
+  const durationAxisTicks =
+    render.y_axis?.tick_steps !== 'duration' || percentAxis('primary') || render.y_axis.type === 'log' || !primaryExtent ? null : durationTicks(primaryExtent[0], primaryExtent[1], value_format);
+  const durationAxis = durationAxisTicks ? { ticks: durationAxisTicks, domain: [durationAxisTicks[0], durationAxisTicks[durationAxisTicks.length - 1]] } : {};
+  const valueAxisWidth = (side: 'primary' | 'secondary') => {
+    const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
+    const title = options?.label ? AXIS_TITLE : 0;
+    const base = side === 'primary' ? PRIMARY_AXIS_WIDTH : SECONDARY_AXIS_WIDTH;
+    if (percentAxis(side)) return base + title;
+    const extent = side === 'primary' ? primaryExtent : extentOf(side);
+    if (!extent) return base + title;
+    const [low, high] = extent;
+    const log = options?.type === 'log';
     // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
-    const ticks = log ? [low, high] : getNiceTickValues([low, high], 5, true);
+    const ticks = (side === 'primary' ? durationAxisTicks : null) ?? (log ? [low, high] : getNiceTickValues([low, high], 5, true));
     const longest = ticks.reduce((most, value) => Math.max(most, valueTickText(side)(value).length), 0);
     return Math.max(base, Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + VALUE_TICK_GAP, Math.round(width / 3))) + title;
   };
   const primaryWidth = valueAxisWidth('primary');
   const secondaryWidth = valueAxisWidth('secondary');
-  const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
+  const xTitle = xAxisTitle ? AXIS_TITLE : 0;
   const rows = rowsOf(data, axis);
   const secondary = data.series.some((_, index) => onSecondary(index));
   // The plot's width with no left margin: the chart less its value axes, or less the right margin without a secondary axis.
@@ -598,10 +709,12 @@ export function CartesianChart({
     const edge = sized ? Math.ceil(Math.sqrt(bubbles.largest / Math.PI)) + 1 : 0;
     const bubblePadding = { x: { left: edge, right: edge }, y: { top: edge, bottom: edge } };
     const firstOverhang = xs.length > 0 ? overhangOf(tickText(xs.reduce((min, x) => Math.min(min, x), Infinity)).length) : 0;
+    const xTicks = axis === 'value' && render.x_axis?.tick_steps === 'duration' && xs.length > 0 ? durationTicks(xs.reduce((min, x) => Math.min(min, x), Infinity), xs.reduce((max, x) => Math.max(max, x), -Infinity), xFormat) : null;
     return (
       <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
         <ChartShell
           drillDown={render.drill_down === true}
+          pick={pick}
           laidOut={laidOut}
           table={table}
           label={texts.dataOf(label)}
@@ -613,7 +726,7 @@ export function CartesianChart({
             <ChartContainer config={config} style={FILL}>
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
-                <XAxis type="number" dataKey="x" name={xLabel} domain={axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1 + shift]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                <XAxis type="number" dataKey="x" name={xLabel} domain={xTicks ? [xTicks[0], xTicks[xTicks.length - 1]] : axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} ticks={xTicks ?? undefined} padding={bubblePadding.x} tickLine={false} axisLine={false} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1 + shift]).length), 0))} label={titleOf(xAxisTitle, 'x')} {...xTick} />
                 <YAxis
                   yAxisId="primary"
                   tick={ONE_LINE_TICK}
@@ -628,6 +741,7 @@ export function CartesianChart({
                   domain={['auto', 'auto']}
                   padding={bubblePadding.y}
                   tickFormatter={valueTickText('primary')}
+                  {...durationAxis}
                 />
                 {scatterSecondary ? (
                   <YAxis
@@ -652,7 +766,7 @@ export function CartesianChart({
                     // A labelled point names itself over its values.
                     const pointLabel = (props.payload?.[0]?.payload as { label?: unknown } | undefined)?.label;
                     return (
-                      <ChartTooltipContent
+                      <PlotTooltipContent
                         {...props}
                         hideLabel={typeof pointLabel !== 'string'}
                         labelFormatter={() => pointLabel as string}
@@ -686,7 +800,7 @@ export function CartesianChart({
                       onPick
                         ? (entry: { payload?: { row?: unknown } }) => {
                             const row = Number(entry?.payload?.row);
-                            if (Number.isInteger(row)) onPick(row);
+                            if (Number.isInteger(row)) onPick(row, index);
                           }
                         : undefined
                     }
@@ -719,6 +833,27 @@ export function CartesianChart({
         tops.set(stack, { index, total: (tops.get(stack)?.total ?? 0) + value });
       });
       for (const { index, total } of tops.values()) row[`t${index}`] = total;
+    }
+  // INVARIANT: `l<i>` holds the point label of a line or area series: its delivered value, or for a stacked area the
+  // stack's delivered total, on the row of the stack's last area with a value there.
+  const pointLabels = render.point_labels === 'always' || (render.series ?? []).some((option) => option.point_labels === 'always');
+  if (pointLabels)
+    for (const row of rows) {
+      const tops = new Map<string, { index: number; total: number }>();
+      data.series.forEach((series, index) => {
+        const value = row[`v${index}`];
+        const option = optionOf(series.name);
+        const kind = typeOf(series.name);
+        if ((kind !== 'line' && kind !== 'area') || typeof value !== 'number') return;
+        if (kind === 'line' || option?.stack_group === undefined) {
+          if ((option?.point_labels ?? render.point_labels) === 'always') row[`l${index}`] = value;
+          return;
+        }
+        if (render.point_labels !== 'always') return;
+        const stack = `${option.y_axis === 'secondary' ? 'secondary' : 'primary'}:${option.stack_group}`;
+        tops.set(stack, { index, total: (tops.get(stack)?.total ?? 0) + value });
+      });
+      for (const { index, total } of tops.values()) row[`l${index}`] = total;
     }
   // The sizes and the point labels of the scatter series that carry them, on the row of their x, for the bubbles, the tooltip, the data view and the text alternative.
   const sizedSeries = data.series.flatMap((series, index) => (typeOf(series.name) === 'scatter' && series.points.some((point) => typeof point.size === 'number') ? [index] : []));
@@ -770,7 +905,7 @@ export function CartesianChart({
   const barSlots = new Set(data.series.map((series, index) => (typeOf(series.name) === 'bar' ? (optionOf(series.name)?.stack_group ?? `s${index}`) : null)).filter(Boolean)).size;
   // A rotated label runs left of its tick: the first category's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
   const firstLabel = rows.length > 0 ? Math.min(tickText(rows[0].x ?? null).length, axis === 'category' ? turnedChars : Infinity) : 0;
-  const every = axis === 'category' && render.x_axis?.tick_labels === 'every';
+  const every = axis === 'category' && (render.x_axis?.tick_labels === 'every' || render.x_axis?.tick_labels === 'all');
   const categoryLabels = axis === 'category' ? rows.map((row) => tickText(row.x ?? null)) : [];
   // Without bars the first and the last category tick stand on the plot's edges, and their labels run past them.
   const edgeTicks = !horizontal && axis === 'category' && bands === 0 && rows.length > 1;
@@ -785,12 +920,17 @@ export function CartesianChart({
   const longest = rows.reduce((max, row) => Math.max(max, tickText(row.x ?? null).length), 0);
   // A horizontal chart writes its categories beside the plot: the axis takes their width, up to a third of the chart.
   const categoryColumn = Math.max(48, Math.round(width / 3));
-  const categoryWidth = Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + 12, categoryColumn) + (render.x_axis?.label ? AXIS_TITLE : 0);
+  const categoryWidth = Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + 12, categoryColumn) + (xAxisTitle ? AXIS_TITLE : 0);
   // A value axis along a horizontal chart is as tall as its ticks, and its own title when it has one.
   const valueAxisHeight = (side: 'primary' | 'secondary') => 30 + ((side === 'primary' ? render.y_axis : render.y_axis_secondary)?.label ? AXIS_TITLE : 0);
   const plotWidth = horizontal ? width - categoryWidth - 8 : levelPlotWidth - leftOverhang - rightOverhang;
+  const valueAxesHeight = valueAxisHeight('primary') + (secondary ? valueAxisHeight('secondary') : 0) + 8;
+  // `all` names every category of a horizontal chart: each takes a tick line, or a value label and its gap when bars
+  // write values, so the chart is as tall as its categories need and its cell scrolls.
+  const categoryRoom = barSlots > 0 && (render.value_labels ?? 'never') !== 'never' ? VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP : TICK_TEXT_HEIGHT;
+  const namedHeight = horizontal && render.x_axis?.tick_labels === 'all' ? rows.length * categoryRoom + valueAxesHeight : 0;
   // A horizontal bar's thickness: its share of the plot's height.
-  const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8;
+  const plotHeight = Math.max(height, namedHeight) - valueAxesHeight;
   const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
@@ -799,6 +939,22 @@ export function CartesianChart({
   // Tick labels: `every` labels each category and thins out to every 2nd, 3rd... when a category is narrower than a label needs.
   // Only a category axis has a tick per row; a value or time axis draws its own few number ticks, which minTickGap keeps apart.
   const slot = rows.length > 0 ? (horizontal ? plotHeight : plotWidth) / rows.length : 0;
+  // Value labels thin out as `every` thins the ticks: to every 2nd, 3rd... category where a label would touch the next
+  // one, judged by the longest value. Bars side by side keep their values only while a value fits its bar's slot, as no
+  // thinning of the categories parts the bars of one category.
+  const valueKeyOf = (index: number) => (stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`);
+  const longestValue = rows.reduce(
+    (most, row) =>
+      data.series.reduce((longer, series, index) => {
+        const value = row[valueKeyOf(index)];
+        return typeOf(series.name) === 'bar' && typeof value === 'number' ? Math.max(longer, labelSeries(index)(value).length) : longer;
+      }, most),
+    0,
+  );
+  const valueRoom = (horizontal ? VALUE_LABEL_HEIGHT : longestValue * LABEL_CHAR_WIDTH) + VALUE_LABEL_GAP;
+  const valuesFit = barSlots <= 1 || valueRoom <= barWidth;
+  const valueStep = barSlots <= 1 && slot > 0 ? Math.max(1, Math.ceil(valueRoom / slot)) : 1;
+  const writesValue = (row: number) => showValues && valuesFit && row % valueStep === 0;
   // A category label longer than its room is cut with an ellipsis: a horizontal chart's room is its category column, a
   // level label's its band less the gap between labels, a turned label's a third of the chart's height.
   // The column and the third of the height are bounds, so a cut never grows past them to tell two names apart.
@@ -808,6 +964,30 @@ export function CartesianChart({
   const longestTick = rows.reduce((max, row) => Math.max(max, axisTick(row.x ?? null).length), 0);
   const needed = horizontal ? TICK_TEXT_HEIGHT : angle === 0 ? longestTick * TICK_CHAR_WIDTH + TICK_GAP.every : TICK_TEXT_HEIGHT / sine;
   const tickStep = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
+  // Point labels thin out as the value labels do, by the longest one. Without bands the first and the last point stand on
+  // the plot's edges, where a label ends at the edge, half its width nearer its neighbour: the step leaves that room too.
+  const longestPoint = rows.reduce((most, row) => data.series.reduce((longer, _, index) => (typeof row[`l${index}`] === 'number' ? Math.max(longer, labelSeries(index)(row[`l${index}`] as number).length) : longer), most), 0);
+  const onEdges = !horizontal && bands === 0;
+  const pointPitch = onEdges ? plotWidth / Math.max(1, rows.length - 1) : slot;
+  const pointRoom = horizontal ? VALUE_LABEL_HEIGHT + VALUE_LABEL_GAP : longestPoint * LABEL_CHAR_WIDTH * (onEdges ? 1.5 : 1) + VALUE_LABEL_GAP;
+  const pointStep = pointPitch > 0 ? Math.max(1, Math.ceil(pointRoom / pointPitch)) : 1;
+  // The line that the point labels of a series keep clear of: the series' drawn values, or for a stacked area the top of
+  // its stack, where its labels stand. A category's rows are steps apart: as many steps as rows with bands, one fewer
+  // from edge to edge. A horizontal chart's labels stay above their points.
+  const areaStackOf = (index: number) => {
+    const option = optionOf(data.series[index].name);
+    return typeOf(data.series[index].name) === 'area' && option?.stack_group !== undefined ? `${option.y_axis === 'secondary' ? 'secondary' : 'primary'}:${option.stack_group}` : undefined;
+  };
+  const labelLineOf = (index: number): LabelLine | undefined => {
+    if (horizontal) return undefined;
+    const stack = areaStackOf(index);
+    const members = stack === undefined ? [index] : data.series.flatMap((_, other) => (areaStackOf(other) === stack ? [other] : []));
+    const values = rows.map((row) => {
+      const drawn = members.flatMap((member) => (typeof row[`s${member}`] === 'number' ? [row[`s${member}`] as number] : []));
+      return drawn.length > 0 ? drawn.reduce((sum, value) => sum + value, 0) : undefined;
+    });
+    return { axis: onSecondary(index) ? 'secondary' : 'primary', xs: rows.map((row) => row.x ?? null), values, steps: axis === 'category' ? (bands > 0 ? rows.length : rows.length - 1) : undefined };
+  };
   // WORKAROUND: Recharts' default interval, preserveEnd, can skip the first category; `auto` keeps the first and the last labelled.
   const categoryInterval = every ? tickStep - 1 : 'preserveStartEnd';
   // The row of a series' last drawn point, where its name goes; not the last row, which may hold only other series.
@@ -832,7 +1012,7 @@ export function CartesianChart({
   // The tops of the value labels at a row, where an end label there must not be drawn: a stacked bar's label sits at its stack's running total.
   // The drawn value counts: under a percent stack, a bar stands at its share.
   const labelledTops = (rowIndex: number): LabelledTop[] => {
-    if (!showValues) return [];
+    if (!writesValue(rowIndex)) return [];
     const row = rows[rowIndex];
     const totals = new Map<string, number>();
     return data.series.flatMap((series, index) => {
@@ -867,6 +1047,7 @@ export function CartesianChart({
       scale: log ? ('log' as const) : ('auto' as const),
       domain: percentAxis(side) ? [0, 1] : log ? ['auto', 'auto'] : undefined,
       tickFormatter: (value: number) => (percentAxis(side) ? formatShare(share, value) : valueTickText(side)(value)),
+      ...(side === 'primary' ? durationAxis : {}),
     };
     if (horizontal)
       return (
@@ -900,9 +1081,10 @@ export function CartesianChart({
   };
 
   return (
-    <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
+    <div ref={measure} className={styles.fill} role="figure" aria-label={label} style={namedHeight > 0 ? { minBlockSize: namedHeight } : undefined}>
       <ChartShell
         drillDown={render.drill_down === true}
+        pick={pick}
         laidOut={laidOut}
         table={table}
         label={texts.dataOf(label)}
@@ -917,7 +1099,7 @@ export function CartesianChart({
               layout={horizontal ? 'vertical' : 'horizontal'}
               maxBarSize={render.max_bar_width}
               margin={{
-                top: horizontal ? 8 : showValues && hasEndLabel ? 34 : showValues || hasEndLabel || hasMaxMark ? 20 : 8,
+                top: horizontal ? 8 : (showValues || pointLabels) && hasEndLabel ? 34 : showValues || pointLabels || hasEndLabel || hasMaxMark ? 20 : 8,
                 // A horizontal chart writes bar values and line names right of their ends.
                 right: horizontal ? (showValues || hasEndLabel ? 48 : 16) : (secondary ? 0 : 8) + rightOverhang,
                 bottom: 0,
@@ -932,6 +1114,7 @@ export function CartesianChart({
                   : undefined
               }
             >
+              {pick ? <KeyboardPick rows={rows} /> : null}
               <CartesianGrid vertical={horizontal} horizontal={!horizontal} />
               {horizontal ? (
                 <YAxis
@@ -941,7 +1124,7 @@ export function CartesianChart({
                   width={categoryWidth}
                   tick={TICK}
                   tickFormatter={(value: string | number) => axisTick(value)}
-                  label={titleOf(render.x_axis?.label, 'primary')}
+                  label={titleOf(xAxisTitle, 'primary')}
                   tickLine={false}
                   axisLine={false}
                   minTickGap={every ? 0 : 4}
@@ -953,7 +1136,7 @@ export function CartesianChart({
                   type={axis === 'category' ? 'category' : 'number'}
                   domain={axis === 'category' ? undefined : ['dataMin', 'dataMax']}
                   tickFormatter={(value: string | number) => axisTick(value)}
-                  label={titleOf(render.x_axis?.label, 'x')}
+                  label={titleOf(xAxisTitle, 'x')}
                   tickLine={false}
                   axisLine={false}
                   minTickGap={every ? 0 : TICK_GAP.auto}
@@ -968,16 +1151,19 @@ export function CartesianChart({
                 <ZAxis key={`z${index}`} zAxisId={`z${index}`} type="number" dataKey={`z${index}`} name={sizeLabel} domain={[0, bubbles.largest]} range={[0, bubbles.largest]} />
               ))}
               <ChartTooltip
+                // INVARIANT: the tooltip and the pick read the axis the tooltip names, axis 0 by default; a horizontal chart's categories stand on CATEGORY_AXIS.
+                axisId={horizontal ? CATEGORY_AXIS : undefined}
                 content={(props) => (
-                  <ChartTooltipContent
+                  <PlotTooltipContent
                     {...props}
                     // Only the series delivered at the hovered x: a drawn-only value between a line's own points is never shown.
                     // An entry's name is its dataKey (`s<i>`), the Recharts fallback for an item without a `name`.
                     payload={props.payload?.filter((item) => `v${String(item.name).slice(1)}` in ((item.payload as Row | undefined) ?? {}))}
                     // The kit resolves a numeric label through the config, so the x comes from the hovered row itself.
                     labelFormatter={(value, payload) => {
-                      const x = (payload?.[0] as { payload?: Row } | undefined)?.payload?.x;
-                      return xText(x === undefined ? (value as string | number) : x);
+                      const row = (payload?.[0] as { payload?: Row } | undefined)?.payload;
+                      if (typeof row?.xLabel === 'string') return row.xLabel;
+                      return xText(row?.x === undefined ? (value as string | number) : row.x);
                     }}
                     // The delivered value, not the drawn one, which is a running total on a stacked line or a share under a
                     // percent stack; there the share follows it, and a sized point's size.
@@ -1017,12 +1203,15 @@ export function CartesianChart({
                           labelled={!compact}
                           text={(row) => {
                             const value = rows[row]?.[`v${index}`];
-                            return typeof value === 'number' ? formatSeries(index)(value) : '';
+                            return typeof value === 'number' ? labelSeries(index)(value) : '';
                           }}
                         />
                       }
                     />
                   ) : null;
+                const points = pointLabels ? (
+                  <LabelList valueAccessor={(entry: { payload?: Row }, row: number) => (row % pointStep === 0 ? entry.payload?.[`l${index}`] : undefined)} content={<PointLabel text={labelSeries(index)} line={labelLineOf(index)} />} />
+                ) : null;
                 // The hover dot marks a delivered point only, never a drawn-only value between a line's points.
                 const activeDot = (dot: { cx?: number; cy?: number; payload?: Row }) =>
                   typeof dot.payload?.[`v${index}`] === 'number' ? <circle cx={dot.cx} cy={dot.cy} r={4} fill={`var(--color-${key})`} stroke="var(--background)" strokeWidth={2} /> : <g />;
@@ -1043,16 +1232,24 @@ export function CartesianChart({
                         fill={`var(--color-${key})`}
                         radius={option?.stack_group ? 0 : horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0]}
                         isAnimationActive={false}
-                        onClick={onPick ? (_entry: unknown, barIndex: number) => onPick(barIndex) : undefined}
+                        onClick={
+                          onPick
+                            ? (_entry: unknown, barIndex: number, event?: { stopPropagation?: () => void }) => {
+                                // The bar names its series: the click on the band behind it must not pick the whole row after it.
+                                event?.stopPropagation?.();
+                                onPick(barIndex, index);
+                              }
+                            : undefined
+                        }
                       >
                         {/* The label shows the delivered value, also where the bar stands at its share of a percent stack. */}
                         {showValues ? (
                           <LabelList
-                            dataKey={stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`}
+                            valueAccessor={(entry: { payload?: Row }, row: number) => (writesValue(row) ? entry.payload?.[valueKeyOf(index)] : undefined)}
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}
-                            formatter={(value) => (typeof value === 'number' ? formatSeries(index)(value) : '')}
+                            formatter={(value) => (typeof value === 'number' ? labelSeries(index)(value) : '')}
                           />
                         ) : null}
                       </Bar>
@@ -1062,6 +1259,7 @@ export function CartesianChart({
                       <Area key={key} {...axes} dataKey={key} stackId={option?.stack_group} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} fill={`var(--color-${key})`} fillOpacity={0.12} strokeWidth={2} activeDot={activeDot} isAnimationActive={false}>
                         {name}
                         {extremes}
+                        {points}
                       </Area>
                     );
                   case 'scatter':
@@ -1071,6 +1269,7 @@ export function CartesianChart({
                       <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={loneDot} activeDot={activeDot} isAnimationActive={false}>
                         {name}
                         {extremes}
+                        {points}
                       </Line>
                     );
                 }

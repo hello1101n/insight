@@ -2,17 +2,20 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use clickhouse::sql::Identifier;
 
+use super::compiler::CUT_COLUMN;
 use super::engine::TableEngine;
 use super::field::{Unit, coerce_value};
 use super::filter::FilterBind;
 use super::people::People;
 use super::{CompiledQuery, UndatedQuery};
 use crate::domain::access::PersonId;
+use crate::domain::query::time_window::Period;
 use crate::domain::query::undated::UndatedCount;
 
 const READ_ENGINE: &str = "SELECT engine FROM system.tables
@@ -34,6 +37,62 @@ pub(crate) struct RunResult {
     pub(crate) undated: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<crate::domain::kinds::metric::answerable::EffectiveClock>,
+    #[serde(flatten)]
+    pub(crate) periods: Option<RunPeriods>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) reached_limit: bool,
+}
+
+// INVARIANT: a client that reads `row` as the value of its period never meets a period of many rows.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum RunPeriods {
+    OneRowEach { periods: Vec<PeriodRow> },
+    ManyRowsEach { period_rows: Vec<PeriodRows> },
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRow {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    row: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PeriodRows {
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    complete: bool,
+    rows: Vec<usize>,
+}
+
+impl RunPeriods {
+    pub(crate) fn of(periods: Vec<Period>, one_row_per_period: bool) -> Self {
+        if one_row_per_period {
+            let periods = periods
+                .into_iter()
+                .map(|period| PeriodRow {
+                    row: period.row(),
+                    start: period.start,
+                    end: period.end,
+                    complete: period.complete,
+                })
+                .collect();
+            return Self::OneRowEach { periods };
+        }
+
+        let period_rows = periods
+            .into_iter()
+            .map(|period| PeriodRows {
+                start: period.start,
+                end: period.end,
+                complete: period.complete,
+                rows: period.rows,
+            })
+            .collect();
+        Self::ManyRowsEach { period_rows }
+    }
 }
 
 #[derive(Debug, Deserialize, clickhouse::Row)]
@@ -159,11 +218,18 @@ impl MetricRunner {
         let bytes = self.fetch(&compiled.sql, &compiled.binds).await?;
 
         let parsed: ClickHouseJsonResult = serde_json::from_slice(&bytes)?;
-        let columns: Vec<String> = parsed.meta.into_iter().map(|column| column.name).collect();
+        let columns: Vec<String> = parsed
+            .meta
+            .into_iter()
+            .map(|column| column.name)
+            .filter(|name| name != CUT_COLUMN)
+            .collect();
+        let mut reached_limit = compiled.unfilled;
         let rows = parsed
             .data
             .into_iter()
             .map(|mut row| {
+                reached_limit |= row.remove(CUT_COLUMN).is_some_and(|cut| cut == 1);
                 columns
                     .iter()
                     .map(|name| {
@@ -184,11 +250,19 @@ impl MetricRunner {
             units: compiled.units.clone(),
             undated: None,
             clock: None,
+            periods: None,
+            reached_limit,
         })
     }
 
     async fn fetch(&self, sql: &str, binds: &[FilterBind]) -> Result<Vec<u8>, MetricRunError> {
-        let mut query = self.client.system_query(sql);
+        // SAFETY: returns the rows of every tenant. The routes carry no tenant, and
+        // `insight_datasets` tables have no tenant column.
+        // INVARIANT: a bucketed run fills the buckets of each series apart only with this setting.
+        let mut query = self
+            .client
+            .system_query(sql)
+            .with_setting("use_with_fill_by_sorting_prefix", "1");
         for bind in binds {
             query = bind.bind_onto(query);
         }

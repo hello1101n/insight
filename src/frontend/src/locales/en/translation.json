@@ -974,7 +974,24 @@
     "no_longer_configured": "no longer configured",
     "never_synced": "never synced",
     "so_far": "{{duration}} so far",
+    "actions": {
+      "column": "Actions",
+      "start": "Sync now",
+      "starting": "Starting…",
+      "cancel": "Cancel sync",
+      "confirm_start": "Start sync now?",
+      "confirm_cancel": "Cancel this sync?",
+      "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
+      "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
+      "changed": "The connection or run state changed. Close this dialog and check the row.",
+      "resume_to_start": "Resume the schedule to start a sync.",
+      "unavailable": "This connection is unavailable for sync.",
+      "start_failed": "Could not start the sync.",
+      "cancel_failed": "Could not cancel the sync."
+    },
     "runs": {
+      "cancelling": "Cancelling",
+      "coalesced": "Skipped",
       "running": "Running",
       "running_step": "{{step}} · Running",
       "queued": "Queued",
@@ -999,7 +1016,15 @@
       "queue_reason": {
         "lock": "Waiting for a lock",
         "lock_holder": "Waiting for a lock held by {{holder}}",
-        "placement": "Waiting for cluster capacity"
+        "placement": "Waiting for cluster capacity",
+        "placement_blocked_reason": "Waiting for cluster capacity — another sync is active ({{reason}})",
+        "placement_blocked": "Waiting for cluster capacity — another sync is active",
+        "placement_reason": "Waiting for cluster capacity ({{reason}})"
+      },
+      "withdrawn": {
+        "waiting": "Load cancelled: no room on a node. Waiting to send again.",
+        "resent": "Load cancelled: no room on a node. Sent again.",
+        "closed": "Load cancelled: no room on a node."
       },
       "reason": {
         "airbyte_launch_rejected": "Airbyte refused the sync request",
@@ -1016,6 +1041,7 @@
         "clickhouse_server_memory_pressure": "ClickHouse ran out of available server memory",
         "workflow_not_found": "The sync record could not be found",
         "wait_timeout": "Waited over 6 hours",
+        "airbyte_cancellation_timeout": "Airbyte did not confirm cancellation within 10 minutes",
         "unknown_identifier": "A calculation refers to an unknown field",
         "query_error": "A calculation could not be completed"
       },
@@ -1301,6 +1327,7 @@
     "people_count": "{{count}} people",
     "exit_compare": "Exit compare",
     "about_metric": "About {{label}}",
+    "metric_how": "How it is calculated",
     "shared_by": "Shared by {{name}}, {{date}}",
     "direction": {
       "higher_is_better": "Higher is better",
@@ -1344,6 +1371,7 @@
     "org_relative": "org-relative · {{period}}",
     "of_100": "of 100",
     "person_title": "Work profile · {{name}}",
+    "open_records": "Records behind {{label}}",
     "rank_column": "Rank",
     "loading": "Loading scores.",
     "load_failed": "The scores could not be loaded.",
@@ -1352,6 +1380,7 @@
     "median_value": "Median {{value}}",
     "metric_how": "How it is calculated",
     "pillar_metrics": "{{label}} metrics",
+    "of_pillar": "of pillar",
     "metric_count_one": "{{count}} metric",
     "metric_count_other": "{{count}} metrics",
     "median": "Median of the {{scored}} is {{median}}",
@@ -1392,8 +1421,8 @@
     "points_was": "Points was",
     "now": "Now",
     "delta": "Change",
-    "ingredients": "Score ingredients",
-    "ingredients_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people you can see.",
+    "score_pillars": "Score pillars",
+    "score_pillars_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people you can see.",
     "not_scored": "Not scored",
     "not_scored_why": "Not enough activity in this window to rank.",
     "empty": "No score yet. An administrator saves a config and recalculates.",

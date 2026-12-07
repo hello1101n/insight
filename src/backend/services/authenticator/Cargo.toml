@@ -17,6 +17,7 @@ insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-migration = { workspace = true }
+insight-print-config = { workspace = true }
 
 toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }

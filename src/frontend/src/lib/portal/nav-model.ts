@@ -348,6 +348,18 @@ export function manageGroupsFor(
   })).filter((group) => group.items.length > 0);
 }
 
+export function teamViewItem(
+  item: string | null,
+  showPlanned: boolean,
+  policy: InstanceNavPolicy = navPolicy(),
+): string | null {
+  const resolved = resolveZoneItem("people", item, policy);
+  if (resolved == null || showPlanned || !itemPlanned("people", resolved, policy)) {
+    return resolved;
+  }
+  return resolveZoneItem("people", null, policy);
+}
+
 export function manageLandingItem(
   gates: ManageGates,
   policy: InstanceNavPolicy = navPolicy(),

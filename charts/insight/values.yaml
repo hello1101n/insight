@@ -226,14 +226,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.03.00.25-8ba4f76" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.06.18.54-5ac1bce" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.03.00.25-8ba4f76" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.06.18.54-5ac1bce" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -242,6 +242,7 @@ ingestion:
       tolerations: []
       podNamespaces: []
       pendingMaxAgeSeconds: 1800
+      unschedulableSeconds: 300
       waitLimitSeconds: 21600
       requests:
         orchestrator: {cpu: "1", memory: "2Gi"}
@@ -501,7 +502,7 @@ authenticator:
   # OIDC upstream + browser callback, folded into insight-authenticator-config.
   # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
   oidc:
-    issuerUrl: "" # the IdP issuer (local: the in-stack Keycloak realm URL)
+    issuerUrl: "" # the broker realm of the bundled Keycloak, e.g. https://<host>/kc/realms/insight-broker
     clientId: "insight-authenticator"
     clientSecret: ""
     redirectUri: "" # browser-facing callback, through the gateway edge
@@ -571,7 +572,8 @@ authenticator:
   overrideEnabled: false
 # ─── keycloak ────────────────────────────────────────────────────────────────
 # The stack's Keycloak (identity broker, ADR-0003): start, MariaDB-backed,
-# admin from a Secret; realm content via keycloakConfig only.
+# admin from a Secret; realm content via keycloakConfig only. REQUIRED: the
+# broker is the only sign-in path, and insight.validate refuses deploy=false.
 keycloak:
   deploy: false
   image:
@@ -605,7 +607,8 @@ keycloak:
 # ─── keycloakConfig (broker realms as code — ADR-0003, EPIC #2193) ──────────
 # Hook Job applying the env's versioned realm YAML (pre-created ConfigMap from
 # the gitops `keycloak-broker-realms` target) with keycloak-config-cli on every
-# deploy. Independent of `keycloak.deploy`.
+# deploy. REQUIRED: the realm's IdP mappers stamp the tenant_id claim, and
+# insight.validate refuses enabled=false.
 keycloakConfig:
   enabled: false
   image:
@@ -727,6 +730,12 @@ insightV3Core:
     tokenSecret: "insight-v3-core-token"
     tokenKey: "token"
   existingSecret: "insight-v3-core-config"
+  # Secret with the private key of the `insight-v3` service principal, which
+  # scoring uses to get a service token. Operator-supplied, with the public key
+  # and the tenant under `authenticator.serviceTokens.services.insight-v3`.
+  serviceKey:
+    secret: ""
+    key: "key.pem"
   # Hook-rendered twin for fresh imperative installs. GitOps pre-creates the
   # main config Secret, so this reference is optional there.
   migrateEnvSecret: "insight-v3-core-migrate-env"
@@ -964,6 +973,7 @@ frontend:
     # toggled by the viewer's "Show planned sections" switch. A path in both
     # lists is hidden.
     planned:
+      - "zone:people/item:roster"
       - "zone:people/item:scoring"
   metricsView:
     # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.

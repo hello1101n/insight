@@ -7,10 +7,17 @@ Source: docs/components/backend/connectors/openapi.json
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    execution_started_at: AwareDatetime
 
 
 class Grain(StrEnum):
@@ -32,10 +39,18 @@ class IngestionPoint(BaseModel):
     rows: int = Field(..., ge=0)
 
 
+class LockWaitKind(StrEnum):
+    lock = 'lock'
+
+
 class PendingReason(StrEnum):
     no_cronworkflow = 'no_cronworkflow'
     awaiting_reconcile = 'awaiting_reconcile'
     different_schedule = 'different_schedule'
+
+
+class PlacementWaitKind(StrEnum):
+    placement = 'placement'
 
 
 class Problem(BaseModel):
@@ -52,6 +67,13 @@ class Problem(BaseModel):
     title: str
     trace_id: str | None = None
     type: str
+
+
+class Receipt(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    sync_id: UUID
 
 
 class RequestedSchedule(BaseModel):
@@ -138,11 +160,6 @@ class SyncFact(BaseModel):
     status: str = Field(..., description="The mover's own word for how the sync ended, or `unknown` where the\nrecorded word was outside its documented vocabulary.")
 
 
-class WaitKind(StrEnum):
-    lock = 'lock'
-    placement = 'placement'
-
-
 class AppliedSchedule(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -186,6 +203,29 @@ class LiveSchedule(BaseModel):
     timezone: str | None = None
 
 
+class LockWait(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ended_at: AwareDatetime | None = None
+    holder: str | None = None
+    kind: Literal['lock']
+    started_at: AwareDatetime
+
+
+class PlacementWait(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    blocked_by_sync: bool
+    ended_at: AwareDatetime | None = None
+    episode_started_at: AwareDatetime | None = None
+    kind: Literal['placement']
+    reason: str | None = None
+    started_at: AwareDatetime
+    withdrawn_job: str | None = None
+
+
 class ResourceState(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -195,6 +235,10 @@ class ResourceState(BaseModel):
     read_error: str | None = None
     requested: Resources
     status: ScheduleStatus | None = None
+
+
+class RunStageWait(RootModel[LockWait | PlacementWait]):
+    root: LockWait | PlacementWait = Field(..., discriminator='kind')
 
 
 class ScheduleObservation(BaseModel):
@@ -224,16 +268,6 @@ class ScheduleResponse(BaseModel):
     suspension: SuspensionState | None = None
 
 
-class StageWait(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    ended_at: AwareDatetime | None = None
-    holder: str | None = None
-    kind: WaitKind
-    started_at: AwareDatetime
-
-
 class HealthScheduleRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -259,7 +293,7 @@ class RunStage(BaseModel):
     stage: str
     started_at: AwareDatetime | None = None
     status: str
-    waits: list[StageWait]
+    waits: list[RunStageWait]
 
 
 class Run(BaseModel):
@@ -317,4 +351,5 @@ class ConnectorHealthResponse(BaseModel):
     history_available: bool = Field(..., description='False when nothing has been recorded at all, so the page can say so\ninstead of implying health.')
     history_read_error: str | None = None
     schedule_read_error: str | None = None
+    sync_actions_available: bool
     typical_read_interval_ms: int | None = Field(None, description='The median gap between the recent sealed ticks. Measured, not\nconfigured — nothing on this path knows what cadence was intended.\nAbsent where too few ticks are recorded to establish one.', ge=0)

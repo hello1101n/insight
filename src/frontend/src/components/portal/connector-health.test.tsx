@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { authStore } from "@/auth/auth-store";
 import type {
   ConnectorHealthSummary,
   ConnectorRun,
@@ -63,6 +64,7 @@ vi.mock("@/queries/connector-health", () => ({
   }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
   useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
+  useConnectorSyncAction: () => ({ isPending: false, isError: false }),
 }));
 
 import { AppTooltips, openTooltip } from "@/test/tooltip";
@@ -87,6 +89,51 @@ function expectTone(element: HTMLElement, tone: keyof typeof TONE_VARIANT) {
 }
 
 const NOW = "2026-01-15T12:00:00.000Z";
+
+it("shows sync actions only on rows of the signed-in tenant", () => {
+  const tenantA = "10000000-0000-4000-8000-000000000001";
+  const tenantB = "20000000-0000-4000-8000-000000000002";
+  authStore.setAuthenticated({
+    personId: "person-a",
+    email: "admin@example.com",
+    tenantId: tenantA,
+    roles: ["admin"],
+    csrfToken: "fixture",
+    expiresAt: null,
+    refreshAt: null,
+    impersonatorEmail: null,
+  });
+  const connector = {
+    connector: "example-tracker",
+    source_id: "main",
+    configured: true,
+    schedule: { crons: ["0 6 * * *"], suspended: false },
+  };
+  mocks.summary.data = summary({
+    sync_actions_available: true,
+    connectors: [
+      { ...connector, tenant_id: tenantA },
+      { ...connector, tenant_id: tenantB },
+    ],
+  });
+  try {
+    render(<ConnectorHealthPane />);
+
+    const row = (tenant: string) => {
+      const match = screen.getByRole("cell", { name: tenant + " / main" }).closest("tr");
+      if (match === null) throw new Error(`no row for ${tenant}`);
+      return match;
+    };
+    expect(
+      within(row(tenantA)).getByRole("button", { name: "Sync now" })
+    ).toBeEnabled();
+    expect(
+      within(row(tenantB)).queryByRole("button", { name: "Sync now" })
+    ).not.toBeInTheDocument();
+  } finally {
+    authStore.setUnauthenticated();
+  }
+});
 
 it("shows Not loaded for an expanded configured row without a source id", async () => {
   mocks.summary.data = summary({
@@ -1346,6 +1393,56 @@ describe("a row expands to its recent syncs", () => {
     expect(rowFor("alpha")).toHaveAttribute("aria-expanded", "false");
   });
 
+  describe("on a small screen", () => {
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+      scrolled.mockReset();
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: true,
+        media: query,
+      }));
+      vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+        run(0);
+        return 0;
+      });
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        value: scrolled,
+        configurable: true,
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    });
+
+    it.each(["click", "Enter"] as const)(
+      "brings a connector opened by %s to the top of the screen",
+      async (gesture) => {
+        mocks.summary.data = summary({
+          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+        });
+        render(<ConnectorHealthPane />);
+
+        if (gesture === "click") {
+          await userEvent.click(rowFor("alpha"));
+        } else {
+          rowFor("alpha").focus();
+          await userEvent.keyboard("{Enter}");
+        }
+
+        expect(scrolled).toHaveBeenCalledWith({
+          block: "start",
+          inline: "nearest",
+        });
+        expect(scrolled.mock.contexts[0]).toBe(
+          screen.getByRole("cell", { name: "alpha" })
+        );
+      }
+    );
+  });
+
   it("does not open the connector when a selection was dragged across it", async () => {
     mocks.summary.data = summary({
       connectors: [{ connector: "alpha", configured: true, last_sync: null }],
@@ -1395,15 +1492,23 @@ describe("connector workflow runs", () => {
     };
   }
 
-  async function openRun(latest: ConnectorRun) {
+  async function openRun(
+    latest: ConnectorRun,
+    syncs: ConnectorSyncHistory["syncs"] = []
+  ) {
     mocks.summary.data = summary({
       connectors: [
-        { connector: "example", configured: true, latest_run: latest },
+        {
+          connector: "example",
+          configured: true,
+          latest_run: latest,
+          last_sync: syncs[0],
+        },
       ],
     });
     mocks.syncs.data = {
       connector: "example",
-      syncs: [],
+      syncs,
       window: 50,
       runs: [latest],
     };
@@ -1681,6 +1786,257 @@ describe("connector workflow runs", () => {
     within(screen.getByRole("list", { name: "Run steps (UTC)" }));
   const runBand = () =>
     within(screen.getByRole("figure", { name: "Steps of the selected sync" }));
+
+  it.each([
+    [
+      true,
+      "Insufficient memory",
+      "Waiting for cluster capacity — another sync is active (Insufficient memory)",
+    ],
+    [true, null, "Waiting for cluster capacity — another sync is active"],
+    [
+      false,
+      "<scheduler> no room",
+      "Waiting for cluster capacity (<scheduler> no room)",
+    ],
+    [false, null, "Waiting for cluster capacity"],
+  ])(
+    "shows the placement detail for blocked by sync %s and reason %s",
+    async (blocked_by_sync, reason, detail) => {
+      const started_at = stamp(-600);
+      await openRun({
+        ...run(1),
+        status: "queued",
+        started_at,
+        finished_at: null,
+        stages: [
+          {
+            stage: "bronze",
+            attempt: 1,
+            status: "queued",
+            queued_at: started_at,
+            waits: [{ kind: "placement", started_at, blocked_by_sync, reason }],
+          },
+        ],
+      });
+
+      const user = userEvent.setup();
+      for (const queued of [
+        within(rowFor("example")).getByText("Queued"),
+        runSteps().getByText("Queued"),
+      ]) {
+        await user.hover(queued);
+        expect((await screen.findByRole("tooltip")).textContent).toBe(detail);
+        await user.unhover(queued);
+        await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+      }
+    }
+  );
+
+  it.each([
+    [false, null, "Load cancelled: no room on a node. Waiting to send again."],
+    [true, "20", "Load cancelled: no room on a node. Sent again."],
+    [true, null, "Load cancelled: no room on a node."],
+  ])(
+    "shows one neutral Bronze line for a withdrawal (closed %s, current job %s)",
+    async (closed, job, message) => {
+      const started_at = stamp(-600);
+      const status = closed ? (job ? "loading" : "cancelled") : "queued";
+      await openRun(
+        {
+          ...run(1),
+          status,
+          started_at,
+          duration_ms: null,
+          finished_at: closed && !job ? stamp(-60) : null,
+          stages: [
+            {
+              stage: "bronze",
+              attempt: 1,
+              status,
+              airbyte_job_id: job,
+              queued_at: started_at,
+              finished_at: closed && !job ? stamp(-60) : null,
+              waits: [
+                {
+                  kind: "placement",
+                  withdrawn_job: "19",
+                  reason: "Insufficient memory",
+                  started_at,
+                  ended_at: closed ? stamp(-60) : null,
+                },
+                {
+                  kind: "placement",
+                  started_at: stamp(-30),
+                  ended_at: stamp(-20),
+                },
+              ],
+            },
+          ],
+        },
+        [{ job_id: "19", status: "cancelled", started_at: stamp(-550) }]
+      );
+
+      const bronze = runSteps().getByText("Bronze").closest("li")!;
+      expect(within(bronze).getByText(/Load cancelled/).textContent).toBe(
+        `${message} • Insufficient memory`
+      );
+      expect(
+        within(bronze).queryByRole("img", { name: /failed/i })
+      ).not.toBeInTheDocument();
+      expect(bronze.querySelector('[role="img"]')).not.toHaveClass(
+        "text-destructive"
+      );
+      const row = within(rowFor("example"));
+      const expectedTone = job ? "active" : "idle";
+      expectTone(
+        row.getByText(job ? "Bronze" : closed ? "Cancelled" : "Queued"),
+        expectedTone
+      );
+      expect
+        .soft(screen.queryByRole("heading", { name: "Recent syncs · 1" }))
+        .toBeVisible();
+      const strip = within(screen.getByRole("list", { name: /status/i }));
+      expect.soft(strip.getAllByRole("listitem")).toHaveLength(1);
+      expect
+        .soft(
+          within(
+            screen.getByRole("table", { name: "Recent syncs" })
+          ).getAllByRole("row")
+        )
+        .toHaveLength(2);
+    }
+  );
+
+  it("shows a separate Bronze line for each withdrawal in the same execution", async () => {
+    const started_at = stamp(-600);
+    await openRun({
+      ...run(1),
+      status: "loading",
+      started_at,
+      finished_at: null,
+      stages: [
+        {
+          stage: "bronze",
+          attempt: 1,
+          status: "loading",
+          airbyte_job_id: "21",
+          waits: [
+            {
+              kind: "placement",
+              withdrawn_job: "19",
+              started_at,
+              ended_at: stamp(-500),
+              reason: "Insufficient memory",
+            },
+            {
+              kind: "placement",
+              withdrawn_job: "20",
+              started_at: stamp(-250),
+              ended_at: stamp(-150),
+            },
+          ],
+        },
+      ],
+    });
+
+    const bronze = runSteps().getByText("Bronze").closest("li")!;
+    const lines = within(bronze).getAllByText(/Load cancelled/);
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
+      "Load cancelled: no room on a node. Sent again.",
+    ]);
+  });
+
+  it("remembers the first resend while the second withdrawal waits", async () => {
+    const started_at = stamp(-600);
+    await openRun({
+      ...run(1),
+      status: "queued",
+      started_at,
+      finished_at: null,
+      stages: [
+        {
+          stage: "bronze",
+          attempt: 1,
+          status: "queued",
+          airbyte_job_id: null,
+          waits: [
+            {
+              kind: "placement",
+              withdrawn_job: "19",
+              started_at,
+              ended_at: stamp(-500),
+              reason: "Insufficient memory",
+            },
+            {
+              kind: "placement",
+              withdrawn_job: "20",
+              started_at: stamp(-250),
+              ended_at: null,
+            },
+          ],
+        },
+      ],
+    });
+
+    const bronze = runSteps().getByText("Bronze").closest("li")!;
+    const lines = within(bronze).getAllByText(/Load cancelled/);
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Load cancelled: no room on a node. Sent again. • Insufficient memory",
+      "Load cancelled: no room on a node. Waiting to send again.",
+    ]);
+  });
+
+  it.each([
+    [-181, false, "unknown"],
+    [-181, true, "unknown"],
+    [-180, true, "idle"],
+  ] as const)(
+    "uses the episode origin at %s minutes (resent %s)",
+    async (origin, resent, tone) => {
+      const started_at = stamp(-240 * 60);
+      const episode_started_at = stamp(origin * 60);
+      await openRun({
+        ...run(1),
+        status: "queued",
+        started_at,
+        finished_at: null,
+        stages: [
+          step("transform-staging", -150 * 60, -7 * 60),
+          {
+            stage: "bronze",
+            attempt: 1,
+            status: "queued",
+            queued_at: stamp(-6 * 60),
+            airbyte_job_id: resent ? "21" : null,
+            waits: [
+              {
+                kind: "placement",
+                started_at: stamp(-170 * 60),
+                ended_at: stamp(-160 * 60),
+                episode_started_at,
+                withdrawn_job: "19",
+              },
+              {
+                kind: "placement",
+                started_at: stamp(-5 * 60),
+                ended_at: resent ? stamp(-2 * 60) : null,
+                episode_started_at,
+                withdrawn_job: "20",
+              },
+              ...(resent
+                ? [{ kind: "placement" as const, started_at: stamp(-60) }]
+                : []),
+            ],
+          },
+        ],
+      });
+
+      expectTone(within(rowFor("example")).getByText("Queued"), tone);
+      expectTone(currentRun().getByText("Queued"), tone);
+    }
+  );
 
   it.each([
     [179, "idle"],

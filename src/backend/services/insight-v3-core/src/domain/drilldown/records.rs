@@ -1,6 +1,6 @@
 use super::{
     Column, DrilldownError, Drilldowns, Ordered, Page, Sort, columns_of, cursor, default_sort,
-    page_size,
+    page_size, point,
 };
 use crate::domain::access::PersonId;
 use crate::domain::personal::PersonalMetric;
@@ -49,6 +49,7 @@ impl Drilldowns<'_> {
             .map_err(DrilldownError::Custom)?;
         let columns = columns_of(
             &query.personal_record_kinds(reading.declaration()),
+            &query.labels(),
             &compiled,
         );
 
@@ -74,6 +75,7 @@ impl Drilldowns<'_> {
             resume,
             limit: asked.limit,
             relation: None,
+            narrowing: point::Narrowing::default(),
         })
         .await
     }

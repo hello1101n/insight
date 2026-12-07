@@ -17,6 +17,7 @@ import {
   type CellFailureReport,
   type DashboardHost,
   type FrameTexts,
+  type MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
 
 import {
@@ -25,12 +26,26 @@ import {
   type DashboardWidget,
   type RunOptions,
 } from "@/api/custom-client";
-import { previousOptions, runOptions } from "@/lib/custom/board-range";
+import { useWidgetMenu } from "@/hooks/use-widget-menu";
 import {
-  frontxAnswer,
+  ALL_TIME,
+  cellRuns,
+  readsLastPeriod,
+  runOptions,
+} from "@/lib/custom/board-range";
+import { dashboardAllows } from "@/lib/custom/dashboard-access";
+import {
   frontxBoard,
+  type FrontxAnswer,
   type FrontxBoard as Drawn,
 } from "@/lib/custom/frontx-board";
+import {
+  cellAnswer,
+  lastPeriodRows,
+  type PeriodRows,
+} from "@/lib/custom/frontx-runs";
+import { markPoint } from "@/lib/custom/mark-point";
+import { bucketGrain } from "@/lib/custom/time-range";
 import {
   dashboardWidgetResultQuery,
   dashboardWidgetsQuery,
@@ -40,7 +55,10 @@ import { queryClient } from "@/query-client";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { refusal } from "@/components/custom/refusal";
-import { WidgetDrilldown } from "@/components/custom/widget-drilldown";
+import {
+  WidgetDrilldown,
+  type ClickedMark,
+} from "@/components/custom/widget-drilldown";
 
 const WIDGET_LIST = "/widgets/widgets.json";
 
@@ -51,7 +69,14 @@ let shown: Drawn & { id: string; key: string } = {
   file: { types: [], instances: [] },
   runs: new Map(),
   widgets: new Map(),
+  places: new Map(),
 };
+
+// INVARIANT: FrontX hands a pick the answer object this host returned, so a lookup by identity proves its shape.
+const answers = new WeakMap<object, FrontxAnswer>();
+
+const answerOf = (value: unknown): FrontxAnswer | undefined =>
+  typeof value === "object" && value !== null ? answers.get(value) : undefined;
 
 const host: DashboardHost = {
   loadFile: async (signal) => {
@@ -68,27 +93,28 @@ const host: DashboardHost = {
 
     // INVARIANT: a run body is the one runRequest builds plus the range that FrontX adds, so the cache key matches the current renderer's.
     const options = body as RunOptions | undefined;
-    const previous = previousOptions(run.widget.body, options);
-    const [result, earlier] = await Promise.all([
+    const ran = (asked: RunOptions | undefined) =>
       queryClient.query(
-        dashboardWidgetResultQuery(run.dashboard, run.widget.id, options)
-      ),
-      // INVARIANT: a failed previous run leaves the stat without a comparison, as the current renderer does.
-      previous
-        ? queryClient
-            .query(
-              dashboardWidgetResultQuery(run.dashboard, run.widget.id, previous)
-            )
-            .catch(() => null)
-        : undefined,
-    ]);
+        dashboardWidgetResultQuery(run.dashboard, run.widget.id, asked)
+      );
+    // INVARIANT: a failed previous or periods run drops only its part: the change or sparkline of a stat, the period before of a chart, or the trends of a table.
+    const optional = (asked: RunOptions | undefined) =>
+      asked && ran(asked).catch(() => null);
 
-    const answer = frontxAnswer(result, run.widget.body);
-    if (earlier === undefined) return answer;
-    return {
-      ...answer,
-      previous: earlier && frontxAnswer(earlier, run.widget.body),
+    const runs = cellRuns(run.widget, options);
+    const [drawn, previous, periods] = await Promise.all([
+      ran(runs.drawn),
+      optional(runs.previous),
+      optional(runs.periods),
+    ]);
+    // INVARIANT: a run buckets by the grain its metric fixes, or else by the grain of its range, as the service does.
+    const grain = run.widget.grain ?? bucketGrain(options?.range ?? ALL_TIME);
+    const answer = {
+      ...cellAnswer(run.widget, { drawn, previous, periods }, grain),
+      grain,
     };
+    answers.set(answer, answer);
+    return answer;
   },
 };
 
@@ -128,12 +154,29 @@ function busyRuns(
       const { queryKey } = dashboardWidgetResultQuery(
         dashboard,
         widget.id,
-        runOptions(widget, range)
+        cellRuns(widget, runOptions(widget, range)).drawn
       );
       return isBusy(queryClient.getQueryState(queryKey)?.error);
     })
     .map((widget) => widget.id)
     .join("\n");
+}
+
+function drilldownRows(
+  dashboard: string,
+  widget: DashboardWidget,
+  range: string | undefined
+): PeriodRows {
+  const options = runOptions(widget, range);
+  if (!readsLastPeriod(widget)) return { options };
+
+  const { queryKey } = dashboardWidgetResultQuery(
+    dashboard,
+    widget.id,
+    cellRuns(widget, options).drawn
+  );
+  const result = queryClient.getQueryData(queryKey);
+  return result ? lastPeriodRows(options, result) : { options };
 }
 
 const subscribeRuns = (onChange: () => void) =>
@@ -153,7 +196,11 @@ function failureTexts(admin: boolean): FrameTexts["cannotBeShownFor"] {
 let root: DashboardRoot | undefined;
 
 const appRoot = () =>
-  (root ??= new DashboardRoot({ host, onFailure: reportFailure }));
+  (root ??= new DashboardRoot({
+    host,
+    onFailure: reportFailure,
+    keepWhileReloading: true,
+  }));
 
 function subscribeTheme(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
@@ -185,7 +232,10 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   const [drilldown, setDrilldown] = useState<{
     widget: DashboardWidget;
     open: boolean;
+    mark?: ClickedMark;
   }>();
+  const editable = dashboardAllows(read.access).edit;
+  const widgetMenu = useWidgetMenu(id, read);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);
@@ -219,8 +269,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
 
   const details = ({ widgetId }: CellActionTarget): CellAction[] => {
     const widget = board.widgets.get(widgetId);
-    // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy.
-    if (!widget || busy.has(widget.id)) return [];
+    // INVARIANT: the drilldown sends no query to a warehouse that refused this widget's run as busy, and reads nothing for a metric with no records of its own.
+    if (!widget || busy.has(widget.id) || widget.records === false) return [];
 
     return [
       {
@@ -229,6 +279,29 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         onSelect: () => setDrilldown({ widget, open: true }),
       },
     ];
+  };
+
+  const more = ({ widgetId }: CellActionTarget): CellAction[] => {
+    const widget = board.widgets.get(widgetId);
+    const place = board.places.get(widgetId);
+    if (!editable || !widget || place === undefined) return [];
+
+    return [widgetMenu.action(widget, place, board.key)];
+  };
+
+  const openMark = ({ widgetId, mark, answer }: MarkPick) => {
+    const widget = board.widgets.get(widgetId);
+    // INVARIANT: as with Details, a mark of a widget whose run the warehouse refused as busy opens no drilldown.
+    if (!widget || busy.has(widget.id)) return;
+
+    const drawn = answerOf(answer);
+    const point =
+      drawn && markPoint(widget.body, drawn, mark, range, widget.grain);
+    setDrilldown({
+      widget,
+      open: true,
+      mark: point ? { kind: "point", point } : { kind: "unread" },
+    });
   };
 
   return (
@@ -254,9 +327,11 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         }}
         variables={range ? { range } : {}}
         overlayContainer={document.body}
-        cellActions={isAdmin ? details : undefined}
+        cellActions={(target) => [...details(target), ...more(target)]}
+        onMarkPick={openMark}
       />
-      {isAdmin && drilldown ? (
+      {widgetMenu.menu}
+      {drilldown ? (
         <WidgetDrilldown
           dashboard={id}
           widgetId={drilldown.widget.id}
@@ -265,7 +340,8 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
           label={drilldown.widget.body.title ?? drilldown.widget.name}
           open={drilldown.open}
           onOpenChange={(open) => setDrilldown({ ...drilldown, open })}
-          options={runOptions(drilldown.widget, range)}
+          {...drilldownRows(id, drilldown.widget, range)}
+          mark={drilldown.mark}
         />
       ) : null}
     </>

@@ -19,7 +19,7 @@ pub(super) struct PollEvidence {
 
 impl PollEvidence {
     pub(super) fn apply(&self, stage: &mut StageSnapshot, fallback_end: Option<DateTime<Utc>>) {
-        stage.started_at = timestamp(self.started_at);
+        stage.started_at = timestamp(self.started_at.filter(|at| *at > 0));
         stage.records = self.records_reported;
         let (status, default_reason) = match self.status.as_str() {
             "succeeded" => ("succeeded", None),
@@ -59,6 +59,91 @@ pub(super) async fn job(
     parse_job(&response, id, connection)
 }
 
+pub(super) async fn new_job(
+    state: &AppState,
+    http: &reqwest::Client,
+    connection: uuid::Uuid,
+    previous: u64,
+) -> Result<Option<u64>> {
+    let (base, token) = credentials(state, http).await?;
+    let mut url = base.join("/api/public/v1/jobs")?;
+    url.query_pairs_mut()
+        .append_pair("connectionId", &connection.to_string())
+        .append_pair("jobType", "sync")
+        .append_pair("limit", "2")
+        .append_pair("orderBy", "createdAt|DESC");
+    let payload: Value = http
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let jobs = payload["data"]
+        .as_array()
+        .context("Invalid Airbyte job list")?;
+    ensure!(jobs.len() <= 2, "Unexpected Airbyte jobs");
+    let mut result = None;
+    for job in jobs {
+        ensure!(
+            job["connectionId"]
+                .as_str()
+                .and_then(|value| value.parse().ok())
+                == Some(connection)
+                && job["jobType"] == "sync",
+            "Airbyte job list identity mismatch"
+        );
+        let id = job["jobId"].as_u64().context("Invalid Airbyte job ID")?;
+        if id > previous {
+            ensure!(
+                result.replace(id).is_none(),
+                "The Airbyte launch is ambiguous"
+            );
+        }
+    }
+    Ok(result)
+}
+
+pub(super) async fn stop_job(
+    state: &AppState,
+    http: &reqwest::Client,
+    id: u64,
+    connection: uuid::Uuid,
+) -> Result<bool> {
+    let (base, token) = credentials(state, http).await?;
+    let payload: Value = http
+        .post(base.join("/api/v1/jobs/get")?)
+        .bearer_auth(&token)
+        .json(&json!({"id":id}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let evidence = parse_job(&payload, id, connection)?;
+    if matches!(
+        evidence.status.as_str(),
+        "succeeded" | "failed" | "cancelled"
+    ) {
+        return Ok(true);
+    }
+    ensure!(
+        matches!(
+            evidence.status.as_str(),
+            "pending" | "queued" | "running" | "incomplete"
+        ),
+        "Unknown Airbyte job status"
+    );
+    http.post(base.join("/api/v1/jobs/cancel")?)
+        .bearer_auth(token)
+        .json(&json!({"id":id}))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(false)
+}
+
 pub(super) fn parse_job(response: &Value, id: u64, connection: uuid::Uuid) -> Result<PollEvidence> {
     let remote = &response["job"];
     ensure!(
@@ -83,6 +168,7 @@ pub(super) fn parse_job(response: &Value, id: u64, connection: uuid::Uuid) -> Re
     let started_at = attempts
         .clone()
         .filter_map(|v| v["startedAt"].as_i64())
+        .filter(|at| *at > 0)
         .min();
     let last = attempts.max_by_key(|v| v["id"].as_u64());
     let records_reported = last.and_then(|v| {

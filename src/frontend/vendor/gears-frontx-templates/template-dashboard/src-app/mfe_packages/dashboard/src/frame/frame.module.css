@@ -27,10 +27,54 @@
   max-inline-size: 10rem;
 }
 
+/* A title under title_overflow truncate: one line, ended in an ellipsis. The header grid would otherwise widen its column to the whole title. */
+.titleTruncated {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .descriptionText {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.subtitle {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* A subtitle under subtitle_overflow truncate: one line, ended in an ellipsis. */
+.subtitleTruncated {
+  display: block;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Set only on a subtitle that overflows its lines: the line is then a button that shows the full text. */
+.subtitle[role='button'] {
+  cursor: pointer;
+}
+
+.subtitle[role='button']:focus-visible {
+  outline: var(--border-width-focus) solid var(--ring);
+  outline-offset: 2px;
+}
+
+.subtitle[aria-expanded='true'] {
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
+.subtitleTruncated[aria-expanded='true'] {
+  white-space: normal;
 }
 
 .body {
@@ -47,6 +91,23 @@
   flex: 1;
   flex-direction: column;
   min-block-size: 0;
+}
+
+/* WORKAROUND: the FrontX shadow root sets `all: initial` on its host, so the widget container does not inherit the
+   hidden slot's visibility. */
+.placing > * {
+  visibility: hidden;
+}
+
+.reloading {
+  opacity: 0.5;
+  transition: opacity 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reloading {
+    transition: none;
+  }
 }
 
 .loading {

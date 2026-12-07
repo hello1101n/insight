@@ -18,14 +18,14 @@ The toggle sent no new run: FrontX answered its cells from the runs that
 the current renderer had already made. So the API answers are the same in both
 states, and only the drawn page shows which renderer ran.
 
-The `Details` button is a client-side cell action for an administrator: the
-admin operator saw it on every cell, and the CEO saw it on 0 of 2 cells of
-the shared board. The drilldown it opens is a dialog the SPA holds in its own
-state. A click sent one `POST …/drilldown` that answered 200, and the dialog,
-named after the widget, drew a table of 20 rows. On the `failing_widget` board
-the run of the failing widget answered 500. The text "This widget couldn't be
-loaded." is the FrontX frame's own failure state, set by the host, and it
-appeared once, inside the failing cell, while the other cell drew.
+The `Details` button is a client-side cell action for each person who sees
+the board: the admin operator saw it on every cell. The drilldown it opens is
+a dialog the SPA holds in its own state. A click sent one `POST …/drilldown`
+that answered 200, and the dialog, named after the widget, drew a table of 20
+rows. On the `failing_widget` board the run of the failing widget answered
+500. The text "This widget couldn't be loaded." is the FrontX frame's own
+failure state, set by the host, and it appeared once, inside the failing cell,
+while the other cell drew.
 
 No journey asserts a metric value.
 """
@@ -73,8 +73,11 @@ def test_turning_on_planned_sections_draws_a_seeded_board_through_frontx(
     admin_dashboard.close_settings()
 
     for widget in board.widgets:
-        expect(admin_dashboard.cell(widget.name), f"the FrontX cell of {widget.id}").to_be_visible()
-        expect(admin_dashboard.card_menu(widget.name)).to_have_count(0)
+        cell = admin_dashboard.cell(widget.name)
+        menu = admin_dashboard.card_menu(widget.name)
+        expect(cell, f"the FrontX cell of {widget.id}").to_be_visible()
+        expect(cell.locator(menu), "the menu belongs to the FrontX cell").to_be_visible()
+        expect(menu, "each widget shows one menu").to_have_count(1)
 
 
 def test_details_opens_the_drilldown_of_a_frontx_cell_for_an_admin(

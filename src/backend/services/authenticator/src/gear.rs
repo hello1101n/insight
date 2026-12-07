@@ -42,6 +42,12 @@ impl Gear for AuthenticatorGear {
     async fn init(&self, ctx: &GearCtx) -> anyhow::Result<()> {
         let cfg: AuthenticatorConfig = ctx.config_or_default()?;
         cfg.validate()?;
+        for key in cfg.idp.retired_keys() {
+            tracing::warn!(
+                key,
+                "A retired config key in idp is set. The authenticator ignores it and reads the tenant only from the tenant_id claim. Remove the key from the config Secret."
+            );
+        }
         tracing::info!(
             gateway_issuer = %cfg.gateway_issuer,
             idp_issuer = %cfg.idp.issuer_url,

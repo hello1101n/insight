@@ -159,7 +159,7 @@ pub fn emit(config: &RouteConfig, settings: &Settings) -> anyhow::Result<String>
     }
 
     let (_, auth_authority) = authority_of(&settings.authenticator_url, "authenticator url")?;
-    let _ = authority_of(&settings.front_url, "front url")?;
+    let (front_scheme, front_authority) = authority_of(&settings.front_url, "front url")?;
     let authz_url = format!(
         "{}{}",
         settings.authenticator_url.trim_end_matches('/'),
@@ -230,6 +230,7 @@ pub fn emit(config: &RouteConfig, settings: &Settings) -> anyhow::Result<String>
         &routes,
         &route_upstream,
         &upstreams,
+        (&front_scheme, &front_authority),
     )?;
 
     emit_stub_status(&mut c)?;
@@ -331,6 +332,7 @@ fn emit_server(
     routes: &[ResolvedRoute],
     route_upstream: &[String],
     upstreams: &[Upstream],
+    (front_scheme, front_authority): (&str, &str),
 ) -> anyhow::Result<()> {
     writeln!(c, "    server {{")?;
     writeln!(c, "        listen {};", settings.listen)?;
@@ -418,7 +420,6 @@ fn emit_server(
     // + auth dev against a separately-run SPA). `/` then 502s until a front is
     // up, but `/api/*` and `/auth/*` work. A static `upstream {}` would instead
     // fail nginx config load with "host not found in upstream".
-    let (front_scheme, front_authority) = authority_of(&settings.front_url, "front url")?;
     c.push_str("        location / {\n");
     writeln!(c, "            set $insight_front \"{front_authority}\";")?;
     writeln!(c, "            proxy_pass {front_scheme}://$insight_front;")?;

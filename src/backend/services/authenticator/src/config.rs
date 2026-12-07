@@ -27,7 +27,9 @@ pub struct HostIdpConfig {
     pub client_id: String,
     pub client_secret: String,
     pub redirect_uri: String,
-    pub default_tenant_id: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
 }
 
 impl std::fmt::Debug for HostIdpConfig {
@@ -37,7 +39,10 @@ impl std::fmt::Debug for HostIdpConfig {
             .field("client_id", &self.client_id)
             .field("client_secret", &REDACTED_SECRET)
             .field("redirect_uri", &self.redirect_uri)
-            .field("default_tenant_id", &self.default_tenant_id)
+            .field(
+                "retired_default_tenant_id",
+                &self.retired_default_tenant_id.is_some(),
+            )
             .finish()
     }
 }
@@ -48,15 +53,18 @@ pub struct IdpConfig {
     pub issuer_url: String,
     pub client_id: String,
     pub client_secret: String,
-    pub tenant_claim: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "tenant_claim")]
+    pub retired_tenant_claim: Option<serde::de::IgnoredAny>,
     pub source_type: String,
     /// The generic OIDC `sub` is NOT the stable directory id for directory-backed
     /// IdPs (Entra: `oid`).
     pub external_id_claim: String,
     pub resolve_by: ResolveBy,
     pub provision_on_login: bool,
-    // SAFETY: tenancy shortcut (#1687, #1782): a token with no tenant claim is given this tenant.
-    pub default_tenant_id: String,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
     pub extra_ca_cert_path: String,
     #[serde(deserialize_with = "de_hosts")]
     pub hosts: HashMap<String, HostIdpConfig>,
@@ -74,12 +82,15 @@ impl std::fmt::Debug for IdpConfig {
             .field("issuer_url", &self.issuer_url)
             .field("client_id", &self.client_id)
             .field("client_secret", &REDACTED_SECRET)
-            .field("tenant_claim", &self.tenant_claim)
+            .field("retired_tenant_claim", &self.retired_tenant_claim.is_some())
             .field("source_type", &self.source_type)
             .field("external_id_claim", &self.external_id_claim)
             .field("resolve_by", &self.resolve_by)
             .field("provision_on_login", &self.provision_on_login)
-            .field("default_tenant_id", &self.default_tenant_id)
+            .field(
+                "retired_default_tenant_id",
+                &self.retired_default_tenant_id.is_some(),
+            )
             .field("extra_ca_cert_path", &self.extra_ca_cert_path)
             .field("hosts", &self.hosts)
             .field("refresh_enabled", &self.refresh_enabled)
@@ -104,12 +115,12 @@ impl Default for IdpConfig {
             issuer_url: String::new(),
             client_id: String::new(),
             client_secret: String::new(),
-            tenant_claim: "tenant_id".to_owned(),
+            retired_tenant_claim: None,
             source_type: String::new(),
             external_id_claim: "sub".to_owned(),
             resolve_by: ResolveBy::ExternalId,
             provision_on_login: false,
-            default_tenant_id: String::new(),
+            retired_default_tenant_id: None,
             extra_ca_cert_path: String::new(),
             hosts: HashMap::new(),
             refresh_enabled: true,
@@ -119,6 +130,25 @@ impl Default for IdpConfig {
             refresher_tick_seconds: 5,
             refresh_due_jitter_seconds: 30,
         }
+    }
+}
+
+impl IdpConfig {
+    /// Retired keys this config still sets; the authenticator ignores their values.
+    pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
+        let host_sets_default_tenant_id = self
+            .hosts
+            .values()
+            .any(|host| host.retired_default_tenant_id.is_some());
+
+        let mut keys = Vec::new();
+        if self.retired_default_tenant_id.is_some() || host_sets_default_tenant_id {
+            keys.push("default_tenant_id");
+        }
+        if self.retired_tenant_claim.is_some() {
+            keys.push("tenant_claim");
+        }
+        keys
     }
 }
 
@@ -563,20 +593,6 @@ pub fn extract_gear_config(app: &AppConfig) -> anyhow::Result<AuthenticatorConfi
         .map_err(|_| anyhow::anyhow!("invalid `gears.authenticator.config` configuration"))
 }
 
-pub fn redacted_yaml(config: &AppConfig) -> anyhow::Result<String> {
-    let mut redacted = config.clone();
-    if let Some(secret) = redacted
-        .gears
-        .get_mut("authenticator")
-        .and_then(|gear| gear.get_mut("config"))
-        .and_then(serde_json::Value::as_object_mut)
-        .and_then(|config| config.get_mut("database_url"))
-    {
-        *secret = serde_json::Value::String(REDACTED_SECRET.to_owned());
-    }
-    redacted.to_yaml()
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -609,6 +625,46 @@ mod tests {
             },
             ..AuthenticatorConfig::default()
         }
+    }
+
+    #[test]
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        let host = serde_json::json!({
+            "tenant-a.example": {
+                "issuer_url": "https://idp-a.example",
+                "client_id": "client-a",
+                "client_secret": "sentinel-host-client-secret"
+            }
+        });
+        for hosts in [host.clone(), serde_json::Value::String(host.to_string())] {
+            let gear = serde_json::json!({
+                "redis_url": "redis://:sentinel-redis-url@redis:6379",
+                "idp": { "client_secret": "sentinel-client-secret", "hosts": hosts },
+            });
+            let typed: AuthenticatorConfig = serde_json::from_value(gear.clone())?;
+            let secret_fields = [
+                typed.redis_url.as_str(),
+                typed.idp.client_secret.as_str(),
+                typed.idp.hosts["tenant-a.example"].client_secret.as_str(),
+            ];
+            assert!(
+                secret_fields.iter().all(|field| field.contains("sentinel")),
+                "the fixture should fill every secret field: {secret_fields:?}"
+            );
+
+            let mut config = toolkit::bootstrap::AppConfig::default();
+            config.gears.insert(
+                "authenticator".to_owned(),
+                serde_json::json!({ "config": gear }),
+            );
+            let printed = insight_print_config::redacted_yaml(&config)?;
+
+            assert!(
+                !printed.contains("sentinel"),
+                "a secret printed in clear with hosts {hosts}:\n{printed}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -691,10 +747,9 @@ mod tests {
             serde_json::json!({"config": {"database_url": "mysql://u:hunter2@mariadb/authenticator"}}),
         );
 
-        let yaml = redacted_yaml(&app)?;
+        let yaml = insight_print_config::redacted_yaml(&app)?;
 
         assert!(!yaml.contains("hunter2"));
-        assert!(yaml.contains(REDACTED_SECRET));
         Ok(())
     }
 
@@ -706,6 +761,70 @@ mod tests {
         };
 
         assert!(!format!("{cfg:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_default_tenant_id_still_parses() {
+        for value in ["\"\"", "\"00000000-0000-4000-8000-000000000001\""] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("default_tenant_id: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_default_tenant_id.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_tenant_claim_still_parses() {
+        for value in ["tenant_id", "tid"] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("tenant_claim: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_tenant_claim.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_retired_key_a_config_still_sets_is_reported() {
+        for (yaml, expected) in [
+            ("source_type: faketest", vec![]),
+            ("default_tenant_id: \"\"", vec!["default_tenant_id"]),
+            (
+                "hosts:\n  a.example:\n    default_tenant_id: \"\"",
+                vec!["default_tenant_id"],
+            ),
+            ("tenant_claim: tid", vec!["tenant_claim"]),
+            (
+                "tenant_claim: tenant_id\ndefault_tenant_id: \"\"",
+                vec!["default_tenant_id", "tenant_claim"],
+            ),
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("parses");
+            assert_eq!(idp.retired_keys(), expected, "wrong keys for: {yaml}");
+        }
+    }
+
+    #[test]
+    fn an_older_hosts_entry_with_default_tenant_id_still_parses() {
+        let native = r#"
+hosts:
+  a.example:
+    issuer_url: https://kc.example/realms/a
+    default_tenant_id: "00000000-0000-4000-8000-000000000001"
+"#;
+        let json_string = r#"
+hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_tenant_id": ""}}'
+"#;
+        for yaml in [native, json_string] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("the retired key parses");
+            assert!(
+                idp.hosts["a.example"].retired_default_tenant_id.is_some(),
+                "should mark the key: {yaml}"
+            );
+        }
     }
 
     #[test]

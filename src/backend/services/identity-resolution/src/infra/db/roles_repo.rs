@@ -1,5 +1,8 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
+
+use super::tenant_scope::tenant_of;
 
 pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 
@@ -7,7 +10,7 @@ pub const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_
 /// inconsistently, and a mistyped decode fails.
 pub async fn has_active_role(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
     role_id: Uuid,
 ) -> anyhow::Result<bool> {
@@ -21,6 +24,7 @@ pub async fn has_active_role(
         LIMIT 1
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -71,7 +75,7 @@ pub async fn get_by_id(db: &DatabaseConnection, role_id: Uuid) -> anyhow::Result
 
 pub async fn active_roles_of_person(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
 ) -> anyhow::Result<Vec<Role>> {
     const SQL: &str = r"
@@ -84,6 +88,7 @@ pub async fn active_roles_of_person(
         ORDER BY r.name
     ";
 
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -110,15 +115,36 @@ pub async fn list_all(db: &DatabaseConnection) -> anyhow::Result<Vec<Role>> {
         .collect()
 }
 
-pub async fn insert_role(db: &DatabaseConnection, role_id: Uuid, name: &str) -> anyhow::Result<()> {
+#[derive(Debug, thiserror::Error)]
+pub enum InsertRoleError {
+    #[error("a role of this name already exists")]
+    NameTaken,
+    #[error("insert role failed: {0}")]
+    Insert(anyhow::Error),
+    #[error("re-read of the role name failed: {0}")]
+    Reread(anyhow::Error),
+}
+
+pub async fn insert_role(
+    db: &DatabaseConnection,
+    role_id: Uuid,
+    name: &str,
+) -> Result<(), InsertRoleError> {
     const SQL: &str = "INSERT INTO roles (role_id, name) VALUES (?, ?)";
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
         [role_id.as_bytes().to_vec().into(), name.into()],
     );
-    db.execute_raw(stmt).await?;
-    Ok(())
+    let Err(insert) = db.execute_raw(stmt).await else {
+        return Ok(());
+    };
+
+    match get_by_name(db, name).await {
+        Ok(Some(_)) => Err(InsertRoleError::NameTaken),
+        Ok(None) => Err(InsertRoleError::Insert(insert.into())),
+        Err(reread) => Err(InsertRoleError::Reread(reread)),
+    }
 }
 
 pub async fn try_delete_if_unused(db: &DatabaseConnection, role_id: Uuid) -> anyhow::Result<u64> {

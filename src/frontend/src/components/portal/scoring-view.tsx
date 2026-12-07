@@ -11,7 +11,13 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
+import type { DateRange } from "@/api/period-to-date-range";
 import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
+import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
+import {
+  PersonalRecordsDialog,
+  type PersonalRecordsTarget,
+} from "@/components/portal/personal-records-dialog";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
@@ -162,7 +168,18 @@ export function ScoreDetailView({
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
+
+  function toggle(id: string) {
+    setOpen((current) => {
+      const next = new Set(current);
+
+      if (!next.delete(id)) next.add(id);
+
+      return next;
+    });
+  }
 
   function back() {
     onBack();
@@ -176,6 +193,7 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
+  const range = { from: detail.from, to: dayBefore(detail.to) };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -222,16 +240,18 @@ export function ScoreDetailView({
 
       {subject.scored ? (
         <section className="rounded-xl border p-5">
-          <h2 className="font-medium">{t("scoring.ingredients")}</h2>
-          <p className="text-sm text-muted-foreground">{t("scoring.ingredients_help", { scored: detail.scored })}</p>
+          <h2 className="font-medium">{t("scoring.score_pillars")}</h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            {t("scoring.score_pillars_help", { scored: detail.scored })}
+          </p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
               <li key={pillar.id}>
                 <button
                   type="button"
-                  aria-expanded={open === pillar.id}
+                  aria-expanded={open.has(pillar.id)}
                   className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
-                  onClick={() => setOpen((current) => (current === pillar.id ? null : pillar.id))}
+                  onClick={() => toggle(pillar.id)}
                 >
                   <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
                   <span className="flex-1">
@@ -243,24 +263,35 @@ export function ScoreDetailView({
                   <span className="text-sm text-muted-foreground">{pillar.band_label}</span>
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
-                {open === pillar.id ? (
+                {open.has(pillar.id) ? (
                   <ul
                     aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
                     className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
                   >
-                    {pillar.factors.map((factor) => (
+                    {pillar.factors.map((factor, index) => (
                       <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
                         <span>{factor.label}</span>
                         <MetricInfo factor={factor} />{" "}
                         <span className="text-muted-foreground">—</span>{" "}
-                        <span className={cn("tabular-nums", versusMedian(factor))}>
-                          {formatValue(factor.raw, factor.unit)}
-                        </span>{" "}
+                        <FactorValue
+                          factor={factor}
+                          personId={subject.person_id}
+                          personName={subject.name}
+                          range={range}
+                          onOpenPersonal={setRecords}
+                        />{" "}
                         <span className="text-muted-foreground">·</span>{" "}
                         <span className="tabular-nums text-muted-foreground">
                           {t("scoring.median_value", {
                             value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
                           })}
+                        </span>
+                        <span
+                          data-testid="scoring-metric-weight"
+                          className="ml-auto whitespace-nowrap text-muted-foreground"
+                        >
+                          <span className="tabular-nums">{factorShares(pillar.factors)[index] ?? 0}%</span>{" "}
+                          <span className="text-xs">{t("scoring.of_pillar")}</span>
                         </span>
                       </li>
                     ))}
@@ -290,7 +321,70 @@ export function ScoreDetailView({
       ))}
 
       <Calculation detail={detail} />
+      <PersonalRecordsDialog target={records} range={range} onClose={() => setRecords(null)} />
     </div>
+  );
+}
+
+function FactorValue({
+  factor,
+  personId,
+  personName,
+  range,
+  onOpenPersonal,
+}: {
+  factor: ScoreFactor;
+  personId: string;
+  personName: string;
+  range: DateRange;
+  onOpenPersonal: (target: PersonalRecordsTarget) => void;
+}) {
+  const { t } = useTranslation();
+  const evidence = useMetricEvidenceOptional();
+  const source = factor.source ?? null;
+  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
+  const personal = usePersonalMetricDefinitions();
+  const text = formatValue(factor.raw, factor.unit);
+  const className = cn("tabular-nums", versusMedian(factor));
+  const open = openRecords();
+
+  function openRecords(): (() => void) | null {
+    if (source?.kind === "builtin" && builtin?.drilldown && evidence) {
+      const selection = {
+        metric_key: source.metric_key,
+        entity: { type: "person" as const, id: personId },
+        period: range,
+        filters: [],
+        display_dimensions: [],
+      };
+
+      return () =>
+        evidence.openEvidenceTargets([{ selection, label: factor.label }], {
+          activeMetricKey: source.metric_key,
+          title: [factor.label, personName, text, formatRange(range.from, range.to)].join(" · "),
+        });
+    }
+
+    if (source?.kind === "personal") {
+      const metric = personal.data?.find((item) => item.metric_key === personalKey(source.metric_id));
+
+      if (metric) return () => onOpenPersonal({ metric, personId, personName, value: text });
+    }
+
+    return null;
+  }
+
+  if (!open) return <span className={className}>{text}</span>;
+
+  return (
+    <button
+      type="button"
+      aria-label={t("scoring.open_records", { label: factor.label })}
+      className={cn(className, "cursor-pointer hover:text-primary hover:underline")}
+      onClick={open}
+    >
+      {text}
+    </button>
   );
 }
 
@@ -586,15 +680,21 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
                 })}
                 <MetricInfo factor={factor} />
               </p>
-              <p className="text-muted-foreground">
-                {[
-                  factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
-                  t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
-                  several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+              {[
+                factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
+                t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
+                several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
+              ]
+                .filter((line) => line != null)
+                .map((line) => (
+                  <p
+                    key={line}
+                    data-testid="scoring-scheme-metric-line"
+                    className="whitespace-nowrap text-muted-foreground first-letter:uppercase"
+                  >
+                    {line}
+                  </p>
+                ))}
             </div>
           ))}
         </div>

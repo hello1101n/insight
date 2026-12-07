@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { formatMetricValue } from "@/lib/format";
-
 import {
   categoryTick,
   compactNumber,
@@ -48,11 +46,19 @@ describe("chart-format", () => {
     expect(groupedNumber(null, "ms")).toBe("—");
   });
 
-  it("writes an hours column as the built-in metrics do, compact or grouped", () => {
-    expect(groupedNumber(16_078.517, "h")).toBe(
-      formatMetricValue(16_078.517, "decimal", "h")
-    );
-    expect(compactNumber(52, "h")).toBe(formatMetricValue(52, "decimal", "h"));
+  it.each(["ms", "s", "min", "h", "d"] as const)(
+    "writes the zero tick of a duration axis in %s as a bare 0, which has no unit",
+    (unit) => {
+      expect(compactNumber(0, unit)).toBe("0");
+      expect(compactNumber(-0, unit)).toBe("0");
+      expect(compactNumber(90, unit)).not.toBe("90");
+    }
+  );
+
+  it("writes a duration column in hours at most, as a FrontX board writes it, compact or grouped", () => {
+    expect(groupedNumber(16_078.517, "h")).toBe("16,078h 31m");
+    expect(compactNumber(52, "h")).toBe("52h");
+    expect(groupedNumber(86_400, "s")).toBe("24h");
   });
 
   it("leaves a missing number as a dash rather than printing null", () => {
@@ -68,9 +74,12 @@ describe("chart-format", () => {
     ["2024-11-23", "Nov 23"],
     ["2024-11-23 00:00:00", "Nov 23"],
     ["2024-11-23 00:00:00.000", "Nov 23"],
-  ])("reads %s as a date, whatever time the column carries", (value, expected) => {
-    expect(shortDate(value)).toBe(expected);
-  });
+  ])(
+    "reads %s as a date, whatever time the column carries",
+    (value, expected) => {
+      expect(shortDate(value)).toBe(expected);
+    }
+  );
 
   it("adds the year when the data spans more than one", () => {
     expect(shortDate("2024-11-23", true)).toBe("Nov 23, 2024");
@@ -79,7 +88,9 @@ describe("chart-format", () => {
   });
 
   it("cuts a category that would crowd the axis", () => {
-    expect(categoryTick("51e8cfdcfa77d673719845850706f2ab")).toBe("51e8cfdcfa77d…");
+    expect(categoryTick("51e8cfdcfa77d673719845850706f2ab")).toBe(
+      "51e8cfdcfa77d…"
+    );
     expect(categoryTick("insight/insight")).toBe("insight/insig…");
     expect(categoryTick("chatgpt")).toBe("chatgpt");
   });

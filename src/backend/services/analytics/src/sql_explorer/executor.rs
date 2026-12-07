@@ -113,7 +113,7 @@ pub(super) enum Read {
 
 // SAFETY: a personal token reads tenant data only through `Scoped::query`;
 // only a read of nothing but `system` tables goes unscoped. The instance
-// token has no tenant and reads the whole installation.
+// token and an admin MCP token have no holder and read every tenant.
 pub(super) fn prepare(
     client: &insight_clickhouse::Client,
     sql: &str,

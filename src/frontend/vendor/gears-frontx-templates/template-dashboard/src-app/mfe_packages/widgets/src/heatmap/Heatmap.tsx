@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Text } from '@gears-frontx/ui-kit';
-import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
+import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
@@ -16,6 +16,22 @@ const STRONG_FROM = 60;
 const FLOOR_MIX = 20;
 /** The least room between two x labels of a matrix that names only every second (or third, ...) column. */
 const LABEL_SPACE = 4;
+
+/**
+ * Shows each cell value whole or not at all: one that its tile would cut is hidden, and the tile still names it. All
+ * are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
+ */
+function hideCutValues(root: HTMLElement) {
+  const values = [...root.querySelectorAll<HTMLElement>('[data-heat-value]')];
+  for (const value of values) value.hidden = false;
+  const cut = values.map((value) => {
+    const tile = value.parentElement as HTMLElement;
+    return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
+  });
+  values.forEach((value, index) => {
+    value.hidden = cut[index];
+  });
+}
 
 /** Which x categories a matrix names under its columns: every `step`-th from the first, each at most `room` px wide. */
 interface ColumnLabels {
@@ -93,6 +109,9 @@ export function checkHeatmap(render: HeatmapRender, data?: HeatmapData): string 
   if (min_value !== null && min_value !== undefined && max_value !== null && max_value !== undefined && min_value > max_value)
     return `heatmap: min_value ${min_value} is greater than max_value ${max_value}`;
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-min-max
+  // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-quantile
+  if (render.color_scale === 'quantile' && (min_value != null || max_value != null)) return 'heatmap: min_value and max_value apply only to a linear color_scale';
+  // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-quantile
   const calendar = render.mode === 'calendar';
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-week-start
   if (!calendar && render.week_start !== undefined) return `heatmap: week_start applies only in calendar mode, and the mode is ${render.mode ?? 'matrix'}`;
@@ -105,7 +124,24 @@ export function checkHeatmap(render: HeatmapRender, data?: HeatmapData): string 
     }
   }
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-calendar-rows
+  // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-order
+  if (calendar && (data?.x_order !== undefined || data?.y_order !== undefined)) return 'heatmap: x_order and y_order apply only in matrix mode';
+  // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-order
   return null;
+}
+
+/** Each distinct value's place on a quantile scale, from 0 for the lowest to 1 for the highest; a single value is at 1. */
+function rankPlacesOf(values: number[]) {
+  const distinct = [...new Set(values)].sort((a, b) => a - b);
+  const last = distinct.length - 1;
+  return new Map(distinct.map((value, rank) => [value, last > 0 ? rank / last : 1] as const));
+}
+
+/** The categories in draw order: the listed ones in list order, then the other delivered ones in their first appearance, each once. */
+function categoriesOf(listed: HeatmapData['x_order'], delivered: (string | number | null)[]) {
+  const seen = new Map<string, string | number | null>();
+  for (const value of [...(listed ?? []), ...delivered]) if (!seen.has(keyOf(value))) seen.set(keyOf(value), value);
+  return [...seen.values()];
 }
 
 /** One drawn tile: where it stands, its name, its value, and the delivered row it shows. */
@@ -132,14 +168,18 @@ export function Heatmap({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
+  pick: sendPick,
 }: {
   payload: RenderWidgetPayload<HeatmapRender, HeatmapData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
+  /** Sends a picked mark to the host; used only when `drill_down` is `host`. */
+  pick?: (mark: PickedMark) => void;
 }) {
   const { render, data, value_format } = payload;
+  const pick = render.drill_down === 'host' ? sendPick : undefined;
   const label = labelProp ?? payload.title ?? texts.chart;
   // Calendar mode measures its box as it is laid out: whether it scrolls sideways, and which values fit their tiles.
   const [calendarBox, setCalendarBox] = useState<HTMLDivElement | null>(null);
@@ -150,6 +190,7 @@ export function Heatmap({
   useLayoutEffect(() => {
     if (!matrixGrid) return;
     const fit = () => {
+      hideCutValues(matrixGrid);
       const tile = matrixGrid.querySelector<HTMLElement>(`.${styles.heatCell}`);
       const labels = [...matrixGrid.querySelectorAll<HTMLElement>(`.${styles.heatColumnAxis}`)];
       if (!tile || labels.length === 0) return;
@@ -167,17 +208,7 @@ export function Heatmap({
     if (!calendarBox) return;
     const fit = () => {
       setCalendarScrolls(calendarBox.scrollWidth > calendarBox.clientWidth);
-      // A value is shown whole or not at all: one that its tile would cut is hidden, and the tile still names it.
-      // All are shown first and measured together, then the cut ones are hidden, so the page is laid out once.
-      const values = [...calendarBox.querySelectorAll<HTMLElement>('[data-heat-value]')];
-      for (const value of values) value.hidden = false;
-      const cut = values.map((value) => {
-        const tile = value.parentElement as HTMLElement;
-        return tile.scrollWidth > tile.clientWidth || tile.scrollHeight > tile.clientHeight;
-      });
-      values.forEach((value, index) => {
-        value.hidden = cut[index];
-      });
+      hideCutValues(calendarBox);
     };
     // The box keeps its size when the tiles change theirs, so the grid inside it is watched too.
     const observer = new ResizeObserver(fit);
@@ -211,8 +242,11 @@ export function Heatmap({
   // 0; otherwise a value at or above the point is at 1 (all delivered values equal, or only max_value set) and one
   // below it at 0.
   const onlyMin = render.min_value != null && render.max_value == null;
+  // A quantile scale places a value by its rank among the distinct delivered values, so one outlier does not push
+  // every other value to the floor. One distinct value is at 1, as on a linear scale of one point.
+  const ranks = render.color_scale === 'quantile' ? rankPlacesOf(delivered) : null;
   const placeOf = (value: number) =>
-    halfSpan > 0 ? Math.min(1, Math.max(0, (value / 2 - scaleMin / 2) / halfSpan)) : !onlyMin && value >= scaleMax ? 1 : 0;
+    ranks ? (ranks.get(value) ?? 0) : halfSpan > 0 ? Math.min(1, Math.max(0, (value / 2 - scaleMin / 2) / halfSpan)) : !onlyMin && value >= scaleMax ? 1 : 0;
   const mixOf = (value: number) => Math.round(FLOOR_MIX + (100 - FLOOR_MIX) * placeOf(value));
   const shown = (value: number | null) => formatValue(value, value_format, locale);
 
@@ -235,8 +269,8 @@ export function Heatmap({
       style: mix === null ? at : ({ ...at, '--heat-mix': `${mix}%` } as CSSProperties),
     };
     const content = render.show_cell_values === true && value !== null ? <span data-heat-value="">{shown(value)}</span> : null;
-    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on.
-    if (onPick && row !== null)
+    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on, as a tile with no value does under empty_tile_drill_down false.
+    if (onPick && row !== null && (value !== null || render.empty_tile_drill_down !== false))
       return (
         <button key={key} type="button" {...common} className={`${common.className} ${styles.heatButton}`} onClick={() => onPick(row)}>
           {content}
@@ -299,8 +333,8 @@ export function Heatmap({
           ))}
           {layout.weekdays.map((weekday, line) => (
             <Text key={weekday} typography="micro" tone="muted" render={<span />} className={styles.heatRowAxis} style={{ gridColumn: 1, gridRow: line + 2 }}>
-              {/* Every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as the tiles are too low for seven labels. */}
-              {(line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
+              {/* Without weekday_labels all, every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as low tiles have no room for seven labels. */}
+              {render.weekday_labels === 'all' || (line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
             </Text>
           ))}
           {/* The tiles week by week, so the page order, the Tab order and a screen reader follow the dates; the grid places each. */}
@@ -333,10 +367,11 @@ export function Heatmap({
       </>
     );
   } else {
-    // The categories keep the order of their first appearance in the delivered rows. A combination the
-    // rows did not deliver, and a null value, leaves its tile empty. An omitted y is a null y.
-    const xs = [...new Set(rows.map((row) => row.x))];
-    const ys = [...new Set(rows.map((row) => row.y ?? null))];
+    // The categories that x_order and y_order list come first, in list order, and the others keep the order of their
+    // first appearance in the delivered rows. A combination the rows did not deliver, and a null value, leaves its tile
+    // empty. An omitted y is a null y.
+    const xs = categoriesOf(data.x_order, rows.map((row) => row.x));
+    const ys = categoriesOf(data.y_order, rows.map((row) => row.y ?? null));
     if (xs.length * ys.length > MAX_HEATMAP_TILES) return <WidgetCannotBeShown texts={texts} problem={`heatmap: ${xs.length} x ${ys.length} tiles is over the ${MAX_HEATMAP_TILES} tile limit`} />;
     // The last delivered row of a pair sets its tile, and is the row its tile picks.
     const rowAt = new Map(rows.map((row, index) => [tileKey(row.x, row.y ?? null), index] as const));
@@ -416,9 +451,10 @@ export function Heatmap({
 
   return (
     <div className={styles.heat} role="figure" aria-label={label}>
-      {render.drill_down === true ? (
+      {render.drill_down === true || pick ? (
         <ChartShell
-          drillDown
+          drillDown={render.drill_down === true}
+          pick={pick}
           table={table}
           label={texts.dataOf(label)}
           texts={texts}

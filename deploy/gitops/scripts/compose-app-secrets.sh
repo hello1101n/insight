@@ -85,6 +85,7 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
 TENANT_ID=$(yq -r '.authenticator.oidc.defaultTenantId // ""' "$VALUES")
@@ -160,9 +161,6 @@ AUTH_REDIRECT_URI=$(render_tpl "$(yq -r '.authenticator.oidc.redirectUri // ""' 
 # splits it back into a list). Default matches the config default; an IdP that
 # only issues a refresh token WITH offline_access (e.g. Entra) adds it here.
 AUTH_SCOPES=$(yq -r '(.authenticator.oidc.scopes // ["openid","email","profile"]) | join(" ")' "$VALUES")
-# Tenant sourcing: the id_token claim naming the single tenant (`tenant_id` on
-# Keycloak, `tid` on Entra); a claim-less IdP (e.g. Okta) falls back to TENANT_ID.
-AUTH_TENANT_CLAIM=$(yq -r '.authenticator.oidc.tenantClaim // "tenant_id"' "$VALUES")
 # Which question the login bootstrap asks to find the person: `external_id`
 # (default) resolves by the IdP's own stable user id under source_type;
 # `email` resolves by the token's `email` claim against the ROSTER's addresses
@@ -358,14 +356,12 @@ stringData:
   APP__gears__analytics__config__clickhouse_user: "${CH_ANALYTICS_USER}"
   APP__gears__analytics__config__clickhouse_password: "${CH_ANALYTICS_PW}"
   APP__gears__analytics__config__identity_url: "${IDENTITY_URL}"
-  APP__gears__analytics__config__redis_url: "${REDIS_URL}"
 EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
 
-# Scoring reads the tenant with a service token. This secret does not set
-# service_token_endpoint, service_private_key_path, or tenant_id. The private
-# key is not in git. An empty credential refuses the run.
+# The scoring credential is set only with insightV3Core.serviceKey.secret: a
+# token endpoint without the mounted key stops the pod at start.
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
@@ -377,8 +373,13 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
     --from-literal=APP__gears__insight_v3_core__config__identity_url="${IDENTITY_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
+    --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
+    ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
     ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
+    ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
     --dry-run=client -o yaml \
     | kubectl annotate --local -f - helm.sh/resource-policy=keep -o yaml \
     | put_secret "$CORE_CONFIG_SECRET"
@@ -407,8 +408,6 @@ stringData:
   APP__gears__authenticator__config__idp__issuer_url: "${AUTH_IDP_ISSUER}"
   APP__gears__authenticator__config__idp__client_id: "${AUTH_CLIENT_ID}"
   APP__gears__authenticator__config__idp__client_secret: "${AUTH_CLIENT_SECRET}"
-  APP__gears__authenticator__config__idp__tenant_claim: "${AUTH_TENANT_CLAIM}"
-  APP__gears__authenticator__config__idp__default_tenant_id: "${TENANT_ID}"
   APP__gears__authenticator__config__idp__source_type: "${AUTH_SOURCE_TYPE}"
   APP__gears__authenticator__config__idp__external_id_claim: "${AUTH_EXTERNAL_ID_CLAIM}"
   APP__gears__authenticator__config__idp__provision_on_login: "${AUTH_PROVISION_ON_LOGIN}"

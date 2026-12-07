@@ -2,7 +2,11 @@ import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 
-import type { DrilldownSort, Widget } from "@/api/custom-client";
+import type {
+  DrilldownPoint,
+  DrilldownSort,
+  Widget,
+} from "@/api/custom-client";
 import { MetricName } from "@/components/custom/metric-name";
 import { refusal } from "@/components/custom/refusal";
 import { MetricEvidenceTable } from "@/components/metric-evidence-table";
@@ -19,15 +23,29 @@ import {
   DialogTitle,
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
-import { drawable, refusedForRebuiltSource } from "@/lib/custom/drilldown";
+import {
+  drawable,
+  leading,
+  namedColumn,
+  pointText,
+  refusedForRebuiltSource,
+} from "@/lib/custom/drilldown";
 import { nextSort } from "@/lib/metrics/evidence-rows";
-import { drilldownPagesQuery, metricQuery } from "@/queries/custom";
+import {
+  dashboardWidgetsQuery,
+  drilldownPagesQuery,
+  metricQuery,
+} from "@/queries/custom";
+import { useIsAdmin } from "@/queries/identity-me";
 import type { RunOptions } from "@/api/custom-client";
 import { TEXT_BODY, TEXT_LABEL } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
 type View =
   { kind: "rows" } | { kind: "widget" } | { kind: "metric"; id: string };
+
+export type ClickedMark =
+  { kind: "point"; point: DrilldownPoint } | { kind: "unread" };
 
 const BESIDE_KIT_CLOSE_BUTTON = "absolute top-4 right-14";
 
@@ -40,6 +58,8 @@ export function WidgetDrilldown({
   open,
   onOpenChange,
   options,
+  note,
+  mark,
 }: {
   dashboard: string;
   widgetId: string;
@@ -49,14 +69,19 @@ export function WidgetDrilldown({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   options?: RunOptions;
+  note?: string;
+  mark?: ClickedMark;
 }) {
+  const { isAdmin } = useIsAdmin();
   const [view, setView] = useState<View>({ kind: "rows" });
   const [filling, setFilling] = useState(false);
+  const [allRows, setAllRows] = useState(false);
 
   function change(next: boolean) {
     if (!next) {
       setView({ kind: "rows" });
       setFilling(false);
+      setAllRows(false);
     }
     onOpenChange(next);
   }
@@ -113,14 +138,22 @@ export function WidgetDrilldown({
 
         {open && view.kind === "rows" ? (
           <>
+            {note ? <p className={TEXT_LABEL}>{note}</p> : null}
             <Rows
               dashboard={dashboard}
               widgetId={widgetId}
-              metric={widget.detail ?? widget.metric}
+              widget={widget}
               options={options}
               filling={filling}
+              point={
+                !allRows && mark?.kind === "point" ? mark.point : undefined
+              }
+              unread={mark?.kind === "unread"}
+              onShowAll={() => setAllRows(true)}
             />
-            <Definitions widget={widget} name={name} onOpen={setView} />
+            {isAdmin ? (
+              <Definitions widget={widget} name={name} onOpen={setView} />
+            ) : null}
           </>
         ) : null}
         {view.kind === "widget" ? (
@@ -209,30 +242,42 @@ const MAX_PAGES = 50;
 function Rows({
   dashboard,
   widgetId,
-  metric,
+  widget,
   options,
   filling,
+  point,
+  unread,
+  onShowAll,
 }: {
   dashboard: string;
   widgetId: string;
-  metric: string;
+  widget: Widget;
   options?: RunOptions;
   filling: boolean;
+  point?: DrilldownPoint;
+  unread: boolean;
+  onShowAll: () => void;
 }) {
-  const definition = useQuery(metricQuery(metric));
+  const widgets = useQuery(dashboardWidgetsQuery(dashboard));
   const [sort, setSort] = useState<DrilldownSort | null>(null);
+  const [lead, setLead] = useState<string>();
 
-  const windowed = options && Boolean(definition.data?.clock);
+  const listed = widgets.data?.find((drawn) => drawn.id === widgetId);
+  const clocked = widget.detail
+    ? listed?.detail_windowed === true
+    : Boolean(listed?.clock);
+  const windowed = options && clocked;
   const pages = useInfiniteQuery({
     ...drilldownPagesQuery(dashboard, widgetId, {
       ...(windowed ? options : {}),
       ...(sort ? { sort } : {}),
+      ...(point ? { point } : {}),
     }),
-    enabled: definition.isSuccess,
+    enabled: widgets.isSuccess,
   });
 
   const columns = useMemo(
-    () => pages.data?.pages[0]?.columns ?? [],
+    () => (pages.data?.pages[0]?.columns ?? []).map(namedColumn),
     [pages.data]
   );
   const rows = useMemo(
@@ -243,17 +288,48 @@ function Rows({
     [pages.data, columns]
   );
   const shownSort = pages.data?.pages[0]?.selection.sort ?? null;
+  // INVARIANT: the column of the first sort keeps its place when the reader sorts by another one.
+  const leadKey = lead ?? (sort === null ? shownSort?.key : undefined);
+  const applied = pages.data?.pages[0]?.selection.point ?? {};
   const pageLimitReached =
     (pages.data?.pages.length ?? 0) >= MAX_PAGES && pages.hasNextPage;
 
-  if (definition.isError) {
+  const showAll = (
+    <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
+      Show all rows
+    </Button>
+  );
+  const unnarrowed =
+    unread || (point !== undefined && Object.keys(applied).length === 0);
+  const narrowed =
+    Object.keys(applied).length > 0 ? (
+      <div
+        className={cn(
+          TEXT_LABEL,
+          "flex flex-wrap items-center gap-x-3 gap-y-1"
+        )}
+      >
+        <span>
+          {rows.length === 0
+            ? `No rows where ${pointText(applied, widget, listed?.labels)}.`
+            : `Rows where ${pointText(applied, widget, listed?.labels)}`}
+        </span>
+        {showAll}
+      </div>
+    ) : unnarrowed ? (
+      <p className={TEXT_LABEL}>
+        Couldn't narrow the rows to the clicked mark, so all rows show.
+      </p>
+    ) : null;
+
+  if (widgets.isError) {
     return (
       <p role="alert" className={cn(TEXT_BODY, "text-destructive")}>
-        {refusal(definition.error, "That metric is not there.")}
+        {refusal(widgets.error, "Couldn't load the widgets.")}
       </p>
     );
   }
-  if (definition.isPending || pages.isPending)
+  if (widgets.isPending || pages.isPending)
     return <CenteredSpinner className="min-h-40" />;
   if (pages.isError && !pages.data) {
     return (
@@ -261,34 +337,43 @@ function Rows({
         <p role="alert" className={cn(TEXT_BODY, "text-destructive")}>
           {refusal(pages.error, "The metric could not be run.")}
         </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void pages.refetch()}
-        >
-          Retry
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void pages.refetch()}
+          >
+            Retry
+          </Button>
+          {point ? showAll : null}
+        </div>
       </div>
     );
   }
   if (rows.length === 0 && !pages.isFetching) {
-    return <p className={TEXT_BODY}>No data.</p>;
+    return narrowed ?? <p className={TEXT_BODY}>No data.</p>;
   }
 
   return (
     <div
       className={cn(
-        "relative flex min-w-0 flex-col",
+        "relative flex min-w-0 flex-col gap-2",
         filling ? "h-[calc(96vh-11rem)]" : "h-[60vh]"
       )}
     >
+      {narrowed}
+      {/* INVARIANT: the key changes with the narrowing, so "Show all rows" draws the rows from the top. */}
       <MetricEvidenceTable
+        key={point ? "narrowed" : "all"}
         metricKey={null}
         rows={rows}
-        columns={columns}
+        columns={leading(columns, leadKey)}
         sort={shownSort}
-        onSortChange={(key) => setSort(nextSort(shownSort, key))}
+        onSortChange={(key) => {
+          if (sort === null && shownSort) setLead(shownSort.key);
+          setSort(nextSort(shownSort, key));
+        }}
         fetchNextPage={() =>
           refusedForRebuiltSource(pages.error)
             ? pages.refetch()

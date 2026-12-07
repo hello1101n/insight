@@ -60,7 +60,7 @@ const MEDIAN_AGGREGATE_OR_NULL: &str = "quantileExactInclusiveIfOrNull";
 const RESOLVED_OBSERVATION_COLUMNS: &str = "insight_tenant_id, entity_type, source_key, measure_key, metric_date, observed_at, value, \
      subject_key, dimensions";
 
-pub(crate) const MIN_PEER_N: u32 = 5;
+pub(crate) const MIN_PEER_POOL_FOR_DISCLOSURE: u32 = 5;
 
 #[derive(Debug)]
 pub struct CompiledQuery {
@@ -1305,7 +1305,7 @@ fn push_peer_stat_selects(selects: &mut String, item_index: usize) {
         min = aliases.min,
         max = aliases.max,
         n = aliases.n,
-        min_peer_n = MIN_PEER_N,
+        min_peer_n = MIN_PEER_POOL_FOR_DISCLOSURE,
     );
 }
 
@@ -1859,7 +1859,7 @@ fn resolved_observation_from(
             scan_window_predicate(req, "obs.metric_date", "\n          ", scan, params)
         )
     };
-    let (inner_where, resolved_filter) = match person_scope {
+    let (prune_predicate, resolution_filter) = match person_scope {
         PersonScope::Requested(req) => {
             params.extend(req.entity.entity_ids());
             let date_scope = scan_of(req, params);
@@ -1931,9 +1931,9 @@ fn resolved_observation_from(
             LEFT JOIN {PERSON_MAP_RELATION} AS person_map
                 ON person_map.insight_tenant_id = toString(obs.insight_tenant_id)
                AND person_map.email = obs.entity_id
-            WHERE {inner_where}
+            WHERE {prune_predicate}
         ) AS resolved
-        WHERE {resolved_filter}
+        WHERE {resolution_filter}
         )",
         columns = RESOLVED_OBSERVATION_COLUMNS,
         qualified = qualified_resolved_columns("obs"),
@@ -3190,8 +3190,9 @@ mod tests {
             &[],
         );
         for item in 0..2 {
-            let guard =
-                format!("uniqExactIf(peer.entity_id, peer.m{item} IS NOT NULL) >= {MIN_PEER_N}");
+            let guard = format!(
+                "uniqExactIf(peer.entity_id, peer.m{item} IS NOT NULL) >= {MIN_PEER_POOL_FOR_DISCLOSURE}"
+            );
             assert_eq!(
                 query.sql.matches(&guard).count(),
                 5,

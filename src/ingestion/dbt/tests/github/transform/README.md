@@ -50,3 +50,7 @@ NULL, empty or not a UUID fails the build of the model that reads it
 (`bronze_tenant()`); with `bronze_tenant_on_invalid: warn` it builds and that
 model's `not_empty` tenant test reports the row. `test_gitlab_missing_tenant.py`
 checks the same for one GitLab model, so the suite also creates GitLab bronze.
+`test_bitbucket_missing_tenant.py` checks the Bitbucket identity inputs, so the
+suite also creates Bitbucket bronze. Warn mode does not keep the row in the
+Bitbucket identity inputs. `tenant_uuid()` casts the tenant to a UUID and stops
+the build with `CANNOT_PARSE_UUID`, as the warn-mode test states.

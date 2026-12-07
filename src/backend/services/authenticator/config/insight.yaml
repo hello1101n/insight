@@ -4,6 +4,7 @@ server:
 logging:
   default:
     console_level: info
+    file: ""
 
 gears:
   api-gateway:
@@ -93,10 +94,8 @@ gears:
         issuer_url: ""
         client_id: ""
         client_secret: ""
-        tenant_claim: "tenant_id"
         source_type: ""
         external_id_claim: "sub"
-        default_tenant_id: ""
       service_tokens:
         token_bind_addr: "0.0.0.0:8093"
         audience: "http://localhost:8093/internal/token"

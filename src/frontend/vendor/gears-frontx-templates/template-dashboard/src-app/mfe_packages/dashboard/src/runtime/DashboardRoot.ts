@@ -2,6 +2,7 @@ import { GtsPlugin } from '@gears-frontx/gts-plugin';
 import type { MfeRegistry, TypeSystemPlugin } from '@gears-frontx/mfes';
 
 import {
+  instanceOfWidget,
   LANGUAGE_PROPERTY_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
@@ -9,9 +10,10 @@ import {
   type CellFailureKind,
   type CellFailureReason,
   type Dashboard,
+  type PickedMark,
   type WidgetInstance,
 } from '../contract';
-import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
+import { CellFailure, RequestFailed, SharedRequests, formOf, runBinding, sendsRequest, type Binding, type BindingResult, type VariableValues } from './binding';
 import { withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
 import { effectiveTraits, escapeControls, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome } from './register';
@@ -29,11 +31,12 @@ export type LoadOutcome = { ok: true; dashboard: Dashboard; failed: ReadonlyMap<
 
 /**
  * What a cell shows; the root reports each change to the cell's frame. `placing`: the data is ready and the cell lays out the widget's container, still under its loader, before `render_widget` goes out.
+ * `reloading`, under `keepWhileReloading` only: the cell runs again and its widget keeps its last drawing until the new one.
  * A cannot-be-shown state names its failure `kind`, for the frame's text; `retry` is true when it came from a failed data
  * request (`RequestFailed`): the frame offers a retry.
  */
 export type CellUpdate =
-  | { state: 'loading' | 'placing' | 'shown' }
+  | { state: 'loading' | 'reloading' | 'placing' | 'shown' }
   | { state: 'cannot-be-shown'; kind: CellFailureKind; retry?: boolean }
   | { container: HTMLElement; placed: () => void };
 
@@ -63,8 +66,21 @@ export interface CellFailureReport {
   reason: CellFailureReason;
 }
 
+/** A mark a viewer picked in a cell or a larger view, as the root's pick listeners get it. */
+export interface MarkPick {
+  dashboardId: string;
+  widgetId: string;
+  role: Role;
+  mark: PickedMark;
+  /** The host answer that the drawn data came from: the response the chart's transform read. Absent for a chart with no request. */
+  answer?: unknown;
+}
+
 /** How long the root waits for a cell to take its widget's container before it sends `render_widget` anyway. */
 const PLACE_TIMEOUT_MS = 2_000;
+
+/** A drawn extension that a cell left during a reload: the next cell at its slot or its place takes it, or it unmounts. */
+type Handover = { extensionId: string; keys: readonly string[]; unmount: () => void };
 
 export interface DashboardRootOptions {
   /** Answers the root's dashboard and data requests (`fetchHost` for a same-origin API). */
@@ -88,6 +104,14 @@ export interface DashboardRootOptions {
    * so the product can report the failure. It changes nothing the viewer sees; a hook that throws gets a console line.
    */
   onFailure?: (failure: CellFailureReport) => void;
+  /**
+   * Keeps a shown dashboard on screen across a `reload()`. Its cells keep their frames until the new file loads; a cell
+   * whose widget the new file serves unchanged keeps running and keeps its drawn widget, a changed widget runs again in
+   * its frame, a removed one leaves and a new one enters. A cell that cannot be shown runs again. A drawn cell that runs
+   * again, for a changed widget of the same type or for a new variable value, keeps its drawing until the new one draws.
+   * Off by default: a reload shows the dashboard-level loader and runs every cell again.
+   */
+  keepWhileReloading?: boolean;
 }
 
 const MOUNT_TIMEOUT_MS = 30_000;
@@ -123,6 +147,7 @@ export class DashboardRoot {
   readonly registry?: MfeRegistry;
   readonly host: DashboardHost;
   readonly origin: string;
+  readonly keepWhileReloading: boolean;
   private readonly bundleIds: Set<string>;
   private readonly containers = new Map<string, HTMLElement>();
   private readonly mountWaiters = new Map<string, Set<(error?: unknown) => void>>();
@@ -139,12 +164,24 @@ export class DashboardRoot {
   /** The number of `reload` calls: a read or a load that started under an older count is superseded. */
   private reloads = 0;
   private readonly reloadListeners = new Set<() => void>();
+  private readonly pickListeners = new Set<(pick: MarkPick) => void>();
+  /** The slot each generated extension last ran for, so a pick it sends names its cell. */
+  private readonly slots = new Map<string, Omit<MarkPick, 'mark' | 'answer'>>();
+  /** The host answer each generated extension of a chart whose drill_down is host last drew, so a pick hands it over. */
+  private readonly answers = new Map<string, unknown>();
   private readonly onFailure?: (failure: CellFailureReport) => void;
+  /** The number of cells and larger views each dashboard id runs now: a kept dashboard with any keeps its extensions at a reload. */
+  private readonly liveRuns = new Map<string, number>();
+  /** The drawn extension of each cell that left during a reload, by its slot and by its place, for the cell that runs next there. */
+  private readonly handovers = new Map<string, Handover>();
+  /** The extensions whose place the new file serves with another widget type: each leaves the registry when its cell lets go of it. */
+  private readonly retyped = new Set<string>();
 
-  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure }: DashboardRootOptions) {
+  constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure, keepWhileReloading = false }: DashboardRootOptions) {
     this.host = host;
     this.origin = origin;
     this.onFailure = onFailure;
+    this.keepWhileReloading = keepWhileReloading;
     this.types = new GtsPlugin({ isolated: true });
     this.bundleIds = registerBundle(this.types);
     try {
@@ -158,6 +195,12 @@ export class DashboardRoot {
           if (this.leaving.delete(id)) return;
           // The root did not ask for this unmount: it is the fallback of a `render_widget` chain.
           this.renderFallbacks.get(id)?.();
+        },
+        picked: (id, mark) => {
+          const slot = this.slots.get(id);
+          if (!slot) return;
+          const answer = this.answers.has(id) ? { answer: this.answers.get(id) } : {};
+          for (const listener of [...this.pickListeners]) listener({ ...slot, mark, ...answer });
         },
       });
     } catch (error) {
@@ -193,20 +236,74 @@ export class DashboardRoot {
   /**
    * Reads the served file again on the next load, so an edited dashboard shows its new content and a new dashboard id
    * loads, with no page reload. It drops every load and releases the generated extensions of every dashboard; a shown
-   * `<Dashboard>` loads its dashboard again. The root keeps its registry, so no widget bundle loads again.
+   * `<Dashboard>` loads its dashboard again. The root keeps its registry, so no widget bundle loads again. Under
+   * `keepWhileReloading`, a dashboard that still runs cells keeps its extensions: its cells stay drawn, and the next
+   * release of that dashboard id unregisters them. The release of another dashboard leaves out every extension that a
+   * kept dashboard holds, and the new load of a kept dashboard releases the extensions of the widgets it no longer serves.
    */
   reload(): void {
     this.reloads += 1;
     this.file = undefined;
     this.loads.clear();
     for (const listener of [...this.reloadListeners]) listener();
-    for (const dashboardId of [...this.extensions.keys()]) void this.release(dashboardId);
+    const kept = this.keptExtensions();
+    for (const [dashboardId, ids] of [...this.extensions]) {
+      if (this.keepWhileReloading && this.liveRuns.has(dashboardId)) continue;
+      this.extensions.delete(dashboardId);
+      void this.unregister(dashboardId, [...ids].filter((id) => !kept.has(id)));
+    }
+  }
+
+  /** The extensions of every dashboard that keeps running its cells across a reload, except the dashboard `except`. */
+  private keptExtensions(except?: string): Set<string> {
+    const kept = new Set<string>();
+    if (!this.keepWhileReloading) return kept;
+    for (const [dashboardId, ids] of this.extensions) {
+      if (dashboardId !== except && this.liveRuns.has(dashboardId)) for (const id of ids) kept.add(id);
+    }
+    return kept;
+  }
+
+  /**
+   * Under `keepWhileReloading`, a dashboard kept across a reload still holds the extensions of the widgets that its new
+   * file removed. Their cells leave when the new file shows, so the root releases them now, except an extension that
+   * another kept dashboard holds.
+   */
+  private releaseRemoved(dashboardId: string, dashboard: Dashboard): void {
+    const ids = this.extensions.get(dashboardId);
+    if (!this.keepWhileReloading || !ids) return;
+    const served = new Set(dashboard.layout.cells.flatMap((cell) => [`cell:${cell.widget.id}`, ...(cell.larger_view ? [`larger_view:${cell.larger_view.id}`] : [])]));
+    const kept = this.keptExtensions(dashboardId);
+    const removed = [...ids].filter((id) => {
+      const slot = this.slots.get(id);
+      return !kept.has(id) && !(slot && served.has(`${slot.role}:${slot.widgetId}`));
+    });
+    for (const id of removed) ids.delete(id);
+    // A cell on screen whose widget changed its type keeps its drawing until the new widget draws, and then unregisters it.
+    const places = new Set(this.liveRuns.has(dashboardId) ? dashboard.layout.cells.map((cell) => instanceOfWidget(cell.widget.id)) : []);
+    for (const id of removed) {
+      const slot = this.slots.get(id);
+      if (slot?.role === 'cell' && places.has(instanceOfWidget(slot.widgetId))) this.retyped.add(id);
+    }
+    void this.unregister(dashboardId, removed.filter((id) => !this.retyped.has(id)));
+  }
+
+  private countRun(dashboardId: string, step: 1 | -1): void {
+    const count = (this.liveRuns.get(dashboardId) ?? 0) + step;
+    if (count > 0) this.liveRuns.set(dashboardId, count);
+    else this.liveRuns.delete(dashboardId);
   }
 
   /** Calls `listener` on each `reload`; returns the call that stops it. */
   onReload(listener: () => void): () => void {
     this.reloadListeners.add(listener);
     return () => this.reloadListeners.delete(listener);
+  }
+
+  /** Calls `listener` with each mark a viewer picks in a chart whose `drill_down` is `host`; returns the call that stops it. */
+  onPick(listener: (pick: MarkPick) => void): () => void {
+    this.pickListeners.add(listener);
+    return () => this.pickListeners.delete(listener);
   }
 
   /** Loads a dashboard id: the served file once until the next `reload`, then the dashboard's registrations. A failed load is retried on the next call. */
@@ -262,6 +359,7 @@ export class DashboardRoot {
       return fail(`the dashboard cannot be registered: ${String(error).split('\n').slice(0, 2).join(' ')}`);
     }
     if (!outcome.ok) return fail(outcome.problem);
+    this.releaseRemoved(dashboardId, outcome.dashboard);
     // Each failed widget is reported once, by its cell, when the cell runs. The cells run the copies read on load.
     return { ok: true, dashboard: outcome.dashboard, failed: outcome.failed };
   }
@@ -279,9 +377,16 @@ export class DashboardRoot {
   release(dashboardId: string): Promise<void> {
     const ids = this.extensions.get(dashboardId);
     this.extensions.delete(dashboardId);
+    return this.unregister(dashboardId, [...(ids ?? [])]);
+  }
+
+  /** Unregisters these generated extensions of a dashboard after an earlier release of that dashboard ends. */
+  private unregister(dashboardId: string, ids: readonly string[]): Promise<void> {
     const before = this.releasing.get(dashboardId) ?? Promise.resolve();
     const done = before.then(async () => {
-      for (const id of ids ?? []) {
+      for (const id of ids) {
+        this.answers.delete(id);
+        this.slots.delete(id);
         this.leaving.add(id);
         await this.registry?.unregisterExtension(id).catch(() => undefined);
         this.leaving.delete(id);
@@ -345,11 +450,19 @@ export class DashboardRoot {
     let requestFailed = false;
     /** The held shared answer the newest run awaits; a new run clears it. */
     let awaited: Promise<unknown> | undefined;
+    let drawn = false;
     let current = values;
     let extensionId: string | undefined;
     const registry = this.registry;
     const typeId = typeOfWidget(widget.id);
+    const keys = [`${dashboardId}\n${role}\n${widget.id}`, `${dashboardId}\n${role}\n~${instanceOfWidget(widget.id)}`];
+    // INVARIANT: React runs the cleanup of the previous run of a cell and this run in one task. The claim comes before the microtask that unmounts.
+    let handover = keys.map((key) => this.handovers.get(key)).find((each) => each !== undefined);
+    if (handover) this.dropHandover(handover);
     const fail = (kind: CellFailureKind, problem: string, request = false) => {
+      handover?.unmount();
+      handover = undefined;
+      drawn = false;
       if (!deliver) ended = true;
       if (!live) return;
       console.error(`[dashboard] ${escapeControls(`dashboard ${dashboardId}, widget ${widget.id} (${typeId}), ${role}: ${problem}`)}`);
@@ -362,7 +475,8 @@ export class DashboardRoot {
       }
     };
     const binding = this.bindingOf(widget, failure);
-    update({ state: !failure && binding && formOf(binding) !== 'static' ? 'loading' : 'shown' });
+    update({ state: !sendsRequest(binding) ? 'shown' : handover ? 'reloading' : 'loading' });
+    this.countRun(dashboardId, 1);
 
     const run = async () => {
       if (!registry) return fail('registration', 'the widgets domain was rejected at start');
@@ -394,10 +508,26 @@ export class DashboardRoot {
         return fail('registration', render ? `the render fails ${renderType}: ${problem}` : `the render cannot be read: ${problem}`);
       }
       const id = extensionIdOf(widget.id, role, entry);
+      const adopted = handover?.extensionId === id;
+      const drawing = handover && this.containers.get(handover.extensionId);
+      if (handover && !adopted && !drawing) {
+        handover.unmount();
+        handover = undefined;
+        if (sendsRequest(binding)) update({ state: 'loading' });
+      }
+      drawn = adopted;
+      // INVARIANT: a cell that mounted again after the handover has no container. This gives it the container that holds the drawing.
+      if (drawing) update({ container: drawing, placed: () => undefined });
+      // The drawing of another extension stays until this widget draws.
+      if (adopted) {
+        extensionId = id;
+        handover = undefined;
+      }
       // Extension ids do not depend on the dashboard: a widget named by two dashboards waits for every running release.
       await Promise.all(this.releasing.values());
       if (!live) return;
       extensionId = id;
+      this.slots.set(id, { dashboardId, widgetId: widget.id, role });
       try {
         if (!registry.getExtension(id)) await registry.registerExtension({ id, domain: WIDGETS_DOMAIN_ID, entry });
         let ids = this.extensions.get(dashboardId);
@@ -407,7 +537,7 @@ export class DashboardRoot {
         return fail('mount', `the generated extension is rejected: ${String(error)}`);
       }
       if (!live) return;
-      const mounted = new Promise<void>((resolve, reject) => {
+      const mount = () => new Promise<void>((resolve, reject) => {
         // Each run waits on its own: a re-run of the same extension never takes over an earlier run's waiter.
         const waiters = this.mountWaiters.get(id) ?? new Set<(error?: unknown) => void>();
         this.mountWaiters.set(id, waiters);
@@ -419,8 +549,9 @@ export class DashboardRoot {
           else resolve();
         };
         waiters.add(waiter);
+        registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
       });
-      registry.executeActionsChain({ action: { type: registry.typeSystem.resolveMountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
+      const mounted = adopted ? Promise.resolve() : mount();
       // The binding runs while the widget mounts; the root sends nothing before both have finished.
       latest = start(current);
       try {
@@ -436,7 +567,24 @@ export class DashboardRoot {
         token += 1;
         fail('render_widget', problem);
       };
-      deliver = (data, run) => this.deliverCell({ id, widget, role, binding, dataType, render, registry, data, isCurrent: () => live && run === token, fail, fellBack, update });
+      const report = (change: CellUpdate) => {
+        const before = handover && this.containers.get(handover.extensionId);
+        // The new widget draws at the size of the slot, hidden under the drawing it replaces.
+        if (before && 'container' in change) {
+          before.style.position = 'absolute';
+          before.style.inset = '0';
+          change.container.style.visibility = 'hidden';
+        }
+        if ('state' in change && change.state === 'shown') {
+          drawn = true;
+          before?.remove();
+          handover?.unmount();
+          handover = undefined;
+          this.containers.get(id)?.style.removeProperty('visibility');
+        }
+        update(change);
+      };
+      deliver = (data, run) => this.deliverCell({ id, widget, role, binding, dataType, render, registry, data, isCurrent: () => live && run === token, fail, fellBack, update: report });
       // A re-run during the mount replaced `latest`: the newest run delivers.
       await deliver(latest!.data, latest!.run);
     };
@@ -458,19 +606,32 @@ export class DashboardRoot {
 
     return {
       leave: () => {
+        if (live) this.countRun(dashboardId, -1);
         live = false;
+        handover?.unmount();
+        handover = undefined;
         if (!registry || !extensionId) return;
-        this.renderFallbacks.delete(extensionId);
-        this.leaving.add(extensionId);
-        registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: extensionId, history: 'none' } } });
+        const id = extensionId;
+        this.renderFallbacks.delete(id);
+        const unmount = () => {
+          if (this.retyped.delete(id)) return void this.unregister(dashboardId, [id]);
+          this.leaving.add(id);
+          registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
+        };
+        if (!this.keepWhileReloading || !drawn) return unmount();
+        const left: Handover = { extensionId: id, keys, unmount };
+        for (const key of keys) this.handovers.set(key, left);
+        queueMicrotask(() => {
+          if (this.dropHandover(left)) unmount();
+        });
       },
       rerun: (next) => {
         current = next;
         // A cell with no request, or one that failed before its extension was ready, has nothing to re-run; a cell
         // whose binding has not started yet starts it with `current`.
-        if (!live || ended || !binding || formOf(binding) === 'static' || latest === undefined) return;
+        if (!live || ended || !sendsRequest(binding) || latest === undefined) return;
         latest = start(next);
-        update({ state: 'loading' });
+        update({ state: this.keepWhileReloading && drawn ? 'reloading' : 'loading' });
         if (deliver) void deliver(latest.data, latest.run);
       },
       ended: () => ended,
@@ -478,6 +639,13 @@ export class DashboardRoot {
       waitsOn: (answer) => awaited === answer,
       source: binding && formOf(binding) === 'shared' ? (binding as { source: string }).source : undefined,
     };
+  }
+
+  /** Removes a handover from each key it is still under; true when it was under one. */
+  private dropHandover(handover: Handover): boolean {
+    const held = handover.keys.filter((key) => this.handovers.get(key) === handover);
+    for (const key of held) this.handovers.delete(key);
+    return held.length > 0;
   }
 
   /** Stamps a binding run's data and sends `render_widget`, unless a newer run or the cell's leave made the run stale. */
@@ -509,9 +677,11 @@ export class DashboardRoot {
     update: (change: CellUpdate) => void;
   }): Promise<void> {
     let payload: Record<string, unknown> = { render, ...(typeof widget.title === 'string' && widget.title.trim() ? { title: widget.title } : {}) };
+    let answer: unknown;
     try {
       const result = await data;
       if (result.dropped || !isCurrent()) return;
+      answer = result.response;
       if (binding && dataType) {
         if (result.data === null || typeof result.data !== 'object' || Array.isArray(result.data)) throw new CellFailure('data', `the transform result is not an object`);
         // The stamp is the data's only identity: a result that names its own GTS id or schema would register under it unchecked.
@@ -541,6 +711,8 @@ export class DashboardRoot {
     }
     if (!isCurrent()) return;
     this.renderFallbacks.set(id, () => fellBack('the render_widget chain ended in fallback or timed out'));
+    // The answer goes with the payload that draws from it, so a pick names the data its mark stands on.
+    if (render.drill_down === 'host' && answer !== undefined) this.answers.set(id, answer);
     registry.executeActionsChain({
       action: { type: RENDER_WIDGET_ACTION_ID, target: id, payload },
       fallback: { action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } },

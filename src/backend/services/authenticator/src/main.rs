@@ -87,7 +87,7 @@ async fn main() -> Result<()> {
     if cli.print_config {
         println!(
             "Effective configuration:\n{}",
-            config::redacted_yaml(&config)?
+            insight_print_config::redacted_yaml(&config)?
         );
         return Ok(());
     }

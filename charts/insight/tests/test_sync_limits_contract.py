@@ -45,7 +45,8 @@ def templates(chart: dict[tuple[str, str], dict], workflow: str) -> dict[str, di
 def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, dict]) -> None:
     default = charts["defaults"]
     pipeline = templates(default, "ingestion-pipeline")
-    assert all("synchronization" not in spec for spec in pipeline.values())
+    assert pipeline["pipeline"]["synchronization"]["mutexes"] == [{"name": "{{inputs.parameters.connection_name}}"}]
+    assert "synchronization" not in pipeline["transform"]
     assert ("WorkflowTemplate", "stage-admission") not in default
     groups = {
         "transform-jira-staging": "staging",
@@ -68,12 +69,18 @@ def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, 
     assert templates(default, "identity-seed-run")["run"]["synchronization"]["mutexes"] == [{"name": "ch-identity"}]
 
 
-def test_bronze_and_checks_run_without_argo_synchronization(charts: dict[str, dict]) -> None:
+def test_bronze_and_checks_do_not_acquire_a_second_connection_lock(charts: dict[str, dict]) -> None:
     for chart in charts.values():
         bronze = templates(chart, "airbyte-sync")
         pipeline = templates(chart, "ingestion-pipeline")["pipeline"]
         sync = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "sync")
         assert sync["templateRef"] == {"name": "airbyte-sync", "template": "main"}
+        transform = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "transform")
+        assert "tasks.sync.outputs.parameters.sync_admission" in transform["when"]
+        assert (
+            "steps.resolve-connection-by-name.outputs.parameters.sync_admission"
+            in bronze["main"]["steps"][1][0]["when"]
+        )
         assert "synchronization" not in templates(chart, "connector-checks")["run"]
         assert ("ConfigMap", "insight-sync" + "-limits") not in chart
         assert all("synchronization" not in spec for spec in bronze.values())
@@ -154,6 +161,7 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         "nodeSelector": {},
         "tolerations": [],
         "pendingMaxAgeSeconds": 1800,
+        "unschedulableSeconds": 300,
         "waitLimitSeconds": 21600,
         "requests": {
             "orchestrator": {"cpu": "1", "memory": "2Gi"},
@@ -181,6 +189,8 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         f"ingestion.airbyteSync.capacityCheck.tolerations={json.dumps(tolerations)}",
         "--set",
         "ingestion.airbyteSync.capacityCheck.pendingMaxAgeSeconds=300,ingestion.airbyteSync.capacityCheck.waitLimitSeconds=900",
+        "--set",
+        "ingestion.airbyteSync.capacityCheck.unschedulableSeconds=180",
     )
     separate_release = render("--set-string", "fullnameOverride=another")
     assert ("Lease", "another-airbyte-capacity") in separate_release and ("Lease", lease) not in separate_release
@@ -191,6 +201,7 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         assert settings["nodeSelector"] == {"pool": "jobs"}
         assert settings["tolerations"] == tolerations
         assert settings["pendingMaxAgeSeconds"] == 300
+        assert settings["unschedulableSeconds"] == 180
         assert settings["waitLimitSeconds"] == 900
         assert settings["requests"]["source"] == {"cpu": "1500m", "memory": "2Gi"}
     connector_config = yaml.safe_load(
@@ -577,6 +588,28 @@ def test_capacity_rbac_grants_the_launch_steps_only_nodes_and_allowlisted_pods()
             assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": role_name}
 
 
+def test_resolver_can_list_workflows_and_patch_only_the_admission_annotation() -> None:
+    chart = render()
+    account = "contract-sync-admission"
+    resolver = templates(chart, "airbyte-sync")["resolve-connection-by-name"]
+    assert resolver["serviceAccountName"] == account
+    assert chart["Role", account]["rules"] == [
+        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["get", "list", "patch"]},
+        {"apiGroups": ["argoproj.io"], "resources": ["workflowtaskresults"], "verbs": ["create", "patch"]},
+    ]
+    assert chart["RoleBinding", account]["subjects"] == [
+        {"kind": "ServiceAccount", "name": account, "namespace": "default"}
+    ]
+    assert {"kind": "ServiceAccount", "name": account, "namespace": "default"} in chart[
+        "RoleBinding", "contract-airbyte-auth-reader"
+    ]["subjects"]
+    policy = chart["ValidatingAdmissionPolicy", "contract-airbyte-trigger.default"]["spec"]
+    assert "system:serviceaccount:default:contract-sync-admission" in str(policy["matchConditions"])
+    variables = {variable["name"]: variable["expression"] for variable in policy["variables"]}
+    assert 'variables.resolver ? ["insight.cyberfabric.com/sync-admission"]' in variables["allowed"]
+    assert "resolve-connection-by-name" in policy["validations"][0]["expression"]
+
+
 def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     name = "contract-airbyte-trigger.default"
     resources = render()
@@ -587,6 +620,28 @@ def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     assert resources[policy]["spec"]["failurePolicy"] == "Fail"
     assert "authentication.kubernetes.io/pod-name" in str(resources[policy]["spec"]["variables"])
     assert "workflows" in resources[policy]["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
+
+
+def test_connectors_workflow_admission_uses_the_reconcile_account() -> None:
+    resources = render()
+    name = "contract-connectors-workflows.default"
+    policy = resources["ValidatingAdmissionPolicy", name]["spec"]
+    binding = resources["ValidatingAdmissionPolicyBinding", name]["spec"]
+    account = resources["CronWorkflow", "contract-reconcile-loop"]["spec"]["workflowSpec"]["serviceAccountName"]
+
+    assert binding == {"policyName": name, "validationActions": ["Deny"]}
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "apiVersions": ["v1alpha1"],
+            "operations": ["CREATE", "UPDATE"],
+            "resources": ["workflows"],
+        }
+    ]
+    assert 'request.namespace == "default"' in policy["matchConditions"][0]["expression"]
+    assert '"system:serviceaccount:default:contract-connectors"' in policy["matchConditions"][0]["expression"]
+    assert f'object.spec.serviceAccountName == "{account}"' in policy["validations"][0]["expression"]
 
 
 @pytest.mark.parametrize("key", ["managePlatformAccess", "airbyteSync.allowWorkflowPatchWithoutPolicy"])

@@ -4,7 +4,10 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::MetricQueryError;
+use super::agg::{Agg, aggregation};
 use super::filter::{Filter, FilterBind};
+use super::label::FieldLabel;
+use super::money::{Money, whole_units};
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
@@ -76,7 +79,7 @@ pub(super) struct Field {
     #[serde(default)]
     pub(super) column: Option<String>,
     pub(super) r#type: FieldType,
-    #[serde(default)]
+    #[serde(flatten, deserialize_with = "aggregation")]
     pub(super) agg: Option<Agg>,
     pub(super) as_name: String,
     #[serde(default)]
@@ -93,9 +96,23 @@ pub(super) struct Field {
     pub(super) exact: bool,
     #[serde(default)]
     pub(super) unit: Option<Unit>,
+    #[serde(default)]
+    pub(super) label: Option<FieldLabel>,
+    #[serde(default)]
+    pub(super) money: Option<Money>,
+    #[serde(default = "zero_fill")]
+    pub(super) zero_fill: bool,
+}
+
+fn zero_fill() -> bool {
+    true
 }
 
 impl Field {
+    pub(super) fn measures(&self) -> bool {
+        self.agg.is_some() || self.divide.is_some()
+    }
+
     pub(super) fn reads(&self) -> Option<&str> {
         self.declared.as_deref()
     }
@@ -139,15 +156,37 @@ impl Field {
             return FieldType::Float;
         }
 
-        match (self.agg, read) {
-            (Some(Agg::Count), _) | (Some(Agg::Sum), FieldType::Int | FieldType::String) => {
-                FieldType::Int
+        let result = match (self.agg, read) {
+            (Some(Agg::Count | Agg::CountDistinct), _)
+            | (Some(Agg::Sum), FieldType::Int | FieldType::String) => FieldType::Int,
+
+            (Some(Agg::Avg | Agg::Percentile(_)), _) | (Some(Agg::Sum), FieldType::Float) => {
+                FieldType::Float
             }
 
-            (Some(Agg::Avg), _) | (Some(Agg::Sum), FieldType::Float) => FieldType::Float,
+            (Some(Agg::Min | Agg::Max | Agg::Last) | None, declared) => declared,
+        };
+        self.shown_type(result)
+    }
 
-            (Some(Agg::Min | Agg::Max) | None, declared) => declared,
+    pub(super) fn shown_type(&self, read: FieldType) -> FieldType {
+        if self.in_cents() && read != FieldType::String {
+            FieldType::Float
+        } else {
+            read
         }
+    }
+
+    pub(super) fn in_whole_units(&self, expression: String) -> String {
+        if self.in_cents() {
+            whole_units(&expression)
+        } else {
+            expression
+        }
+    }
+
+    fn in_cents(&self) -> bool {
+        self.money.as_ref().is_some_and(Money::cents)
     }
 
     pub(super) fn conditions(&self) -> &[Filter] {
@@ -178,6 +217,7 @@ impl Field {
         &self,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
+        clock: Option<&str>,
         binds: &mut Vec<FilterBind>,
     ) -> Result<String, MetricQueryError> {
         if self.agg == Some(Agg::Count) && self.reads_nothing() {
@@ -190,11 +230,7 @@ impl Field {
         let read = self.read(over, qualifier, binds)?;
         let condition = self.condition(over, qualifier, binds)?;
 
-        Ok(match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
-        })
+        self.aggregated_if(read, condition.as_deref(), clock)
     }
 
     pub(super) fn read(
@@ -223,13 +259,14 @@ impl Field {
         };
 
         let matched = selector.r#type.extract("x", key)?;
-        binds.push(selector.bind(selected)?);
+        let bound = selector.bind(selected)?;
+        let compared = selector.compare(&matched, "?");
+        binds.push(bound);
 
         // ClickHouse refuses `Array(String)` inside a `Nullable`, and an
         // ingested JSON column may be declared `Nullable(String)`.
         let element = format!(
-            "arrayFirst(x -> {matched} {} ?, JSONExtractArrayRaw(ifNull({}, '')))",
-            selector.op.sql(),
+            "arrayFirst(x -> {compared}, JSONExtractArrayRaw(ifNull({}, '')))",
             source.payload_sql(qualifier)?
         );
 
@@ -302,12 +339,22 @@ impl Field {
         ))
     }
 
-    pub(super) fn aggregated_if(&self, read: String, condition: Option<String>) -> String {
-        match (self.agg, condition) {
-            (Some(agg), Some(condition)) => format!("{}If({read}, {condition})", agg.sql()),
-            (Some(agg), None) => format!("{}({read})", agg.sql()),
-            (None, _) => read,
-        }
+    pub(super) fn aggregated_if(
+        &self,
+        read: String,
+        condition: Option<&str>,
+        clock: Option<&str>,
+    ) -> Result<String, MetricQueryError> {
+        let Some(agg) = self.agg else {
+            return Ok(read);
+        };
+
+        agg.call(&read, condition, clock)
+            .ok_or_else(|| MetricQueryError::LastWithoutClock(self.as_name.clone()))
+    }
+
+    pub(super) fn zero_when_empty(&self) -> bool {
+        self.zero_fill && self.divide.is_none() && self.agg.is_some_and(Agg::zero_without_rows)
     }
 }
 
@@ -410,35 +457,6 @@ impl FieldType {
         }
 
         Ok(format!("{function}({payload}{keys})"))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Agg {
-    Count,
-    Sum,
-    Avg,
-    Min,
-    Max,
-}
-
-impl Agg {
-    pub(super) fn arithmetic(self) -> bool {
-        match self {
-            Self::Sum | Self::Avg => true,
-            Self::Count | Self::Min | Self::Max => false,
-        }
-    }
-
-    pub(super) fn sql(self) -> &'static str {
-        match self {
-            Self::Count => "count",
-            Self::Sum => "sum",
-            Self::Avg => "avg",
-            Self::Min => "min",
-            Self::Max => "max",
-        }
     }
 }
 

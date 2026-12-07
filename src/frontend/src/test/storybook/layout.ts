@@ -44,6 +44,31 @@ export function expectHorizontallyContained(
   }
 }
 
+export function expectReachableByScrolling(
+  container: Element,
+  element: Element,
+  describe: string
+): void {
+  const SLACK_PX = 1;
+  for (
+    let node: Element | null = element;
+    node && container.contains(node);
+    node = node.parentElement
+  ) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) {
+      node.scrollTop = node.scrollHeight;
+    }
+  }
+  const box = container.getBoundingClientRect();
+  const inner = element.getBoundingClientRect();
+  if (inner.bottom <= box.bottom + SLACK_PX) return;
+  throw new Error(
+    `${describe} stays below its container with every scrollable ancestor ` +
+      `scrolled to the end: container y ${box.top}–${box.bottom}, ` +
+      `element y ${inner.top}–${inner.bottom}`
+  );
+}
+
 export function expectHorizontallyCentred(
   container: Element,
   child: Element,

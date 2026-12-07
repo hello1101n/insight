@@ -108,6 +108,7 @@ impl TestHarness {
 
     async fn put_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("PUT")
             .uri(path)
             .header("content-type", "application/json")
@@ -128,6 +129,7 @@ impl TestHarness {
 
     async fn post_json(&self, path: &str, body: serde_json::Value) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(path)
             .header("content-type", "application/json")
@@ -211,6 +213,7 @@ impl TestHarness {
 
     async fn get_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -228,6 +231,7 @@ impl TestHarness {
 
     async fn delete_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("DELETE")
             .uri(path)
             .body(Body::empty())
@@ -245,6 +249,7 @@ impl TestHarness {
 
     async fn list_json(&self, path: &str) -> TestResponse {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("GET")
             .uri(path)
             .body(Body::empty())
@@ -779,6 +784,53 @@ async fn a_widget_a_dashboard_holds_is_kept_and_the_dashboard_named() {
 
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     assert!(refused.json().await.to_string().contains("Engineering"));
+}
+
+#[tokio::test]
+async fn a_board_stored_with_an_item_field_this_version_does_not_read_loads_saves_and_resizes() {
+    let definitions = Arc::new(MemoryDefinitions::new());
+    let harness = TestHarness::build(
+        true,
+        &(Arc::clone(&definitions) as Arc<dyn DefinitionStore>),
+    );
+    let chain = harness.seed_chain().await;
+    let board = DefinitionId::parse("stored_board")
+        .unwrap_or_else(|error| panic!("the fixture id parses: {error}"));
+    let label = DefinitionLabel::parse("Stored board")
+        .unwrap_or_else(|error| panic!("the fixture name parses: {error}"));
+    let stored = json!({
+        "title": "Stored board",
+        "items": [{ "widget": chain.widget, "note": "kept" }]
+    });
+    definitions
+        .create(DefinitionKind::Dashboard, &board, &label, &stored)
+        .await
+        .unwrap_or_else(|error| panic!("the stored board is written: {error}"));
+
+    let loaded = harness.get_json("/v1/dashboards/stored_board").await;
+    assert_eq!(loaded.status(), StatusCode::OK);
+    assert_eq!(loaded.json().await["body"], stored);
+
+    let saved = harness
+        .replaced("dashboards", "stored_board", "Stored board", stored)
+        .await;
+    assert_eq!(saved.status(), StatusCode::NO_CONTENT, "save again");
+
+    let resized = json!({
+        "title": "Stored board",
+        "items": [{ "widget": chain.widget, "note": "kept", "size": "large" }]
+    });
+    let saved = harness
+        .replaced(
+            "dashboards",
+            "stored_board",
+            "Stored board",
+            resized.clone(),
+        )
+        .await;
+    assert_eq!(saved.status(), StatusCode::NO_CONTENT, "resize");
+    let read = harness.get_json("/v1/dashboards/stored_board").await;
+    assert_eq!(read.json().await["body"], resized);
 }
 
 #[tokio::test]

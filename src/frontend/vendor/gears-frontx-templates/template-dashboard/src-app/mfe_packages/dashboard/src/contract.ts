@@ -24,7 +24,8 @@ type DurationUnit = 'ms' | 's' | 'min' | 'h' | 'd';
  * How a widget formats the numbers it shows. percent 0.25 means 25%. `decimals` is the exact number of fraction
  * digits; `unit_label` is a unit word after a number; `currency` is an ISO 4217 code. A `compound` duration shows its
  * two largest whole parts (52 h is 2d 4h), so it takes no `decimals`; with `compound_from` it shows that part and the
- * next one only (52 h from h is 52h).
+ * next one only (52 h from h is 52h); with `compound_max` no part is larger than that one (52 h up to h is 52h, and
+ * 400 s is still 6m 40s).
  */
 export type ValueFormat =
   | ({ decimals?: number } & (
@@ -33,7 +34,8 @@ export type ValueFormat =
       | { value_type: 'duration'; unit: DurationUnit; compound?: false }
       | { value_type: 'currency'; currency: string }
     ))
-  | { value_type: 'duration'; unit: DurationUnit; compound: true; compound_from?: Exclude<DurationUnit, 'ms'>; decimals?: never };
+  | { value_type: 'duration'; unit: DurationUnit; compound: true; compound_from?: Exclude<DurationUnit, 'ms'>; compound_max?: never; decimals?: never }
+  | { value_type: 'duration'; unit: DurationUnit; compound: true; compound_max: Exclude<DurationUnit, 'ms'>; compound_from?: never; decimals?: never };
 
 // @cpt-dod:cpt-frontx-dashboard-dod-widget-contract-base:p1
 /** A widget instance as embedded in a cell: the widget base fields. A concrete widget type closes `render`, through its own render type or inline. */
@@ -43,6 +45,11 @@ export interface WidgetInstance {
   title?: string;
   /** A short text in a badge beside the cell's actions; without it the header shows the title alone. */
   description?: string;
+  subtitle?: string;
+  /** How the frame draws a title too long for one line: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
+  title_overflow?: 'wrap' | 'truncate';
+  /** How the frame draws a subtitle too long for its lines: `clamp` (when absent) on at most two lines with a control that shows the rest; `truncate` on one line cut with an ellipsis. */
+  subtitle_overflow?: 'clamp' | 'truncate';
   render: Record<string, unknown>;
   /** Data widgets only. */
   value_format?: ValueFormat;
@@ -90,18 +97,36 @@ export interface RenderWidgetPayload<TRender = Record<string, unknown>, TData = 
   data?: TData;
 }
 
+/**
+ * A mark a viewer picked in a chart whose render sets `drill_down` to `host`: the row of the chart's values table the
+ * mark stands for, the row its data view would open.
+ */
+export interface PickedMark {
+  /** The row of the values table: a category or x place, a slice, a tile, a heatmap cell, a stage, a spoke or a step. */
+  row: number;
+  /** The index of the delivered series when the mark is one series' own, as a bar or a scatter point is; absent for a whole row. */
+  series?: number;
+  /** The row's delivered values, in the order of the data view's columns. */
+  values: (string | number | null)[];
+}
+
 export const DASHBOARD_TYPE_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~';
 export const WIDGET_BASE_TYPE_ID = 'gts.frontx.dashboard.widget.widget.v1~';
 export const REQUEST_TYPE_ID = 'gts.frontx.dashboard.widget.request.v1~';
 export const DATA_WIDGET_TYPE_ID = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~';
 export const WIDGET_DATA_BASE_ID = 'gts.frontx.dashboard.widget_data.widget_data.v1~';
 export const RENDER_WIDGET_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~';
+/** The action a widget sends to the `widgets` domain when a viewer picks a mark of a chart whose `drill_down` is `host`. */
+export const PICK_MARK_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.pick_mark.v1~';
 export const WIDGET_EXT_TYPE_ID = 'gts.frontx.mfes.ext.extension.v1~frontx.dashboard.mfe.widget_ext.v1~';
 export const WIDGETS_DOMAIN_ID = 'gts.frontx.mfes.ext.domain.v1~frontx.dashboard.mfe.widgets.v1';
 export const ENTRY_MF_TYPE_ID = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~';
 /** The FrontX theme and language shared properties the `widgets` domain shares; every widget entry requires both. */
 export const THEME_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 export const LANGUAGE_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
+
+/** The instance segment of a widget id: the part after its last `~`. A widget that keeps it under another type is the same widget, retyped. */
+export const instanceOfWidget = (widgetId: string) => widgetId.slice(widgetId.lastIndexOf('~') + 1);
 
 /** Host theme ids whose palette is dark; any other id maps to the kit's light scope. */
 export const DARK_THEMES = new Set(['dark', 'dracula', 'dracula-large']);

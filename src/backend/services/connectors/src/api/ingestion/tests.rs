@@ -1,6 +1,9 @@
 use chrono::{DateTime, Duration, TimeZone as _, Utc};
 
-use super::{Grain, MAX_POINTS, Series, Window, aggregation_settings, intensity_sql, parse_scope};
+use super::{
+    BronzeDatabase, Grain, MAX_POINTS, Series, Window, aggregation_settings, intensity_sql,
+    parse_scope,
+};
 
 fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(year, month, day, hour, minute, 0)
@@ -49,7 +52,7 @@ fn series_set_is_closed() {
 fn scope_must_be_a_bronze_slug() {
     assert_eq!(
         parse_scope(Some("bronze_bamboohr")).ok(),
-        Some(Some("bronze_bamboohr".to_owned())),
+        Some(Some(BronzeDatabase("bronze_bamboohr".to_owned()))),
     );
     assert_eq!(parse_scope(None).ok(), Some(None));
     assert_eq!(parse_scope(Some("")).ok(), Some(None));
@@ -270,9 +273,9 @@ mod envelopes {
     #[test]
     fn a_read_failure_leaks_nothing_about_the_warehouse() {
         let secret = "Code: 60. DB::Exception: Table bronze_x.y does not exist on ch-node-3";
-        let envelope = problem(read_error(clickhouse::error::Error::Custom(
-            secret.to_owned(),
-        )))
+        let envelope = problem(read_error(
+            clickhouse::error::Error::Custom(secret.to_owned()).into(),
+        ))
         .unwrap_or_default();
 
         assert_eq!(
@@ -321,6 +324,7 @@ fn the_echoed_window_is_the_shape_the_chart_parses_back() {
 
 mod capacity {
     use axum::http::StatusCode;
+    use tokio::sync::Semaphore;
     use toolkit_canonical_errors::Problem;
 
     use super::super::{ACQUIRE_TIMEOUT, MAX_CONCURRENT_READS, acquire_read_permit, read_busy};
@@ -342,28 +346,31 @@ mod capacity {
 
     #[tokio::test(start_paused = true)]
     async fn the_ceiling_refuses_rather_than_queueing_without_end() {
+        let slots = Semaphore::new(MAX_CONCURRENT_READS);
         let mut held = Vec::new();
         for slot in 0..MAX_CONCURRENT_READS {
-            let permit = acquire_read_permit().await;
+            let permit = acquire_read_permit(&slots).await;
             assert!(permit.is_ok(), "slot {slot} inside the ceiling was refused");
             held.push(permit.ok());
         }
 
         assert!(
-            acquire_read_permit().await.is_err(),
+            acquire_read_permit(&slots).await.is_err(),
             "a read past the ceiling was admitted"
         );
 
         held.pop();
         assert!(
-            acquire_read_permit().await.is_ok(),
+            acquire_read_permit(&slots).await.is_ok(),
             "a returned permit did not free a slot"
         );
     }
 }
 
 mod plan {
-    use super::super::{Grain, IngestionIntensityQuery, IntensityPlan, Series, Window};
+    use super::super::{
+        BronzeDatabase, Grain, IngestionIntensityQuery, IntensityPlan, Series, Window,
+    };
     use super::{at, noon};
 
     fn query(
@@ -407,7 +414,7 @@ mod plan {
         assert_eq!(plan.as_ref().ok().map(|p| p.series), Some(Series::Stream));
         assert_eq!(
             plan.ok().and_then(|p| p.scope),
-            Some("bronze_bamboohr".to_owned()),
+            Some(BronzeDatabase("bronze_bamboohr".to_owned())),
         );
     }
 

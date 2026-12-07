@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde::Serialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::employee_id::RosterEmployeeIds;
@@ -9,39 +10,39 @@ use super::people::{self, PersonChange};
 use super::resolution::EXCLUDED_PERSON;
 use super::roster::RosterSource;
 use super::seed::{
-    IdentityInputRow, KnownBinding, PersonAssignment, ResolveOutcome, SeedObservationRow,
-    SeedProfile, SourceAccountKey, assignments_to_rows, build_profiles, group_by_email,
-    resolve_assignments,
+    IdentityInputRow, KnownBinding, NormalizedEmail, PersonAssignment, ResolveOutcome,
+    SeedObservationRow, SeedProfile, SourceAccountKey, assignments_to_rows, build_profiles,
+    group_by_email, resolve_assignments,
 };
 
 #[async_trait]
 pub trait IdentityInputsReader {
-    async fn stream(&self, tenant_id: Uuid) -> anyhow::Result<Vec<IdentityInputRow>>;
+    async fn stream(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<IdentityInputRow>>;
 }
 
 #[async_trait]
 pub trait SeedStore {
     async fn known_account_bindings(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>>;
 
     async fn latest_email_to_person(
         &self,
-        tenant_id: Uuid,
-    ) -> anyhow::Result<HashMap<String, Uuid>>;
+        ctx: &SecurityContext,
+    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>>;
 
     /// The latest employee ID that the roster source states for each person,
     /// as `(employee_id, person_id)` pairs.
     async fn roster_employee_ids(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         roster: &RosterSource,
     ) -> anyhow::Result<Vec<(String, Uuid)>>;
 
     async fn apply(
         &self,
-        tenant_id: Uuid,
+        ctx: &SecurityContext,
         author_person_id: Uuid,
         rows: &[SeedObservationRow],
         people: &[PersonChange],
@@ -49,10 +50,34 @@ pub trait SeedStore {
     ) -> anyhow::Result<ApplyCounts>;
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgChartRefresh {
+    Rebuilt {
+        rows: u64,
+    },
+    /// No `persons` row of the tenant changed after the last rebuild.
+    Skipped,
+}
+
+impl OrgChartRefresh {
+    #[must_use]
+    pub fn rows_rebuilt(self) -> u64 {
+        match self {
+            Self::Rebuilt { rows } => rows,
+            Self::Skipped => 0,
+        }
+    }
+
+    #[must_use]
+    pub fn skipped(self) -> bool {
+        matches!(self, Self::Skipped)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApplyCounts {
     pub observations_inserted: u64,
-    pub org_chart_rows_rebuilt: u64,
+    pub org_chart: OrgChartRefresh,
     pub people_opened: u64,
     pub people_closed: u64,
     pub people_unchanged: u64,
@@ -80,6 +105,7 @@ pub struct SeedSummary {
     pub skipped_no_source_id: usize,
     pub observations_inserted: u64,
     pub org_chart_rows_rebuilt: u64,
+    pub org_chart_skipped: bool,
     pub known_binding_conflicts: usize,
     pub operator_settled_groups: usize,
     pub skipped_contested_email: usize,
@@ -91,7 +117,7 @@ pub struct SeedSummary {
 pub async fn seed_from_rows<S>(
     rows: Vec<IdentityInputRow>,
     store: &S,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     author_person_id: Uuid,
     roster: Option<&RosterSource>,
     mint: impl FnMut() -> Uuid,
@@ -104,11 +130,11 @@ where
     warn_if_roster_spans_instances(&profiles, roster);
 
     let groups = group_by_email(profiles);
-    let known = store.known_account_bindings(tenant_id).await?;
-    let email_to_person = store.latest_email_to_person(tenant_id).await?;
+    let known = store.known_account_bindings(ctx).await?;
+    let email_to_person = store.latest_email_to_person(ctx).await?;
     let employee_ids = match roster {
         Some(roster) => {
-            RosterEmployeeIds::from_pairs(store.roster_employee_ids(tenant_id, roster).await?)
+            RosterEmployeeIds::from_pairs(store.roster_employee_ids(ctx, roster).await?)
         }
         None => RosterEmployeeIds::default(),
     };
@@ -134,7 +160,7 @@ where
     );
     let counts = store
         .apply(
-            tenant_id,
+            ctx,
             author_person_id,
             &observation_rows,
             &people_changes,
@@ -143,7 +169,8 @@ where
         .await?;
     tracing::info!(
         observations_inserted = counts.observations_inserted,
-        org_chart_rows_rebuilt = counts.org_chart_rows_rebuilt,
+        org_chart_rows_rebuilt = counts.org_chart.rows_rebuilt(),
+        org_chart_skipped = counts.org_chart.skipped(),
         "persons-seed: applied"
     );
 
@@ -160,7 +187,8 @@ where
         skipped_no_email: outcome.skipped_no_email,
         skipped_no_source_id: outcome.skipped_no_source_id,
         observations_inserted: counts.observations_inserted,
-        org_chart_rows_rebuilt: counts.org_chart_rows_rebuilt,
+        org_chart_rows_rebuilt: counts.org_chart.rows_rebuilt(),
+        org_chart_skipped: counts.org_chart.skipped(),
         known_binding_conflicts: outcome.known_binding_conflicts,
         operator_settled_groups: outcome.operator_settled_groups,
         skipped_contested_email: outcome.skipped_contested_email,
@@ -248,38 +276,40 @@ mod tests {
     use sea_orm::prelude::DateTime;
 
     use super::*;
+    use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
+    use crate::domain::seed::Author;
 
     #[derive(Default)]
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
-        emails: HashMap<String, Uuid>,
+        emails: HashMap<NormalizedEmail, Uuid>,
         employee_ids: Vec<(String, Uuid)>,
     }
     #[async_trait]
     impl SeedStore for FakeStore {
         async fn known_account_bindings(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
         ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
             Ok(self.known.clone())
         }
         async fn latest_email_to_person(
             &self,
-            _tenant: Uuid,
-        ) -> anyhow::Result<HashMap<String, Uuid>> {
+            _ctx: &SecurityContext,
+        ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
             Ok(self.emails.clone())
         }
         async fn roster_employee_ids(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
             _roster: &RosterSource,
         ) -> anyhow::Result<Vec<(String, Uuid)>> {
             Ok(self.employee_ids.clone())
         }
         async fn apply(
             &self,
-            _tenant: Uuid,
+            _ctx: &SecurityContext,
             _author: Uuid,
             rows: &[SeedObservationRow],
             people: &[PersonChange],
@@ -287,7 +317,7 @@ mod tests {
         ) -> anyhow::Result<ApplyCounts> {
             Ok(ApplyCounts {
                 observations_inserted: rows.len() as u64,
-                org_chart_rows_rebuilt: 0,
+                org_chart: OrgChartRefresh::Rebuilt { rows: 0 },
                 people_opened: people
                     .iter()
                     .filter(|change| matches!(change, PersonChange::Upsert(_)))
@@ -342,7 +372,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),
@@ -373,7 +403,7 @@ mod tests {
             },
             KnownBinding {
                 person_id: Uuid::from_u128(7),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: Provenance::Resolved,
             },
         );
@@ -386,7 +416,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),
@@ -417,7 +447,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             Some(&roster),
             counter(),
@@ -446,7 +476,7 @@ mod tests {
         let summary = seed_from_rows(
             rows,
             &store,
-            Uuid::from_u128(9),
+            &job_ctx(Uuid::from_u128(9))?,
             Uuid::from_u128(99),
             None,
             counter(),
@@ -471,7 +501,7 @@ mod tests {
             account,
             KnownBinding {
                 person_id: Uuid::from_u128(1),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: crate::domain::provenance::Provenance::Resolved,
             },
         )]);
@@ -505,7 +535,7 @@ mod tests {
             account,
             KnownBinding {
                 person_id: Uuid::from_u128(1),
-                author_person_id: Uuid::nil(),
+                author: Author::System,
                 provenance: crate::domain::provenance::Provenance::Resolved,
             },
         )]);

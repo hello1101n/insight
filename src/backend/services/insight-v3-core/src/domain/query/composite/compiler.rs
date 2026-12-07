@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
 
-use super::{Admitted, Alias, Composite, Field, RESERVED_PREFIX};
+use super::field::Combine;
+use super::{Admitted, Alias, Composite, CompositeError, Field, RESERVED_PREFIX};
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::query::metric_query::{
-    Bound, CompiledQuery, FieldType, FilterBind, MetricQuery, OrderBy, Unit, bound_by, ratio_sql,
+    Bound, CompiledQuery, Currency, FieldType, FilterBind, MetricQuery, MetricQueryError, OrderBy,
+    Unit, bound_by, ratio_sql, series_by_name, series_kept, whole_series, whole_units,
 };
+use crate::domain::query::time_window::Window;
 
 #[derive(Debug)]
 pub(crate) struct Stacked<'a> {
@@ -20,6 +23,7 @@ struct Folded {
     percents: Vec<String>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    currencies: BTreeMap<String, Currency>,
 }
 
 impl Folded {
@@ -36,9 +40,18 @@ impl Folded {
         if let Some(unit) = child.compiled.unit_of(column) {
             self.units.insert(as_name.to_owned(), unit);
         }
+        if let Some(currency) = child.compiled.currencies().get(column) {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
+        }
     }
 
-    fn total(&mut self, as_name: &str, addends: &[String], unit: Option<Unit>) {
+    fn total(
+        &mut self,
+        as_name: &str,
+        addends: &[String],
+        unit: Option<Unit>,
+        currency: Option<&Currency>,
+    ) {
         let whole = addends
             .iter()
             .all(|name| self.column_types.get(name) == Some(&FieldType::Int));
@@ -52,6 +65,9 @@ impl Folded {
         if let Some(unit) = unit {
             self.units.insert(as_name.to_owned(), unit);
         }
+        if let Some(currency) = currency {
+            self.currencies.insert(as_name.to_owned(), currency.clone());
+        }
     }
 }
 
@@ -63,9 +79,10 @@ impl Composite {
         &self,
         admitted: &Admitted,
         children: &[Stacked<'_>],
-        windowed: bool,
-    ) -> CompiledQuery {
-        let bucketed = windowed && admitted.dated();
+        window: &Window,
+    ) -> Result<CompiledQuery, CompositeError> {
+        let window = &window.clone().grained(admitted.grain());
+        let bucketed = window.grain().is_some() && admitted.dated();
         let mut keys: Vec<String> = Vec::with_capacity(self.group_by.len() + 1);
         if bucketed {
             keys.push(BUCKET_COLUMN.to_owned());
@@ -87,24 +104,39 @@ impl Composite {
             sql.push_str(" GROUP BY ");
             sql.push_str(&backticked.join(", "));
         }
+        let grid = if bucketed {
+            window.grid().map_err(MetricQueryError::from)?
+        } else {
+            None
+        };
+        let grid = grid.filter(|grid| grid.buckets > 0);
+        let kept = grid.and_then(|grid| series_kept(grid, Bound::Whole, self.row_limit()));
+        if let Some(kept) = kept {
+            let series: Vec<&str> = self.group_by.iter().map(String::as_str).collect();
+            sql = whole_series(&sql, &series_by_name(&series), kept);
+        }
 
         bound_by(
             &mut sql,
             Bound::Whole,
-            self.limit,
+            self.row_limit(),
             self.ordering(bucketed),
             &keys,
             &[],
+            kept.is_none(),
         );
 
-        CompiledQuery::composed(
+        Ok(CompiledQuery::composed(
             sql,
             binds,
             folded.column_types,
             folded.percents,
             folded.exacts,
             folded.units,
+            folded.currencies,
+            grid.is_some() && kept.is_none(),
         )
+        .pinned(admitted.grain()))
     }
 
     fn ordering(&self, bucketed: bool) -> Option<&OrderBy> {
@@ -153,7 +185,7 @@ impl Composite {
         }
 
         for (index, field) in self.fields.iter().enumerate() {
-            let expression = match field {
+            let mut expression = match field {
                 Field::Pick {
                     as_name,
                     alias,
@@ -180,19 +212,42 @@ impl Composite {
                     if *percent {
                         folded.percents.push(as_name.clone());
                     }
+                    if let Some(currency) = admitted.held_currency(as_name) {
+                        folded.currencies.insert(as_name.clone(), currency.clone());
+                    }
 
                     ratio_sql(numerator, denominator, *percent)
                 }
                 Field::Total {
-                    as_name, addends, ..
+                    as_name,
+                    addends,
+                    combine,
+                    ..
                 } => {
-                    folded.total(as_name, addends, admitted.held_unit(as_name));
+                    folded.total(
+                        as_name,
+                        addends,
+                        admitted.held_unit(as_name),
+                        admitted.held_currency(as_name),
+                    );
 
-                    total_sql(addends)
+                    total_sql(addends, *combine)
                 }
             };
             if let Some(unit) = field.unit() {
                 folded.units.insert(field.as_name().to_owned(), unit);
+            }
+            if let Some(money) = field.money() {
+                folded
+                    .currencies
+                    .insert(field.as_name().to_owned(), money.currency().clone());
+                // INVARIANT: admission refuses `cents` on a field that reads money, so this divides raw cents only.
+                if money.cents() {
+                    folded
+                        .column_types
+                        .insert(field.as_name().to_owned(), FieldType::Float);
+                    expression = whole_units(&expression);
+                }
             }
             folded
                 .parts
@@ -213,10 +268,14 @@ fn picked(index: usize, adds_up: bool) -> String {
     }
 }
 
-fn total_sql(addends: &[String]) -> String {
+fn total_sql(addends: &[String], combine: Combine) -> String {
     let terms: Vec<String> = addends.iter().map(|name| format!("`{name}`")).collect();
+    let operator = match combine {
+        Combine::Add => " + ",
+        Combine::Subtract => " - ",
+    };
 
-    format!("({})", terms.join(" + "))
+    format!("({})", terms.join(operator))
 }
 
 fn slot(index: usize) -> String {

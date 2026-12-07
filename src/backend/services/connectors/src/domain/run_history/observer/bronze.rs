@@ -2,17 +2,18 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use kube::api::DynamicObject;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{airbyte, nodes, pods::PodState};
 use crate::domain::{
     connector_schedules::resources::Resources,
-    run_history::{StageSnapshot, StageWait, WaitKind},
+    run_history::{RunSnapshot, StageSnapshot, StageWait, WaitKind},
 };
 
 const LAUNCH_ANNOTATION: &str = "insight.cyberfabric.com/airbyte-launch";
 const CAPACITY_ANNOTATION: &str = "insight.cyberfabric.com/airbyte-capacity-wait";
+const WAIT_TEXT_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Deserialize)]
 struct LaunchReceipt {
@@ -21,6 +22,10 @@ struct LaunchReceipt {
     attempt: u32,
     connection: uuid::Uuid,
     outcome: LaunchOutcome,
+    #[serde(default)]
+    previous_job: u64,
+    #[serde(default)]
+    deadline: Option<f64>,
     job_id: Option<u64>,
     outcome_at: Option<DateTime<Utc>>,
     pod_request: Option<PodRequest>,
@@ -39,6 +44,35 @@ struct CapacityWait {
     attempt: u32,
     started_at: DateTime<Utc>,
     ended_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    blocked_by_sync: Option<bool>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    withdrawn_job: Option<u64>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    withdrawal_confirmed: Option<bool>,
+    #[serde(default, deserialize_with = "optional_wait_field")]
+    episode_started_at: Option<DateTime<Utc>>,
+}
+
+impl CapacityWait {
+    fn original_job(&self) -> Option<u64> {
+        self.withdrawn_job
+            .filter(|&job| job > 0 && self.withdrawal_confirmed != Some(true))
+    }
+}
+
+fn optional_wait_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
+}
+
+fn wait_text(text: &str) -> String {
+    text.chars().take(WAIT_TEXT_MAX_CHARS).collect()
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -51,6 +85,49 @@ enum LaunchOutcome {
     Unreadable,
     PodTooLarge,
     CapacityWaitExceeded,
+}
+
+pub(super) struct CancellationClaim {
+    pub connection: uuid::Uuid,
+    pub previous_job: u64,
+    pub deadline: f64,
+}
+
+pub(super) fn pending_cancellation_claim(
+    wf: &DynamicObject,
+    run: &RunSnapshot,
+) -> Option<CancellationClaim> {
+    let raw = wf.metadata.annotations.as_ref()?.get(LAUNCH_ANNOTATION)?;
+    let claim: LaunchReceipt = serde_json::from_str(raw).ok()?;
+    let pending = matches!(
+        claim.outcome,
+        LaunchOutcome::Pending | LaunchOutcome::Unreadable | LaunchOutcome::Unconfirmed
+    );
+    if !pending
+        || claim.workflow_uid.to_string() != run.uid
+        || claim.workflow_started_at != run.execution
+    {
+        return None;
+    }
+    let accepted = receipt(
+        launch_marks(wf),
+        Some(run.execution),
+        capacity_wait(wf).as_ref(),
+    )
+    .is_some_and(|receipt| {
+        receipt.outcome == LaunchOutcome::Accepted
+            && receipt.attempt >= claim.attempt
+            && receipt.connection == claim.connection
+            && receipt.job_id.is_some_and(|job| job > claim.previous_job)
+    });
+    if accepted {
+        return None;
+    }
+    Some(CancellationClaim {
+        connection: claim.connection,
+        previous_job: claim.previous_job,
+        deadline: claim.deadline?,
+    })
 }
 
 fn latest_node<'a>(
@@ -147,7 +224,12 @@ pub(super) fn observation(
         }
         apply_argo_phase(&mut stage, trigger, poll, workflow_end);
     }
-    if let Some(capacity) = capacity.as_ref().filter(|wait| wait.attempt == attempt) {
+    if let Some(capacity) = capacity.as_ref().filter(|wait| {
+        wait.attempt == attempt
+            || wait
+                .original_job()
+                .is_some_and(|job| stage.job == Some(job))
+    }) {
         if capacity.ended_at.is_none()
             && workflow_end.is_some()
             && nodes::phase(status).is_some_and(|phase| matches!(phase, "Failed" | "Error"))
@@ -262,6 +344,15 @@ fn apply_capacity_wait(
         started_at: capacity.started_at,
         ended_at,
         holder: None,
+        blocked_by_sync: capacity.blocked_by_sync.unwrap_or_default(),
+        reason: capacity.reason.as_deref().map(wait_text),
+        withdrawn_job: capacity
+            .withdrawn_job
+            .filter(|&id| id > 0 && capacity.withdrawal_confirmed == Some(true))
+            .map(|id| id.to_string()),
+        episode_started_at: capacity
+            .episode_started_at
+            .filter(|at| capacity.workflow_started_at <= *at && *at <= capacity.started_at),
     };
     if wait.ended_at.is_none() && stage.job.is_none() {
         stage.started_at = None;
@@ -371,7 +462,10 @@ fn receipt(
             execution.is_none_or(|execution| receipt.workflow_started_at == execution)
                 && capacity.is_none_or(|wait| {
                     receipt.workflow_started_at == wait.workflow_started_at
-                        && receipt.attempt >= wait.attempt
+                        && (receipt.attempt >= wait.attempt
+                            || wait
+                                .original_job()
+                                .is_some_and(|job| receipt.job_id == Some(job)))
                 })
         })
         .max_by_key(|receipt| {

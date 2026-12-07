@@ -2,10 +2,14 @@ mod connector_health;
 mod connector_schedules;
 mod error;
 mod ingestion;
+mod sync_actions;
+
+pub(crate) use ingestion::MAX_CONCURRENT_READS;
 
 use std::sync::Arc;
 
-use axum::http::{HeaderMap, StatusCode, header};
+use authenticator_sdk::Bearer;
+use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
@@ -22,6 +26,7 @@ pub(crate) struct AppState {
     pub(crate) identity: IdentityClient,
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
+    pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
 }
 
 impl std::fmt::Debug for AppState {
@@ -39,17 +44,11 @@ pub(crate) async fn require_admin(
         tracing::error!("identity service is not configured; admin access cannot be verified");
         return Err(error::identity_unavailable());
     }
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-    let admin = state
-        .identity
-        .is_admin(authorization)
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %error, "admin role check failed");
-            error::identity_unavailable()
-        })?;
+    let bearer = Bearer::forwarded(headers)?;
+    let admin = state.identity.is_admin(&bearer).await.map_err(|error| {
+        tracing::error!(error = %error, "admin role check failed");
+        error::identity_unavailable()
+    })?;
     if admin {
         return Ok(());
     }
@@ -117,9 +116,8 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(connector_health::get_connector_syncs)
         .register(router, openapi);
 
-    // Ingestion intensity (ops). Admin-gated inside the handler, like the usage
-    // read model: bronze rows carry no tenant, so this surface is
-    // infrastructure-wide and cannot be scoped by the caller's tenant.
+    // Ingestion intensity (ops). Admin-gated inside the handler and read for the
+    // caller's tenant.
     router = OperationBuilder::get("/v1/ingestion/intensity")
         .operation_id("analytics_api.ingestion.intensity")
         .summary("Bronze extraction intensity per bucket")
@@ -149,7 +147,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(ingestion::get_ingestion_intensity)
         .register(router, openapi);
 
-    connector_schedules::register(router, openapi)
+    sync_actions::register(connector_schedules::register(router, openapi), openapi)
 }
 
 pub(crate) fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {

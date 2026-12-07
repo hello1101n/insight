@@ -14,7 +14,7 @@ use super::AppState;
 use super::canonical_json::CanonicalJson;
 use super::error::VisibilityError;
 use super::gate::require_caller;
-use super::listing::{self, CursorRejected, PagePosition};
+use super::listing::{self, CursorKind, CursorRejected, PageLimit, PagePosition};
 use super::resolution::PersonSummaryResponse;
 use crate::domain::person_card;
 use crate::infra::db::person_listing::{self, PersonListRow, VisibleTo};
@@ -43,7 +43,7 @@ impl toolkit::api::api_dto::ResponseApiDto for VisiblePersonsResponse {}
 #[derive(Debug, Deserialize)]
 pub struct RosterParams {
     pub q: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -54,7 +54,7 @@ struct PageKey {
 }
 
 impl PagePosition for PageKey {
-    const KIND: &'static str = "visible-persons";
+    const KIND: CursorKind = CursorKind::VisiblePersons;
 }
 
 /// One page of the persons the caller may see.
@@ -76,7 +76,7 @@ pub async fn list_visible_persons(
 
     let terms = listing::search_terms(params.q.as_deref().unwrap_or_default())
         .map_err(|message| invalid_query("q", &message))?;
-    let limit = listing::clamp_limit(params.limit, ROSTER_DEFAULT_LIMIT, ROSTER_MAX_LIMIT);
+    let limit = params.limit.clamp(ROSTER_DEFAULT_LIMIT, ROSTER_MAX_LIMIT);
 
     let query = terms.join(" ");
     let resume = listing::resume_from::<PageKey>(params.cursor.as_deref(), tenant, &query)
@@ -84,7 +84,7 @@ pub async fn list_visible_persons(
 
     let rows = person_listing::list_persons(
         &state.db,
-        tenant,
+        &ctx,
         &terms,
         &[],
         person_listing::Restrict {
@@ -115,14 +115,14 @@ pub async fn list_visible_persons(
         })?;
 
     let ids: Vec<Uuid> = rows.iter().map(|row| row.person_id).collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &ids)
+    let cards = persons_repo::person_cards(&state.db, &ctx, &ids)
         .await
         .map_err(read_err)?;
     let mut items: Vec<PersonSummaryResponse> = person_card::in_requested_order(&ids, &cards)
         .into_iter()
         .map(PersonSummaryResponse::from)
         .collect();
-    super::resolution::mark_provisional(&state, tenant, &mut items).await?;
+    super::resolution::mark_provisional(&state, &ctx, &mut items).await?;
 
     Ok(Json(VisiblePersonsPageResponse { items, next_cursor }))
 }
@@ -139,24 +139,23 @@ pub async fn filter_visible_persons(
     CanonicalJson(req): CanonicalJson<VisiblePersonsRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let caller = require_caller(&ctx)?;
-    let tenant = ctx.subject_tenant_id();
 
     let requested = dedup_person_ids(&req.person_ids)?;
 
     let policy = state.config.visibility_policy;
     let whole_tenant = policy.is_flat()
-        || subchart_repo::has_wildcard_grant(&state.db, tenant, caller)
+        || subchart_repo::has_wildcard_grant(&state.db, &ctx, caller)
             .await
             .map_err(read_err)?;
 
     let visible = if whole_tenant {
-        persons_repo::persons_in_tenant(&state.db, tenant, &requested)
+        persons_repo::persons_in_tenant(&state.db, &ctx, &requested)
             .await
             .map_err(read_err)?
     } else {
         let visible = subchart_repo::visible_targets(
             &state.db,
-            tenant,
+            &ctx,
             caller,
             &requested,
             &state.config.org_chart_source_type,

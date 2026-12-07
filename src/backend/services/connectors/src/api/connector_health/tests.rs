@@ -222,6 +222,7 @@ async fn saved_history_api(
         identity: crate::infra::identity::IdentityClient::new(&url)?,
         ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "default")),
         schedule_slots: tokio::sync::Semaphore::new(1),
+        ingestion_read_slots: tokio::sync::Semaphore::new(4),
     });
     let router = Router::new()
         .route("/v1/connector-health", get(get_connector_health))
@@ -245,7 +246,11 @@ async fn get_json<T: serde::de::DeserializeOwned>(
 
     let response = app
         .clone()
-        .oneshot(Request::get(path).body(Body::empty())?)
+        .oneshot(
+            Request::get(path)
+                .header("authorization", "Bearer example-token")
+                .body(Body::empty())?,
+        )
         .await?;
     assert_eq!(response.status(), StatusCode::OK, "GET {path}");
     Ok(serde_json::from_slice(
@@ -286,6 +291,22 @@ async fn summary_picks_the_latest_run_and_latest_ready_run_for_an_unconfigured_i
     assert!(latest.finished_at.is_none());
     assert_eq!(ready.sync_id, ids[1]);
     assert_eq!(ready.status, "succeeded");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn summary_keeps_the_active_sync_when_a_later_run_is_queued() -> anyhow::Result<()> {
+    let (app, ids, upstream) = saved_history_api(&[(None, false), (None, false)], false).await?;
+    let summary: ConnectorHealthResponse = get_json(&app, "/v1/connector-health").await?;
+    upstream.abort();
+    assert_eq!(
+        summary.connectors[0]
+            .latest_run
+            .as_ref()
+            .map(|run| &run.sync_id),
+        ids.first()
+    );
     Ok(())
 }
 

@@ -6,6 +6,7 @@ import type {
   ConnectorHealth,
   ConnectorInstanceRef,
 } from "@/api/connector-health-client";
+import { useAuth } from "@/auth/use-auth";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
@@ -31,6 +32,7 @@ import {
   runDuration,
 } from "@/lib/portal/connector-runs";
 import { ConnectorSyncHistory } from "./connector-sync-history";
+import { ConnectorSyncAction } from "./connector-sync-action";
 import { ConnectorTimestamp } from "./connector-timestamp";
 import { ConnectorRunState, RunningSyncIndicator } from "./connector-run-state";
 import { TONE_BADGE } from "./connector-health-tone";
@@ -48,17 +50,15 @@ import {
   panelIdFor,
 } from "@/lib/portal/connector-health";
 import { useConnectorHealth } from "@/queries/connector-health";
-import {
-  activatesRow,
-  activatesRowByKey,
-} from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = 7;
+const BASE_COLUMNS = 7;
 
 export function ConnectorHealthPane() {
   const { t } = useTranslation();
   const { data, isPending, isError, refetch } = useConnectorHealth();
+  const { session } = useAuth();
   const [expanded, setExpanded] = useState<string | null>(null);
 
   if (isPending)
@@ -79,6 +79,7 @@ export function ConnectorHealthPane() {
     );
   }
 
+  const syncActions = data.sync_actions_available === true;
   const recording = describeRecording(data);
   const polling = data.connectors.some(
     (row) => row.schedule_request?.last_observation?.status === "pending"
@@ -128,7 +129,7 @@ export function ConnectorHealthPane() {
         <div className="max-w-full min-w-0 overflow-x-auto rounded-lg border">
           <Table containerClassName="@container">
             <TableHeader>
-              <TableRow>
+              <TableRow className={syncActions ? "[&>th]:px-3!" : undefined}>
                 <TableHead className="whitespace-normal">
                   {t("connectors.connector")}
                 </TableHead>
@@ -150,6 +151,9 @@ export function ConnectorHealthPane() {
                 <TableHead className="text-right whitespace-normal">
                   {t("connectors.records_reported")}
                 </TableHead>
+                {syncActions && (
+                  <TableHead className="w-32 min-w-32 text-right">{t("connectors.actions.column")}</TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -193,18 +197,13 @@ export function ConnectorHealthPane() {
                     key={key}
                     data-state-name={state.state}
                     data-state={open ? "selected" : undefined}
-                    tabIndex={0}
                     aria-expanded={open}
                     aria-controls={panelId}
-                    onClick={(event) => {
-                      if (activatesRow(event)) toggle(event);
-                    }}
-                    onKeyDown={(event) => {
-                      if (!activatesRowByKey(event)) return;
-                      event.preventDefault();
-                      toggle(event);
-                    }}
-                    className="cursor-pointer select-text"
+                    {...rowActivation(toggle)}
+                    className={cn(
+                      "cursor-pointer select-text",
+                      syncActions && "[&>td]:px-3!"
+                    )}
                   >
                     <TableCell>
                       <span className="inline-flex items-center gap-1.5">
@@ -248,6 +247,13 @@ export function ConnectorHealthPane() {
                     <TableCell className="text-right tabular-nums">
                       {formatRecords(latest?.records_reported ?? null)}
                     </TableCell>
+                    {syncActions && (
+                      <TableCell className="w-32 min-w-32 text-right" onClick={(event) => event.stopPropagation()}>
+                        {session?.tenantId && row.tenant_id === session.tenantId && (
+                          <ConnectorSyncAction row={row} run={run} />
+                        )}
+                      </TableCell>
+                    )}
                   </TableRow>,
                   <Collapsible
                     key={`syncs-${key}`}
@@ -256,7 +262,7 @@ export function ConnectorHealthPane() {
                     className="hidden has-[[data-slot=connector-details]:not([hidden])]:table-row"
                   >
                     <TableCell
-                      colSpan={COLUMNS}
+                      colSpan={BASE_COLUMNS + Number(syncActions)}
                       id={panelId}
                       className="h-auto! border-b-0! py-0! whitespace-normal"
                     >

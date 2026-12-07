@@ -59,7 +59,7 @@ async fn main() -> Result<()> {
     let mut config = AppConfig::load_or_default(cli.config.as_ref())?;
     config.apply_cli_overrides(cli.verbose);
     if cli.print_config {
-        println!("{}", config::redacted_yaml(&config)?);
+        println!("{}", insight_print_config::redacted_yaml(&config)?);
         return Ok(());
     }
 

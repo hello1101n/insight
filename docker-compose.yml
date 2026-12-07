@@ -263,7 +263,6 @@ services:
       # profile isn't active (external MariaDB / ClickHouse modes).
       mariadb: {condition: service_healthy, required: false}
       clickhouse: {condition: service_healthy, required: false}
-      redis: {condition: service_healthy}
       analytics-migrate: {condition: service_completed_successfully}
     environment:
       !!merge <<: *backend-env
@@ -280,7 +279,6 @@ services:
       APP__gears__analytics__config__clickhouse_user: "presentation"
       APP__gears__analytics__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
       APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"
-      APP__gears__analytics__config__redis_url: "redis://redis:6379"
       APP__gears__analytics__config__metric_catalog__periodic_validation_enabled: "${ANALYTICS_PERIODIC_VALIDATION_ENABLED:-true}"
       APP__gears__analytics__config__reports__temp_dir: "/tmp/insight-reports"
       # Explaining a metric with an LLM. Off unless .env.compose turns it on;
@@ -575,6 +573,7 @@ services:
       # Add them to a compose override; none ships here.
       APP__gears__insight_v3_core__config__alerts__enabled: "${INSIGHT_V3_ALERTS_ENABLED:-true}"
       APP__gears__insight_v3_core__config__alerts__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
+      APP__gears__insight_v3_core__config__scoring_nightly__redis_url: "redis://${REDIS_HOST:-redis}:${REDIS_INTERNAL_PORT:-6379}"
       APP__gears__insight_v3_core__config__external_sources: *external-sources
     volumes:
       - ./deploy/compose/authenticator-dev-keys/insight-v3.key.pem:/keys/insight-v3.key.pem:ro

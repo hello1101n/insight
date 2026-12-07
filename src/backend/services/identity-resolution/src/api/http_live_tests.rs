@@ -68,6 +68,16 @@ fn app_for(f: &Fixture, caller: Caller, config: GearConfig) -> Router {
     Router::new().merge(api)
 }
 
+fn app_without_store(caller: Caller) -> Router {
+    let state = Arc::new(AppState {
+        db: sea_orm::DatabaseConnection::default(),
+        config: GearConfig::default(),
+    });
+    super::build_operations(Router::new(), &OpenApiRegistryImpl::new())
+        .layer(from_fn_with_state(caller, inject_host_context))
+        .layer(axum::Extension(state))
+}
+
 async fn inject_host_context(
     axum::extract::State(caller): axum::extract::State<Caller>,
     mut req: Request<Body>,
@@ -519,7 +529,7 @@ async fn grant_admin(f: &Fixture, person: Uuid) -> anyhow::Result<Uuid> {
     person_roles_repo::insert(
         &f.db,
         grant,
-        f.tenant,
+        &f.service_ctx()?,
         person,
         roles_repo::ADMIN_ROLE_ID,
         None,
@@ -582,7 +592,7 @@ async fn me_omits_a_revoked_grant() -> TestResult {
     };
     let caller = f.person("me-revoked@http-live.test").await?;
     let grant = grant_admin(&f, caller).await?;
-    person_roles_repo::soft_delete(&f.db, f.tenant, grant, None).await?;
+    person_roles_repo::soft_delete(&f.db, &f.service_ctx()?, grant, None).await?;
 
     let (status, body) = get(app(&f, caller), "/v1/me").await?;
 
@@ -661,10 +671,10 @@ async fn people_lists_only_current_roster_people_visible_to_the_caller() -> Test
     .await?;
     f.reports_to(report, caller).await?;
     let identity_only = f
-        .identity_only_person(&format!("observed-{marker}@http-live.test"))
+        .identity_only_person(&format!("{marker}-observed@http-live.test"))
         .await?;
     let unrelated = f
-        .person(&format!("unrelated-{marker}@http-live.test"))
+        .person(&format!("{marker}-unrelated@http-live.test"))
         .await?;
 
     let (status, body) = get(app(&f, caller), &format!("/v1/people?q={marker}")).await?;
@@ -823,8 +833,8 @@ async fn people_org_chart_visibility_does_not_widen_without_an_edge() -> TestRes
         return Ok(());
     };
     let marker = format!("find-{}", Uuid::now_v7().simple());
-    let caller = f.person(&format!("caller-{marker}@http-live.test")).await?;
-    let other = f.person(&format!("other-{marker}@http-live.test")).await?;
+    let caller = f.person(&format!("{marker}-caller@http-live.test")).await?;
+    let other = f.person(&format!("{marker}-other@http-live.test")).await?;
     let uri = format!("/v1/people?q={marker}");
 
     let (status, body) = get(app(&f, caller), &uri).await?;
@@ -849,10 +859,10 @@ async fn people_hide_a_manager_outside_the_callers_visible_set() -> TestResult {
     let caller = f.person("manager-hidden-caller@http-live.test").await?;
     let marker = format!("find-{}", Uuid::now_v7().simple());
     let report = f
-        .person(&format!("manager-hidden-report-{marker}@http-live.test"))
+        .person(&format!("{marker}-manager-hidden-report@http-live.test"))
         .await?;
     let manager = f
-        .person(&format!("manager-hidden-manager-{marker}@http-live.test"))
+        .person(&format!("{marker}-manager-hidden-manager@http-live.test"))
         .await?;
     f.reports_to(report, manager).await?;
     f.grant(caller, Some(report)).await?;
@@ -872,9 +882,9 @@ async fn people_show_the_caller_their_own_manager() -> TestResult {
     };
     let marker = format!("find-{}", Uuid::now_v7().simple());
     let caller = f
-        .person(&format!("own-manager-caller-{marker}@http-live.test"))
+        .person(&format!("{marker}-own-manager-caller@http-live.test"))
         .await?;
-    let manager_email = format!("own-manager-manager-{marker}@http-live.test");
+    let manager_email = format!("{marker}-own-manager-manager@http-live.test");
     let manager = f.person(&manager_email).await?;
     f.project_person_with_attributes(
         manager,
@@ -1475,7 +1485,7 @@ fn account_ref(f: &Fixture, account_id: &str) -> Value {
 async fn bound_to(f: &Fixture, account_id: &str) -> anyhow::Result<Option<Uuid>> {
     let key = f.account(account_id);
     Ok(
-        resolution_repo::current_bindings(&f.db, f.tenant, std::slice::from_ref(&key))
+        resolution_repo::current_bindings(&f.db, &f.service_ctx()?, std::slice::from_ref(&key))
             .await?
             .get(&key)
             .map(|b| b.person_id),
@@ -1798,7 +1808,7 @@ async fn a_correction_names_its_operator_in_the_journal() -> TestResult {
 
     let trail = ops_repo::corrections_for_account(
         &f.db,
-        f.tenant,
+        &f.service_ctx()?,
         crate::api::resolution::RESOLUTION_OP,
         SOURCE_TYPE,
         f.source_id,
@@ -1948,7 +1958,7 @@ async fn each_verb_journals_the_decision_it_made() -> TestResult {
     ] {
         let trail = ops_repo::corrections_for_account(
             &f.db,
-            f.tenant,
+            &f.service_ctx()?,
             crate::api::resolution::RESOLUTION_OP,
             SOURCE_TYPE,
             f.source_id,
@@ -2092,7 +2102,13 @@ async fn a_role_nobody_holds_can_be_deleted_and_one_in_use_cannot() -> TestResul
         "and it must still be in the catalogue"
     );
 
-    person_roles_repo::soft_delete(&f.db, f.tenant, assignment, Some("http-live cleanup")).await?;
+    person_roles_repo::soft_delete(
+        &f.db,
+        &f.service_ctx()?,
+        assignment,
+        Some("http-live cleanup"),
+    )
+    .await?;
     forget_role(&f, held).await
 }
 
@@ -2254,7 +2270,7 @@ async fn another_tenants_visibility_grant_is_neither_listed_nor_revocable() -> T
         "and it must not be reachable for revocation either"
     );
     assert!(
-        visibility_repo::get_by_id(&other.db, other.tenant, theirs.parse()?)
+        visibility_repo::get_by_id(&other.db, &other.service_ctx()?, theirs.parse()?)
             .await?
             .is_some_and(|g| g.valid_to.is_none()),
         "the grant must still stand in the tenant that made it"
@@ -2262,72 +2278,39 @@ async fn another_tenants_visibility_grant_is_neither_listed_nor_revocable() -> T
     Ok(())
 }
 
-fn operator_routes(f: &Fixture, person: Uuid) -> Vec<(&'static str, String, Option<Value>)> {
-    let some = Uuid::now_v7();
-    let account = json!({"account": account_ref(f, "acct-gate")});
-    vec![
-        (
-            "POST",
-            "/v1/resolution/bind".to_owned(),
-            Some(bind_body(f, "acct-gate", person)),
-        ),
-        (
-            "POST",
-            "/v1/resolution/merge".to_owned(),
-            Some(json!({
-                "source_person_id": person.to_string(), "target_person_id": some.to_string(),
-            })),
-        ),
-        (
-            "POST",
-            "/v1/resolution/detach".to_owned(),
-            Some(account.clone()),
-        ),
-        ("POST", "/v1/resolution/exclude".to_owned(), Some(account)),
-        ("GET", "/v1/resolution/attention".to_owned(), None),
-        ("GET", "/v1/resolution/accounts".to_owned(), None),
-        (
-            "GET",
-            format!(
-                "/v1/resolution/accounts/{SOURCE_TYPE}/{}/acct-gate",
-                f.source_id
-            ),
-            None,
-        ),
-        (
-            "GET",
-            format!("/v1/resolution/persons/{person}/accounts"),
-            None,
-        ),
-        ("GET", "/v1/persons?q=anything".to_owned(), None),
-        ("GET", "/v1/persons-seed".to_owned(), None),
-        ("GET", format!("/v1/persons-seed/{some}"), None),
-        ("GET", "/v1/persons-sync".to_owned(), None),
-        ("GET", format!("/v1/persons-sync/{some}"), None),
-        (
-            "POST",
-            "/v1/roles".to_owned(),
-            Some(json!({"name": "gate-probe"})),
-        ),
-        ("GET", "/v1/roles".to_owned(), None),
-        ("DELETE", format!("/v1/roles/{some}"), None),
-        (
-            "POST",
-            "/v1/person-roles".to_owned(),
-            Some(json!({
-                "person_id": person.to_string(), "role_id": roles_repo::ADMIN_ROLE_ID.to_string(),
-            })),
-        ),
-        ("GET", "/v1/person-roles".to_owned(), None),
-        ("DELETE", format!("/v1/person-roles/{some}"), None),
-        (
-            "POST",
-            "/v1/visibility".to_owned(),
-            Some(json!({"viewer_person_id": person.to_string()})),
-        ),
-        ("GET", "/v1/visibility".to_owned(), None),
-        ("DELETE", format!("/v1/visibility/{some}"), None),
-    ]
+fn operator_routes() -> anyhow::Result<Vec<(&'static str, String)>> {
+    let registry = OpenApiRegistryImpl::new();
+    let _ = super::operator_operations(Router::new(), &registry);
+    let document = registry
+        .build_openapi(&super::openapi_info())
+        .map_err(|e| anyhow::anyhow!("operator operations: {e}"))?;
+
+    let mut routes = Vec::new();
+    for (path, item) in &document.paths.paths {
+        let uri = path
+            .split('/')
+            .map(|segment| {
+                if segment.starts_with('{') {
+                    Uuid::now_v7().to_string()
+                } else {
+                    segment.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        for (method, operation) in [
+            ("GET", &item.get),
+            ("POST", &item.post),
+            ("PUT", &item.put),
+            ("PATCH", &item.patch),
+            ("DELETE", &item.delete),
+        ] {
+            if operation.is_some() {
+                routes.push((method, uri.clone()));
+            }
+        }
+    }
+    Ok(routes)
 }
 
 async fn send(
@@ -2352,10 +2335,9 @@ async fn every_operator_route_refuses_a_caller_without_the_admin_grant() -> Test
         return Ok(());
     };
     let caller = f.person("gate-plain@http-live.test").await?;
-    f.bound_at("acct-gate", caller, FIXTURE_REASON, 60).await?;
 
-    for (method, uri, body) in operator_routes(&f, caller) {
-        let status = send(app(&f, caller), method, &uri, body.as_ref()).await?;
+    for (method, uri) in operator_routes()? {
+        let status = send(app(&f, caller), method, &uri, None).await?;
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,
@@ -2373,10 +2355,9 @@ async fn an_admin_of_another_tenant_is_refused_here() -> TestResult {
     let other = f.in_another_tenant();
     let caller = other.person("admin-elsewhere@http-live.test").await?;
     other.make_admin(caller).await?;
-    f.bound_at("acct-gate", caller, FIXTURE_REASON, 60).await?;
 
-    for (method, uri, body) in operator_routes(&f, caller) {
-        let status = send(app(&f, caller), method, &uri, body.as_ref()).await?;
+    for (method, uri) in operator_routes()? {
+        let status = send(app(&f, caller), method, &uri, None).await?;
         assert_eq!(
             status,
             StatusCode::FORBIDDEN,
@@ -2387,20 +2368,31 @@ async fn an_admin_of_another_tenant_is_refused_here() -> TestResult {
 }
 
 #[tokio::test]
-async fn every_operator_route_refuses_a_caller_the_gateway_did_not_name() -> TestResult {
-    let Some(f) = fixture_or_skip().await? else {
-        return Ok(());
-    };
-    let person = f.person("gate-anon@http-live.test").await?;
-    f.bound_at("acct-gate", person, FIXTURE_REASON, 60).await?;
-
-    for (method, uri, body) in operator_routes(&f, person) {
-        let status = send(app(&f, Uuid::nil()), method, &uri, body.as_ref()).await?;
-        assert_eq!(
-            status,
+async fn every_operator_route_refuses_a_caller_or_tenant_the_gateway_did_not_name() -> TestResult {
+    let named = Uuid::now_v7();
+    for (caller, refusal) in [
+        (
+            Caller {
+                person_id: Uuid::nil(),
+                tenant: named,
+            },
             StatusCode::UNAUTHORIZED,
-            "{method} {uri} answered a caller with no identity"
-        );
+        ),
+        (
+            Caller {
+                person_id: named,
+                tenant: Uuid::nil(),
+            },
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        for (method, uri) in operator_routes()? {
+            let status = send(app_without_store(caller), method, &uri, None).await?;
+            assert_eq!(
+                status, refusal,
+                "{method} {uri} let through a caller the gateway did not fully name"
+            );
+        }
     }
     Ok(())
 }

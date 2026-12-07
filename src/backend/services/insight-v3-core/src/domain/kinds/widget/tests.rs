@@ -83,23 +83,61 @@ fn a_bar_stacked_by_a_column_the_metric_does_not_produce_is_refused() {
 }
 
 #[test]
-fn a_bar_says_whether_it_labels_its_totals_with_a_flag() {
-    let refused: Result<Widget, _> = serde_json::from_value(json!({
-        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
-        "labels": "on top"
-    }));
+fn every_chart_that_writes_its_values_turns_them_off_with_a_flag_only() {
+    let charts = [
+        json!({ "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "line", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "area", "metric": "runs_per_week", "x": "bucket", "y": "runs" }),
+        json!({ "type": "pie", "metric": "runs_per_week", "label": "outcome", "value": "runs" }),
+        json!({ "type": "heatmap", "metric": "runs_per_week", "x": "bucket", "value": "runs" }),
+        json!({ "type": "funnel", "metric": "runs_per_week", "stages": ["opened", "merged"] }),
+    ];
 
-    assert!(refused.is_err());
+    for chart in charts {
+        for (labels, accepted) in [
+            (json!(false), true),
+            (json!("false"), false),
+            (json!("on top"), false),
+        ] {
+            let mut body = chart.clone();
+            body["labels"] = labels.clone();
+
+            let parsed: Result<Widget, _> = serde_json::from_value(body);
+
+            assert_eq!(parsed.is_ok(), accepted, "{chart} with labels {labels}");
+        }
+    }
 }
 
 #[test]
-fn a_bar_colours_its_series_values_with_named_tones() {
+fn a_table_turns_off_its_row_numbers_with_a_flag_only() {
+    for (row_numbers, accepted) in [
+        (json!(false), true),
+        (json!(true), true),
+        (json!("false"), false),
+        (json!(0), false),
+    ] {
+        let parsed: Result<Widget, _> = serde_json::from_value(json!({
+            "type": "table", "metric": "lines_per_day", "columns": ["day", "total_lines"],
+            "row_numbers": row_numbers
+        }));
+
+        assert_eq!(
+            parsed.is_ok(),
+            accepted,
+            "a table with row_numbers {row_numbers}"
+        );
+    }
+}
+
+#[test]
+fn a_bar_colours_its_series_values_with_named_tones_or_hex_colours() {
     let drawn = widget(json!({
         "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
         "series": "outcome",
         "colors": {
             "completed": "success", "gate_refused": "danger", "error": "warning",
-            "submitted": "info", "aborted": "neutral"
+            "submitted": "info", "aborted": "neutral", "queued": "#D97757", "skipped": "#00ff0a"
         }
     }));
 
@@ -107,13 +145,29 @@ fn a_bar_colours_its_series_values_with_named_tones() {
 }
 
 #[test]
-fn a_bar_colour_outside_the_named_tones_is_refused() {
-    let refused: Result<Widget, _> = serde_json::from_value(json!({
-        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
-        "series": "outcome", "colors": { "completed": "#00ff00" }
-    }));
+fn a_bar_colour_that_is_neither_a_named_tone_nor_a_hex_colour_is_refused() {
+    for color in [
+        "green", "#00ff0", "#00ff000", "00ff00a", "#00fg00", "#0f0", " #00ff00",
+    ] {
+        let drawn = widget(json!({
+            "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
+            "series": "outcome", "colors": { "completed": color }
+        }));
 
-    assert!(refused.is_err());
+        assert!(
+            matches!(
+                drawn.check_against(&stacked_metric(), CLOCKED),
+                Err(WidgetError::SeriesColor)
+            ),
+            "should refuse: {color:?}"
+        );
+    }
+
+    let not_text: Result<Widget, _> = serde_json::from_value(json!({
+        "type": "bar", "metric": "runs_per_week", "x": "bucket", "y": "runs",
+        "series": "outcome", "colors": { "completed": 3 }
+    }));
+    assert!(not_text.is_err());
 }
 
 #[test]
@@ -123,6 +177,130 @@ fn a_stat_reads_one_value() {
     }));
 
     assert!(drawn.check_against(&metric(), CLOCKLESS).is_ok());
+}
+
+fn parsed(body: serde_json::Value) -> Metric {
+    Metric::parse(body).unwrap_or_else(|error| panic!("the fixture parses: {error}"))
+}
+
+fn total_metric() -> Metric {
+    parsed(json!({
+        "dataset": "events",
+        "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "total_lines" }],
+        "filters": []
+    }))
+}
+
+fn stat_of(value_of: &str) -> Widget {
+    widget(json!({
+        "type": "stat", "metric": "lines_per_day", "value": "total_lines", "value_of": value_of
+    }))
+}
+
+#[test]
+fn a_stat_shows_its_last_period_only_over_a_metric_with_a_clock() {
+    let last_period = stat_of("last_period");
+
+    assert!(last_period.check_against(&total_metric(), CLOCKED).is_ok());
+    assert!(matches!(
+        last_period.check_against(&total_metric(), CLOCKLESS),
+        Err(WidgetError::PeriodsWithoutClock(ref named)) if named == "lines_per_day"
+    ));
+    assert!(
+        stat_of("range")
+            .check_against(&total_metric(), CLOCKLESS)
+            .is_ok()
+    );
+}
+
+fn sparkline_stat() -> Widget {
+    widget(json!({
+        "type": "stat", "metric": "lines_per_day", "value": "total_lines", "sparkline": true
+    }))
+}
+
+#[test]
+fn a_stat_draws_a_sparkline_only_over_a_metric_with_a_clock_that_answers_one_row_per_period() {
+    assert!(
+        sparkline_stat()
+            .check_against(&total_metric(), CLOCKED)
+            .is_ok()
+    );
+    assert!(matches!(
+        sparkline_stat().check_against(&total_metric(), CLOCKLESS),
+        Err(WidgetError::SparklineWithoutClock(ref named)) if named == "lines_per_day"
+    ));
+    assert!(matches!(
+        sparkline_stat().check_against(&metric(), CLOCKED),
+        Err(WidgetError::StatSparklineOfManyRows(ref named)) if named == "lines_per_day"
+    ));
+    assert!(
+        stat_of("range").check_against(&metric(), CLOCKED).is_ok(),
+        "a stat without a sparkline still reads a grouped metric"
+    );
+}
+
+#[test]
+fn a_stat_shows_its_last_period_only_over_a_metric_that_answers_one_row_per_period() {
+    let refused = [
+        ("grouped", metric()),
+        (
+            "limited",
+            parsed(json!({
+                "dataset": "events",
+                "fields": [{ "field": "lines", "type": "int", "agg": "sum", "as_name": "total_lines" }],
+                "limit": 5,
+                "filters": []
+            })),
+        ),
+        (
+            "unaggregated",
+            parsed(json!({
+                "dataset": "events",
+                "fields": [{ "field": "lines", "type": "int", "as_name": "total_lines" }],
+                "filters": []
+            })),
+        ),
+        (
+            "grouped composite",
+            parsed(json!({
+                "combine": { "a": "lines-a", "b": "lines-b" },
+                "group_by": ["team"],
+                "fields": [
+                    { "as_name": "total_lines", "field": "a.total_lines" },
+                    { "as_name": "other_lines", "field": "b.total_lines" }
+                ]
+            })),
+        ),
+    ];
+
+    for (case, metric) in refused {
+        assert!(
+            matches!(
+                stat_of("last_period").check_against(&metric, CLOCKED),
+                Err(WidgetError::PeriodsOfManyRows(ref named)) if named == "lines_per_day"
+            ),
+            "should refuse the last period of a {case} metric"
+        );
+        assert!(
+            stat_of("range").check_against(&metric, CLOCKED).is_ok(),
+            "should show the range of a {case} metric"
+        );
+    }
+
+    let composite = parsed(json!({
+        "combine": { "a": "lines-a", "b": "lines-b" },
+        "fields": [
+            { "as_name": "total_lines", "field": "a.total_lines" },
+            { "as_name": "other_lines", "field": "b.total_lines" }
+        ]
+    }));
+    assert!(
+        stat_of("last_period")
+            .check_against(&composite, CLOCKED)
+            .is_ok(),
+        "should show the last period of an ungrouped composite"
+    );
 }
 
 #[test]
@@ -260,11 +438,7 @@ fn a_detail_that_carries_the_column_a_bar_stands_for_is_accepted() {
         "x": "day", "y": "total_lines"
     }));
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
+    assert!(drawn.check_detail_against(&detail(), CLOCKLESS).is_ok());
 }
 
 #[test]
@@ -275,24 +449,62 @@ fn a_detail_without_the_column_a_bar_stands_for_is_refused() {
     }));
 
     assert!(matches!(
-        drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
+        drawn.check_detail_against(&detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { ref column, ref detail, .. })
             if column == "author" && detail == "line_events"
     ));
 }
 
+fn bare_detail() -> MetricQuery {
+    serde_json::from_value(json!({
+        "dataset": "events",
+        "fields": [{ "field": "lines", "type": "int", "as_name": "lines" }]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"))
+}
+
+fn drilled(mut body: serde_json::Value) -> serde_json::Value {
+    body["metric"] = json!("lines_per_day");
+    body["detail"] = json!("line_events");
+    body
+}
+
 #[test]
-fn a_stat_stands_for_no_group_so_any_detail_narrows_it() {
-    let drawn = widget(json!({
-        "type": "stat", "metric": "lines_per_day", "detail": "line_events",
-        "value": "total_lines"
+fn a_widget_that_a_click_does_not_narrow_takes_any_detail() {
+    let cases = [
+        json!({ "type": "stat", "value": "total_lines" }),
+        json!({ "type": "table", "columns": ["day", "total_lines"] }),
+        json!({ "type": "funnel", "stages": ["day", "total_lines"] }),
+    ];
+
+    for body in cases {
+        let body = drilled(body);
+
+        assert!(
+            widget(body.clone())
+                .check_detail_against(&bare_detail(), CLOCKLESS)
+                .is_ok(),
+            "should accept: {body}"
+        );
+    }
+}
+
+#[test]
+fn a_scatter_with_a_label_or_a_series_narrows_its_detail_by_those_alone() {
+    let by_label = widget(json!({
+        "type": "scatter", "metric": "per_day", "detail": "line_events",
+        "x": "total_lines", "y": "authors", "label": "day"
+    }));
+    let unnamed = widget(json!({
+        "type": "scatter", "metric": "per_day", "detail": "line_events",
+        "x": "total_lines", "y": "authors"
     }));
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
+    assert!(by_label.check_detail_against(&detail(), CLOCKLESS).is_ok());
+    assert!(matches!(
+        unnamed.check_detail_against(&detail(), CLOCKLESS),
+        Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "total_lines"
+    ));
 }
 
 #[test]
@@ -302,13 +514,9 @@ fn a_chart_over_time_needs_a_detail_a_window_can_bucket() {
         "x": "bucket", "y": "total_lines"
     }));
 
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKED)
-            .is_ok()
-    );
+    assert!(drawn.check_detail_against(&detail(), CLOCKED).is_ok());
     assert!(matches!(
-        drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
+        drawn.check_detail_against(&detail(), CLOCKLESS),
         Err(WidgetError::DetailLacksColumn { .. })
     ));
 }
@@ -339,30 +547,6 @@ fn renaming_a_metric_follows_it_into_the_detail() {
 
     assert_eq!(after["detail"], "new");
     assert_eq!(after["metric"], "m");
-}
-
-#[test]
-fn a_table_narrows_its_detail_by_the_groups_it_draws_and_not_by_its_sums() {
-    let drawn = widget(json!({
-        "type": "table", "metric": "lines_per_day", "detail": "line_events",
-        "columns": ["day", "total_lines"]
-    }));
-
-    assert!(
-        drawn
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
-
-    let elsewhere = widget(json!({
-        "type": "table", "metric": "lines_per_day", "detail": "line_events",
-        "columns": ["author", "total_lines"]
-    }));
-    assert!(
-        elsewhere
-            .check_detail_against(&metric(), &detail(), CLOCKLESS)
-            .is_ok()
-    );
 }
 
 #[test]
@@ -415,6 +599,11 @@ fn the_options_of_a_chart_are_accepted_in_their_shape() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": {} }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "lower" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "neutral" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "range" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_period",
+                "compare": {} }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "sparkline": true }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "sparkline": false }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": true }),
         json!({ "type": "line", "metric": "m", "x": "bucket", "y": "runs",
                 "target": { "value": 15, "label": "Goal" } }),
@@ -436,6 +625,9 @@ fn an_option_out_of_its_shape_is_not_a_widget() {
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": true }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "better": "up" } }),
         json!({ "type": "stat", "metric": "m", "value": "runs", "compare": { "worse": "lower" } }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": "last_week" }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "value_of": true }),
+        json!({ "type": "stat", "metric": "m", "value": "runs", "sparkline": "yes" }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "horizontal": "yes" }),
         json!({ "type": "bar", "metric": "m", "x": "outcome", "y": "runs", "series": "a",
                 "stack": "absolute" }),
@@ -560,64 +752,429 @@ fn a_funnel_names_each_stage_once() {
 }
 
 #[test]
-fn a_new_kind_narrows_its_detail_by_the_columns_it_stands_for() {
-    let cases = [
-        (
-            json!({ "type": "heatmap", "x": "day", "y": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "treemap", "label": "day", "group": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "treemap", "label": "author", "value": "total_lines" }),
-            "author",
-        ),
-        (
-            json!({ "type": "scatter", "x": "total_lines", "y": "total_lines", "label": "author" }),
-            "author",
-        ),
-        (
-            json!({ "type": "scatter", "x": "total_lines", "y": "total_lines", "series": "author" }),
-            "author",
-        ),
+fn a_detail_must_hold_every_column_that_a_click_narrows_by() {
+    let cases: &[fn(&str) -> serde_json::Value] = &[
+        |column| json!({ "type": "line", "x": column, "y": "total_lines" }),
+        |column| json!({ "type": "line", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "bar", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "area", "x": "day", "y": "total_lines", "series": column }),
+        |column| json!({ "type": "heatmap", "x": column, "y": "day", "value": "total_lines" }),
+        |column| json!({ "type": "heatmap", "x": "day", "y": column, "value": "total_lines" }),
+        |column| json!({ "type": "pie", "label": column, "value": "total_lines" }),
+        |column| json!({ "type": "treemap", "label": column, "value": "total_lines" }),
+        |column| json!({ "type": "treemap", "label": "day", "group": column, "value": "total_lines" }),
+        |column| json!({ "type": "scatter", "x": column, "y": "day" }),
+        |column| json!({ "type": "scatter", "x": "day", "y": column }),
+        |column| json!({ "type": "scatter", "x": "day", "y": "day", "label": column }),
+        |column| json!({ "type": "scatter", "x": "day", "y": "day", "series": column }),
     ];
 
-    for (mut body, column) in cases {
-        body["metric"] = json!("lines_per_day");
-        body["detail"] = json!("line_events");
-        let drawn: Widget = serde_json::from_value(body.clone())
-            .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+    for case in cases {
+        let lacking = drilled(case("author"));
+        let holding = drilled(case("day"));
 
         assert!(
             matches!(
-                drawn.check_detail_against(&metric(), &detail(), CLOCKLESS),
-                Err(WidgetError::DetailLacksColumn { column: ref lacking, .. }) if lacking == column
+                widget(lacking.clone()).check_detail_against(&detail(), CLOCKLESS),
+                Err(WidgetError::DetailLacksColumn { ref column, .. }) if column == "author"
             ),
-            "should narrow by {column}: {body}"
+            "should refuse: {lacking}"
+        );
+        assert!(
+            widget(holding.clone())
+                .check_detail_against(&detail(), CLOCKLESS)
+                .is_ok(),
+            "should accept: {holding}"
         );
     }
 }
 
+fn table_metric_kinds() -> Vec<(String, ColumnKind)> {
+    let query: MetricQuery = serde_json::from_value(json!({
+        "table": "deploys",
+        "time": { "column": "finished_at" },
+        "fields": [
+            { "column": "repo", "type": "string", "as_name": "repo" },
+            { "column": "repo", "type": "string", "agg": "max", "as_name": "last_repo" },
+            { "column": "repo", "type": "string", "agg": "count", "as_name": "deploys" },
+            { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" },
+            { "column": "minutes", "type": "float", "agg": "avg", "as_name": "minutes" },
+            { "divide": ["lines", "deploys"], "type": "float", "as_name": "lines_per_deploy" }
+        ],
+        "group_by": ["repo"]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+    query.column_kinds(None, CLOCKED)
+}
+
+fn dataset_metric_kinds() -> Vec<(String, ColumnKind)> {
+    let declaration: Declaration = serde_json::from_value(json!({
+        "title": "Pull requests",
+        "fields": [
+            { "name": "author", "path": "author", "type": "string" },
+            { "name": "merged", "path": "merged", "type": "bool" },
+            { "name": "opened_at", "path": "opened_at", "type": "datetime" },
+            { "name": "lines", "path": "lines", "type": "int" },
+            { "name": "review_hours", "path": "review_hours", "type": "float" }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the declaration parses: {error}"));
+    let query: MetricQuery = serde_json::from_value(json!({
+        "dataset": "pull_requests",
+        "fields": [
+            { "field": "author", "type": "int", "as_name": "author" },
+            { "field": "merged", "type": "int", "as_name": "merged" },
+            { "field": "opened_at", "type": "string", "agg": "max", "as_name": "last_opened" },
+            { "field": "lines", "type": "string", "as_name": "lines" },
+            { "field": "review_hours", "type": "float", "agg": "avg", "as_name": "review_hours" },
+            { "field": "author", "type": "string", "agg": "count", "as_name": "authors" }
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+
+    query.column_kinds(Some(&declaration), CLOCKLESS)
+}
+
 #[test]
-fn a_funnel_and_a_scatter_of_sums_stand_for_no_group_so_any_detail_narrows_them() {
+fn a_stat_draws_a_column_only_when_that_column_is_a_number() {
+    let table = table_metric_kinds();
+    let dataset = dataset_metric_kinds();
     let cases = [
-        json!({ "type": "funnel", "stages": ["day", "total_lines"] }),
-        json!({ "type": "scatter", "x": "author", "y": "author", "size": "author" }),
+        ("table", "repo", Some("text")),
+        ("table", "last_repo", Some("text")),
+        ("table", "bucket", Some("a date")),
+        ("table", "deploys", None),
+        ("table", "lines", None),
+        ("table", "minutes", None),
+        ("table", "lines_per_deploy", None),
+        ("dataset", "author", Some("text")),
+        ("dataset", "merged", Some("text")),
+        ("dataset", "last_opened", Some("a date")),
+        ("dataset", "lines", None),
+        ("dataset", "review_hours", None),
+        ("dataset", "authors", None),
     ];
 
-    for mut body in cases {
-        body["metric"] = json!("lines_per_day");
-        body["detail"] = json!("line_events");
-        let drawn: Widget = serde_json::from_value(body.clone())
-            .unwrap_or_else(|error| panic!("the fixture parses: {error}"));
+    for (source, value, refused_as) in cases {
+        let kinds = if source == "table" { &table } else { &dataset };
+        let drawn = widget(json!({ "type": "stat", "metric": source, "value": value }));
+        let outcome = drawn.check_kinds(kinds);
 
-        assert!(
-            drawn
-                .check_detail_against(&metric(), &detail(), CLOCKLESS)
-                .is_ok(),
-            "should accept: {body}"
-        );
+        match refused_as {
+            None => assert!(
+                outcome.is_ok(),
+                "should draw `{value}` of the {source} metric: {outcome:?}"
+            ),
+            Some(expected) => assert!(
+                matches!(
+                    &outcome,
+                    Err(WidgetError::StatNotANumber { column, metric, kind })
+                        if column == value && metric == source && *kind == expected
+                ),
+                "should refuse `{value}` of the {source} metric as {expected}: {outcome:?}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn the_number_rule_reaches_only_a_stat() {
+    let kinds = table_metric_kinds();
+    let drawn = [
+        json!({ "type": "table", "metric": "m", "columns": ["repo", "last_repo"] }),
+        json!({ "type": "line", "metric": "m", "x": "bucket", "y": "last_repo" }),
+        json!({ "type": "bar", "metric": "m", "x": "repo", "y": "last_repo" }),
+        json!({ "type": "area", "metric": "m", "x": "bucket", "y": "last_repo" }),
+        json!({ "type": "pie", "metric": "m", "label": "repo", "value": "last_repo" }),
+        json!({ "type": "heatmap", "metric": "m", "x": "bucket", "value": "last_repo" }),
+        json!({ "type": "funnel", "metric": "m", "stages": ["repo", "last_repo"] }),
+        json!({ "type": "treemap", "metric": "m", "label": "repo", "value": "last_repo" }),
+        json!({ "type": "scatter", "metric": "m", "x": "repo", "y": "last_repo" }),
+    ];
+
+    for body in drawn {
+        let outcome = widget(body.clone()).check_kinds(&kinds);
+
+        assert!(outcome.is_ok(), "should not judge by type: {body}");
+    }
+}
+
+async fn stored_lines_per_day() -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = crate::store::definitions::memory::MemoryDefinitions::new();
+    let name = DefinitionId::parse("lines_per_day")
+        .unwrap_or_else(|error| panic!("the name parses: {error}"));
+    store
+        .seed(
+            DefinitionKind::Metric,
+            &name,
+            &json!({
+                "table": "events",
+                "fields": [{ "column": "lines", "type": "int", "agg": "sum", "as_name": "total" }]
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    store
+}
+
+#[tokio::test]
+async fn a_description_is_one_line_of_1_to_160_characters() {
+    let store = stored_lines_per_day().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let cases = [
+        (None, true),
+        (Some(json!(null)), true),
+        (Some(json!("Merge commits excluded")), true),
+        (Some(json!("é".repeat(160))), true),
+        (Some(json!(" Merge commits excluded ")), true),
+        (Some(json!("")), false),
+        (Some(json!("   ")), false),
+        (Some(json!("a".repeat(161))), false),
+        (Some(json!("First line\nsecond line")), false),
+        (Some(json!("First line\u{2028}second line")), false),
+        (Some(json!(7)), false),
+    ];
+
+    for (description, accepted) in cases {
+        let mut body = json!({ "type": "stat", "metric": "lines_per_day", "value": "total" });
+        if let Some(given) = description {
+            body["description"] = given;
+        }
+
+        let checked = check(&body, &store, &datasets).await;
+
+        if accepted {
+            assert!(checked.is_ok(), "should accept: {body}: {checked:?}");
+        } else {
+            assert!(
+                matches!(checked, Err(KindError::Widget(WidgetError::Description))),
+                "should refuse: {body}: {checked:?}"
+            );
+        }
+    }
+}
+
+async fn stored_team_metrics() -> crate::store::definitions::memory::MemoryDefinitions {
+    let store = crate::store::definitions::memory::MemoryDefinitions::new();
+    let fields = json!([
+        { "column": "team", "type": "string", "as_name": "team" },
+        { "agg": "count", "type": "int", "as_name": "commits" },
+        { "column": "seats_used", "type": "int", "agg": "max", "as_name": "seats_used" },
+        { "column": "seats_bought", "type": "int", "agg": "max", "as_name": "seats_bought" },
+        { "column": "author", "type": "string", "agg": "max", "as_name": "last_author" }
+    ]);
+    let metrics = [
+        (
+            "per_team",
+            json!({ "table": "events", "time": { "column": "occurred_at" }, "fields": fields, "group_by": ["team"] }),
+        ),
+        (
+            "per_team_untimed",
+            json!({ "table": "events", "fields": fields, "group_by": ["team"] }),
+        ),
+        (
+            "per_team_top",
+            json!({ "table": "events", "time": { "column": "occurred_at" }, "fields": fields, "group_by": ["team"], "limit": 10 }),
+        ),
+        (
+            "commit_lines",
+            json!({
+                "table": "events",
+                "time": { "column": "occurred_at" },
+                "fields": [
+                    { "column": "sha", "type": "string", "as_name": "sha" },
+                    { "column": "lines", "type": "int", "as_name": "lines" }
+                ]
+            }),
+        ),
+        (
+            "per_tier",
+            json!({
+                "table": "events",
+                "time": { "column": "occurred_at" },
+                "fields": [
+                    { "column": "tier", "type": "int", "as_name": "tier" },
+                    { "agg": "count", "type": "int", "as_name": "commits" },
+                    { "column": "lines", "type": "int", "agg": "sum", "as_name": "lines" },
+                    { "as_name": "lines_per_commit", "type": "float", "divide": ["lines", "commits"] }
+                ],
+                "group_by": ["tier"]
+            }),
+        ),
+    ];
+
+    for (named, body) in metrics {
+        let name =
+            DefinitionId::parse(named).unwrap_or_else(|error| panic!("the name parses: {error}"));
+        store
+            .seed(DefinitionKind::Metric, &name, &body)
+            .await
+            .unwrap_or_else(|error| panic!("the store accepts it: {error}"));
+    }
+    store
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Accepted,
+    Shape,
+    NotANumber,
+    Unknown,
+    Maximum,
+    BesideBucket,
+    NoClock,
+    Limited,
+    NotAggregated,
+}
+
+fn verdict_of(checked: &Result<(), KindError>) -> Option<Verdict> {
+    Some(match checked {
+        Ok(()) => Verdict::Accepted,
+        Err(KindError::Widget(WidgetError::Shape(_))) => Verdict::Shape,
+        Err(KindError::Widget(WidgetError::NotANumber { .. })) => Verdict::NotANumber,
+        Err(KindError::Widget(WidgetError::UnknownColumn { .. })) => Verdict::Unknown,
+        Err(KindError::Widget(WidgetError::ProgressMaximum)) => Verdict::Maximum,
+        Err(KindError::Widget(WidgetError::SparklineBesideBucket)) => Verdict::BesideBucket,
+        Err(KindError::Widget(WidgetError::SparklineWithoutClock(_))) => Verdict::NoClock,
+        Err(KindError::Widget(WidgetError::SparklineOfLimitedRows(_))) => Verdict::Limited,
+        Err(KindError::Widget(WidgetError::SparklineNotAggregated { .. })) => {
+            Verdict::NotAggregated
+        }
+        Err(_) => return None,
+    })
+}
+
+#[tokio::test]
+async fn a_table_draws_a_number_column_as_a_sparkline_or_a_progress_bar_only_where_it_can() {
+    let store = stored_team_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let sparkline = json!({ "column": "commits", "show": "sparkline" });
+    let cases = [
+        (
+            "per_team",
+            json!([
+                "team",
+                "commits",
+                sparkline,
+                { "column": "seats_used", "show": "progress", "of": "seats_bought" },
+                { "column": "commits", "show": "progress", "of": 100 }
+            ]),
+            Verdict::Accepted,
+        ),
+        (
+            "per_team_untimed",
+            json!(["team", { "column": "seats_used", "show": "progress", "of": "seats_bought" }]),
+            Verdict::Accepted,
+        ),
+        (
+            "per_team",
+            json!(["team", { "column": "commits", "show": "badge" }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "sparkline", "of": 3 }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress" }]),
+            Verdict::Shape,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "last_author", "show": "sparkline" }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "team", "show": "progress", "of": 10 }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats_used", "show": "progress", "of": "team" }]),
+            Verdict::NotANumber,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats_used", "show": "progress", "of": "seats" }]),
+            Verdict::Unknown,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "seats", "show": "sparkline" }]),
+            Verdict::Unknown,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress", "of": 0 }]),
+            Verdict::Maximum,
+        ),
+        (
+            "per_team",
+            json!([{ "column": "commits", "show": "progress", "of": -5 }]),
+            Verdict::Maximum,
+        ),
+        (
+            "per_team",
+            json!(["bucket", "team", sparkline]),
+            Verdict::BesideBucket,
+        ),
+        (
+            "per_team_untimed",
+            json!(["team", sparkline]),
+            Verdict::NoClock,
+        ),
+        ("per_team_top", json!(["team", sparkline]), Verdict::Limited),
+    ];
+
+    for (metric, columns, expected) in cases {
+        let body = json!({ "type": "table", "metric": metric, "columns": columns });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(verdict_of(&checked), Some(expected), "{body}: {checked:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_sparkline_draws_an_aggregated_field_of_a_metric_that_groups_its_rows() {
+    let store = stored_team_metrics().await;
+    let datasets = crate::store::datasets::memory::MemoryDatasets::at(chrono::Utc::now());
+    let cases = [
+        (
+            "per_team",
+            json!([{ "column": "team", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "commit_lines",
+            json!(["sha", { "column": "lines", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "per_tier",
+            json!([{ "column": "tier", "show": "sparkline" }]),
+            Verdict::NotAggregated,
+        ),
+        (
+            "per_tier",
+            json!([
+                "tier",
+                { "column": "commits", "show": "sparkline" },
+                { "column": "lines_per_commit", "show": "sparkline" }
+            ]),
+            Verdict::Accepted,
+        ),
+    ];
+
+    for (metric, columns, expected) in cases {
+        let body = json!({ "type": "table", "metric": metric, "columns": columns });
+
+        let checked = check(&body, &store, &datasets).await;
+
+        assert_eq!(verdict_of(&checked), Some(expected), "{body}: {checked:?}");
     }
 }

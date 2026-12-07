@@ -19,6 +19,12 @@ export type BindingForm = 'own' | 'shared' | 'static';
 export const formOf = (binding: Binding): BindingForm => ('request' in binding ? 'own' : 'source' in binding ? 'shared' : 'static');
 
 /**
+ * True when a cell with this binding waits for a request (the own and shared forms), so its frame shows the loader
+ * until the widget draws. A static binding, or no binding, sends nothing and shows no loader (DESIGN §3.6, Mount).
+ */
+export const sendsRequest = (binding: Binding | undefined): boolean => binding !== undefined && formOf(binding) !== 'static';
+
+/**
  * The variable names a binding depends on: those its own request names, or those its shared request names. Anything
  * that is not a plain-object request with plain-object `variables` of string values gives none: the cell's own run
  * reports what is wrong.
@@ -57,8 +63,8 @@ export class RequestFailed extends CellFailure {
   }
 }
 
-/** The outcome of a binding: the data, or nothing when the cell left before it finished. */
-export type BindingResult = { dropped: false; data: unknown } | { dropped: true };
+/** The outcome of a binding: the data and the host answer its transform read, or nothing when the cell left before it finished. */
+export type BindingResult = { dropped: false; data: unknown; response?: unknown } | { dropped: true };
 
 /** The value of each variable, by name, as the host gives it through the `variables` input. */
 export type VariableValues = Readonly<Record<string, string | number | boolean>>;
@@ -184,6 +190,11 @@ export class SharedRequests {
     return answer;
   }
 
+  /** Drops every held answer that ended in a rejection, so the next `get` of each sends it again. */
+  forgetFailures(): void {
+    for (const [key, answer] of this.held) if (this.rejected.delete(answer)) this.held.delete(key);
+  }
+
   /**
    * Drops the held answer of the shared request `name` for these values when it ended in a rejection, so the next
    * `get` sends it again, once, for every cell that reads it. An answer still on the way or a good one is kept.
@@ -233,11 +244,11 @@ export async function runBinding({
     throw new CellFailure('transform', `transform does not parse or check: ${error instanceof Error ? error.message : String(error)}`);
   }
   let variables: Record<string, unknown>;
+  let response: unknown;
   const form = formOf(binding);
   if (form === 'static') {
     variables = { params: (binding as { params?: object }).params ?? {} };
   } else {
-    let response: unknown;
     try {
       if (form === 'own') {
         response = await sendRequest(host, buildRequest((binding as { request: DashboardRequest }).request, values), origin);
@@ -264,7 +275,7 @@ export async function runBinding({
     variables = form === 'own' ? { response } : { response, params: (binding as { params?: object }).params ?? {} };
   }
   try {
-    return { dropped: false, data: transform.evaluate(variables) };
+    return { dropped: false, data: transform.evaluate(variables), response };
   } catch (error) {
     throw new CellFailure('transform', `transform failed: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -7,12 +7,19 @@ import type {
 interface WidgetBase {
   metric: string;
   title?: string;
+  description?: string;
   detail?: string;
 }
 
+export type TableColumn =
+  | string
+  | { column: string; show: "sparkline" }
+  | { column: string; show: "progress"; of: string | number };
+
 export interface TableWidget extends WidgetBase {
   type: "table";
-  columns: string[];
+  columns: TableColumn[];
+  row_numbers?: boolean;
 }
 
 export interface Target {
@@ -20,27 +27,30 @@ export interface Target {
   label?: string;
 }
 
-export interface SeriesWidget extends WidgetBase {
-  type: "line" | "area";
+// INVARIANT: the service refuses a list of y columns beside a series, and a comparison beside either.
+export type Plotted =
+  | { y: string; series?: undefined; compare?: boolean }
+  | { y: string; series: string; compare?: false }
+  | { y: string[]; series?: undefined; compare?: false };
+
+interface ChartBase extends WidgetBase {
   x: string;
-  y: string;
-  series?: string;
+  labels?: boolean;
   target?: Target;
 }
+
+export type SeriesWidget = ChartBase & { type: "line" | "area" } & Plotted;
 
 export type SeriesTone = "success" | "danger" | "warning" | "info" | "neutral";
 
-export interface BarWidget extends WidgetBase {
+export type SeriesColor = SeriesTone | `#${string}`;
+
+export type BarWidget = ChartBase & {
   type: "bar";
-  x: string;
-  y: string;
-  series?: string;
-  labels?: boolean;
   horizontal?: boolean;
   stack?: "percent";
-  target?: Target;
-  colors?: Record<string, SeriesTone>;
-}
+  colors?: Record<string, SeriesColor>;
+} & Plotted;
 
 export type Better = "higher" | "lower" | "neutral";
 
@@ -48,13 +58,16 @@ export interface StatWidget extends WidgetBase {
   type: "stat";
   value: string;
   label?: string;
+  value_of?: "range" | "last_period";
   compare?: { better?: Better };
+  sparkline?: boolean;
 }
 
 export interface PieWidget extends WidgetBase {
   type: "pie";
   label: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface HeatmapWidget extends WidgetBase {
@@ -62,11 +75,13 @@ export interface HeatmapWidget extends WidgetBase {
   x: string;
   y?: string;
   value: string;
+  labels?: boolean;
 }
 
 export interface FunnelWidget extends WidgetBase {
   type: "funnel";
   stages: string[];
+  labels?: boolean;
 }
 
 export interface TreemapWidget extends WidgetBase {
@@ -111,6 +126,7 @@ export interface MetricDefinition {
   fields: (MetricRead & {
     type: string;
     agg?: string;
+    p?: number;
     as_name: string;
     divide?: [string, string];
   })[];
@@ -209,8 +225,28 @@ export interface DashboardWidget {
   name: string;
   body: Widget;
   clock?: EffectiveClock | null;
+  detail_windowed?: boolean;
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  labels?: Partial<Record<string, string>>;
+  currencies?: Partial<Record<string, string>>;
+  records?: boolean;
+  top?: MetricTop;
+  orders_by_measure?: boolean;
+  grain?: "hour" | "day" | "week" | "month";
+  groups?: string[];
+  series_names?: SeriesNames;
+}
+
+export interface MetricTop {
+  column: string;
+  by: string;
+  other?: string;
+}
+
+export interface SeriesNames {
+  values: string[];
+  previous?: string;
 }
 
 export type GrantLevel = "viewer" | "editor";
@@ -333,14 +369,35 @@ export interface DatasetRecords {
 
 export type DurationUnit = "ms" | "s" | "min" | "h" | "d";
 
+export interface RunPeriod {
+  start: string;
+  end: string;
+  complete: boolean;
+  row: number | null;
+}
+
+export interface RunPeriodRows {
+  start: string;
+  end: string;
+  complete: boolean;
+  rows: number[];
+}
+
 export interface MetricResult {
   columns: string[];
   rows: unknown[][];
   percents?: string[];
   units?: Partial<Record<string, DurationUnit>>;
+  periods?: RunPeriod[];
+  period_rows?: RunPeriodRows[];
+  reached_limit?: boolean;
 }
 
 export type DrilldownSort = MetricEvidenceSort;
+
+export type DrilldownPoint = Partial<
+  Record<"x" | "y" | "label" | "group" | "series", unknown>
+>;
 
 export interface DrilldownRequest {
   range?: string;
@@ -348,6 +405,7 @@ export interface DrilldownRequest {
   sort?: DrilldownSort;
   limit?: number;
   cursor?: string;
+  point?: DrilldownPoint;
 }
 
 export interface DrilldownColumn extends MetricEvidenceColumn {
@@ -355,6 +413,7 @@ export interface DrilldownColumn extends MetricEvidenceColumn {
   percent: boolean;
   unit?: DurationUnit | null;
   exact: boolean;
+  currency?: string;
 }
 
 export type DrilldownRow = Pick<MetricEvidenceRow, "values"> & {
@@ -367,14 +426,19 @@ export interface DrilldownPage {
     range?: string;
     bucket?: boolean;
     sort: DrilldownSort;
+    point?: DrilldownPoint;
   };
   columns: DrilldownColumn[];
   rows: DrilldownRow[];
   next_cursor: string | null;
 }
 
+export type WidgetSize = "small" | "medium" | "large";
+
 export type DashboardItem =
-  { widget: string } | { heading: string } | { text: string };
+  | { widget: string; size?: WidgetSize }
+  | { heading: string }
+  | { text: string };
 
 export interface Dashboard {
   title: string;

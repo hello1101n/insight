@@ -1,5 +1,6 @@
 import type { MetricDefinition } from "@/api/metric-definitions-client";
 import type { MetricDirection } from "@/api/metric-results-client";
+import type { PersonalSharedBy } from "@/api/personal-metrics-client";
 import { isClockDuration } from "@/lib/format";
 import {
   personDisplayName,
@@ -12,6 +13,7 @@ import {
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { byFamily, familyName, familyOf } from "@/lib/reports/families";
 import { combinedColumn, LINES_KEY } from "@/lib/portal/metrics-view-combined";
+import type { PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { runtimeConfig } from "@/lib/runtime-config";
 import type { IdentityPerson } from "@/types/insight";
 
@@ -302,4 +304,19 @@ export function directionNote(
   return DIRECTION_PREFIXED.has(result.computation)
     ? `${COMPUTATION_LABEL[result.computation]} · ${direction}`
     : direction;
+}
+
+export type MetricAbout = Pick<NormalizedMetricResult, "label" | "direction"> & {
+  description?: string | null;
+  explanation?: string | null;
+  shared_by?: PersonalSharedBy | null;
+};
+
+export function aboutMetric(
+  definition: PersonalMetricDefinition | undefined,
+  result: NormalizedMetricResult | undefined,
+): MetricAbout | null {
+  if (definition) return definition;
+  if (result?.description?.trim() || result?.explanation?.trim()) return result;
+  return null;
 }

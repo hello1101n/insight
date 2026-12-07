@@ -24,12 +24,14 @@ const TENANT_COLUMNS: &[(&str, &str)] = &[("product_usage.usage_events", "tenant
 /// setting that decides which rows a read sees, or how the server plans the
 /// filter, is not among them.
 const CALLER_SETTINGS: &[&str] = &[
+    "group_by_overflow_mode",
     "log_comment",
     "max_bytes_to_read",
     "max_execution_time",
     "max_memory_usage",
     "max_result_bytes",
     "max_result_rows",
+    "max_rows_to_group_by",
     "max_rows_to_read",
     "max_threads",
     "result_overflow_mode",

@@ -73,6 +73,17 @@
   font-size: var(--text-micro-size);
 }
 
+/* A pie slice's value or share on the slice: body text contrast, with a card halo over any slice colour. */
+.pieSliceLabel {
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+  font-size: var(--text-micro-size);
+  font-variant-numeric: tabular-nums;
+}
+
 /* An axis title from x_axis.label, y_axis.label or y_axis_secondary.label, in the tick colour. */
 .axisTitle {
   fill: var(--muted-foreground);
@@ -234,8 +245,13 @@
   gap: var(--space-2);
   flex: 1;
   min-block-size: 0;
-  /* The sparkline takes only the room the number leaves; nothing draws past the card, and a head and foot taller than a low card scroll. */
-  overflow: hidden auto;
+  /* The sparkline takes only the room the number leaves. A card too short for its parts leaves some out (useShed), so it never scrolls. */
+  overflow: hidden;
+}
+
+/* A card with a sparkline keeps a floor height for it, so the sparkline never draws at 0 px. A card too low for the floor leaves the sparkline out. */
+.metricSpark {
+  grid-template-rows: auto minmax(var(--space-8), 1fr) auto;
 }
 
 .metricHead {
@@ -248,11 +264,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Under change_position headline: the number and its change badges share a line, and a badge wraps under the number when the card is too narrow for both. */
+.metricHeadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+
+/* A caption under value_label_overflow truncate: one line, ended in an ellipsis. Its line may be narrower than the
+   caption, or the grid of the head would widen its column to the whole caption and clip it with no ellipsis. */
+.metricCaptionTruncated {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .metricMeta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.metricMetaTruncated {
+  min-inline-size: 0;
+}
+
+/* A card too short for a second line keeps its trend, caption and reference on one: the badges keep their width and the caption takes an ellipsis. */
+.metricMetaOneLine {
+  flex-wrap: nowrap;
+}
+
+.metricMetaOneLine > * {
+  flex-shrink: 0;
+}
+
+.metricMetaOneLine > .metricCaptionTruncated {
+  flex-shrink: 1;
 }
 
 .spark {
@@ -1037,6 +1088,25 @@
    falls below 4.5:1 in the dark theme. */
 .treemapShare {
   color: var(--foreground);
+}
+
+/* A tile's tooltip, in the look of the chart tooltips. The kit tooltip paints itself and its arrow in --foreground with
+   --background text, so the two take the popover colours here; the doubled class outranks the kit's own class. */
+.treemapTooltip.treemapTooltip {
+  --foreground: var(--popover);
+  --background: var(--popover-foreground);
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-1);
+  min-inline-size: 8rem;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--popover-border);
+  box-shadow: var(--popover-shadow);
+  font-weight: normal;
+}
+
+.treemapTooltipGroup {
+  font-weight: var(--text-label-weight);
 }
 
 /* A waterfall: the bars the chart library draws, one per step of the running sum, and the thin lines the
