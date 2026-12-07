@@ -1,0 +1,383 @@
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use kube::Api;
+use kube::api::{DynamicObject, ListParams, Patch, PatchParams, PostParams};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::connector_schedules::{self, Instance, lock, workflow};
+use super::run_history::observer::{self, cancellation};
+use crate::api::AppState;
+
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_PAGES: usize = 10;
+const INSTANCE_LABEL: &str = "insight.cyberfabric.com/sync-instance";
+const TRIGGER: &str = "insight.cyberfabric.com/trigger-reason";
+const CONTROLLER: &str = "workflows.argoproj.io/controller-instanceid";
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("The connector or sync run was not found.")]
+    NotFound,
+    #[error("Resume the schedule to start a sync.")]
+    Paused,
+    #[error("The sync is already running.")]
+    Active,
+    #[error("The sync execution changed.")]
+    Stale,
+    #[error("The sync operation is unavailable.")]
+    Unavailable,
+    #[error("The sync workflow is invalid.")]
+    InvalidWorkflow,
+    #[error(transparent)]
+    Schedule(#[from] connector_schedules::Error),
+    #[error(transparent)]
+    Cluster(#[from] crate::infra::cluster::Error),
+    #[error(transparent)]
+    Kubernetes(#[from] kube::Error),
+    #[error(transparent)]
+    Database(#[from] sea_orm::DbErr),
+    #[error(transparent)]
+    Timeout(#[from] tokio::time::error::Elapsed),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct CancelRequest {
+    pub execution_started_at: DateTime<Utc>,
+}
+impl toolkit::api::api_dto::RequestApiDto for CancelRequest {}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct Receipt {
+    sync_id: Uuid,
+}
+impl toolkit::api::api_dto::ResponseApiDto for Receipt {}
+
+pub(crate) async fn start(
+    state: &AppState,
+    instance: &Instance,
+    request_id: Uuid,
+) -> Result<Receipt, Error> {
+    let _slot = state
+        .schedule_slots
+        .try_acquire()
+        .map_err(|_| Error::Unavailable)?;
+    let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
+    let lock = lock::acquire(&state.db, instance).await?;
+    let result = submit(state, &api, instance, request_id).await;
+    if let Err(error) = lock.release().await {
+        tracing::warn!(%error, "The sync operation lock release did not complete.");
+    }
+    result
+}
+
+async fn submit(
+    state: &AppState,
+    api: &Api<DynamicObject>,
+    instance: &Instance,
+    request_id: Uuid,
+) -> Result<Receipt, Error> {
+    let name = format!("manual-sync-{}", request_id.simple());
+    let tenant = &state.cluster.tenant_id;
+    if let Some(existing) = tokio::time::timeout(CALL_TIMEOUT, api.get_opt(&name)).await?? {
+        return receipt_for(&existing, instance, tenant);
+    }
+
+    connector_schedules::require_configured(&state.ch, instance, tenant).await?;
+    let cron_name = instance.workflow_name(tenant)?;
+    let cron = state
+        .cluster
+        .get(&cron_name)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if !workflow::identity_matches(&cron, instance, &state.cluster.namespace, tenant) {
+        return Err(Error::NotFound);
+    }
+    if connector_schedules::is_paused(&state.db, instance).await?
+        || cron
+            .data
+            .pointer("/spec/suspend")
+            .is_some_and(|value| value != false)
+    {
+        return Err(Error::Paused);
+    }
+    if has_active_run(api, instance, tenant).await? {
+        return Err(Error::Active);
+    }
+
+    let object = manual_workflow(&cron, instance, &name, &cron_name, tenant)?;
+    let created =
+        tokio::time::timeout(CALL_TIMEOUT, api.create(&PostParams::default(), &object)).await??;
+    receipt_for(&created, instance, tenant)
+}
+
+fn receipt_for(
+    object: &DynamicObject,
+    instance: &Instance,
+    tenant: &str,
+) -> Result<Receipt, Error> {
+    let run = observer::identify(object).ok_or(Error::InvalidWorkflow)?;
+    if run.tenant != tenant || !instance.matches(&run.connector, &run.source) {
+        return Err(Error::NotFound);
+    }
+    let sync_id = Uuid::parse_str(&run.uid).map_err(|_| Error::InvalidWorkflow)?;
+    Ok(Receipt { sync_id })
+}
+
+async fn has_active_run(
+    api: &Api<DynamicObject>,
+    instance: &Instance,
+    tenant: &str,
+) -> Result<bool, Error> {
+    let mut params = ListParams::default()
+        .labels("workflows.argoproj.io/completed!=true")
+        .limit(100);
+    for _ in 0..MAX_PAGES {
+        let list = tokio::time::timeout(CALL_TIMEOUT, api.list(&params)).await??;
+        if list.items.iter().any(|workflow| {
+            observer::identify(workflow).is_some_and(|run| {
+                run.finished_at.is_none()
+                    && run.tenant == tenant
+                    && instance.matches(&run.connector, &run.source)
+            })
+        }) {
+            return Ok(true);
+        }
+        let Some(token) = list.metadata.continue_.filter(|token| !token.is_empty()) else {
+            return Ok(false);
+        };
+        params = params.continue_token(&token);
+    }
+    Err(Error::Unavailable)
+}
+
+fn manual_workflow(
+    cron: &DynamicObject,
+    instance: &Instance,
+    name: &str,
+    cron_name: &str,
+    tenant: &str,
+) -> Result<DynamicObject, Error> {
+    let spec = &cron.data["spec"]["workflowSpec"];
+    if spec["workflowTemplateRef"] != json!({"name":"ingestion-pipeline"}) {
+        return Err(Error::InvalidWorkflow);
+    }
+    let account = spec["serviceAccountName"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or(Error::InvalidWorkflow)?;
+    let parameters = spec
+        .pointer("/arguments/parameters")
+        .and_then(Value::as_array)
+        .ok_or(Error::InvalidWorkflow)?;
+    let connection = format!(
+        "{}-{}-{tenant}-conn",
+        instance.connector(),
+        instance.source_id()
+    );
+    if !matches_parameter(parameters, "connection_name", &connection)
+        || !matches_parameter(parameters, "data_source", instance.connector())
+    {
+        return Err(Error::InvalidWorkflow);
+    }
+    let mut parameters = parameters.clone();
+    if !matches_parameter(&parameters, "sync_dedup", "true")
+        || parameters
+            .iter()
+            .any(|parameter| parameter["name"] == "dbt_full_refresh")
+    {
+        return Err(Error::InvalidWorkflow);
+    }
+    parameters.push(json!({"name":"dbt_full_refresh","value":"false"}));
+    let mut labels = json!({
+        INSTANCE_LABEL: cron_name,
+        "insight.cyberfabric.com/connector": instance.connector(),
+        "insight.cyberfabric.com/tenant": tenant,
+    });
+    if let Some(controller) = cron
+        .metadata
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.get(CONTROLLER))
+    {
+        labels[CONTROLLER] = json!(controller);
+    }
+    Ok(serde_json::from_value(json!({
+        "apiVersion":"argoproj.io/v1alpha1",
+        "kind":"Workflow",
+        "metadata": {
+            "name": name,
+            "namespace": cron.metadata.namespace,
+            "labels": labels,
+            "annotations": {TRIGGER: "manual"}
+        },
+        "spec": {
+            "workflowTemplateRef": spec["workflowTemplateRef"],
+            "serviceAccountName": account,
+            "ttlStrategy": {"secondsAfterCompletion": 86_400},
+            "arguments": {"parameters": parameters}
+        }
+    }))?)
+}
+
+fn matches_parameter(parameters: &[Value], name: &str, expected: &str) -> bool {
+    let mut matches = parameters.iter().filter(|item| item["name"] == name);
+    matches.next().is_some_and(|item| item["value"] == expected) && matches.next().is_none()
+}
+
+pub(crate) async fn cancel(
+    state: &AppState,
+    instance: &Instance,
+    sync_id: Uuid,
+    request: CancelRequest,
+) -> Result<Receipt, Error> {
+    let _slot = state
+        .schedule_slots
+        .try_acquire()
+        .map_err(|_| Error::Unavailable)?;
+    let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
+    let name = workflow_name(state, instance, sync_id).await?;
+    for _ in 0..3 {
+        match cancel_current(state, &api, &name, instance, sync_id, &request).await {
+            Err(Error::Kubernetes(kube::Error::Api(error))) if error.code == 409 => {}
+            result => return result,
+        }
+    }
+    Err(Error::Stale)
+}
+
+async fn cancel_current(
+    state: &AppState,
+    api: &Api<DynamicObject>,
+    name: &str,
+    instance: &Instance,
+    sync_id: Uuid,
+    request: &CancelRequest,
+) -> Result<Receipt, Error> {
+    let object = tokio::time::timeout(CALL_TIMEOUT, api.get_opt(name)).await??;
+    let Some(object) = object else {
+        return Ok(Receipt { sync_id });
+    };
+    let run = observer::identify(&object).ok_or(Error::NotFound)?;
+    if Uuid::parse_str(&run.uid).ok() != Some(sync_id)
+        || run.tenant != state.cluster.tenant_id
+        || !instance.matches(&run.connector, &run.source)
+    {
+        return Err(Error::NotFound);
+    }
+    if run.execution != request.execution_started_at
+        && cancellation::requested(&object, &run).is_none()
+    {
+        return Err(Error::Stale);
+    }
+    if run.finished_at.is_some() || cancellation::requested(&object, &run).is_some() {
+        return Ok(Receipt { sync_id });
+    }
+    let patch = cancellation::request_patch(&object, &run).ok_or(Error::InvalidWorkflow)?;
+    tokio::time::timeout(
+        CALL_TIMEOUT,
+        api.patch(name, &PatchParams::default(), &Patch::Merge(patch)),
+    )
+    .await??;
+    Ok(Receipt { sync_id })
+}
+
+async fn workflow_name(
+    state: &AppState,
+    instance: &Instance,
+    sync_id: Uuid,
+) -> Result<String, Error> {
+    let row = state.db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "SELECT workflow_name FROM ingestion_runs WHERE sync_id=? AND stand=? AND tenant=? AND connector=? AND source_id=?",
+        [
+            sync_id.to_string().into(),
+            state.cluster.namespace.as_str().into(),
+            state.cluster.tenant_id.as_str().into(),
+            instance.connector().into(),
+            instance.source_id().into(),
+        ],
+    )).await?.ok_or(Error::NotFound)?;
+    Ok(row.try_get("", "workflow_name")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cron(connection: &str) -> Result<DynamicObject, serde_json::Error> {
+        serde_json::from_value(json!({
+            "apiVersion":"argoproj.io/v1alpha1","kind":"CronWorkflow",
+            "metadata":{
+                "namespace":"example","labels":{CONTROLLER:"example-controller"}
+            },
+            "spec":{"workflowSpec":{
+                "serviceAccountName":"example-reconcile",
+                "workflowTemplateRef":{"name":"ingestion-pipeline"},
+                "arguments":{"parameters":[
+                    {"name":"connection_name","value":connection},
+                    {"name":"insight_source_id","value":"main"},
+                    {"name":"data_source","value":"example"},
+                    {"name":"sync_dedup","value":"true"},
+                    {"name":"sync_resources","value":"{}"}
+                ]}
+            }}
+        }))
+    }
+
+    #[test]
+    fn manual_run_uses_the_same_connection_template_and_resources() -> anyhow::Result<()> {
+        let instance = Instance::parse("example", "main")?;
+        let cron = cron("example-main-example-tenant-conn")?;
+        let run = manual_workflow(
+            &cron,
+            &instance,
+            "manual-example",
+            "example-main-sync",
+            "example-tenant",
+        )?;
+        let spec = &run.data["spec"];
+        assert_eq!(spec["serviceAccountName"], "example-reconcile");
+        assert_eq!(spec["workflowTemplateRef"]["name"], "ingestion-pipeline");
+        let params = spec["arguments"]["parameters"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("missing parameters"))?;
+        assert!(matches_parameter(
+            params,
+            "connection_name",
+            "example-main-example-tenant-conn"
+        ));
+        assert!(matches_parameter(params, "sync_resources", "{}"));
+        assert!(matches_parameter(params, "dbt_full_refresh", "false"));
+        let labels = run
+            .metadata
+            .labels
+            .ok_or_else(|| anyhow::anyhow!("missing labels"))?;
+        assert_eq!(labels[INSTANCE_LABEL], "example-main-sync");
+        assert_eq!(labels[CONTROLLER], "example-controller");
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_connection_parameters_cannot_launch_a_run() -> anyhow::Result<()> {
+        let instance = Instance::parse("example", "main")?;
+        let cron = cron("example-different-example-tenant-conn")?;
+        let result = manual_workflow(
+            &cron,
+            &instance,
+            "manual-example",
+            "example-main-sync",
+            "example-tenant",
+        );
+        assert!(matches!(result, Err(Error::InvalidWorkflow)));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod live_tests;

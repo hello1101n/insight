@@ -1,6 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
@@ -57,7 +58,7 @@ impl Gear for AnalyticsApiGear {
                 .with_query_max_threads(CH_QUERY_MAX_THREADS)
                 .with_query_max_memory_bytes(CH_QUERY_MAX_MEMORY_BYTES);
         if let (Some(user), Some(password)) = (&cfg.clickhouse_user, &cfg.clickhouse_password) {
-            ch_config = ch_config.with_auth(user, password);
+            ch_config = ch_config.with_auth(user, password.expose_secret());
         }
         let ch = insight_clickhouse::Client::new(ch_config);
 
@@ -92,6 +93,8 @@ impl Gear for AnalyticsApiGear {
             ai_calls,
             report_generations,
             report_artifacts,
+            drilldown_queries: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_QUERIES)),
+            drilldown_exports: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_EXPORTS)),
             config: cfg,
             external_links,
         };
@@ -149,6 +152,7 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
             crate::migration::Migrator::up(&db, None).await?;
             tracing::info!("migrations applied");
 
+            // INVARIANT: migrate only, never at boot: an older image would disable newer builtins.
             crate::domain::metric_definitions::reconcile_builtin_definitions(&db).await?;
 
             infra::db::check_probe::assert_required_checks(&db).await?;

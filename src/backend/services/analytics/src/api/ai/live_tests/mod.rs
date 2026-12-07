@@ -8,6 +8,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use toolkit::api::OpenApiRegistryImpl;
 use toolkit_security::SecurityContext;
@@ -39,7 +40,7 @@ fn enabled_config() -> GearConfig {
     GearConfig {
         ai_assist: AiAssistConfig {
             enabled: true,
-            token_encryption_key: BASE64.encode([11_u8; KEY_BYTES]),
+            token_encryption_key: SecretString::from(BASE64.encode([11_u8; KEY_BYTES])),
             api_base: "http://127.0.0.1:1".to_owned(),
             request_timeout_secs: 1,
             admin_only: false,
@@ -62,7 +63,7 @@ fn admin_gated_config() -> GearConfig {
 fn stand_key_config() -> GearConfig {
     GearConfig {
         ai_assist: AiAssistConfig {
-            api_key: "sk-ant-stand-key".to_owned(),
+            api_key: SecretString::from("sk-ant-stand-key"),
             ..enabled_config().ai_assist
         },
         ..GearConfig::default()
@@ -95,6 +96,12 @@ fn app_as(db: DatabaseConnection, tenant: Uuid, person: Uuid, config: GearConfig
         ai_calls: Arc::new(tokio::sync::Semaphore::new(1)),
         report_generations: Arc::new(tokio::sync::Semaphore::new(1)),
         report_artifacts: Arc::new(tokio::sync::Semaphore::new(1)),
+        drilldown_queries: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_QUERIES,
+        )),
+        drilldown_exports: Arc::new(tokio::sync::Semaphore::new(
+            crate::api::MAX_CONCURRENT_EXPORTS,
+        )),
         config,
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
     });

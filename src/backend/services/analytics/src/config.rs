@@ -2,28 +2,10 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
-
-const REDACTED_SECRET: &str = "<redacted>";
-
-pub(crate) fn redacted_yaml(config: &toolkit::bootstrap::AppConfig) -> anyhow::Result<String> {
-    let mut redacted = config.clone();
-    for (section, key) in [("mcp", "clickhouse_password"), ("sql_api", "token")] {
-        if let Some(secret) = redacted
-            .gears
-            .get_mut("analytics")
-            .and_then(|gear| gear.get_mut("config"))
-            .and_then(|config| config.get_mut(section))
-            .and_then(|section| section.get_mut(key))
-        {
-            *secret = serde_json::Value::String(REDACTED_SECRET.to_owned());
-        }
-    }
-    redacted.to_yaml()
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,13 +61,11 @@ pub struct GearConfig {
 
     pub clickhouse_user: Option<String>,
 
-    pub clickhouse_password: Option<String>,
+    pub clickhouse_password: Option<SecretString>,
 
     pub identity_url: String,
 
     pub visibility_policy: VisibilityPolicy,
-
-    pub redis_url: String,
 
     pub metric_catalog: MetricCatalogConfig,
 
@@ -111,7 +91,6 @@ impl Default for GearConfig {
             clickhouse_password: None,
             identity_url: String::new(),
             visibility_policy: VisibilityPolicy::default(),
-            redis_url: String::new(),
             metric_catalog: MetricCatalogConfig::default(),
             usage: UsageConfig::default(),
             ai_assist: AiAssistConfig::default(),
@@ -192,9 +171,9 @@ impl Default for UsageConfig {
 pub struct AiAssistConfig {
     pub enabled: bool,
 
-    pub token_encryption_key: String,
+    pub token_encryption_key: SecretString,
 
-    pub api_key: String,
+    pub api_key: SecretString,
 
     pub admin_only: bool,
 
@@ -212,7 +191,7 @@ pub struct AiAssistConfig {
 impl AiAssistConfig {
     #[must_use]
     pub fn has_stand_key(&self) -> bool {
-        !self.api_key.trim().is_empty()
+        !self.api_key.expose_secret().trim().is_empty()
     }
 }
 
@@ -222,8 +201,8 @@ impl Default for AiAssistConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            token_encryption_key: String::new(),
-            api_key: String::new(),
+            token_encryption_key: SecretString::from(String::new()),
+            api_key: SecretString::from(String::new()),
             admin_only: true,
             model: default_ai_model(),
             api_base: default_anthropic_api_base(),
@@ -237,7 +216,7 @@ impl Default for AiAssistConfig {
 impl AiAssistConfig {
     pub fn encryption_key(&self) -> anyhow::Result<[u8; KEY_BYTES]> {
         let raw = BASE64
-            .decode(self.token_encryption_key.trim())
+            .decode(self.token_encryption_key.expose_secret().trim())
             .map_err(|e| anyhow::anyhow!("token_encryption_key is not valid base64: {e}"))?;
 
         let len = raw.len();
@@ -262,29 +241,61 @@ fn default_clickhouse_database() -> String {
 #[cfg(test)]
 mod tests {
     use insight_external_sources::ExternalSourceProvider;
+    use secrecy::ExposeSecret;
 
     use super::*;
 
     #[test]
-    fn printed_config_redacts_mcp_clickhouse_password() -> anyhow::Result<()> {
-        let password = "mcp-password-that-must-not-print";
-        let token = "synthetic-sql-api-token-that-must-not-print";
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        let gear = serde_json::json!({
+            "database_url": "mysql://insight:sentinel-database-url@mariadb:3306/analytics",
+            "clickhouse_url": "http://clickhouse:8123",
+            "clickhouse_password": "sentinel-clickhouse-password",
+            "ai_assist": {
+                "api_key": "sentinel-api-key",
+                "token_encryption_key": "sentinel-token-encryption-key"
+            },
+            "mcp": { "clickhouse_password": "sentinel-mcp-clickhouse-password" },
+            "sql_api": { "token": "sentinel-sql-api-token" }
+        });
+        let typed: GearConfig = serde_json::from_value(gear.clone())?;
+        let secret_fields = [
+            typed.database_url.as_str(),
+            typed
+                .clickhouse_password
+                .as_ref()
+                .map_or("", |password| password.expose_secret()),
+            typed.ai_assist.api_key.expose_secret(),
+            typed.ai_assist.token_encryption_key.expose_secret(),
+            typed.mcp.clickhouse_password.expose_secret(),
+            typed.sql_api.token.expose_secret(),
+        ];
+        assert!(
+            secret_fields.iter().all(|field| field.contains("sentinel")),
+            "the fixture should fill every secret field: {secret_fields:?}"
+        );
+
         let mut config = toolkit::bootstrap::AppConfig::default();
         config.gears.insert(
             "analytics".to_owned(),
-            serde_json::json!({
-                "config": {
-                    "mcp": { "clickhouse_password": password },
-                    "sql_api": { "token": token }
-                }
-            }),
+            serde_json::json!({ "config": gear }),
         );
+        config.database = Some(serde_json::from_value(serde_json::json!({
+            "servers": { "main": {
+                "dsn": "mysql://insight:sentinel-dsn@mariadb:3306/main",
+                "password": "sentinel-database-password"
+            } }
+        }))?);
+        let printed = insight_print_config::redacted_yaml(&config)?;
 
-        let printed = redacted_yaml(&config)?;
-
-        assert!(printed.contains(REDACTED_SECRET));
-        assert!(!printed.contains(password));
-        assert!(!printed.contains(token));
+        assert!(
+            !printed.contains("sentinel"),
+            "a secret printed in clear:\n{printed}"
+        );
+        assert!(
+            printed.contains("http://clickhouse:8123"),
+            "a value that is not a secret should still print:\n{printed}"
+        );
         Ok(())
     }
 
@@ -328,7 +339,7 @@ mod tests {
     #[test]
     fn whitespace_is_not_a_stand_key() {
         let config = AiAssistConfig {
-            api_key: "   ".to_owned(),
+            api_key: SecretString::from("   "),
             ..AiAssistConfig::default()
         };
 
@@ -338,7 +349,7 @@ mod tests {
     #[test]
     fn a_configured_stand_key_is_recognised() {
         let config = AiAssistConfig {
-            api_key: "sk-ant-x".to_owned(),
+            api_key: SecretString::from("sk-ant-x"),
             ..AiAssistConfig::default()
         };
 
@@ -360,7 +371,7 @@ mod tests {
     #[test]
     fn encryption_key_accepts_32_bytes() -> anyhow::Result<()> {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; KEY_BYTES]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; KEY_BYTES])),
             ..AiAssistConfig::default()
         };
 
@@ -371,7 +382,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_a_key_of_the_wrong_length() {
         let config = AiAssistConfig {
-            token_encryption_key: BASE64.encode([7_u8; 16]),
+            token_encryption_key: SecretString::from(BASE64.encode([7_u8; 16])),
             ..AiAssistConfig::default()
         };
 
@@ -381,7 +392,7 @@ mod tests {
     #[test]
     fn encryption_key_rejects_non_base64() {
         let config = AiAssistConfig {
-            token_encryption_key: "not base64 !!".to_owned(),
+            token_encryption_key: SecretString::from("not base64 !!"),
             ..AiAssistConfig::default()
         };
 

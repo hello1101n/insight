@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::engine::author_index::{self, AuthorChange, ChangesCursor, FeedQuery};
+use crate::engine::index::{Merges, PageQuery};
 use crate::engine::key::CacheKey;
 use crate::engine::page::PageToken;
-use crate::engine::read::{self, Page, authors, branches, commits, numstat, patches};
+use crate::engine::read::{self, CappedRead, Page, authors, branches, commits, numstat, patches};
 use crate::engine::runner::GitError;
 use crate::engine::store::{Freshness, RepoGuard, StoreError};
 
@@ -220,8 +221,16 @@ pub async fn list_commits(
         let selected = selected.as_ref();
         Box::pin(async move {
             let runner = state.store.runner();
-            let (keys, cursor, indexed_membership) =
-                page_of_keys(state, &guard, context, paging, since, selected, true).await?;
+            let (keys, cursor, indexed_membership) = page_of_keys(
+                state,
+                &guard,
+                context,
+                paging,
+                since,
+                selected,
+                Merges::Include,
+            )
+            .await?;
 
             let shas: Vec<String> = keys.iter().map(|key| key.sha.clone()).collect();
             let (window, _fetched) = tokio::try_join!(
@@ -304,8 +313,16 @@ pub async fn list_file_changes(
         let selected = selected.as_ref();
         Box::pin(async move {
             let runner = state.store.runner();
-            let (window, cursor, _membership) =
-                page_of_keys(state, &guard, context, paging, since, selected, false).await?;
+            let (window, cursor, _membership) = page_of_keys(
+                state,
+                &guard,
+                context,
+                paging,
+                since,
+                selected,
+                Merges::Exclude,
+            )
+            .await?;
 
             let shas: Vec<String> = window.iter().map(|key| key.sha.clone()).collect();
             state
@@ -333,16 +350,22 @@ pub async fn list_file_changes(
                         )
                         .await
                     } else {
-                        Ok(HashMap::new())
+                        Ok(CappedRead {
+                            by_sha: HashMap::new(),
+                            shas_read: shas.len(),
+                        })
                     }
                 },
             )?;
 
             let (items, early_cursor) = emit_file_changes(
                 window,
-                &file_stats,
-                &mut texts,
-                include_patch,
+                &file_stats.by_sha,
+                &mut texts.by_sha,
+                Reads {
+                    numstat: file_stats.shas_read,
+                    patches: texts.shas_read,
+                },
                 RowCaps::DEFAULT,
             );
 
@@ -370,21 +393,27 @@ impl RowCaps {
     };
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Reads {
+    numstat: usize,
+    patches: usize,
+}
+
 fn emit_file_changes(
     window: Vec<commits::CommitKey>,
     file_stats: &HashMap<String, Vec<numstat::FileStat>>,
     texts: &mut HashMap<String, patches::CommitPatches>,
-    include_patch: bool,
+    reads: Reads,
     caps: RowCaps,
 ) -> (Vec<FileChangeRow>, Option<(String, String)>) {
+    let read_through = reads.numstat.min(reads.patches);
     let mut items: Vec<FileChangeRow> = Vec::new();
     let mut patch_bytes = 0usize;
     let mut last_complete: Option<(String, String)> = None;
     let mut stopped_early = false;
 
-    for header in window {
-        let unread = !file_stats.contains_key(&header.sha)
-            || (include_patch && !texts.contains_key(&header.sha));
+    for (position, header) in window.into_iter().enumerate() {
+        let unread = position >= read_through;
         let files = file_stats.get(&header.sha).map_or(&[][..], Vec::as_slice);
         let rows = files.len();
         let bytes: usize = files
@@ -427,7 +456,7 @@ fn emit_file_changes(
         }
 
         patch_bytes += bytes;
-        last_complete = Some((header.ordinal, header.sha));
+        last_complete = Some(header.cursor());
     }
 
     (items, stopped_early.then_some(last_complete).flatten())
@@ -561,7 +590,7 @@ async fn page_of_keys(
     paging: &Paging,
     since: Option<&str>,
     selected: Option<&ShaFilter>,
-    merges: bool,
+    merges: Merges,
 ) -> Result<
     (
         Vec<commits::CommitKey>,
@@ -570,7 +599,7 @@ async fn page_of_keys(
     ),
     ApiError,
 > {
-    let query = crate::engine::index::PageQuery {
+    let query = PageQuery {
         since_epoch: since.and_then(commits::parse_instant),
         after: paging.token.clone(),
         page_size: paging.page_size,
@@ -579,8 +608,9 @@ async fn page_of_keys(
     };
     let git_dir = guard.git_dir().to_path_buf();
     let generation = guard.generation();
+    let index_query = query.clone();
     let indexed = tokio::task::spawn_blocking(move || {
-        crate::engine::index::read_page(&git_dir, generation, &query)
+        crate::engine::index::read_page(&git_dir, generation, &index_query)
     })
     .await
     .map_err(|e| ApiError::Store(StoreError::Io(std::io::Error::other(e))))?;
@@ -598,16 +628,14 @@ async fn page_of_keys(
     }
 
     let all = commits::enumerate(state.store.runner(), guard.git_dir(), &context.creds).await?;
-    let all = commits::retain_keys_since(all, since);
-    let all = retain_selected(all, selected, |key| &key.sha);
-    let all: Vec<commits::CommitKey> = if merges {
-        all
-    } else {
-        all.into_iter().filter(|key| !key.is_merge()).collect()
-    };
-    let (keys, cursor) = read::slice_page(all, paging.token.as_ref(), paging.page_size, |key| {
-        (key.ordinal.clone(), key.sha.clone())
-    });
+    let admitted: Vec<commits::CommitKey> =
+        all.into_iter().filter(|key| query.admits(key)).collect();
+    let (keys, cursor) = read::slice_page(
+        admitted,
+        paging.token.as_ref(),
+        paging.page_size,
+        commits::CommitKey::cursor,
+    );
     Ok((keys, cursor, None))
 }
 
@@ -640,6 +668,7 @@ where
         Err(_) => {}
     }
 
+    // SAFETY: no slot holder may await promotion's write lock, which a queued reader blocks.
     drop(slot);
 
     let generation = state
@@ -670,13 +699,12 @@ async fn acquire_within(
 ) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
     match tokio::time::timeout(budget, serves.acquire_owned()).await {
         Ok(Ok(permit)) => Ok(permit),
-        Ok(Err(e)) => Err(ApiError::Serialization(format!(
-            "serve semaphore closed: {e}"
-        ))),
+        Ok(Err(e)) => Err(ApiError::Internal(format!("serve semaphore closed: {e}"))),
         Err(_) => Err(ApiError::ServeSaturated),
     }
 }
 
+// INVARIANT: call only after the reader's guard is dropped, or the purge finds the entry busy.
 fn check_for_drift(state: &Arc<AppState>, context: &RequestContext) {
     let store = Arc::clone(&state.store);
     let key = context.key.clone();
@@ -724,8 +752,8 @@ where
 {
     let body = tokio::task::spawn_blocking(move || serde_json::to_vec(&page))
         .await
-        .map_err(|e| ApiError::Serialization(e.to_string()))?
-        .map_err(|e| ApiError::Serialization(e.to_string()))?;
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     let length = body.len();
     Ok((
@@ -736,19 +764,6 @@ where
         body,
     )
         .into_response())
-}
-
-fn retain_selected<T, K>(rows: Vec<T>, selected: Option<&ShaFilter>, key: K) -> Vec<T>
-where
-    K: Fn(&T) -> &str,
-{
-    match selected {
-        Some(filter) => rows
-            .into_iter()
-            .filter(|row| filter.matches(key(row)))
-            .collect(),
-        None => rows,
-    }
 }
 
 fn encode_cursor(
@@ -932,7 +947,7 @@ mod tests {
     fn header(sha: &str, date: &str) -> commits::CommitKey {
         commits::CommitKey {
             sha: sha.to_owned(),
-            ordinal: commits::ordinal_of(date),
+            ordinal: commits::Ordinal::of(date),
             committed_date: date.to_owned(),
             parent_count: 1,
         }
@@ -950,6 +965,11 @@ mod tests {
             post_image_oid: None,
         }
     }
+
+    const ALL_READ: Reads = Reads {
+        numstat: usize::MAX,
+        patches: usize::MAX,
+    };
 
     type Scenario = (
         Vec<commits::CommitKey>,
@@ -1014,7 +1034,7 @@ mod tests {
             vec![early, next.clone()],
             &stats,
             &mut texts.clone(),
-            true,
+            ALL_READ,
             caps,
         );
         assert_eq!(rows.len(), 1, "only the first commit fits");
@@ -1030,7 +1050,7 @@ mod tests {
             secondary,
         };
         assert!(
-            token.precedes(&next.ordinal, &next.sha),
+            token.precedes(next.ordinal.as_str(), &next.sha),
             "the very next commit must still be reachable from the cursor"
         );
     }
@@ -1038,8 +1058,13 @@ mod tests {
     #[test]
     fn an_unbounded_page_keeps_every_row_and_no_early_cursor() {
         let (window, stats, texts) = scenario(3, 2, 4);
-        let (rows, cursor) =
-            emit_file_changes(window, &stats, &mut texts.clone(), true, RowCaps::DEFAULT);
+        let (rows, cursor) = emit_file_changes(
+            window,
+            &stats,
+            &mut texts.clone(),
+            ALL_READ,
+            RowCaps::DEFAULT,
+        );
 
         assert_eq!(rows.len(), 6);
         assert_eq!(cursor, None, "nothing was withheld, so nothing to resume");
@@ -1052,7 +1077,7 @@ mod tests {
             max_rows: 7,
             max_patch_bytes: usize::MAX,
         };
-        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), true, caps);
+        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), ALL_READ, caps);
 
         assert_eq!(rows.len(), 6, "two whole commits fit, the third would not");
         assert_eq!(
@@ -1069,7 +1094,7 @@ mod tests {
             max_rows: usize::MAX,
             max_patch_bytes: 250,
         };
-        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), true, caps);
+        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), ALL_READ, caps);
 
         assert_eq!(
             rows.len(),
@@ -1086,7 +1111,7 @@ mod tests {
             max_rows: 8,
             max_patch_bytes: 95,
         };
-        let (rows, _) = emit_file_changes(window, &stats, &mut texts.clone(), true, caps);
+        let (rows, _) = emit_file_changes(window, &stats, &mut texts.clone(), ALL_READ, caps);
 
         let mut per_sha: HashMap<&str, usize> = HashMap::new();
         for row in &rows {
@@ -1104,7 +1129,7 @@ mod tests {
             max_rows: 1,
             max_patch_bytes: 1,
         };
-        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), true, caps);
+        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), ALL_READ, caps);
 
         assert_eq!(
             rows.len(),
@@ -1127,7 +1152,11 @@ mod tests {
             max_rows: 4,
             max_patch_bytes: usize::MAX,
         };
-        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), true, caps);
+        let reads = Reads {
+            numstat: 2,
+            patches: usize::MAX,
+        };
+        let (rows, cursor) = emit_file_changes(window, &stats, &mut texts.clone(), reads, caps);
 
         assert_eq!(rows.len(), 4, "exactly the cap was read and emitted");
         assert_eq!(
@@ -1141,8 +1170,12 @@ mod tests {
     fn a_commit_whose_patch_text_was_never_read_ends_the_page_before_it() {
         let (window, stats, mut texts) = scenario(3, 1, 1);
         texts.remove("sha0002");
+        let reads = Reads {
+            numstat: 3,
+            patches: 2,
+        };
         let (rows, cursor) =
-            emit_file_changes(window, &stats, &mut texts.clone(), true, RowCaps::DEFAULT);
+            emit_file_changes(window, &stats, &mut texts.clone(), reads, RowCaps::DEFAULT);
 
         assert_eq!(rows.len(), 2);
         assert_eq!(cursor.map(|(_, sha)| sha), Some("sha0001".to_owned()));
@@ -1153,8 +1186,13 @@ mod tests {
         let (window, mut stats, mut texts) = scenario(3, 2, 1);
         stats.insert("sha0001".to_owned(), Vec::new());
         texts.insert("sha0001".to_owned(), patches::CommitPatches::default());
-        let (rows, cursor) =
-            emit_file_changes(window, &stats, &mut texts.clone(), true, RowCaps::DEFAULT);
+        let (rows, cursor) = emit_file_changes(
+            window,
+            &stats,
+            &mut texts.clone(),
+            ALL_READ,
+            RowCaps::DEFAULT,
+        );
 
         assert_eq!(rows.len(), 4, "both non-empty commits are served");
         assert_eq!(cursor, None, "nothing was withheld");
@@ -1163,8 +1201,13 @@ mod tests {
     #[test]
     fn without_patch_text_every_read_commit_is_served() {
         let (window, stats, _) = scenario(3, 2, 1);
-        let (rows, cursor) =
-            emit_file_changes(window, &stats, &mut HashMap::new(), false, RowCaps::DEFAULT);
+        let (rows, cursor) = emit_file_changes(
+            window,
+            &stats,
+            &mut HashMap::new(),
+            ALL_READ,
+            RowCaps::DEFAULT,
+        );
 
         assert_eq!(rows.len(), 6);
         assert_eq!(cursor, None);
@@ -1176,7 +1219,7 @@ mod tests {
             Vec::new(),
             &HashMap::new(),
             &mut HashMap::new(),
-            true,
+            ALL_READ,
             RowCaps::DEFAULT,
         );
         assert!(rows.is_empty());

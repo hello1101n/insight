@@ -12,6 +12,7 @@ import type {
 } from "@/api/custom-client";
 import { groupedNumber } from "@/components/custom/chart-format";
 import { formatTableDate } from "@/lib/format";
+import type { Grain } from "@/lib/custom/time-range";
 import {
   frontxAnswer,
   frontxBoard,
@@ -271,6 +272,22 @@ describe("frontxBoard", () => {
     ).toEqual(ids);
   });
 
+  it("keeps the instance segment of a cell's ids when its chart type changes, so FrontX keeps the drawing until the new type draws", () => {
+    const segment = (id: string | undefined) => id?.slice(id.lastIndexOf("~"));
+    const asLine = frontxBoard("board", read([{ widget: "chart" }]), [
+      widget("chart", WIDGETS.line.body),
+    ]);
+    const asTable = frontxBoard("board", read([{ widget: "chart" }]), [
+      widget("chart", WIDGETS.table.body),
+    ]);
+    const [line] = dashboardOf(asLine).layout.cells;
+    const [table] = dashboardOf(asTable).layout.cells;
+
+    expect(table.widget.id).not.toBe(line.widget.id);
+    expect(segment(table.widget.id)).toBe(segment(line.widget.id));
+    expect(segment(table.larger_view?.id)).toBe(segment(line.larger_view?.id));
+  });
+
   it("keeps each cell's ids when an item goes in before it", () => {
     const items: DashboardItem[] = [
       { heading: "Throughput" },
@@ -450,13 +467,15 @@ describe("frontxBoard", () => {
     expect(bound(bar).data.request).toMatchObject({ body: { bucket: false } });
   });
 
-  it("gives a stat cell a low frame with a one-line title and every other widget a larger view with its title whole", () => {
+  it("gives a stat cell a low frame with a one-line title and description, and every other widget a larger view with its title whole", () => {
     const [stat] = cells([{ widget: "figure" }]);
     const [line] = cells([{ widget: "line" }]);
 
     expect(stat).toMatchObject({ size: "medium", height: "low" });
     expect(stat.widget.title_overflow).toBe("truncate");
+    expect(stat.widget.subtitle_overflow).toBe("truncate");
     expect(line.widget).not.toHaveProperty("title_overflow");
+    expect(line.widget).not.toHaveProperty("subtitle_overflow");
     expect(stat).not.toHaveProperty("larger_view");
     expect(line).toMatchObject({ size: "medium", height: "high" });
     expect(line.larger_view).toMatchObject({
@@ -638,10 +657,10 @@ describe("frontxBoard", () => {
       "point_labels",
     ],
     [
-      "a pie, as each slice's share",
+      "a pie, as each slice's share in its legend",
       { type: "pie", metric: "m", label: "state", value: "count" },
-      { slice_labels: "share" },
-      "slice_labels",
+      { legend_share: true },
+      "legend_share",
     ],
     [
       "a matrix heatmap",
@@ -790,21 +809,6 @@ describe("frontxBoard", () => {
     });
   });
 
-  it("labels every x of a line, an area and a bar, and lets FrontX turn the labels only when they do not fit level", () => {
-    const [line, area, bar, stacked] = cells([
-      { widget: "line" },
-      { widget: "area" },
-      { widget: "bar" },
-      { widget: "stacked" },
-    ]);
-
-    for (const cell of [line, area, bar, stacked]) {
-      expect(cell.widget.render, cell.widget.title).toMatchObject({
-        x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
-      });
-    }
-  });
-
   it("sends the picked marks of a chart cell and its larger view to the host, and of no other cell", () => {
     const heatmap = widget("heatmap", {
       type: "heatmap",
@@ -873,7 +877,71 @@ describe("frontxBoard", () => {
     }
   });
 
-  it("sizes each table column to its widest value, and shows every row a table gets on one page", () => {
+  it("labels every x of a line, an area and a bar, keeps the labels of a time-bucket axis level, and lets FrontX turn category labels that do not fit", () => {
+    const byDay: Widget = {
+      type: "bar",
+      metric: "m",
+      x: "bucket",
+      y: "deploys",
+    };
+    const board = frontxBoard(
+      "board",
+      read([
+        { widget: "line" },
+        { widget: "area" },
+        { widget: "byDay" },
+        { widget: "bar" },
+        { widget: "sideways" },
+      ]),
+      [
+        WIDGETS.line,
+        WIDGETS.area,
+        widget("byDay", byDay),
+        WIDGETS.bar,
+        widget("sideways", { ...byDay, horizontal: true } as Widget),
+      ]
+    );
+    const [line, area, bars, teams, sideways] = dashboardOf(board).layout.cells;
+
+    for (const cell of [line, area, bars]) {
+      expect(cell.widget.render, cell.widget.title).toMatchObject({
+        x_axis: { type: "category", tick_labels: "every", tick_angle: 0 },
+      });
+    }
+    expect(teams.widget.render).toMatchObject({
+      x_axis: { type: "category", tick_labels: "every", tick_angle: "auto" },
+    });
+    expect(sideways.widget.render).toMatchObject({
+      x_axis: { tick_labels: "all", tick_angle: "auto" },
+    });
+  });
+
+  it("titles the x axis of a time chart by the grain of its run, and a category axis by its column", () => {
+    const titleOf = (grain: Grain | undefined, body = WIDGETS.line.body) => {
+      const board = frontxBoard("board", read([{ widget: "w" }]), [
+        widget("w", body),
+      ]);
+      const [cell] = dashboardOf(board).layout.cells;
+      const answer = {
+        columns: ["bucket", "team", "deploys"],
+        rows: [["2026-07-06", "web", 1]],
+      };
+      const data = compileTransform(bound(cell).data.transform).evaluate({
+        response: { ...frontxAnswer(answer, body), grain },
+      }) as { x_axis_label?: string | null };
+      const render = cell.widget.render as { x_axis: { label: string } };
+      return [render.x_axis.label, data.x_axis_label];
+    };
+
+    expect(titleOf("hour")).toEqual(["Date", "Hour"]);
+    expect(titleOf("day")).toEqual(["Date", "Day"]);
+    expect(titleOf("week")).toEqual(["Date", "Week"]);
+    expect(titleOf("month")).toEqual(["Date", "Month"]);
+    expect(titleOf(undefined)).toEqual(["Date", undefined]);
+    expect(titleOf("week", WIDGETS.bar.body)).toEqual(["Team", undefined]);
+  });
+
+  it("sizes each table column to its widest value, numbers its rows, and shows every row a table gets on one page", () => {
     const [table] = cells([{ widget: "table" }]);
 
     expect(table.widget.render).toEqual({
@@ -883,16 +951,26 @@ describe("frontxBoard", () => {
       ],
       column_widths: "content",
       page_sizes: [500],
+      row_numbers: true,
     });
   });
 
-  it("draws a pie whole, with its legend beside it", () => {
+  it("numbers no row of a table with row_numbers false", () => {
+    const board = frontxBoard("board", read([{ widget: "plain" }]), [
+      widget("plain", { ...WIDGETS.table.body, row_numbers: false } as Widget),
+    ]);
+    const [table] = dashboardOf(board).layout.cells;
+
+    expect(table.widget.render).not.toHaveProperty("row_numbers");
+  });
+
+  it("draws a pie whole, with each slice's value and share in the legend beside it and no label in a slice", () => {
     const [pie] = cells([{ widget: "pie" }]);
 
     expect(pie.widget.render).toEqual({
       radius: ["80%"],
       legend_position: "right",
-      slice_labels: "share",
+      legend_share: true,
       drill_down: "host",
     });
   });
@@ -1027,7 +1105,54 @@ function drawnData(
   return { format: cell.widget.value_format, data };
 }
 
+function bucketLabelsOf(grain: Grain, buckets: string[]) {
+  const board = frontxBoard(
+    "board",
+    read([{ widget: "line" }]),
+    [WIDGETS.line],
+    "PQC"
+  );
+  const [cell] = dashboardOf(board).layout.cells;
+  const answer = {
+    columns: ["bucket", "deploys"],
+    rows: buckets.map((bucket) => [bucket, 1]),
+  };
+  const data = compileTransform(bound(cell).data.transform).evaluate({
+    response: { ...frontxAnswer(answer, WIDGETS.line.body), grain },
+  }) as { series: { points: { x: string; x_label?: string | null }[] }[] };
+  return data.series[0].points.map((point) => [point.x, point.x_label]);
+}
+
 describe("frontxBoard data", () => {
+  it("names the whole bucket of a weekly or monthly point in its tooltip, and leaves a day as its tick names it", () => {
+    expect(bucketLabelsOf("week", ["2026-06-29", "2026-07-06"])).toEqual([
+      ["Jun 29", "Jun 29 – Jul 5"],
+      ["Jul 6", "Jul 6 – 12"],
+    ]);
+    expect(bucketLabelsOf("week", ["2026-12-28", "2027-01-04"])).toEqual([
+      ["Dec 28, 2026", "Dec 28 – Jan 3, 2027"],
+      ["Jan 4, 2027", "Jan 4 – 10, 2027"],
+    ]);
+    expect(bucketLabelsOf("month", ["2026-06-01", "2026-07-01"])).toEqual([
+      ["Jun 2026", "June 2026"],
+      ["Jul 2026", "July 2026"],
+    ]);
+    expect(bucketLabelsOf("day", ["2026-07-06", "2026-07-07"])).toEqual([
+      ["Jul 6", undefined],
+      ["Jul 7", undefined],
+    ]);
+  });
+
+  it("spans a first week cut by the range from the day the range starts to that week's Sunday", () => {
+    expect(
+      bucketLabelsOf("week", ["2026-07-08", "2026-07-13", "2026-07-20"])
+    ).toEqual([
+      ["Jul 8", "Jul 8 – 12"],
+      ["Jul 13", "Jul 13 – 19"],
+      ["Jul 20", "Jul 20 – 26"],
+    ]);
+  });
+
   it("passes a table's rows in the order of its columns", () => {
     const table: Widget = {
       type: "table",
@@ -1941,21 +2066,24 @@ describe("frontxBoard options", () => {
     return cell.widget.render;
   }
 
-  it("gives each series value the tone its bar widget names, and no tone without colors", () => {
+  it("gives each series value the tone or the hex colour its bar widget names, and neither without colors", () => {
     const toned: Widget = {
       type: "bar",
       metric: "m",
       x: "team",
       y: "n",
       series: "outcome",
-      colors: { failed: "danger", ok: "success" },
+      colors: { failed: "danger", ok: "success", queued: "#2F80ED" },
     };
     const plain: Widget = { ...toned, colors: undefined };
 
     expect(renderOf(toned)).toMatchObject({
       series_tones: { failed: "danger", ok: "success" },
+      series_colors: { queued: "#2F80ED" },
     });
+    expect(renderOf(toned).series_tones).not.toHaveProperty("queued");
     expect(renderOf(plain)).not.toHaveProperty("series_tones");
+    expect(renderOf(plain)).not.toHaveProperty("series_colors");
   });
 
   it("names a blank series value and its colour with a dash, and leaves out a colour FrontX cannot name, so the bar still draws", () => {
