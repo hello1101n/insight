@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
@@ -90,7 +89,7 @@ impl DestinationConfig {
         };
         match self {
             Self::Discord { webhook_url } => {
-                if !is_https_url(webhook_url.expose_secret()) {
+                if !is_https_or_loopback_http_url(webhook_url.expose_secret()) {
                     return Err(field("webhook_url"));
                 }
             }
@@ -117,7 +116,7 @@ impl DestinationConfig {
                 stream,
                 topic,
             } => {
-                if !is_https_url(site_url) {
+                if !is_https_or_loopback_http_url(site_url) {
                     return Err(field("site_url"));
                 }
                 if bot_email.trim().is_empty() {
@@ -153,7 +152,7 @@ fn text_or_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<S
     })
 }
 
-fn is_https_url(value: &str) -> bool {
+fn is_https_or_loopback_http_url(value: &str) -> bool {
     let Ok(url) = url::Url::parse(value) else {
         return false;
     };
@@ -187,11 +186,11 @@ impl DestinationProvider {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(crate) struct ScoringNightlyConfig {
     pub(crate) enabled: bool,
-    pub(crate) redis_url: String,
+    pub(crate) redis_url: SecretString,
     pub(crate) redis_password: Option<SecretString>,
     pub(crate) pattern: String,
     pub(crate) lock_secs: u64,
@@ -203,7 +202,7 @@ impl Default for ScoringNightlyConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            redis_url: String::new(),
+            redis_url: SecretString::from(String::new()),
             redis_password: None,
             pattern: "0 3 * * *".to_owned(),
             lock_secs: 1800,
@@ -213,25 +212,11 @@ impl Default for ScoringNightlyConfig {
     }
 }
 
-impl fmt::Debug for ScoringNightlyConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ScoringNightlyConfig")
-            .field("enabled", &self.enabled)
-            .field("redis_url", &"<redacted>")
-            .field("redis_password", &"<redacted>")
-            .field("pattern", &self.pattern)
-            .field("lock_secs", &self.lock_secs)
-            .field("attempts", &self.attempts)
-            .field("backoff_secs", &self.backoff_secs)
-            .finish()
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(crate) struct AlertsConfig {
     pub(crate) enabled: bool,
-    pub(crate) redis_url: String,
+    pub(crate) redis_url: SecretString,
     pub(crate) redis_password: Option<SecretString>,
     pub(crate) destinations: BTreeMap<String, DestinationConfig>,
     pub(crate) min_interval_secs: u32,
@@ -250,7 +235,7 @@ impl Default for AlertsConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            redis_url: String::new(),
+            redis_url: SecretString::from(String::new()),
             redis_password: None,
             destinations: BTreeMap::new(),
             min_interval_secs: crate::domain::alerts::rule::DEFAULT_MIN_INTERVAL_SECS,
@@ -289,7 +274,7 @@ impl AlertsConfig {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(default)]
 pub(crate) struct GearConfig {
     pub(crate) clickhouse_url: String,
@@ -307,7 +292,7 @@ pub(crate) struct GearConfig {
     pub(crate) ingest_token: SecretString,
     pub(crate) anthropic_token: SecretString,
     pub(crate) chat_model: String,
-    pub(crate) database_url: String,
+    pub(crate) database_url: SecretString,
     pub(crate) identity_url: String,
     pub(crate) analytics_url: String,
     pub(crate) service_name: String,
@@ -338,7 +323,7 @@ impl Default for GearConfig {
             ingest_token: SecretString::from(String::new()),
             anthropic_token: SecretString::from(String::new()),
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
-            database_url: String::new(),
+            database_url: SecretString::from(String::new()),
             identity_url: String::new(),
             analytics_url: String::new(),
             service_name: "insight-v3".to_owned(),
@@ -356,7 +341,7 @@ impl Default for GearConfig {
 pub(crate) struct StoreConfig {
     clickhouse: insight_clickhouse::Client,
     datasets_database: String,
-    database_url: String,
+    database_url: SecretString,
 }
 
 impl StoreConfig {
@@ -368,7 +353,7 @@ impl StoreConfig {
         &self.datasets_database
     }
 
-    pub(crate) fn database_url(&self) -> &str {
+    pub(crate) fn database_url(&self) -> &SecretString {
         &self.database_url
     }
 }
@@ -380,6 +365,7 @@ pub(crate) struct ServiceCredential<'a> {
     pub(crate) tenant_id: &'a str,
 }
 
+#[derive(Debug)]
 pub(crate) struct ValidatedConfig {
     clickhouse_url: String,
     clickhouse_database: String,
@@ -395,7 +381,7 @@ pub(crate) struct ValidatedConfig {
     ingest_token: IngestToken,
     anthropic_token: SecretString,
     chat_model: String,
-    database_url: String,
+    database_url: SecretString,
     identity_url: String,
     analytics_url: String,
     service_name: String,
@@ -406,99 +392,6 @@ pub(crate) struct ValidatedConfig {
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
     external_sources: ExternalSourceRegistry,
-}
-
-impl fmt::Debug for GearConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const REDACTED: &str = "<redacted>";
-        f.debug_struct("GearConfig")
-            .field("clickhouse_url", &self.clickhouse_url)
-            .field("clickhouse_database", &self.clickhouse_database)
-            .field("identity_database", &self.identity_database)
-            .field("datasets_database", &self.datasets_database)
-            .field("dataset_preview_rows", &self.dataset_preview_rows)
-            .field("dataset_lease_secs", &self.dataset_lease_secs)
-            .field("clickhouse_cluster_mode", &self.clickhouse_cluster_mode)
-            .field("clickhouse_cluster_name", &self.clickhouse_cluster_name)
-            .field("clickhouse_user", &self.clickhouse_user)
-            .field("clickhouse_password", &REDACTED)
-            .field("clickhouse_query_user", &self.clickhouse_query_user)
-            .field("clickhouse_query_password", &REDACTED)
-            .field("ingest_token", &REDACTED)
-            .field("anthropic_token", &REDACTED)
-            .field("chat_model", &self.chat_model)
-            .field("database_url", &REDACTED)
-            .field("identity_url", &self.identity_url)
-            .field("analytics_url", &self.analytics_url)
-            .field("service_name", &self.service_name)
-            .field("service_token_endpoint", &self.service_token_endpoint)
-            .field("service_private_key_path", &self.service_private_key_path)
-            .field("tenant_id", &self.tenant_id)
-            .field("mcp", &self.mcp)
-            .field("alerts", &RedactedAlerts(&self.alerts))
-            .field("scoring_nightly", &self.scoring_nightly)
-            .field("external_sources", &self.external_sources)
-            .finish()
-    }
-}
-
-struct RedactedAlerts<'a>(&'a AlertsConfig);
-
-impl fmt::Debug for RedactedAlerts<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AlertsConfig")
-            .field("enabled", &self.0.enabled)
-            .field("redis_url", &"<redacted>")
-            .field("redis_password", &"<redacted>")
-            .field("destinations", &self.0.destinations)
-            .field("min_interval_secs", &self.0.min_interval_secs)
-            .field("max_interval_secs", &self.0.max_interval_secs)
-            .field("max_rules", &self.0.max_rules)
-            .field("evaluation_concurrency", &self.0.evaluation_concurrency)
-            .field("evaluation_lock_secs", &self.0.evaluation_lock_secs)
-            .field(
-                "notifications_kept_per_rule",
-                &self.0.notifications_kept_per_rule,
-            )
-            .field("delivery_attempts", &self.0.delivery_attempts)
-            .field("delivery_backoff_secs", &self.0.delivery_backoff_secs)
-            .field("delivery_timeout_secs", &self.0.delivery_timeout_secs)
-            .field("delivery_concurrency", &self.0.delivery_concurrency)
-            .finish()
-    }
-}
-
-impl fmt::Debug for ValidatedConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const REDACTED: &str = "<redacted>";
-        f.debug_struct("ValidatedConfig")
-            .field("clickhouse_url", &self.clickhouse_url)
-            .field("clickhouse_database", &self.clickhouse_database)
-            .field("identity_database", &self.identity_database)
-            .field("datasets_database", &self.datasets_database)
-            .field("dataset_preview_rows", &self.dataset_preview_rows)
-            .field("dataset_lease_secs", &self.dataset_lease_secs)
-            .field("topology", &self.topology)
-            .field("clickhouse_user", &self.clickhouse_user)
-            .field("clickhouse_password", &REDACTED)
-            .field("clickhouse_query_user", &self.clickhouse_query_user)
-            .field("clickhouse_query_password", &REDACTED)
-            .field("ingest_token", &REDACTED)
-            .field("anthropic_token", &REDACTED)
-            .field("chat_model", &self.chat_model)
-            .field("database_url", &REDACTED)
-            .field("identity_url", &self.identity_url)
-            .field("analytics_url", &self.analytics_url)
-            .field("service_name", &self.service_name)
-            .field("service_token_endpoint", &self.service_token_endpoint)
-            .field("service_private_key_path", &self.service_private_key_path)
-            .field("tenant_id", &self.tenant_id)
-            .field("mcp", &self.mcp)
-            .field("alerts", &RedactedAlerts(&self.alerts))
-            .field("scoring_nightly", &self.scoring_nightly)
-            .field("external_sources", &self.external_sources)
-            .finish()
-    }
 }
 
 impl ValidatedConfig {
@@ -559,7 +452,7 @@ impl ValidatedConfig {
         self.chat_model.clone()
     }
 
-    pub(crate) fn database_url(&self) -> &str {
+    pub(crate) fn database_url(&self) -> &SecretString {
         &self.database_url
     }
 
@@ -646,7 +539,7 @@ impl GearConfig {
         require_non_empty("clickhouse_url", &self.clickhouse_url)?;
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         validate_datasets_database(&self.datasets_database, &self.clickhouse_database)?;
-        require_non_empty("database_url", &self.database_url)?;
+        require_non_empty("database_url", self.database_url.expose_secret())?;
         validate_credentials(
             self.clickhouse_user.as_deref(),
             self.clickhouse_password.as_ref(),
@@ -690,7 +583,7 @@ impl GearConfig {
             return Err(ConfigError::LeaseSecs(MAX_DATASET_LEASE_SECS));
         }
         require_non_empty("chat_model", &self.chat_model)?;
-        require_non_empty("database_url", &self.database_url)?;
+        require_non_empty("database_url", self.database_url.expose_secret())?;
         require_non_empty("identity_url", &self.identity_url)?;
         let topology = self.topology();
         let ingest_token = IngestToken::parse(self.ingest_token)?;
@@ -825,14 +718,14 @@ fn validate_scoring_nightly(
     mut nightly: ScoringNightlyConfig,
     alerts: &AlertsConfig,
 ) -> Result<ScoringNightlyConfig, ConfigError> {
-    if nightly.redis_url.is_empty() {
+    if nightly.redis_url.expose_secret().is_empty() {
         if alerts.enabled {
             nightly.redis_url.clone_from(&alerts.redis_url);
         }
     } else {
         nightly.redis_url = redis_url_with_password(
             "scoring_nightly",
-            &nightly.redis_url,
+            nightly.redis_url.expose_secret(),
             nightly.redis_password.take(),
         )?;
     }
@@ -866,9 +759,12 @@ fn validate_alerts(mut alerts: AlertsConfig) -> Result<AlertsConfig, ConfigError
         return Ok(alerts);
     }
 
-    require_non_empty("alerts.redis_url", &alerts.redis_url)?;
-    alerts.redis_url =
-        redis_url_with_password("alerts", &alerts.redis_url, alerts.redis_password.take())?;
+    require_non_empty("alerts.redis_url", alerts.redis_url.expose_secret())?;
+    alerts.redis_url = redis_url_with_password(
+        "alerts",
+        alerts.redis_url.expose_secret(),
+        alerts.redis_password.take(),
+    )?;
     if alerts.min_interval_secs == 0 || alerts.min_interval_secs > alerts.max_interval_secs {
         return Err(ConfigError::AlertIntervals);
     }
@@ -904,9 +800,9 @@ fn redis_url_with_password(
     setting: &'static str,
     url: &str,
     password: Option<SecretString>,
-) -> Result<String, ConfigError> {
+) -> Result<SecretString, ConfigError> {
     let Some(password) = password.filter(|password| !password.expose_secret().is_empty()) else {
-        return Ok(url.to_owned());
+        return Ok(SecretString::from(url));
     };
 
     let mut parsed = url::Url::parse(url).map_err(|_| ConfigError::RedisUrl(setting))?;
@@ -920,7 +816,7 @@ fn redis_url_with_password(
         .set_password(Some(&escaped))
         .map_err(|()| ConfigError::RedisUrl(setting))?;
 
-    Ok(parsed.into())
+    Ok(SecretString::from(String::from(parsed)))
 }
 
 /// Lowercase, because every environment key is lowercased before this

@@ -10,6 +10,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::store::catalog::{CatalogError, TableSchema};
 
@@ -93,7 +94,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/tables")
         .operation_id("insight_v3_core.tables.list")
         .summary("List the warehouse tables a metric may read")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(ParamSpec::query("database").description("Only this database's tables"))
         .json_response(StatusCode::OK, "Every table, by database and name")
@@ -108,7 +109,7 @@ pub(crate) fn register_routes(
     let get = OperationBuilder::get("/v1/tables/{database}/{table}")
         .operation_id("insight_v3_core.tables.get")
         .summary("Read one warehouse table's columns and engine")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(path_param("database", "Database name"))
         .param(path_param("table", "Table name"))

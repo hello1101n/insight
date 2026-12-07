@@ -8,7 +8,7 @@ use crate::domain::definition::{
     Change, DefinitionId, DefinitionKind, DefinitionLabel, Definitions, Page,
 };
 use crate::domain::folders::{
-    FolderError, FolderFilter, FolderId, FolderName, Folders, MAX_FOLDERS,
+    DefinitionStore, FolderError, FolderFilter, FolderId, FolderName, Folders, MAX_FOLDERS,
 };
 use crate::domain::pins::Pins;
 use crate::domain::sharing::{Granting, Grants, Handover, Shared, Withdrawal};
@@ -36,7 +36,7 @@ fn dashboard(name: &str) -> DefinitionId {
     DefinitionId::parse(name).unwrap_or_else(|error| panic!("{error}"))
 }
 
-async fn owned(store: &MariaDefinitions, id: &DefinitionId, owner: Owner) {
+async fn owned(store: &dyn DefinitionStore, id: &DefinitionId, owner: Owner) {
     let mut changes = vec![Change::Create(
         DefinitionKind::Dashboard,
         id.clone(),
@@ -56,7 +56,7 @@ async fn owned(store: &MariaDefinitions, id: &DefinitionId, owner: Owner) {
         .unwrap_or_else(|error| panic!("{error}"));
 }
 
-async fn owner_of(store: &MariaDefinitions, shared: Shared<'_>) -> PersonId {
+async fn owner_of(store: &dyn DefinitionStore, shared: Shared<'_>) -> PersonId {
     let anyone = Caller::administrator(a_person());
     let owner = match shared {
         Shared::Dashboard(id) => store
@@ -77,7 +77,7 @@ async fn owner_of(store: &MariaDefinitions, shared: Shared<'_>) -> PersonId {
         .unwrap_or_else(|| panic!("an owned thing is granted"))
 }
 
-async fn granted(store: &MariaDefinitions, shared: Shared<'_>, grantee: Grantee, level: Level) {
+async fn granted(store: &dyn DefinitionStore, shared: Shared<'_>, grantee: Grantee, level: Level) {
     let by = owner_of(store, shared).await;
     let granting = store
         .grant(shared, grantee, level, by)
@@ -87,7 +87,7 @@ async fn granted(store: &MariaDefinitions, shared: Shared<'_>, grantee: Grantee,
     assert_eq!(granting, Granting::Done, "the owner grants it");
 }
 
-async fn folder_of(store: &MariaDefinitions, owner: PersonId) -> FolderId {
+async fn folder_of(store: &dyn DefinitionStore, owner: PersonId) -> FolderId {
     store
         .create_folder(
             owner,
@@ -110,7 +110,7 @@ async fn carries(db: &sea_orm::DatabaseConnection, folder: FolderId, board: &Def
     .map_or(-1, |row| row.total)
 }
 
-async fn remove(store: &MariaDefinitions, ids: &[&DefinitionId]) {
+async fn remove(store: &dyn DefinitionStore, ids: &[&DefinitionId]) {
     for id in ids {
         Definitions::delete(store, DefinitionKind::Dashboard, id)
             .await
@@ -118,7 +118,7 @@ async fn remove(store: &MariaDefinitions, ids: &[&DefinitionId]) {
     }
 }
 
-async fn remove_folders(store: &MariaDefinitions, ids: &[FolderId]) {
+async fn remove_folders(store: &dyn DefinitionStore, ids: &[FolderId]) {
     for id in ids {
         store
             .delete_folder(*id)
@@ -357,7 +357,7 @@ async fn a_listing_reads_each_dashboards_visibility_from_its_own_grants() {
 }
 
 async fn listed(
-    store: &MariaDefinitions,
+    store: &dyn DefinitionStore,
     caller: Caller,
     prefix: &str,
     order: Order,
@@ -380,8 +380,16 @@ async fn a_listing_counts_carrying_folders_in_visibility_and_sorts_by_last_chang
     let Some(store) = store_or_skip().await else {
         return;
     };
+
+    carrying_folders_count_in_visibility_and_the_last_change_leads(&store, &unique("carried"))
+        .await;
+}
+
+pub(crate) async fn carrying_folders_count_in_visibility_and_the_last_change_leads(
+    store: &dyn DefinitionStore,
+    prefix: &str,
+) {
     let (owner, other) = (a_person(), a_person());
-    let prefix = unique("carried");
     let named = |rest: &str| dashboard(&format!("{prefix}_{rest}"));
     let boards = [
         named("a_to_people"),
@@ -391,27 +399,21 @@ async fn a_listing_counts_carrying_folders_in_visibility_and_sorts_by_last_chang
     ];
     let [to_people, to_everyone, into_theirs, filed] = &boards;
     for board in &boards {
-        owned(&store, board, Owner::Person(owner)).await;
+        owned(store, board, Owner::Person(owner)).await;
     }
-    let team = folder_of(&store, owner).await;
-    let org = folder_of(&store, owner).await;
-    let theirs = folder_of(&store, other).await;
+    let team = folder_of(store, owner).await;
+    let org = folder_of(store, owner).await;
+    let theirs = folder_of(store, other).await;
     granted(
-        &store,
+        store,
         Shared::Folder(team),
         Grantee::Person(other),
         Level::Viewer,
     )
     .await;
+    granted(store, Shared::Folder(org), Grantee::Everyone, Level::Viewer).await;
     granted(
-        &store,
-        Shared::Folder(org),
-        Grantee::Everyone,
-        Level::Viewer,
-    )
-    .await;
-    granted(
-        &store,
+        store,
         Shared::Dashboard(filed),
         Grantee::Person(other),
         Level::Viewer,
@@ -444,10 +446,10 @@ async fn a_listing_counts_carrying_folders_in_visibility_and_sorts_by_last_chang
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
-    let by_name = listed(&store, as_owner, &prefix, Order::Name).await;
-    let recent = listed(&store, as_owner, &prefix, Order::Recent).await;
-    remove(&store, &boards.iter().collect::<Vec<_>>()).await;
-    remove_folders(&store, &[team, org, theirs]).await;
+    let by_name = listed(store, as_owner, prefix, Order::Name).await;
+    let recent = listed(store, as_owner, prefix, Order::Recent).await;
+    remove(store, &boards.iter().collect::<Vec<_>>()).await;
+    remove_folders(store, &[team, org, theirs]).await;
 
     let reach: Vec<(String, Visibility)> = by_name
         .items

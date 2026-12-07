@@ -7,12 +7,12 @@ use crate::domain::query::metric_query::{
 };
 
 pub(super) const INNER: &str = "__m";
-const FLAG: &str = "__drilldown_flag";
+const BLANKS_LAST_FLAG: &str = "__drilldown_flag";
 const KEY: &str = "__drilldown_key";
 const TIE: &str = "__drilldown_tie";
 
 pub(super) fn is_reserved(name: &str) -> bool {
-    name == FLAG
+    name == BLANKS_LAST_FLAG
         || name == KEY
         || name == RECORD_COLUMN
         || name == TWIN_COLUMN
@@ -71,7 +71,7 @@ impl OrderKey {
         }
     }
 
-    fn flag_sql(&self) -> String {
+    fn blanks_last_flag_sql(&self) -> String {
         let blank = self.blank_sql();
 
         if self.descending {
@@ -96,8 +96,8 @@ impl OrderKey {
 
     pub(super) fn projection(&self) -> String {
         let mut sql = format!(
-            ", {} AS `{FLAG}`, {} AS `{KEY}`",
-            self.flag_sql(),
+            ", {} AS `{BLANKS_LAST_FLAG}`, {} AS `{KEY}`",
+            self.blanks_last_flag_sql(),
             self.key_sql()
         );
         for (index, tie) in self.ties.iter().enumerate() {
@@ -109,7 +109,7 @@ impl OrderKey {
 
     pub(super) fn order_by(&self) -> String {
         let direction = if self.descending { "DESC" } else { "ASC" };
-        let mut sql = format!("`{FLAG}` {direction}, `{KEY}` {direction}");
+        let mut sql = format!("`{BLANKS_LAST_FLAG}` {direction}, `{KEY}` {direction}");
         for index in 0..self.ties.len() {
             let _ = write!(sql, ", `{TIE}{index}` {direction}");
         }
@@ -132,7 +132,7 @@ impl OrderKey {
     }
 
     pub(super) fn cursor_predicate(&self, key: &CursorKey, binds: &mut Vec<FilterBind>) -> String {
-        let mut elements = vec![self.flag_sql(), self.key_sql()];
+        let mut elements = vec![self.blanks_last_flag_sql(), self.key_sql()];
         elements.extend(self.ties.iter().map(|tie| Self::tie_sql(tie)));
 
         binds.push(FilterBind::Bool(key.flag));
@@ -155,7 +155,7 @@ impl OrderKey {
         &self,
         row: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<CursorKey, CursorError> {
-        let flag = match row.get(FLAG) {
+        let flag = match row.get(BLANKS_LAST_FLAG) {
             Some(serde_json::Value::Number(number)) => number.as_u64() == Some(1),
             Some(serde_json::Value::String(text)) => text == "1",
             _ => return Err(CursorError::Malformed),
@@ -192,7 +192,7 @@ pub(super) fn presented(
     columns: &[Column],
     hidden: &[String],
 ) -> serde_json::Map<String, serde_json::Value> {
-    row.remove(FLAG);
+    row.remove(BLANKS_LAST_FLAG);
     row.remove(KEY);
     row.retain(|name, _| !name.starts_with(TIE));
     for name in hidden {

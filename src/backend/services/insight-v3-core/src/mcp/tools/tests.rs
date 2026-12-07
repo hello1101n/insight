@@ -187,7 +187,7 @@ fn parts(caller: Option<&str>) -> Extension<Parts> {
     if let Some(caller) = caller {
         parts
             .extensions
-            .insert(super::super::auth::McpCaller(caller.to_owned()));
+            .insert(super::super::auth::McpAdministrator(caller.to_owned()));
     }
 
     Extension(parts)

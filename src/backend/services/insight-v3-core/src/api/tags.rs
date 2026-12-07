@@ -12,6 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::tags::{self, TagError, TagName, TagSet, TagSummary};
@@ -120,7 +121,7 @@ pub(crate) fn register_routes(
         .summary(
             "List the tags on dashboards the caller sees, each with how many of those carry it",
         )
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(StatusCode::OK, "Every such tag name, sorted")
         .error_401(openapi)
@@ -134,7 +135,7 @@ pub(crate) fn register_routes(
     let set = OperationBuilder::put("/v1/dashboards/{id}/tags")
         .operation_id("insight_v3_core.dashboards.tags")
         .summary("Replace the tags a dashboard carries, as tags of its owner")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(ParamSpec::path("id").description("Dashboard id"))
         .json_request::<TagsRequest>(openapi, "The dashboard's whole set of tags")
