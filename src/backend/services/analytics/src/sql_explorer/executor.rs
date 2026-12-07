@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use crate::domain::query_gate::validate_mcp_sql;
@@ -99,9 +100,47 @@ fn exception_code(message: &str) -> Option<u16> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TokenHolder {
+    pub(crate) ctx: SecurityContext,
     pub(crate) person_id: String,
     pub(crate) token_id: String,
     pub(crate) label: String,
+}
+
+pub(super) enum Read {
+    Unscoped(clickhouse::query::Query),
+    Scoped(insight_clickhouse::ScopedQuery),
+}
+
+// SAFETY: a personal token reads tenant data only through `Scoped::query`;
+// only a read of nothing but `system` tables goes unscoped. The instance
+// token has no tenant and reads the whole installation.
+pub(super) fn prepare(
+    client: &insight_clickhouse::Client,
+    sql: &str,
+    scope: Option<&SecurityContext>,
+) -> Result<Read, QueryFailure> {
+    let Some(ctx) = scope else {
+        return Ok(Read::Unscoped(client.system_query(sql)));
+    };
+
+    match insight_clickhouse::read_target(sql).map_err(refused)? {
+        insight_clickhouse::ReadTarget::System => Ok(Read::Unscoped(client.system_query(sql))),
+        insight_clickhouse::ReadTarget::Tenant => {
+            let scoped = client.scoped(ctx).map_err(refused)?;
+            Ok(Read::Scoped(scoped.query(sql).map_err(refused)?))
+        }
+    }
+}
+
+fn refused(error: insight_clickhouse::Error) -> QueryFailure {
+    match error {
+        insight_clickhouse::Error::InvalidQuery(reason) => QueryFailure::InvalidSql(reason),
+        insight_clickhouse::Error::Timeout => QueryFailure::Timeout,
+        insight_clickhouse::Error::Clickhouse(error) => error.into(),
+        insight_clickhouse::Error::Topology(reason) => {
+            QueryFailure::ClickHouse(clickhouse::error::Error::Custom(reason))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -127,8 +166,11 @@ impl QueryExecutor {
         }
     }
 
-    async fn execute_admitted(&self, sql: &str) -> Result<QuerySqlResult, QueryFailure> {
-        let mut query = self.client.system_query(sql).fetch_bytes("JSON")?;
+    async fn execute_admitted(&self, read: Read) -> Result<QuerySqlResult, QueryFailure> {
+        let mut query = match read {
+            Read::Unscoped(query) => query.fetch_bytes("JSON")?,
+            Read::Scoped(query) => query.fetch_bytes("JSON")?,
+        };
 
         let fetch = async {
             let mut bytes = Vec::new();
@@ -179,9 +221,12 @@ impl QueryExecutor {
             .clone()
             .try_acquire_owned()
             .map_err(|_| QueryFailure::Busy)?;
-        let sql = tokio::task::spawn_blocking(move || {
+        let client = self.client.clone();
+        let scope = holder.map(|holder| holder.ctx.clone());
+        let (sql, read) = tokio::task::spawn_blocking(move || {
             validate_mcp_sql(&sql).map_err(QueryFailure::InvalidSql)?;
-            Ok::<_, QueryFailure>(sql)
+            let read = prepare(&client, &sql, scope.as_ref())?;
+            Ok::<_, QueryFailure>((sql, read))
         })
         .await??;
 
@@ -190,7 +235,7 @@ impl QueryExecutor {
         let person_id = holder.map(|holder| holder.person_id.as_str());
         let token_id = holder.map(|holder| holder.token_id.as_str());
         let token_label = holder.map(|holder| holder.label.as_str());
-        let result = self.execute_admitted(&sql).await;
+        let result = self.execute_admitted(read).await;
         match result {
             Ok(result) => {
                 tracing::info!(

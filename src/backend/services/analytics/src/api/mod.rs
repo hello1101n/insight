@@ -1,4 +1,5 @@
 pub(crate) mod ai;
+mod api_token_refusal;
 pub(crate) mod error;
 mod feedback;
 mod metric_definitions;
@@ -106,6 +107,9 @@ pub fn register_routes(
     state: Arc<AppState>,
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
+        .layer(axum::middleware::from_fn(
+            api_token_refusal::refuse_api_tokens,
+        ))
         .layer(Extension(state))
         .layer(insight_http_metrics::ServerMetricsLayer::new("analytics"))
         .layer(insight_log_context::LogContextLayer::new());

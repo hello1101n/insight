@@ -4,7 +4,7 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::reads::{Relation, relations_read};
-use super::{TenantScope, table_filters, tenant_column};
+use super::{ReadTarget, TenantScope, read_target, table_filters, tenant_column};
 use crate::{Client, Config, Error, test_support};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -355,4 +355,39 @@ async fn a_scoped_read_sees_only_its_tenant_in_every_statement_shape() -> R {
         run(&client, &format!("DROP TABLE IF EXISTS {relation}")).await?;
     }
     outcome.map_err(Into::into)
+}
+
+#[test]
+fn a_read_of_only_system_tables_is_told_apart_from_a_tenant_read_and_a_mix_is_refused() {
+    let cases: &[(&str, Option<ReadTarget>)] = &[
+        ("SELECT 1", Some(ReadTarget::Tenant)),
+        ("SELECT name FROM system.tables", Some(ReadTarget::System)),
+        (
+            "SELECT t.name FROM system.tables t JOIN system.columns c ON c.table = t.name",
+            Some(ReadTarget::System),
+        ),
+        ("SELECT x FROM gold.a", Some(ReadTarget::Tenant)),
+        ("SELECT x FROM tables", Some(ReadTarget::Tenant)),
+        ("SELECT x FROM gold.system", Some(ReadTarget::Tenant)),
+        (
+            "SELECT x FROM gold.a WHERE x IN (SELECT name FROM system.tables)",
+            None,
+        ),
+        (
+            "SELECT name FROM system.tables UNION ALL SELECT x FROM a",
+            None,
+        ),
+        ("SELECT * FROM numbers(10)", Some(ReadTarget::Tenant)),
+    ];
+
+    for (sql, expected) in cases {
+        let target = read_target(sql);
+        match expected {
+            Some(expected) => assert_eq!(target.ok(), Some(*expected), "should classify: {sql}"),
+            None => assert!(
+                matches!(target, Err(Error::InvalidQuery(_))),
+                "should refuse: {sql}"
+            ),
+        }
+    }
 }

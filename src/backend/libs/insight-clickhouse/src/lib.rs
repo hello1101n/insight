@@ -15,7 +15,7 @@ pub use coordination::{DDL_TASK_TIMEOUT, InactiveReplicasPending, Unfinished};
 pub use ddl::{Ddl, TableSpec};
 pub use error::Error;
 pub use missing_relation::MissingRelation;
-pub use scope::{Scoped, ScopedQuery, check_scoped_read};
+pub use scope::{ReadTarget, Scoped, ScopedQuery, check_scoped_read, read_target};
 pub use topology::Topology;
 
 use clickhouse::Client as ChClient;

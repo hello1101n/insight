@@ -121,6 +121,7 @@ async fn identify(
         .claims;
     Ok(Some(TokenHolder {
         person_id: subject.subject_id().to_string(),
+        ctx: subject,
         token_id: claims.sid,
         label: claims.token_label,
     }))
