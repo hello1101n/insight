@@ -47,7 +47,7 @@ pub(crate) struct IdentityProfileRelationship {
     pub(crate) attributes: BTreeMap<String, String>,
 }
 
-const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
+pub(crate) const ADMIN_ROLE_ID: Uuid = Uuid::from_u128(0xa4d1_1000_0000_4000_8000_0000_0000_0001);
 
 #[derive(Debug, serde::Deserialize)]
 struct MeResponse {

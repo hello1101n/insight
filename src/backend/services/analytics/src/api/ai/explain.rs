@@ -3,6 +3,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::Extension;
 use axum::response::IntoResponse;
+use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -101,9 +102,10 @@ async fn caller_token(
     tenant: uuid::Uuid,
     person: uuid::Uuid,
 ) -> Result<zeroize::Zeroizing<String>, CanonicalError> {
-    if state.config.ai_assist.has_stand_key() {
+    let ai_assist = &state.config.ai_assist;
+    if ai_assist.has_stand_key() {
         return Ok(zeroize::Zeroizing::new(
-            state.config.ai_assist.api_key.trim().to_owned(),
+            ai_assist.api_key.expose_secret().trim().to_owned(),
         ));
     }
 

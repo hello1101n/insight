@@ -48,6 +48,8 @@ export interface WidgetInstance {
   subtitle?: string;
   /** How the frame draws a title too long for one line: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis. */
   title_overflow?: 'wrap' | 'truncate';
+  /** How the frame draws a subtitle too long for its lines: `clamp` (when absent) on at most two lines with a control that shows the rest; `truncate` on one line cut with an ellipsis. */
+  subtitle_overflow?: 'clamp' | 'truncate';
   render: Record<string, unknown>;
   /** Data widgets only. */
   value_format?: ValueFormat;
@@ -122,6 +124,9 @@ export const ENTRY_MF_TYPE_ID = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.en
 /** The FrontX theme and language shared properties the `widgets` domain shares; every widget entry requires both. */
 export const THEME_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 export const LANGUAGE_PROPERTY_ID = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
+
+/** The instance segment of a widget id: the part after its last `~`. A widget that keeps it under another type is the same widget, retyped. */
+export const instanceOfWidget = (widgetId: string) => widgetId.slice(widgetId.lastIndexOf('~') + 1);
 
 /** Host theme ids whose palette is dark; any other id maps to the kit's light scope. */
 export const DARK_THEMES = new Set(['dark', 'dracula', 'dracula-large']);

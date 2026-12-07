@@ -56,31 +56,31 @@ WITH workspace_accounts AS (
         lower(trimBoth(COALESCE(account_id, ''))) AS account_id,
         observed_in
     FROM (
-        SELECT insight_tenant_id, insight_source_id, author_account_id AS account_id,
+        SELECT {{ bronze_tenant() }} AS insight_tenant_id, insight_source_id, author_account_id AS account_id,
                'bronze_bitbucket_cloud.pull_requests.author_account_id' AS observed_in
         FROM {{ source('bronze_bitbucket_cloud', 'pull_requests') }} FINAL
 
         UNION ALL
 
-        SELECT insight_tenant_id, insight_source_id, closed_by_account_id AS account_id,
+        SELECT {{ bronze_tenant() }} AS insight_tenant_id, insight_source_id, closed_by_account_id AS account_id,
                'bronze_bitbucket_cloud.pull_requests.closed_by_account_id' AS observed_in
         FROM {{ source('bronze_bitbucket_cloud', 'pull_requests') }} FINAL
 
         UNION ALL
 
-        SELECT insight_tenant_id, insight_source_id, actor_account_id AS account_id,
+        SELECT {{ bronze_tenant() }} AS insight_tenant_id, insight_source_id, actor_account_id AS account_id,
                'bronze_bitbucket_cloud.pull_request_activity.actor_account_id' AS observed_in
         FROM {{ source('bronze_bitbucket_cloud', 'pull_request_activity') }} FINAL
 
         UNION ALL
 
-        SELECT insight_tenant_id, insight_source_id, author_account_id AS account_id,
+        SELECT {{ bronze_tenant() }} AS insight_tenant_id, insight_source_id, author_account_id AS account_id,
                'bronze_bitbucket_cloud.pull_request_commits.author_account_id' AS observed_in
         FROM {{ source('bronze_bitbucket_cloud', 'pull_request_commits') }} FINAL
 
         UNION ALL
 
-        SELECT insight_tenant_id, insight_source_id, account_id,
+        SELECT {{ bronze_tenant() }} AS insight_tenant_id, insight_source_id, account_id,
                'bronze_bitbucket_cloud.workspace_members.account_id' AS observed_in
         FROM {{ source('bronze_bitbucket_cloud', 'workspace_members') }} FINAL
     )
@@ -88,6 +88,17 @@ WITH workspace_accounts AS (
     -- One row per account; the first column to name it is its provenance.
     ORDER BY insight_tenant_id, insight_source_id, account_id, observed_in
     LIMIT 1 BY insight_tenant_id, insight_source_id, account_id
+),
+
+workspace_member_names AS (
+    SELECT
+        {{ bronze_tenant() }} AS insight_tenant_id,
+        insight_source_id,
+        lower(trimBoth(COALESCE(account_id, ''))) AS account_id,
+        COALESCE(display_name, '') AS display_name
+    FROM {{ source('bronze_bitbucket_cloud', 'workspace_members') }} FINAL
+    WHERE COALESCE(account_id, '') != ''
+      AND COALESCE(display_name, '') != ''
 ),
 
 observations AS (
@@ -129,15 +140,13 @@ observations AS (
         {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
         toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, '')))) AS insight_source_id,
         'bitbucket' AS insight_source_type,
-        lower(trimBoth(COALESCE(account_id, ''))) AS source_account_id,
+        account_id AS source_account_id,
         'display_name' AS value_type,
-        COALESCE(display_name, '') AS value,
+        display_name AS value,
         'bronze_bitbucket_cloud.workspace_members.display_name' AS value_field_name,
         'UPSERT' AS operation_type,
         now64(3) AS _synced_at
-    FROM {{ source('bronze_bitbucket_cloud', 'workspace_members') }} FINAL
-    WHERE COALESCE(account_id, '') != ''
-      AND COALESCE(display_name, '') != ''
+    FROM workspace_member_names
 
     UNION ALL
 

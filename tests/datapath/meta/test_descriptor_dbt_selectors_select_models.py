@@ -5,6 +5,10 @@ when a selector matches no node, so a descriptor whose only tagged model was del
 or whose tag was never carried by one -- turns every sync of that connector red (#2362)
 while the repository itself builds and tests clean.
 
+The non-Jira pipeline ignores `dbt_select` and runs `tag:<connector>+`, with the
+connector name from the descriptor. That selector is checked too: a descriptor can
+declare a selector that matches while the one the pipeline runs matches nothing.
+
 The graph is read off the committed model files rather than a compiled manifest, so
 this costs a glob and needs no warehouse. Only the selector forms descriptors actually
 use are understood; anything else is refused by name rather than passed silently.
@@ -44,6 +48,7 @@ class Model:
 class Descriptor:
     connector: str
     selector: str
+    pipeline_selector: str | None
 
 
 def _model_paths() -> list[Path]:
@@ -80,8 +85,18 @@ def _descriptors() -> list[Descriptor]:
     for path in sorted(CONNECTORS_DIR.glob("*/*/descriptor.yaml")):
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         selector = (document.get("dbt_select") or "").strip()
+        name = document.get("name") or path.parent.name
+        # Mirrors ingestion-pipeline.yaml: Jira has its own branch; every other
+        # connector runs `tag:<data_source>+`, and data_source is the descriptor name.
+        pipeline_selector = None if name == "jira" else f"tag:{name}+"
         if selector:
-            declared.append(Descriptor(connector=path.parent.name, selector=selector))
+            declared.append(
+                Descriptor(
+                    connector=path.parent.name,
+                    selector=selector,
+                    pipeline_selector=pipeline_selector,
+                )
+            )
     return declared
 
 
@@ -178,4 +193,19 @@ def test_a_descriptor_selector_matches_at_least_one_model(descriptor: Descriptor
     assert selected, (
         f"should reject {descriptor.selector!r}: it selects no dbt model, so "
         f"`dbt run --select {descriptor.selector}` fails every {descriptor.connector} sync"
+    )
+
+
+PIPELINE_DESCRIPTORS = [d for d in DESCRIPTORS if d.pipeline_selector]
+
+
+@pytest.mark.parametrize("descriptor", PIPELINE_DESCRIPTORS, ids=_ids(PIPELINE_DESCRIPTORS))
+def test_the_pipeline_selector_matches_at_least_one_model(descriptor: Descriptor) -> None:
+    """The pipeline runs `tag:<connector>+`, not `dbt_select`. A connector whose models
+    do not carry its own name fails every sync, whatever `dbt_select` says."""
+    selector = descriptor.pipeline_selector
+    assert selector is not None
+    assert _selected(selector), (
+        f"should reject {descriptor.connector}: the pipeline runs {selector!r}, which "
+        f"selects no dbt model, so every {descriptor.connector} sync fails"
     )

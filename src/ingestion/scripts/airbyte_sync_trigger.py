@@ -39,6 +39,7 @@ from airbyte_launch import (
     Launch,
     WorkflowLaunch,
     WorkflowMetadata,
+    cancellation_requested,
     read_claim,
 )
 from airbyte_requeue import (
@@ -332,6 +333,8 @@ def launch(
             else:
                 metadata = store.read()
             initial_read = False
+            if cancellation_requested(metadata):
+                raise RuntimeError("The workflow has a cancellation request")
             if metadata.started_at is None:
                 raise RuntimeError("Workflow start is unavailable")
             prior = read_claim(metadata, connection)

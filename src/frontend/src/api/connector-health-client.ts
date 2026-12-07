@@ -214,7 +214,37 @@ export interface ConnectorInstanceRef extends ConnectorInstance {
   connector: string;
 }
 
+export type ConnectorSyncAction =
+  | { kind: "start"; requestId: string }
+  | { kind: "cancel"; runId: string; executionStartedAt: string };
+
+export async function requestConnectorSync(
+  instance: ConnectorInstanceRef,
+  action: ConnectorSyncAction
+): Promise<{ sync_id: string }> {
+  const connector = encodeURIComponent(instance.connector);
+  const source = encodeURIComponent(instance.source_id ?? "");
+  const path = `${CONNECTORS_BASE}/connectors/${connector}/${source}/syncs`;
+  const url = action.kind === "cancel"
+    ? `${path}/${encodeURIComponent(action.runId)}/cancel`
+    : path;
+  const res = await fetchWithAuth(url, {
+    method: "POST",
+    ...(action.kind === "start"
+      ? { headers: { "Idempotency-Key": action.requestId } }
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ execution_started_at: action.executionStartedAt }),
+        }),
+  });
+  if (!res.ok) {
+    throw new ConnectorsApiError(res.status, await res.json().catch(() => null));
+  }
+  return (await res.json()) as { sync_id: string };
+}
+
 export interface ConnectorHealthSummary {
+  sync_actions_available?: boolean;
   schedule_read_error?: string | null;
   history_read_error?: string | null;
   as_of: string;

@@ -57,6 +57,7 @@ export function PortalLayout() {
       >
         <PaneStateForLayout />
         <ShellSidebar />
+        {/* INVARIANT: `isolate` keeps the inset's stacking, sticky topbar included, under the fixed sidebar. */}
         <SidebarInset
           id={CONTENT_ID}
           data-scroll-restoration-id={CONTENT_ID}
@@ -89,7 +90,7 @@ export function ShellSidebar() {
       className={
         // WORKAROUND: the kit's phone drawer is a Sheet, whose 24px inset pads
         // the sidebar inside it; the sidebar's rows carry their own spacing.
-        "overflow-hidden md:*:flex-row [--sheet-inset:0]"
+        "md:overflow-hidden md:*:flex-row [--sheet-inset:0]"
       }
     >
       {isMobile ? (

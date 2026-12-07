@@ -35,9 +35,9 @@ TENANT = "22222222-2222-4222-8222-222222222222"
 OTHER_TENANT = "11111111-1111-4111-8111-111111111111"
 
 # INVARIANT: github__account_emails also reads the directory connector's bronze.
-# GitLab rides along for its missing-tenant case (test_gitlab_missing_tenant.py).
-CONNECTORS = ("github", "github-directory", "gitlab")
-BRONZE_DATABASES = ("bronze_github", "bronze_github_directory", "bronze_gitlab")
+# GitLab and Bitbucket ride along for their missing-tenant cases (test_*_missing_tenant.py).
+CONNECTORS = ("github", "github-directory", "gitlab", "bitbucket-cloud")
+BRONZE_DATABASES = ("bronze_github", "bronze_github_directory", "bronze_gitlab", "bronze_bitbucket_cloud")
 
 
 class Warehouse:

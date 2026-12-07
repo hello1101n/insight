@@ -177,7 +177,7 @@ impl AppliedSchedule {
         };
         Some(Self {
             crons,
-            timezone: label(timezone),
+            timezone: none_if_empty(timezone),
             origin,
             suspended,
         })
@@ -220,6 +220,7 @@ pub struct ConnectorHealthResponse {
     /// False when nothing has been recorded at all, so the page can say so
     /// instead of implying health.
     pub history_available: bool,
+    pub sync_actions_available: bool,
     pub schedule_read_error: Option<String>,
     pub history_read_error: Option<String>,
     pub connectors: Vec<ConnectorHealth>,
@@ -255,6 +256,7 @@ impl ConnectorHealthResponse {
             checked_at: facts.sealed_at.map(stamp),
             typical_read_interval_ms: facts.typical_read_interval_ms,
             history_available: facts.has_history,
+            sync_actions_available: false,
             connectors: facts.summaries.into_iter().map(Into::into).collect(),
         }
     }
@@ -284,7 +286,7 @@ pub(crate) fn stamp(moment: DateTime<Utc>) -> String {
     moment.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn label(value: String) -> Option<String> {
+fn none_if_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
@@ -304,8 +306,8 @@ impl From<ConnectorSummary> for ConnectorHealth {
     fn from(summary: ConnectorSummary) -> Self {
         Self {
             connector: summary.instance.connector,
-            tenant_id: label(summary.instance.tenant_id),
-            source_id: label(summary.instance.source_id),
+            tenant_id: none_if_empty(summary.instance.tenant_id),
+            source_id: none_if_empty(summary.instance.source_id),
             configured: summary.configured,
             schedule: summary.schedule,
             schedule_request: None,

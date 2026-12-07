@@ -234,11 +234,15 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
     assert jwt["trusted_issuers"][0]["issuer"] == "https://contract-test-authenticator.default.svc.cluster.local:8443"
 
 
-def test_role_patches_schedules_and_stops_workflows_with_read_only_pod_access() -> None:
+def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access() -> None:
     documents = connectors_documents(CONNECTORS_CHART)
     assert workload(documents, "Role")["rules"] == [
         {"apiGroups": ["argoproj.io"], "resources": ["cronworkflows"], "verbs": ["get", "list", "watch", "patch"]},
-        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["list", "watch", "patch"]},
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["workflows"],
+            "verbs": ["get", "list", "watch", "create", "patch"],
+        },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]
     binding = workload(documents, "RoleBinding")

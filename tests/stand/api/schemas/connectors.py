@@ -13,6 +13,13 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    execution_started_at: AwareDatetime
+
+
 class Grain(StrEnum):
     """
     Bucket width. The set is closed and validated server-side: the view is a
@@ -60,6 +67,13 @@ class Problem(BaseModel):
     title: str
     trace_id: str | None = None
     type: str
+
+
+class Receipt(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    sync_id: UUID
 
 
 class RequestedSchedule(BaseModel):
@@ -337,4 +351,5 @@ class ConnectorHealthResponse(BaseModel):
     history_available: bool = Field(..., description='False when nothing has been recorded at all, so the page can say so\ninstead of implying health.')
     history_read_error: str | None = None
     schedule_read_error: str | None = None
+    sync_actions_available: bool
     typical_read_interval_ms: int | None = Field(None, description='The median gap between the recent sealed ticks. Measured, not\nconfigured — nothing on this path knows what cadence was intended.\nAbsent where too few ticks are recorded to establish one.', ge=0)

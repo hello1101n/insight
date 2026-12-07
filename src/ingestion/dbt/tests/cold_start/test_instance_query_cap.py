@@ -55,17 +55,23 @@ def test_instance_cap_replaces_every_model_memory_setting(tmp_path: Path) -> Non
     baseline = parse("default", "")
     capped = parse("capped", str(cap))
     changed = 0
+    spilled = 0
     for key, node in baseline.items():
         if node["resource_type"] != "model":
             continue
         previous = node["config"].get("query_settings") or {}
         actual = capped[key]["config"].get("query_settings") or {}
+        for kind in ("group_by", "sort"):
+            if f"max_bytes_before_external_{kind}" in previous:
+                assert previous.get(f"max_bytes_ratio_before_external_{kind}") == 0, (key, kind)
+                spilled += 1
         if previous.keys() & settings.keys():
             assert actual == previous | settings, key
             changed += 1
         else:
             assert actual == previous, key
     assert changed > 15
+    assert spilled > 15
     subprocess.run(
         [sys.executable, str(PROFILE_WRITER), "--profiles-dir", str(tmp_path)], env=env, check=True, timeout=30
     )
