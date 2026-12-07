@@ -1292,6 +1292,7 @@
     "org_relative": "org-relative · {{period}}",
     "of_100": "of 100",
     "person_title": "Work profile · {{name}}",
+    "person_title_role": "Work profile · {{name}} · {{role}}",
     "open_records": "Records behind {{label}}",
     "rank_column": "Rank",
     "loading": "Loading scores.",

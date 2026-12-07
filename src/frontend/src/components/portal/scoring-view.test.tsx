@@ -941,7 +941,9 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: scored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Backend Developer")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Work profile · Bea Report · Backend Developer" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Formula 2.0 · Developer")).toHaveAttribute(
       "title",
       "Baseline uses roles as of 2026-06-06",

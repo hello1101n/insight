@@ -267,8 +267,11 @@ export function ScoreDetailView({
       <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
         ← {t("scoring.all_scores")}
       </button>
-      <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
-      {subject.job_title ? <p className="text-sm text-muted-foreground">{subject.job_title}</p> : null}
+      <h1 className="text-xl font-semibold">
+        {subject.job_title
+          ? t("scoring.person_title_role", { name: subject.name, role: subject.job_title })
+          : t("scoring.person_title", { name: subject.name })}
+      </h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
