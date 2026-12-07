@@ -16,6 +16,7 @@ pub(crate) const FIXTURE_REASON: &str = "visible-set-live-test";
 pub(crate) const SOURCE_TYPE: &str = "bamboohr";
 
 pub(crate) struct Fixture {
+    url: String,
     pub(crate) db: DatabaseConnection,
     pub(crate) tenant: Uuid,
     pub(crate) source_id: Uuid,
@@ -37,6 +38,7 @@ pub(crate) async fn fixture_or_skip() -> anyhow::Result<Option<Fixture>> {
     };
     Ok(Some(Fixture {
         db: connect_single(&url).await?,
+        url,
         tenant: Uuid::now_v7(),
         source_id: Uuid::now_v7(),
     }))
@@ -45,10 +47,17 @@ pub(crate) async fn fixture_or_skip() -> anyhow::Result<Option<Fixture>> {
 impl Fixture {
     pub(crate) fn in_another_tenant(&self) -> Self {
         Self {
+            url: self.url.clone(),
             db: self.db.clone(),
             tenant: Uuid::now_v7(),
             source_id: self.source_id,
         }
+    }
+
+    pub(crate) async fn seed_lock(&self) -> anyhow::Result<super::SeedLockGuard> {
+        super::SeedLockGuard::acquire(&self.url, &self.service_ctx()?, 5)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("seed lock of tenant {} is busy", self.tenant))
     }
 
     pub(crate) fn service_ctx(&self) -> anyhow::Result<SecurityContext> {
@@ -62,6 +71,7 @@ impl Fixture {
 
     pub(crate) fn in_another_source_instance(&self) -> Self {
         Self {
+            url: self.url.clone(),
             db: self.db.clone(),
             tenant: self.tenant,
             source_id: Uuid::now_v7(),

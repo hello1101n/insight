@@ -1,5 +1,6 @@
 pub mod author_index;
 pub mod disk;
+pub mod egress;
 #[cfg(test)]
 pub(crate) mod fake_git;
 pub mod index;

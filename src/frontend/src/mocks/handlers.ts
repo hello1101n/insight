@@ -11,6 +11,8 @@ import { ADMIN_ASSIGNMENTS } from "./admin-assignments";
 import { catalogueHandlers } from "./catalogue-handlers";
 import { seedConnectorScheduleScenarios } from "./connector-schedule-scenarios";
 import { connectorScheduleMocks } from "./connector-schedules";
+import { connectorSyncDemo } from "@/lib/portal/connector-sync-demo";
+import { createConnectorSyncDemoHandlers } from "./connector-sync-demo";
 import { buildMetricDefinitions } from "./metric-definitions-factory";
 import { dashboardHandlers } from "./dashboard-handlers";
 import {
@@ -963,6 +965,7 @@ function syntheticDays(count: number) {
 }
 
 function connectorHealthHandlers() {
+  if (connectorSyncDemo) return createConnectorSyncDemoHandlers();
   const fixturesAnchoredAt = new Date();
   const scenarios =
     import.meta.env.VITE_CONNECTOR_SCHEDULE_SCENARIOS === "true"

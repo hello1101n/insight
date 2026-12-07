@@ -11,6 +11,8 @@ mod roster_names;
 mod sort_direction;
 pub(crate) mod usage;
 
+pub(crate) use metric_drilldown::{MAX_CONCURRENT_EXPORTS, MAX_CONCURRENT_QUERIES};
+
 #[cfg(test)]
 mod http_live_tests;
 
@@ -55,6 +57,8 @@ pub struct AppState {
     pub ai_calls: Arc<Semaphore>,
     pub report_generations: Arc<Semaphore>,
     pub report_artifacts: Arc<Semaphore>,
+    pub drilldown_queries: Arc<Semaphore>,
+    pub drilldown_exports: Arc<Semaphore>,
     pub config: GearConfig,
     pub external_links: ExternalSourceRegistry,
 }

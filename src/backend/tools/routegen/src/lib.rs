@@ -3,9 +3,9 @@
     reason = "lib.rs only serves this crate's binary and tests; service and tool crates carry no doc comments"
 )]
 
-pub mod emit;
+mod emit;
 pub mod schema;
-pub mod validate;
+mod validate;
 
 pub use emit::Settings;
 pub use schema::RouteConfig;

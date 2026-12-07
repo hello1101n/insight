@@ -20,6 +20,7 @@ import {
   type DashboardWidget,
   type MetricResult,
   type MetricTop,
+  type SeriesColor,
   type SeriesNames,
   type TableWidget,
   type Target,
@@ -78,7 +79,7 @@ const TREEMAP_GROUP = 40;
 // INVARIANT: a FrontX funnel stage label holds 1 to 80 characters.
 const FUNNEL_LABEL = 80;
 
-// INVARIANT: a FrontX series_tones name holds 1 to 64 characters, and one other name fails the cell.
+// INVARIANT: a FrontX series_tones or series_colors name holds 1 to 64 characters, and one other name fails the cell.
 const TONE_NAME = 64;
 
 const NO_NAME = "—";
@@ -152,6 +153,9 @@ const EVERY_X_LABEL = {
   tick_angle: "auto",
 } as const;
 
+const xAxisOf = (x: string) =>
+  x === BUCKET ? { ...EVERY_X_LABEL, tick_angle: 0 } : EVERY_X_LABEL;
+
 // INVARIANT: FrontX fixes a cell's format when it builds the board, so the format comes from the listed widget, not the run.
 function formatOf({
   percents = [],
@@ -190,6 +194,19 @@ const DATE = cel(String.raw`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`);
 const MONTHS = cel(
   "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
 );
+
+const FULL_MONTHS = cel(
+  "January February March April May June July August September October November December".split(
+    " "
+  )
+);
+
+const GRAIN_TITLES: Record<Grain, string> = {
+  hour: "Hour",
+  day: "Day",
+  week: "Week",
+  month: "Month",
+};
 
 // INVARIANT: the current table links a cell whose whole text is an http or https address.
 const LINK = cel(String.raw`^https?://\S+$`);
@@ -231,6 +248,24 @@ const shortDate = (value: string) => {
   return `(${isDate(value)} ? dyn(h && ${clocked(value)} ? ${hour} : ${month} + (m ? ${year} : ${day})) : ${value})`;
 };
 
+// INVARIANT: the service starts a week on Monday, so a week ends on the Sunday on or after its label.
+const bucketSpan = (value: string) => {
+  const start = `timestamp(${value}.substring(0, 10) + 'T00:00:00Z')`;
+  const end = `s + duration(string((7 - s.getDayOfWeek()) % 7 * 24) + 'h')`;
+  const endMonth = `(e.getMonth() == s.getMonth() ? '' : ${MONTHS}[e.getMonth()] + ' ')`;
+  const week = `cel.bind(s, ${start}, cel.bind(e, ${end}, ${MONTHS}[s.getMonth()] + ' ' + string(s.getDate()) + ' – ' + ${endMonth} + string(e.getDate()) + (w ? ', ' + string(e.getFullYear()) : '')))`;
+  const month = `cel.bind(s, ${start}, ${FULL_MONTHS}[s.getMonth()] + ' ' + string(s.getFullYear()))`;
+  return `(response.grain == 'week' ? ${week} : ${month})`;
+};
+
+const spansBucket = (value: string) =>
+  `(${isDate(value)} && has(response.grain) && response.grain in ['week', 'month'])`;
+
+// INVARIANT: the title comes with the data. FrontX reads a render only when it loads the board, and the grain follows the range.
+const grainTitled = (series: string) =>
+  `cel.bind(sr, ${series}, cel.bind(gt, ${cel(GRAIN_TITLES)}, has(response.grain) && response.grain in gt ? dyn({'x_axis_label': gt[response.grain], 'series': sr}) : dyn({'series': sr})))`;
+
+// INVARIANT: the instance segment comes from the place only, so FrontX keeps the drawing of a cell whose chart type changes.
 function dataWidgetId(type: string, key: string): string {
   return `${DATA_WIDGET_TYPE_ID}frontx.dashboard.widget.${type}.v1~${uuidv5(key, NAMESPACE)}`;
 }
@@ -285,23 +320,30 @@ function chart(
   render: Record<string, unknown>,
   series: (point: PointOf, value: string) => string
 ): Drawn {
-  const point: PointOf = (row, xAt, yAt) =>
-    `{'x': ${shortDate(`${row}[${xAt}]`)}, 'y': ${number(row, yAt, isPercent(format))}}`;
+  const point: PointOf = (row, xAt, yAt) => {
+    const at = `${row}[${xAt}]`;
+    const shown = `'x': ${shortDate(at)}, 'y': ${number(row, yAt, isPercent(format))}`;
+    if (x !== BUCKET) return `{${shown}}`;
+    return `(${spansBucket(at)} ? dyn({${shown}, 'x_label': ${bucketSpan(at)}}) : dyn({${shown}}))`;
+  };
+  const data = (series: string) =>
+    x === BUCKET ? grainTitled(series) : `{'series': ${series}}`;
 
   return {
     ...formatted(format),
     type: "cartesian_chart",
     render: {
-      x_axis: { ...EVERY_X_LABEL, label: name(x) },
+      x_axis: { ...xAxisOf(x), label: name(x) },
       y_axis: { type: "value", label: name(y), ...tickSteps(format) },
       ...render,
     },
-    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, {'series': ${series(point, cel(name(y)))}})`)})`,
+    transform: `cel.bind(x, ${column(x)}, ${dated(`cel.bind(y, ${column(y)}, ${data(series(point, cel(name(y))))})`)})`,
   };
 }
 
 type Render = Record<string, unknown> & {
   series_tones?: Record<string, string>;
+  series_colors?: Record<string, string>;
 };
 
 // INVARIANT: FrontX dashes a line or an area only, so the period before is a dashed line also beside bars.
@@ -334,6 +376,11 @@ function oneSeries(
 ): Drawn {
   const drawn = { name: shownName(names, 0, widget.y, name), type: kind };
   const previous = widget.compare === true ? names?.previous : undefined;
+  // INVARIANT: the period before stays neutral, and FrontX draws a series colour over a series tone.
+  const { series_colors: colors, ...rest } = render;
+  const kept = Object.entries(colors ?? {}).filter(
+    ([series]) => series !== previous
+  );
 
   return chart(
     widget.x,
@@ -341,7 +388,8 @@ function oneSeries(
     name,
     format,
     {
-      ...render,
+      ...rest,
+      ...(kept.length > 0 ? { series_colors: Object.fromEntries(kept) } : {}),
       ...(previous !== undefined
         ? {
             series: [drawn, previousSeries(previous)],
@@ -392,12 +440,17 @@ function severalSeries(
 const seriesName = `(v == null || string(v) == '' ? ${cel(NO_NAME)} : string(v))`;
 
 // INVARIANT: a blank series value draws as the dash, so its tone goes by the dash too.
-function seriesTones(colors: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(colors)
-      .map(([name, tone]) => [name === "" ? NO_NAME : name, tone])
-      .filter(([name]) => [...name].length <= TONE_NAME)
-  );
+function seriesColors(colors: Record<string, SeriesColor>): Render {
+  const named = Object.entries(colors)
+    .map(([name, color]) => [name === "" ? NO_NAME : name, color] as const)
+    .filter(([name]) => [...name].length <= TONE_NAME);
+  const tones = named.filter(([, color]) => !color.startsWith("#"));
+  const hex = named.filter(([, color]) => color.startsWith("#"));
+
+  return {
+    ...(tones.length > 0 ? { series_tones: Object.fromEntries(tones) } : {}),
+    ...(hex.length > 0 ? { series_colors: Object.fromEntries(hex) } : {}),
+  };
 }
 
 function seriesPerValue(
@@ -685,6 +738,7 @@ function table(widget: TableWidget, format: FormatOf, name: NameOf): Drawn {
       columns,
       column_widths: "content",
       page_sizes: [TABLE_ROWS],
+      ...(widget.row_numbers !== false ? { row_numbers: true } : {}),
     },
     transform: `{'rows': response.shownRows.map(r, [${cells.join(", ")}]), 'total_rows': size(response.rows)}`,
   };
@@ -758,7 +812,7 @@ function drawn(
       const render: Render = {
         ...width,
         ...(shown ? {} : ONE_DECIMAL_LABELS),
-        ...(widget.colors ? { series_tones: seriesTones(widget.colors) } : {}),
+        ...(widget.colors ? seriesColors(widget.colors) : {}),
         ...across,
         ...(share ? { stack_mode: "percent" } : {}),
         ...targetLines(widget.target, isPercent(shown) || share),
@@ -837,7 +891,7 @@ function drawn(
         render: {
           radius: ["80%"],
           legend_position: "right",
-          ...(widget.labels !== false ? { slice_labels: "share" } : {}),
+          ...(widget.labels !== false ? { legend_share: true } : {}),
         },
         transform: `cel.bind(l, ${column(widget.label)}, cel.bind(v, ${column(widget.value)}, {'slices': response.rows.map(r, {'label': (r[l] == null ? dyn(${cel(NO_NAME)}) : dyn(r[l])), 'value': ${number("r", "v", isPercent(shown))}})}))`,
       };
@@ -908,7 +962,11 @@ function widgetCell(
     return {
       size,
       height: tall ? "high" : "low",
-      widget: { ...instance("cell"), title_overflow: "truncate" },
+      widget: {
+        ...instance("cell"),
+        title_overflow: "truncate",
+        subtitle_overflow: "truncate",
+      },
     };
   }
   return {

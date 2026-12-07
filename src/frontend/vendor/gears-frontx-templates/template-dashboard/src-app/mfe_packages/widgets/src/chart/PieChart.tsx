@@ -2,7 +2,7 @@ import { Label, Pie, PieChart as RechartsPieChart, type PieLabelRenderProps } fr
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
-import { formatValue, textOf, nonFiniteProblemOf } from '../format';
+import { formatValue, textOf, nonFiniteProblemOf, percentOfShare } from '../format';
 import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { PieData, PieRender } from '../types';
 import { PALETTE, legendOf } from './legend';
@@ -16,6 +16,13 @@ import styles from '../widgets.module.css';
 
 /** The narrowest compact pie that keeps its legend beside it. */
 const PIE_SIDE_LEGEND_WIDTH = 240;
+
+/** The decimals, up to two, that a share's percent needs once rounded to hundredths: 3.9% needs one, 30.77% two. */
+function shareDecimalsOf(share: number | null): number {
+  const hundredths = share === null ? 0 : Math.round(percentOfShare(share * 100));
+  if (!Number.isFinite(hundredths) || hundredths % 100 === 0) return 0;
+  return hundredths % 10 === 0 ? 1 : 2;
+}
 
 /** A radius as Recharts takes it: a percentage stays a string, a pixel value becomes a number. */
 const radiusOf = (value: string | undefined) => (value === undefined ? undefined : value.endsWith('px') ? Number.parseFloat(value) : value);
@@ -127,18 +134,25 @@ export function PieChart({
   if (data.slices.length === 0) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
 
   const format = (value: string | number | null) => (typeof value === 'number' ? formatValue(value, value_format, locale) : (value ?? ''));
-  // Every slice is in the legend with its label and value; a null or zero slice has no size but keeps its entry.
-  const config: ChartConfig = Object.fromEntries(
-    data.slices.map((slice, index) => [`p${index}`, { label: `${textOf(slice.label, undefined, locale)} ${format(slice.value)}`.trim(), color: PALETTE[index % PALETTE.length] }]),
-  );
   // The total of the slices, nulls left out, for the hole of a donut and its row in the text alternative; a total beyond
   // the largest number (two slices of 1e308) is left out of both.
   const sum = data.slices.reduce((total, slice) => total + (slice.value ?? 0), 0);
+  const shareOf = (value: number | null) => (value === null || !Number.isFinite(sum) || sum === 0 ? null : value / sum);
+  // Every share of one pie takes the decimals of its most precise share, so 3.90% stands beside 30.77%, not 3.9%.
+  const shareDecimals = Math.max(0, ...data.slices.map((slice) => shareDecimalsOf(shareOf(slice.value))));
+  const shareText = (value: number | null) => formatValue(shareOf(value), { value_type: 'percent', decimals: shareDecimals }, locale);
+  // Every slice is in the legend with its label and value, and its share under legend_share; a null or zero slice has no
+  // size but keeps its entry.
+  const legendText = (slice: PieData['slices'][number]) => {
+    const named = `${textOf(slice.label, undefined, locale)} ${format(slice.value)}`.trim();
+    return render.legend_share && shareOf(slice.value) !== null ? `${named} · ${shareText(slice.value)}` : named;
+  };
+  const config: ChartConfig = Object.fromEntries(data.slices.map((slice, index) => [`p${index}`, { label: legendText(slice), color: PALETTE[index % PALETTE.length] }]));
   // Recharts sizes a slice by its share of the sum: when the sum overflows, the slices are drawn divided by the largest,
   // which keeps every share. The legend, the tooltip and the text alternative show the delivered values.
   const largest = data.slices.reduce((most, slice) => Math.max(most, Math.abs(slice.value ?? 0)), 0);
   const drawnOf = (value: number) => (Number.isFinite(sum) ? value : value / largest);
-  // Each slice carries its own fill, the series colour the kit chart writes for its key.
+  // Each slice carries its own fill, the series colour the kit chart writes for its key. The key `p<index>` also ranks the slice in the legend.
   const rows = data.slices.map((slice, index) => ({ key: `p${index}`, value: drawnOf(slice.value ?? 0), fill: `var(--color-p${index})` }));
   const table: ValuesTable = { columns: [texts.columns.label, texts.columns.value], rows: data.slices.map((slice) => [slice.label, slice.value]) };
   const [first, second] = render.radius ?? [];
@@ -152,10 +166,9 @@ export function PieChart({
   const totalRow = total === null ? [] : [[render.center_label ?? texts.pie.total, total]];
   const legend = !isCompact(height) || asked === 'none' ? asked : narrow ? 'none' : asked === 'top' || asked === 'bottom' ? 'right' : asked;
   // A slice writes its delivered value, or its share of the sum, by slice_labels.
-  const shareOf = (value: number | null) => (value === null || !Number.isFinite(sum) || sum === 0 ? null : value / sum);
   const sliceText = (index: number) => {
     const value = data.slices[index]?.value ?? null;
-    return render.slice_labels === 'share' ? formatValue(shareOf(value), { value_type: 'percent' }, locale) : format(value);
+    return render.slice_labels === 'share' ? shareText(value) : format(value);
   };
   const labelled = render.slice_labels === 'value' || render.slice_labels === 'share';
 
@@ -190,7 +203,7 @@ export function PieChart({
                   />
                 )}
               </Pie>
-              {legendOf(legend, 'key')}
+              {legendOf(legend, 'key', (item) => Number(String(item.value).slice(1)))}
             </RechartsPieChart>
           </ChartContainer>
         )}

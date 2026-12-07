@@ -87,6 +87,7 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
         cluster,
         identity: crate::infra::identity::IdentityClient::new(&url)?,
         schedule_slots: tokio::sync::Semaphore::new(1),
+        ingestion_read_slots: tokio::sync::Semaphore::new(4),
     };
     let mut bronze = StageSnapshot::new("bronze", 1, at(1));
     bronze.job = Some(42);

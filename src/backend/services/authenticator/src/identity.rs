@@ -302,7 +302,7 @@ mod tests {
             "an operator's typed email must never mint the person it names",
         );
         assert_eq!(
-            provisionable_external_id(&ResolveTarget::RosterEmail("ivan@vz.com".to_owned())),
+            provisionable_external_id(&ResolveTarget::RosterEmail("user@example.com".to_owned())),
             None,
             "a login resolved by address cannot mint either — minting needs the \
              source-native id the roster observed, and an address is not it",
@@ -319,22 +319,22 @@ mod tests {
             vec![("source_type", "ms-entra"), ("external_id", "00000000-oid")]
         );
 
-        let roster_login = ResolveTarget::RosterEmail("ivan@vz.com".to_owned());
+        let roster_login = ResolveTarget::RosterEmail("user@example.com".to_owned());
         let (path, query) = resolve_request("bamboohr", &roster_login);
         assert_eq!(path, "/internal/persons/by-roster-email");
-        assert_eq!(query, vec![("email", "ivan@vz.com")]);
+        assert_eq!(query, vec![("email", "user@example.com")]);
 
-        let override_target = ResolveTarget::Email("ops@vz.com".to_owned());
+        let override_target = ResolveTarget::Email("ops@example.com".to_owned());
         let (path, query) = resolve_request("bamboohr", &override_target);
         assert_eq!(path, "/internal/persons/by-email-override");
-        assert_eq!(query, vec![("email", "ops@vz.com")]);
+        assert_eq!(query, vec![("email", "ops@example.com")]);
     }
 
     #[test]
     fn no_address_target_carries_the_source_type() {
         for target in [
-            ResolveTarget::RosterEmail("ivan@vz.com".to_owned()),
-            ResolveTarget::Email("ops@vz.com".to_owned()),
+            ResolveTarget::RosterEmail("user@example.com".to_owned()),
+            ResolveTarget::Email("ops@example.com".to_owned()),
         ] {
             let (_, query) = resolve_request("bamboohr", &target);
             assert!(

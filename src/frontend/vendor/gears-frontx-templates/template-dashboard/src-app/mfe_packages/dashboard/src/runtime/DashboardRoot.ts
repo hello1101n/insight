@@ -2,6 +2,7 @@ import { GtsPlugin } from '@gears-frontx/gts-plugin';
 import type { MfeRegistry, TypeSystemPlugin } from '@gears-frontx/mfes';
 
 import {
+  instanceOfWidget,
   LANGUAGE_PROPERTY_ID,
   RENDER_WIDGET_ACTION_ID,
   THEME_PROPERTY_ID,
@@ -77,6 +78,9 @@ export interface MarkPick {
 
 /** How long the root waits for a cell to take its widget's container before it sends `render_widget` anyway. */
 const PLACE_TIMEOUT_MS = 2_000;
+
+/** A drawn extension that a cell left during a reload: the next cell at its slot or its place takes it, or it unmounts. */
+type Handover = { extensionId: string; keys: readonly string[]; unmount: () => void };
 
 export interface DashboardRootOptions {
   /** Answers the root's dashboard and data requests (`fetchHost` for a same-origin API). */
@@ -168,7 +172,10 @@ export class DashboardRoot {
   private readonly onFailure?: (failure: CellFailureReport) => void;
   /** The number of cells and larger views each dashboard id runs now: a kept dashboard with any keeps its extensions at a reload. */
   private readonly liveRuns = new Map<string, number>();
-  private readonly handovers = new Map<string, { extensionId: string; unmount: () => void }>();
+  /** The drawn extension of each cell that left during a reload, by its slot and by its place, for the cell that runs next there. */
+  private readonly handovers = new Map<string, Handover>();
+  /** The extensions whose place the new file serves with another widget type: each leaves the registry when its cell lets go of it. */
+  private readonly retyped = new Set<string>();
 
   constructor({ host, entries = {}, origin = globalThis.location?.origin ?? '', bundleOrigins = [origin], onFailure, keepWhileReloading = false }: DashboardRootOptions) {
     this.host = host;
@@ -272,7 +279,13 @@ export class DashboardRoot {
       return !kept.has(id) && !(slot && served.has(`${slot.role}:${slot.widgetId}`));
     });
     for (const id of removed) ids.delete(id);
-    void this.unregister(dashboardId, removed);
+    // A cell on screen whose widget changed its type keeps its drawing until the new widget draws, and then unregisters it.
+    const places = new Set(this.liveRuns.has(dashboardId) ? dashboard.layout.cells.map((cell) => instanceOfWidget(cell.widget.id)) : []);
+    for (const id of removed) {
+      const slot = this.slots.get(id);
+      if (slot?.role === 'cell' && places.has(instanceOfWidget(slot.widgetId))) this.retyped.add(id);
+    }
+    void this.unregister(dashboardId, removed.filter((id) => !this.retyped.has(id)));
   }
 
   private countRun(dashboardId: string, step: 1 | -1): void {
@@ -442,10 +455,10 @@ export class DashboardRoot {
     let extensionId: string | undefined;
     const registry = this.registry;
     const typeId = typeOfWidget(widget.id);
-    const slotKey = `${dashboardId}\n${role}\n${widget.id}`;
+    const keys = [`${dashboardId}\n${role}\n${widget.id}`, `${dashboardId}\n${role}\n~${instanceOfWidget(widget.id)}`];
     // INVARIANT: React runs the cleanup of the previous run of a cell and this run in one task. The claim comes before the microtask that unmounts.
-    let handover = this.handovers.get(slotKey);
-    this.handovers.delete(slotKey);
+    let handover = keys.map((key) => this.handovers.get(key)).find((each) => each !== undefined);
+    if (handover) this.dropHandover(handover);
     const fail = (kind: CellFailureKind, problem: string, request = false) => {
       handover?.unmount();
       handover = undefined;
@@ -496,17 +509,19 @@ export class DashboardRoot {
       }
       const id = extensionIdOf(widget.id, role, entry);
       const adopted = handover?.extensionId === id;
-      if (handover && !adopted) {
+      const drawing = handover && this.containers.get(handover.extensionId);
+      if (handover && !adopted && !drawing) {
         handover.unmount();
+        handover = undefined;
         if (sendsRequest(binding)) update({ state: 'loading' });
       }
-      handover = undefined;
       drawn = adopted;
+      // INVARIANT: a cell that mounted again after the handover has no container. This gives it the container that holds the drawing.
+      if (drawing) update({ container: drawing, placed: () => undefined });
+      // The drawing of another extension stays until this widget draws.
       if (adopted) {
         extensionId = id;
-        // INVARIANT: a cell that mounted again after the handover has no container. This gives it the container that holds the drawing.
-        const container = this.containers.get(id);
-        if (container) update({ container, placed: () => undefined });
+        handover = undefined;
       }
       // Extension ids do not depend on the dashboard: a widget named by two dashboards waits for every running release.
       await Promise.all(this.releasing.values());
@@ -553,7 +568,20 @@ export class DashboardRoot {
         fail('render_widget', problem);
       };
       const report = (change: CellUpdate) => {
-        if ('state' in change && change.state === 'shown') drawn = true;
+        const before = handover && this.containers.get(handover.extensionId);
+        // The new widget draws at the size of the slot, hidden under the drawing it replaces.
+        if (before && 'container' in change) {
+          before.style.position = 'absolute';
+          before.style.inset = '0';
+          change.container.style.visibility = 'hidden';
+        }
+        if ('state' in change && change.state === 'shown') {
+          drawn = true;
+          before?.remove();
+          handover?.unmount();
+          handover = undefined;
+          this.containers.get(id)?.style.removeProperty('visibility');
+        }
         update(change);
       };
       deliver = (data, run) => this.deliverCell({ id, widget, role, binding, dataType, render, registry, data, isCurrent: () => live && run === token, fail, fellBack, update: report });
@@ -586,16 +614,15 @@ export class DashboardRoot {
         const id = extensionId;
         this.renderFallbacks.delete(id);
         const unmount = () => {
+          if (this.retyped.delete(id)) return void this.unregister(dashboardId, [id]);
           this.leaving.add(id);
           registry.executeActionsChain({ action: { type: registry.typeSystem.resolveUnmountExtActionId(), target: WIDGETS_DOMAIN_ID, payload: { subject: id, history: 'none' } } });
         };
         if (!this.keepWhileReloading || !drawn) return unmount();
-        const left = { extensionId: id, unmount };
-        this.handovers.set(slotKey, left);
+        const left: Handover = { extensionId: id, keys, unmount };
+        for (const key of keys) this.handovers.set(key, left);
         queueMicrotask(() => {
-          if (this.handovers.get(slotKey) !== left) return;
-          this.handovers.delete(slotKey);
-          unmount();
+          if (this.dropHandover(left)) unmount();
         });
       },
       rerun: (next) => {
@@ -612,6 +639,13 @@ export class DashboardRoot {
       waitsOn: (answer) => awaited === answer,
       source: binding && formOf(binding) === 'shared' ? (binding as { source: string }).source : undefined,
     };
+  }
+
+  /** Removes a handover from each key it is still under; true when it was under one. */
+  private dropHandover(handover: Handover): boolean {
+    const held = handover.keys.filter((key) => this.handovers.get(key) === handover);
+    for (const key of held) this.handovers.delete(key);
+    return held.length > 0;
   }
 
   /** Stamps a binding run's data and sends `render_widget`, unless a newer run or the cell's leave made the run stale. */

@@ -411,6 +411,7 @@ async fn record_missing_closes_absent_workflows_and_leaves_present_ones_open() -
         )),
         identity: crate::infra::identity::IdentityClient::new("http://127.0.0.1:1")?,
         schedule_slots: tokio::sync::Semaphore::new(4),
+        ingestion_read_slots: tokio::sync::Semaphore::new(4),
     };
     let http = insight_http_client::client_builder()?.build()?;
     let stand = &state.cluster.namespace;
@@ -849,6 +850,7 @@ async fn replayed_bronze(
         cluster,
         identity: IdentityClient::new(&url)?,
         schedule_slots: tokio::sync::Semaphore::new(1),
+        ingestion_read_slots: tokio::sync::Semaphore::new(4),
     });
     let app = crate::api::register_routes(Router::new(), &OpenApiRegistryImpl::new(), app_state);
     let response = app

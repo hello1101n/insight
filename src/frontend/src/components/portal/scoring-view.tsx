@@ -11,7 +11,13 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
+import type { DateRange } from "@/api/period-to-date-range";
 import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
+import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
+import {
+  PersonalRecordsDialog,
+  type PersonalRecordsTarget,
+} from "@/components/portal/personal-records-dialog";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
@@ -163,6 +169,7 @@ export function ScoreDetailView({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
 
   function toggle(id: string) {
     setOpen((current) => {
@@ -186,6 +193,7 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
+  const range = { from: detail.from, to: dayBefore(detail.to) };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -265,9 +273,13 @@ export function ScoreDetailView({
                         <span>{factor.label}</span>
                         <MetricInfo factor={factor} />{" "}
                         <span className="text-muted-foreground">—</span>{" "}
-                        <span className={cn("tabular-nums", versusMedian(factor))}>
-                          {formatValue(factor.raw, factor.unit)}
-                        </span>{" "}
+                        <FactorValue
+                          factor={factor}
+                          personId={subject.person_id}
+                          personName={subject.name}
+                          range={range}
+                          onOpenPersonal={setRecords}
+                        />{" "}
                         <span className="text-muted-foreground">·</span>{" "}
                         <span className="tabular-nums text-muted-foreground">
                           {t("scoring.median_value", {
@@ -309,7 +321,70 @@ export function ScoreDetailView({
       ))}
 
       <Calculation detail={detail} />
+      <PersonalRecordsDialog target={records} range={range} onClose={() => setRecords(null)} />
     </div>
+  );
+}
+
+function FactorValue({
+  factor,
+  personId,
+  personName,
+  range,
+  onOpenPersonal,
+}: {
+  factor: ScoreFactor;
+  personId: string;
+  personName: string;
+  range: DateRange;
+  onOpenPersonal: (target: PersonalRecordsTarget) => void;
+}) {
+  const { t } = useTranslation();
+  const evidence = useMetricEvidenceOptional();
+  const source = factor.source ?? null;
+  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
+  const personal = usePersonalMetricDefinitions();
+  const text = formatValue(factor.raw, factor.unit);
+  const className = cn("tabular-nums", versusMedian(factor));
+  const open = openRecords();
+
+  function openRecords(): (() => void) | null {
+    if (source?.kind === "builtin" && builtin?.drilldown && evidence) {
+      const selection = {
+        metric_key: source.metric_key,
+        entity: { type: "person" as const, id: personId },
+        period: range,
+        filters: [],
+        display_dimensions: [],
+      };
+
+      return () =>
+        evidence.openEvidenceTargets([{ selection, label: factor.label }], {
+          activeMetricKey: source.metric_key,
+          title: [factor.label, personName, text, formatRange(range.from, range.to)].join(" · "),
+        });
+    }
+
+    if (source?.kind === "personal") {
+      const metric = personal.data?.find((item) => item.metric_key === personalKey(source.metric_id));
+
+      if (metric) return () => onOpenPersonal({ metric, personId, personName, value: text });
+    }
+
+    return null;
+  }
+
+  if (!open) return <span className={className}>{text}</span>;
+
+  return (
+    <button
+      type="button"
+      aria-label={t("scoring.open_records", { label: factor.label })}
+      className={cn(className, "cursor-pointer hover:text-primary hover:underline")}
+      onClick={open}
+    >
+      {text}
+    </button>
   );
 }
 

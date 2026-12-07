@@ -32,7 +32,8 @@ import { accountKey, itemKey } from "@/lib/identities/account-key";
 import { matchesAccountSearch } from "@/lib/identities/account-search";
 import { CONSOLE_SEARCH_MATCH_KIND } from "@/lib/identities/cases";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { activatesRow, activatesRowByKey } from "@/lib/identities/row-activation";
+import { rowActivation } from "@/lib/identities/row-activation";
+import { searchListState } from "@/lib/identities/search-list";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { usePortalNavActions } from "@/lib/portal/portal-nav";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
@@ -110,10 +111,13 @@ export function AccountSearchView() {
   const items = lists
     ? (search.data?.pages ?? []).flatMap((page) => page.items)
     : [];
-  const loading = search.isFetching && !search.isFetchingNextPage;
-  const asked = debounced.trim() !== "" && lists;
-  const answersPreviousTerm = query !== debounced || search.isPlaceholderData;
-  const unreadPage = lists && search.hasNextPage;
+  const searchedTerm = debounced.trim() !== "" && lists;
+  const { loading, answersPreviousTerm, unreadPage } = searchListState(search, {
+    query,
+    debounced,
+    asked: lists,
+    shown: items.length,
+  });
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
@@ -269,21 +273,21 @@ export function AccountSearchView() {
               !search.isError ? (
                 <Empty className="mx-auto">
                   <EmptyHeader>
-                    {asked ? null : (
+                    {searchedTerm ? null : (
                       <EmptyMedia variant="icon">
                         <ScanSearch />
                       </EmptyMedia>
                     )}
                     <EmptyTitle>
                       {t(
-                        asked
+                        searchedTerm
                           ? "identities.accounts.no_matches"
                           : "identities.accounts.none_observed",
                       )}
                     </EmptyTitle>
                     <EmptyDescription>
                       {t(
-                        asked
+                        searchedTerm
                           ? "identities.accounts.no_matches_description"
                           : "identities.accounts.none_observed_description",
                       )}
@@ -352,15 +356,7 @@ function UnmatchedRow({
   return (
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onOpen();
-      }}
+      {...rowActivation(onOpen)}
       aria-pressed={selected}
       aria-label={[label, item.source, reason, t("identities.accounts.unbound")].join(", ")}
       className={cn(
@@ -401,15 +397,7 @@ function AccountRow({
   return (
     <div
       role="button"
-      tabIndex={0}
-      onClick={(event) => {
-        if (activatesRow(event)) onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (!activatesRowByKey(event)) return;
-        event.preventDefault();
-        onOpen();
-      }}
+      {...rowActivation(onOpen)}
       aria-pressed={selected}
       aria-label={[
         label,

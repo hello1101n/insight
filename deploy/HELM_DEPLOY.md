@@ -92,7 +92,7 @@ Argo is the exception to "only wired in": the chart installs WorkflowTemplates a
 |--------|----------|
 | ClickHouse | The Bronze (raw), Silver (conformed) and Gold (query-ready) layers; Analytics serves metrics from Gold |
 | MariaDB | The `identity` database Identity Resolution resolves people and org data from |
-| Redis | Analytics' cache and the authenticator's session store |
+| Redis | The authenticator's session store, and insight-v3-core's alerts and nightly scoring |
 | Redpanda | Kafka-compatible event stream |
 | Airbyte | Runs the connectors (Jira, Slack, GitHub, …) that load Bronze |
 | Argo Workflows | Runs the dbt transforms Bronze → Silver → Gold, and the Airbyte sync workflows |
@@ -370,7 +370,7 @@ stringData:
   clickhouse-sync-password: "CHANGE_ME"
   mariadb-password:      "CHANGE_ME"   # MariaDB app-user password    -> Analytics + Identity
   mariadb-root-password: "CHANGE_ME"   # password of the account literally named `root` -> identity-DB init hook
-  redis-password:        "CHANGE_ME"   # Redis password               -> Analytics + Authenticator
+  redis-password:        "CHANGE_ME"   # Redis password               -> Authenticator + insight-v3-core
   keycloak-db-password:  "CHANGE_ME"   # password of the `keycloak` MariaDB login -> Keycloak
 ```
 
@@ -590,7 +590,7 @@ Other notable (non-placeholder) settings in this file:
 | `clickhouse-sync-password` | Hex password of `clickhouse.syncUser.username`. Generate it once. | Bronze, dbt, identity seed, and connector checks |
 | `mariadb-password` | MariaDB app-user password | Analytics + Identity |
 | `mariadb-root-password` | Password of the account literally named `root` — the hook runs `mariadb -uroot` and no values key renames it. A wrong one surfaces as `MariaDB did not become reachable within 2 minutes`, not as an auth error | identity-DB init hook |
-| `redis-password` | Redis password | Analytics + Authenticator |
+| `redis-password` | Redis password | Authenticator + insight-v3-core |
 | `keycloak-db-password` | Password of the `keycloak` MariaDB login | Keycloak |
 
 Recall: this Secret must never carry an `app.kubernetes.io/managed-by: Helm` label.
