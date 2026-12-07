@@ -107,7 +107,7 @@ pub(crate) struct ScoredRun {
     document: Value,
     scoring_version: String,
     scored: u32,
-    dry_run: bool,
+    insert: bool,
 }
 
 pub(crate) async fn score_cohort_run(
@@ -188,7 +188,7 @@ pub(crate) async fn score_cohort_run(
         document,
         scoring_version,
         scored,
-        dry_run: request.dry_run,
+        insert: !request.dry_run && (kind != "snapshot" || !assigned.is_empty()),
     })
 }
 
@@ -200,7 +200,7 @@ impl ScoredRun {
         version: Option<u64>,
     ) -> Result<Value, CanonicalError> {
         self.document["config_version"] = version.map_or(Value::Null, Value::from);
-        if !self.dry_run {
+        if self.insert {
             state
                 .scoring()
                 .insert_run(&self.id, &self.document, by)

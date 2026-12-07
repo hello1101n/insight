@@ -3410,6 +3410,38 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_night_with_nobody_in_a_cohort_stores_no_snapshot() {
+        let state = Arc::new(changed_prior());
+        let mut body = two_cohort_plan();
+        body["person_overrides"] = serde_json::json!([]);
+        body["cohorts"][0]["job_titles"] = serde_json::json!(["Nobody"]);
+        body["cohorts"][1]["job_titles"] = serde_json::json!(["Nobody else"]);
+        let version = state
+            .scoring()
+            .insert_config(&body, "admin", None)
+            .await
+            .unwrap_or(0);
+        let activated = state.scoring().activate(version, "admin").await;
+        assert!(activated.is_ok(), "{activated:?}");
+        let plan = crate::domain::scoring::plan::ScoringPlan::parse(body)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let night = crate::api::scoring_nightly::nightly_request(day("2026-12-03"));
+
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+
+        assert!(ran.is_err(), "{ran:?}");
+        let snapshot = state
+            .scoring()
+            .baseline_run(
+                night.compare_from.as_deref().unwrap_or_default(),
+                night.compare_to.as_deref().unwrap_or_default(),
+                &plan.scoring_compat_id,
+            )
+            .await;
+        assert!(matches!(snapshot, Ok(None)), "{snapshot:?}");
+    }
+
     fn changed_prior() -> AppState {
         let mut ready = state();
         ready = ready.with_preset_scores(PresetReadings {
