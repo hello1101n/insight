@@ -20,6 +20,7 @@ pub(crate) struct ScoringPlan {
     pub(crate) min_eligible: u32,
     pub(crate) min_visible_stats: u32,
     pub(crate) min_available_weight: u32,
+    pub(crate) constant_metrics_count: bool,
     pub(crate) hr_source: Option<String>,
     pub(crate) default_cohort: Option<String>,
     pub(crate) cohorts: Vec<Cohort>,
@@ -27,6 +28,19 @@ pub(crate) struct ScoringPlan {
     pub(crate) title_aliases: Vec<TitleAlias>,
     pub(crate) retired_cohort_ids: Vec<String>,
     pub(crate) scoring_compat_id: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Coverage {
+    pub(crate) min_weight: u32,
+    pub(crate) constant_metrics_count: bool,
+}
+
+impl Coverage {
+    pub(crate) const V1: Self = Self {
+        min_weight: 0,
+        constant_metrics_count: true,
+    };
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -105,6 +119,13 @@ pub(crate) struct TitlePreview {
 }
 
 impl ScoringPlan {
+    pub(crate) fn coverage(&self) -> Coverage {
+        Coverage {
+            min_weight: self.min_available_weight,
+            constant_metrics_count: self.constant_metrics_count,
+        }
+    }
+
     pub(crate) fn parse(value: Value) -> Result<Self, ConfigError> {
         let Some(object) = value.as_object() else {
             return Err(invalid("the scoring plan is an object"));
@@ -140,7 +161,8 @@ pub(crate) fn from_v1(config: ScoringConfig) -> ScoringPlan {
         min_cohort_size: config.min_peers,
         min_eligible: config.min_peers,
         min_visible_stats: 1,
-        min_available_weight: 0,
+        min_available_weight: Coverage::V1.min_weight,
+        constant_metrics_count: Coverage::V1.constant_metrics_count,
         hr_source: None,
         default_cohort: Some("general".to_owned()),
         cohorts: vec![Cohort {
@@ -393,6 +415,7 @@ fn parse_v2(object: &Map<String, Value>) -> Result<ScoringPlan, ConfigError> {
         min_eligible,
         min_visible_stats,
         min_available_weight,
+        constant_metrics_count: false,
         hr_source,
         default_cohort,
         cohorts,

@@ -1127,6 +1127,90 @@ fn a_v1_plan_keeps_a_constant_metric_in_the_eligible_count() {
 }
 
 #[test]
+fn a_v1_plan_scores_people_whose_second_metric_is_constant() {
+    let (before, after) = v1_parity(
+        coverage_formula(2),
+        vec![
+            person("a", &[("left_heavy", 1.0), ("right_light", 1.0)]),
+            person("b", &[("left_heavy", 2.0), ("right_light", 1.0)]),
+            person("c", &[("left_heavy", 3.0), ("right_light", 1.0)]),
+        ],
+    );
+
+    assert!(before.values().all(Option::is_some), "{before:?}");
+    assert_eq!(after, before);
+}
+
+fn cohort_rules_plan(min_factors: u32) -> super::plan::ScoringPlan {
+    let document = json!({
+        "schema_version": 2,
+        "hr_source": "bamboohr",
+        "default_cohort": "general",
+        "min_cohort_size": 2,
+        "min_eligible": 2,
+        "min_available_weight": 1,
+        "cohorts": [{
+            "id": "general",
+            "label": "General",
+            "job_titles": ["Engineer"],
+            "formula": {
+                "normalization": "cohort_relative",
+                "decomposition": "shapley",
+                "winsor_low": 5,
+                "winsor_high": 95,
+                "min_metrics": 1,
+                "min_peers": 2,
+                "bands": [
+                    {"id": "building", "label": "Building", "min": 0},
+                    {"id": "strong", "label": "Strong", "min": 70}
+                ],
+                "context": [],
+                "pillars": [{
+                    "id": "flow",
+                    "label": "Flow",
+                    "weight": 100,
+                    "metrics": [{
+                        "id": "prs",
+                        "label": "PRs merged",
+                        "weight": 100,
+                        "direction": "higher_is_better",
+                        "source": {"kind": "builtin", "metric_key": "git.prs_merged"}
+                    }]
+                }]
+            },
+        }],
+    });
+    let mut plan =
+        super::plan::ScoringPlan::parse(document).unwrap_or_else(|error| panic!("{error}"));
+    plan.cohorts[0].formula = coverage_formula(min_factors);
+    plan
+}
+
+#[test]
+fn a_constant_metric_does_not_make_a_cohort_member_eligible() {
+    let plan = cohort_rules_plan(2);
+    let varied = vec![
+        placed("d", "general", &[("left_heavy", 4.0), ("left_light", 1.0)]),
+        placed("e", "general", &[("left_heavy", 10.0), ("left_light", 2.0)]),
+    ];
+    let mut with_constant = varied.clone();
+    with_constant.extend([
+        placed("a", "general", &[("left_heavy", 1.0), ("right_light", 1.0)]),
+        placed("b", "general", &[("left_heavy", 2.0), ("right_light", 1.0)]),
+        placed("c", "general", &[("left_heavy", 3.0), ("right_light", 1.0)]),
+    ]);
+
+    let alone = scores_of(&super::calculate::score_plan(&plan, &varied, &[]));
+    let mut together = scores_of(&super::calculate::score_plan(&plan, &with_constant, &[]));
+
+    for id in ["a", "b", "c"] {
+        assert_eq!(together.remove(id), Some(None), "{id}");
+    }
+    assert!(alone.values().all(Option::is_some), "{alone:?}");
+    assert_eq!(together, alone);
+}
+
+#[test]
 fn a_change_needs_the_same_metrics_in_both_periods() {
     let now = vec![
         person("a", &[("left_heavy", 1.0), ("right_heavy", 2.0)]),

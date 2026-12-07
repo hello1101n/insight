@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::plan::ScoringPlan;
+use super::plan::{Coverage, ScoringPlan};
 use super::{Direction, FactorSource, InputPerson, ScoringConfig};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,7 +136,7 @@ pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> St
     if people.is_empty() {
         return "the roster is empty".to_owned();
     }
-    let active = prepare(config, people, 0).active;
+    let active = prepare(config, people, Coverage::V1).active;
     let quiet: Vec<&str> = config
         .pillars
         .iter()
@@ -303,29 +303,24 @@ pub(crate) fn score_plan(
             CohortRun {
                 id: cohort.id.clone(),
                 status: CohortRunStatus::Scored,
-                report: Some(score_covered(
-                    &formula,
-                    plan.min_available_weight,
-                    &current,
-                    &earlier,
-                )),
+                report: Some(score_covered(&formula, plan.coverage(), &current, &earlier)),
             }
         })
         .collect()
 }
 
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
-    score_covered(config, 0, now, prior)
+    score_covered(config, Coverage::V1, now, prior)
 }
 
 fn score_covered(
     config: &ScoringConfig,
-    min_weight: u32,
+    coverage: Coverage,
     now: &[InputPerson],
     prior: &[InputPerson],
 ) -> Report {
-    let current = prepare(config, now, min_weight);
-    let earlier = prepare(config, prior, min_weight);
+    let current = prepare(config, now, coverage);
+    let earlier = prepare(config, prior, coverage);
     let prior_people = prior_by_id(prior);
     let mut people = Vec::with_capacity(now.len());
     for person in now {
@@ -396,7 +391,7 @@ struct Prepared {
     scales: HashMap<String, Scale>,
 }
 
-fn prepare(config: &ScoringConfig, people: &[InputPerson], min_weight: u32) -> Prepared {
+fn prepare(config: &ScoringConfig, people: &[InputPerson], coverage: Coverage) -> Prepared {
     let mut active: HashSet<String> = config
         .pillars
         .iter()
@@ -412,13 +407,16 @@ fn prepare(config: &ScoringConfig, people: &[InputPerson], min_weight: u32) -> P
             .filter(|person| {
                 eligible.contains(person.id.as_str())
                     && is_eligible(config, person, &active)
-                    && weight_of(config, person, &scales) >= min_weight
+                    && weight_of(config, person, &scales) >= coverage.min_weight
             })
             .map(|person| person.id.clone())
             .collect();
         let still: HashSet<String> = active
             .iter()
             .filter(|factor| count_with(people, factor, Some(&kept)) >= peers(config))
+            .filter(|factor| {
+                coverage.constant_metrics_count || !constant_among(people, factor, &kept)
+            })
             .cloned()
             .collect();
         if kept == eligible && still == active {
@@ -431,6 +429,17 @@ fn prepare(config: &ScoringConfig, people: &[InputPerson], min_weight: u32) -> P
         eligible = kept;
         active = still;
     }
+}
+
+fn constant_among(people: &[InputPerson], factor: &str, only: &HashSet<String>) -> bool {
+    let mut values = people
+        .iter()
+        .filter(|person| only.contains(person.id.as_str()))
+        .filter_map(|person| person.factors.get(factor).copied())
+        .filter(|value| value.is_finite());
+    values
+        .next()
+        .is_some_and(|first| values.all(|value| first.total_cmp(&value).is_eq()))
 }
 
 fn peers(config: &ScoringConfig) -> usize {
@@ -480,11 +489,7 @@ fn scales_of(
                 .filter_map(|person| person.factors.get(&factor.id).copied())
                 .filter(|value| value.is_finite())
                 .collect();
-            let constant = values
-                .first()
-                .is_some_and(|first| values.iter().all(|value| first.total_cmp(value).is_eq()));
             if values.len() >= peers(config)
-                && !constant
                 && let Some(scale) = Scale::new(&values, config.winsor_low, config.winsor_high)
             {
                 scales.insert(factor.id.clone(), scale);
@@ -1049,25 +1054,13 @@ mod scale_gate {
         .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    #[test]
-    fn a_constant_metric_builds_no_scale() {
-        let people = vec![person("a", 5.0), person("b", 5.0), person("c", 5.0)];
-        let report = score(&config(2), &people, &[]);
-        assert_eq!(report.scored, 0, "{report:?}");
-
-        let varied = vec![person("a", 1.0), person("b", 2.0), person("c", 4.0)];
-        let report = score(&config(2), &varied, &[]);
-        assert!(report.scored > 0, "{report:?}");
-    }
-
-    #[test]
-    fn min_eligible_gates_the_scale() {
+    fn developer_plan(min_eligible: u32) -> ScoringPlan {
         let body = json!({
             "schema_version": 2,
             "notes": "",
             "hr_source": "bamboohr",
             "min_cohort_size": 2,
-            "min_eligible": 4,
+            "min_eligible": min_eligible,
             "min_visible_stats": 2,
             "min_available_weight": 1,
             "cohorts": [{
@@ -1101,20 +1094,43 @@ mod scale_gate {
                 }
             }]
         });
-        let plan = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
+        ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn developer_run(plan: &ScoringPlan, values: [f64; 3]) -> Option<u32> {
         let now: Vec<PlanPerson> = ["a", "b", "c"]
             .into_iter()
-            .enumerate()
-            .map(|(index, id)| PlanPerson {
+            .zip(values)
+            .map(|(id, value)| PlanPerson {
                 cohort_id: Some("developer".to_owned()),
-                person: person(id, f64::from(u32::try_from(index).unwrap_or(0) + 1)),
+                person: person(id, value),
             })
             .collect();
-        let runs = score_plan(&plan, &now, &[]);
-        let scored = runs
+        score_plan(plan, &now, &[])
             .first()
             .and_then(|run| run.report.as_ref())
-            .map(|report| report.scored);
-        assert_eq!(scored, Some(0), "{runs:?}");
+            .map(|report| report.scored)
+    }
+
+    #[test]
+    fn a_constant_metric_builds_no_scale_in_a_cohort_plan() {
+        let plan = developer_plan(2);
+
+        assert_eq!(developer_run(&plan, [5.0, 5.0, 5.0]), Some(0));
+        assert_eq!(developer_run(&plan, [1.0, 2.0, 4.0]), Some(3));
+    }
+
+    #[test]
+    fn a_v1_config_scales_a_constant_metric() {
+        let people = vec![person("a", 5.0), person("b", 5.0), person("c", 5.0)];
+
+        assert_eq!(score(&config(2), &people, &[]).scored, 3);
+    }
+
+    #[test]
+    fn min_eligible_gates_the_scale() {
+        let plan = developer_plan(4);
+
+        assert_eq!(developer_run(&plan, [1.0, 2.0, 3.0]), Some(0));
     }
 }
