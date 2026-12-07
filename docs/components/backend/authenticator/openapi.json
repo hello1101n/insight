@@ -15,25 +15,6 @@
           "label": {
             "type": "string"
           },
-          "revoke_reason": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RevokeReason"
-              }
-            ]
-          },
-          "revoked_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/TokenStatus"
-          },
           "token_id": {
             "type": "string"
           }
@@ -42,29 +23,8 @@
           "token_id",
           "label",
           "hint",
-          "status",
           "created_at",
           "expires_at"
-        ],
-        "type": "object"
-      },
-      "ApiTokenListResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ApiTokenEntry"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "items"
         ],
         "type": "object"
       },
@@ -116,6 +76,49 @@
           "hint",
           "created_at",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "PageInfo": {
+        "properties": {
+          "limit": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prev_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "limit"
+        ],
+        "type": "object"
+      },
+      "Page_ApiTokenEntry": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenEntry"
+            },
+            "type": "array"
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page_info"
         ],
         "type": "object"
       },
@@ -171,14 +174,6 @@
           "no_longer_needed",
           "superseded",
           "key_compromise"
-        ],
-        "type": "string"
-      },
-      "TokenStatus": {
-        "enum": [
-          "active",
-          "expired",
-          "revoked"
         ],
         "type": "string"
       }
@@ -838,16 +833,7 @@
         "operationId": "authenticator.api_tokens.list",
         "parameters": [
           {
-            "description": "Also return expired and revoked tokens (default false)",
-            "in": "query",
-            "name": "include_inactive",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Tokens on one page (1..=100, default 100)",
+            "description": "Tokens on one page, also spelled `$top` (default 25, at most 1000)",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -856,7 +842,7 @@
             }
           },
           {
-            "description": "Opaque `next_cursor` from the previous page",
+            "description": "`page_info.next_cursor` of the previous page, also spelled `$skiptoken`",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -870,11 +856,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiTokenListResponse"
+                  "$ref": "#/components/schemas/Page_ApiTokenEntry"
                 }
               }
             },
-            "description": "Newest first; never the token itself"
+            "description": "Unexpired tokens, newest first; never the token itself"
           },
           "400": {
             "content": {
@@ -915,16 +901,6 @@
               }
             },
             "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -1020,16 +996,6 @@
               }
             },
             "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -1107,16 +1073,6 @@
               }
             },
             "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -1156,15 +1112,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiTokenEntry"
-                }
-              }
-            },
-            "description": "The revoked token"
+          "204": {
+            "description": "The token is deleted"
           },
           "400": {
             "content": {
@@ -1206,16 +1155,6 @@
             },
             "description": "Not Found"
           },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
           "415": {
             "content": {
               "application/problem+json": {
@@ -1235,16 +1174,6 @@
               }
             },
             "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -1252,7 +1181,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Revoke a personal API token of the caller",
+        "summary": "Revoke and delete a personal API token of the caller",
         "tags": [
           "api-tokens"
         ]

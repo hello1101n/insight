@@ -8,14 +8,16 @@ use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
 use sea_orm::{DatabaseConnection, DbErr};
 use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
-use toolkit_canonical_errors::{CanonicalError, Http};
+use toolkit::api::odata::ODataParams;
+use toolkit_canonical_errors::CanonicalError;
+use toolkit_odata::{Page as ResultPage, PageInfo};
 use toolkit_security::SecurityContext;
 use toolkit_security::crypto::CryptoError;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::store::{self, Inserted, NewToken, PAGE_LIMIT_MAX, Page, Revoked};
-use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, TokenStatus, mint};
+use super::store::{self, Inserted, NewToken, PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX, Page, Revoked};
+use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
@@ -38,13 +40,6 @@ pub struct RevokeApiTokenRequest {
     pub reason: RevokeReason,
 }
 impl toolkit::api::api_dto::RequestApiDto for RevokeApiTokenRequest {}
-
-#[derive(Debug, Deserialize)]
-pub struct ListQuery {
-    include_inactive: Option<bool>,
-    cursor: Option<String>,
-    limit: Option<u64>,
-}
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct CreatedApiToken {
@@ -76,37 +71,30 @@ pub struct ApiTokenEntry {
     pub token_id: String,
     pub label: String,
     pub hint: String,
-    pub status: TokenStatus,
     pub created_at: String,
     pub expires_at: String,
-    pub revoked_at: Option<String>,
-    pub revoke_reason: Option<RevokeReason>,
 }
 impl toolkit::api::api_dto::ResponseApiDto for ApiTokenEntry {}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct ApiTokenListResponse {
-    pub items: Vec<ApiTokenEntry>,
-    pub next_cursor: Option<String>,
-}
-impl toolkit::api::api_dto::ResponseApiDto for ApiTokenListResponse {}
 
 pub async fn list_api_tokens(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<ODataParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
-    let now = Utc::now();
-    let page = page_of(&query, now)?;
+    let page = page_of(&query, Utc::now())?;
 
     let (rows, next) = store::list(db, owner(&ctx), page)
         .await
         .map_err(|error| store_failed("list", &error))?;
 
-    Ok(Json(ApiTokenListResponse {
-        items: rows.into_iter().map(|row| entry(row, now)).collect(),
-        next_cursor: next.map(PageCursor::encode),
+    Ok(Json(ResultPage {
+        items: rows.into_iter().map(entry).collect(),
+        page_info: PageInfo {
+            next_cursor: next.map(PageCursor::encode),
+            prev_cursor: None,
+            limit: page.limit,
+        },
     }))
 }
 
@@ -117,12 +105,12 @@ pub async fn get_api_token(
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
 
-    let row = store::get(db, owner(&ctx), token_id)
+    let row = store::get(db, owner(&ctx), token_id, Utc::now())
         .await
         .map_err(|error| store_failed("get", &error))?
         .ok_or_else(|| not_found(token_id))?;
 
-    Ok(Json(entry(row, Utc::now())))
+    Ok(Json(entry(row)))
 }
 
 pub async fn create_api_token(
@@ -187,16 +175,14 @@ pub async fn revoke_api_token(
     Json(req): Json<RevokeApiTokenRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
-    let now = Utc::now().trunc_subsecs(0);
 
-    let revoked = store::revoke(db, owner(&ctx), token_id, req.reason, now)
+    let revoked = store::revoke(db, owner(&ctx), token_id, Utc::now())
         .await
         .map_err(|error| store_failed("revoke", &error))?;
-    let row = match revoked {
-        Revoked::Done(row) => *row,
+    match revoked {
+        Revoked::Deleted => {}
         Revoked::NotFound => return Err(not_found(token_id)),
-        Revoked::NotActive => return Err(not_active(token_id)),
-    };
+    }
     let details = serde_json::json!({ "reason": req.reason.as_str() });
     record(
         &state,
@@ -207,7 +193,7 @@ pub async fn revoke_api_token(
         details,
     );
 
-    Ok(Json(entry(row, now)))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn owner(ctx: &SecurityContext) -> Owner {
@@ -217,26 +203,28 @@ fn owner(ctx: &SecurityContext) -> Owner {
     }
 }
 
-fn page_of(query: &ListQuery, now: DateTime<Utc>) -> Result<Page, CanonicalError> {
-    let limit = query.limit.unwrap_or(PAGE_LIMIT_MAX);
-    if !(1..=PAGE_LIMIT_MAX).contains(&limit) {
-        return Err(violation(
-            "limit",
-            &format!("limit must be from 1 to {PAGE_LIMIT_MAX}"),
-        ));
+fn page_of(query: &ODataParams, now: DateTime<Utc>) -> Result<Page, CanonicalError> {
+    for (option, given) in [
+        ("$filter", query.filter.is_some()),
+        ("$orderby", query.orderby.is_some()),
+        ("$select", query.select.is_some()),
+    ] {
+        if given {
+            return Err(violation(option, "this list does not support the option"));
+        }
     }
+
+    let limit = query
+        .limit
+        .unwrap_or(PAGE_LIMIT_DEFAULT)
+        .clamp(1, PAGE_LIMIT_MAX);
     let after = match query.cursor.as_deref() {
         None => None,
         Some(raw) => Some(
             PageCursor::decode(raw).ok_or_else(|| violation("cursor", "cursor is not valid"))?,
         ),
     };
-    Ok(Page {
-        include_inactive: query.include_inactive.unwrap_or(false),
-        after,
-        limit,
-        now,
-    })
+    Ok(Page { after, limit, now })
 }
 
 fn record(
@@ -290,11 +278,7 @@ async fn authorize<'a>(
             .create());
     }
 
-    state.api_tokens_db.as_ref().ok_or_else(|| {
-        CanonicalError::service_unavailable()
-            .with_detail("personal API tokens are not configured")
-            .create()
-    })
+    Ok(&state.api_tokens_db)
 }
 
 async fn is_admin(state: &AppState, person_id: Uuid, tenant_id: Uuid) -> bool {
@@ -318,16 +302,13 @@ pub(crate) async fn has_admin_role(
     Ok(roles.iter().any(|role| role == ADMIN_ROLE))
 }
 
-fn entry(row: api_tokens::Model, now: DateTime<Utc>) -> ApiTokenEntry {
+fn entry(row: api_tokens::Model) -> ApiTokenEntry {
     ApiTokenEntry {
         token_id: row.id.to_string(),
-        status: TokenStatus::of(row.revoked_at, row.expires_at, now),
         label: row.label,
         hint: row.hint,
         created_at: timestamp(row.created_at),
         expires_at: timestamp(row.expires_at),
-        revoked_at: row.revoked_at.map(timestamp),
-        revoke_reason: row.revoke_reason.as_deref().and_then(RevokeReason::parse),
     }
 }
 
@@ -350,17 +331,6 @@ fn not_found(token_id: Uuid) -> CanonicalError {
 fn label_in_use() -> CanonicalError {
     ApiTokenError::already_exists("an active token with this label exists")
         .with_resource("label".to_owned())
-        .create()
-}
-
-fn not_active(token_id: Uuid) -> CanonicalError {
-    ApiTokenError::failed_precondition()
-        .with_precondition_violation(
-            "token",
-            format!("token {token_id} is not active"),
-            "TOKEN_NOT_ACTIVE",
-        )
-        .with_override(Http::status_code(409))
         .create()
 }
 
@@ -428,7 +398,7 @@ mod tests {
             token_id: "t-1".to_owned(),
             token: "iapi_synthetic-token-never-printed".to_owned(),
             label: "laptop".to_owned(),
-            hint: "iapi_v1_...nted".to_owned(),
+            hint: "iapi_v1_0123ab******nted".to_owned(),
             created_at: "2026-11-12T10:00:00Z".to_owned(),
             expires_at: "2027-11-12T10:00:00Z".to_owned(),
         };

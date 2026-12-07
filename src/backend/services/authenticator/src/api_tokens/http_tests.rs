@@ -188,7 +188,6 @@ async fn answer_json(
 
 async fn stored_for(db: &DatabaseConnection, tenant: Uuid) -> Result<usize, Box<dyn Error>> {
     let page = store::Page {
-        include_inactive: true,
         after: None,
         limit: store::PAGE_LIMIT_MAX,
         now: chrono::Utc::now(),
@@ -230,49 +229,52 @@ async fn a_refused_request_stores_no_token() -> R {
     let with_person =
         json!({"label": "laptop", "lifetime_days": 30, "person_id": OTHER_ADMIN.to_string()});
     let (forbidden, invalid) = (StatusCode::FORBIDDEN, StatusCode::BAD_REQUEST);
-    let unavailable = StatusCode::SERVICE_UNAVAILABLE;
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let (label, days) = (Some("label"), Some("lifetime_days"));
 
     let cases = [
-        (member, true, list()?, forbidden, None),
-        (member, true, get()?, forbidden, None),
-        (member, true, post(&laptop)?, forbidden, None),
-        (member, true, revoke()?, forbidden, None),
-        (roles_down, true, post(&laptop)?, forbidden, None),
-        (admin, false, list()?, unavailable, None),
-        (admin, false, post(&laptop)?, unavailable, None),
-        (admin, false, revoke()?, unavailable, None),
-        (admin, true, post(&blank)?, invalid, label),
-        (admin, true, post(&long)?, invalid, label),
-        (admin, true, post(&no_days)?, invalid, days),
-        (admin, true, post(&over_max)?, invalid, days),
-        (admin, true, post(&without_days)?, unprocessable, None),
-        (admin, true, post(&with_person)?, unprocessable, None),
+        (member, list()?, forbidden, None),
+        (member, get()?, forbidden, None),
+        (member, post(&laptop)?, forbidden, None),
+        (member, revoke()?, forbidden, None),
+        (roles_down, post(&laptop)?, forbidden, None),
+        (admin, post(&blank)?, invalid, label),
+        (admin, post(&long)?, invalid, label),
+        (admin, post(&no_days)?, invalid, days),
+        (admin, post(&over_max)?, invalid, days),
+        (admin, post(&without_days)?, unprocessable, None),
+        (admin, post(&with_person)?, unprocessable, None),
         (
             admin,
-            true,
-            request("GET", &format!("{TOKENS}?limit=101"), None)?,
-            invalid,
-            Some("limit"),
-        ),
-        (
-            admin,
-            true,
             request("GET", &format!("{TOKENS}?cursor=%21%21"), None)?,
             invalid,
             Some("cursor"),
         ),
+        (
+            admin,
+            request("GET", &format!("{TOKENS}?$skiptoken=%21%21"), None)?,
+            invalid,
+            Some("cursor"),
+        ),
+        (
+            admin,
+            request(
+                "GET",
+                &format!("{TOKENS}?$filter=label%20eq%20%27x%27"),
+                None,
+            )?,
+            invalid,
+            Some("$filter"),
+        ),
     ];
 
-    for (case, (spec, database, request, status, field)) in cases.into_iter().enumerate() {
+    for (case, (spec, request, status, field)) in cases.into_iter().enumerate() {
         let identity = spawn_identity(spec).await?;
         let tenant = Uuid::now_v7();
-        let db = database.then(|| env.db.clone());
         let app = app(
             &env.redis_url,
             &identity,
-            db,
+            Some(env.db.clone()),
             tenant,
             AuditEmitter::disabled(),
         )
@@ -321,7 +323,11 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     assert_eq!(created["label"], json!("laptop"));
     assert_eq!(
         created["hint"],
-        json!(format!("iapi_v1_...{}", &token[token.len() - 4..]))
+        json!(format!(
+            "{}******{}",
+            &token[..14],
+            &token[token.len() - 4..]
+        ))
     );
     let lifetime = DateTime::parse_from_rfc3339(str_of(&created, "expires_at"))?
         - DateTime::parse_from_rfc3339(str_of(&created, "created_at"))?;
@@ -350,8 +356,11 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     let (_, listed) = answer_json(&app, request("GET", TOKENS, None)?).await?;
     let (_, read) = answer_json(&app, request("GET", &one, None)?).await?;
     assert_eq!(listed["items"], json!([read.clone()]), "listed: {listed}");
-    assert_eq!(listed["next_cursor"], Value::Null);
-    assert_eq!(read["status"], json!("active"));
+    assert_eq!(listed["page_info"]["next_cursor"], Value::Null);
+    assert_eq!(
+        listed["page_info"]["limit"],
+        json!(store::PAGE_LIMIT_DEFAULT)
+    );
     assert_eq!(read["hint"], created["hint"]);
     assert!(
         !listed.to_string().contains(&token),
@@ -372,7 +381,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
 
 #[tokio::test]
 #[ignore = "requires MariaDB and Redis; set INTEGRATION_TESTS_MARIADB_URL and INTEGRATION_TESTS_REDIS_URL"]
-async fn a_revoked_token_stops_at_the_exchange_and_frees_its_label() -> R {
+async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
     let Some(env) = env_or_skip().await else {
         return Ok(());
     };
@@ -399,26 +408,25 @@ async fn a_revoked_token_stops_at_the_exchange_and_frees_its_label() -> R {
     )
     .await?;
 
-    assert_eq!(status, StatusCode::OK, "revoked: {revoked}");
-    assert_eq!(revoked["status"], json!("revoked"));
-    assert_eq!(revoked["revoke_reason"], json!("key_compromise"));
+    assert_eq!(status, StatusCode::NO_CONTENT, "revoked: {revoked}");
     let again = answer(
         &app,
         request("POST", &revoke_uri, Some(&revoke_body("superseded")))?,
     )
     .await?;
-    assert_eq!(again.status(), StatusCode::CONFLICT);
+    assert_eq!(again.status(), StatusCode::NOT_FOUND);
     let holder = store::holder(&env.db, &TokenHash::of(&token), chrono::Utc::now()).await?;
     assert!(
         holder.is_none(),
         "a revoked token must not pass the exchange"
     );
-
-    let (_, active) = answer_json(&app, request("GET", TOKENS, None)?).await?;
-    assert_eq!(active["items"], json!([]));
-    let all_uri = format!("{TOKENS}?include_inactive=true");
-    let (_, all) = answer_json(&app, request("GET", &all_uri, None)?).await?;
-    assert_eq!(all["items"].as_array().map(Vec::len), Some(1), "all: {all}");
+    assert_eq!(
+        stored_for(&env.db, tenant).await?,
+        0,
+        "a revoked token leaves no row"
+    );
+    let read = answer(&app, request("GET", &format!("{TOKENS}/{token_id}"), None)?).await?;
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
     let (status, _) =
         answer_json(&app, request("POST", TOKENS, Some(&create_body("laptop")))?).await?;
     assert_eq!(
@@ -433,6 +441,9 @@ async fn a_revoked_token_stops_at_the_exchange_and_frees_its_label() -> R {
             (event.action, event.resource_id),
             (action, token_id.clone())
         );
+        if action == AuditAction::ApiTokenRevoked {
+            assert_eq!(event.details, json!({"reason": "key_compromise"}));
+        }
     }
     Ok(())
 }
@@ -471,11 +482,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
         )
         .await?;
 
-        let (_, listed) = answer_json(
-            &stranger,
-            request("GET", &format!("{TOKENS}?include_inactive=true"), None)?,
-        )
-        .await?;
+        let (_, listed) = answer_json(&stranger, request("GET", TOKENS, None)?).await?;
         let read = answer(&stranger, request("GET", &one, None)?).await?;
         let revoke = request(
             "POST",
@@ -488,8 +495,8 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
         assert_eq!(read.status(), StatusCode::NOT_FOUND, "caller {caller:?}");
         assert_eq!(revoked.status(), StatusCode::NOT_FOUND, "caller {caller:?}");
     }
-    let (_, read) = answer_json(&owner, request("GET", &one, None)?).await?;
-    assert_eq!(read["status"], json!("active"));
+    let read = answer(&owner, request("GET", &one, None)?).await?;
+    assert_eq!(read.status(), StatusCode::OK);
     Ok(())
 }
 
@@ -517,19 +524,33 @@ async fn the_list_pages_newest_first_and_the_cursor_continues_it() -> R {
     }
 
     let mut seen = Vec::new();
-    let mut uri = format!("{TOKENS}?limit=2");
+    let mut uri = format!("{TOKENS}?$top=2");
     loop {
         let (_, page) = answer_json(&app, request("GET", &uri, None)?).await?;
         let items = page["items"].as_array().cloned().unwrap_or_default();
         assert!(items.len() <= 2, "page: {page}");
+        assert_eq!(page["page_info"]["limit"], json!(2), "page: {page}");
         seen.extend(items.iter().map(|item| str_of(item, "token_id").to_owned()));
-        let Some(cursor) = page["next_cursor"].as_str() else {
+        let Some(cursor) = page["page_info"]["next_cursor"].as_str() else {
             break;
         };
-        uri = format!("{TOKENS}?limit=2&cursor={cursor}");
+        uri = format!("{TOKENS}?limit=2&$skiptoken={cursor}");
     }
 
     created.reverse();
     assert_eq!(seen, created);
+
+    for (asked, served) in [("0", 1), ("5000", store::PAGE_LIMIT_MAX)] {
+        let (_, page) = answer_json(
+            &app,
+            request("GET", &format!("{TOKENS}?limit={asked}"), None)?,
+        )
+        .await?;
+        assert_eq!(
+            page["page_info"]["limit"],
+            json!(served),
+            "limit {asked}: {page}"
+        );
+    }
     Ok(())
 }

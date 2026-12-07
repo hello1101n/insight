@@ -34,12 +34,9 @@ function entry(overrides: Partial<ApiTokenEntry> = {}): ApiTokenEntry {
   return {
     token_id: "t-1",
     label: "laptop",
-    hint: "iapi_v1_…k3Fq",
-    status: "active",
+    hint: "iapi_v1_0123ab******k3Fq",
     created_at: "2026-11-12T10:00:00Z",
     expires_at: "2099-11-12T10:00:00Z",
-    revoked_at: null,
-    revoke_reason: null,
     ...overrides,
   };
 }
@@ -48,7 +45,10 @@ function page(
   items: ApiTokenEntry[],
   next_cursor: string | null = null
 ): ApiTokenPage {
-  return { items, next_cursor };
+  return {
+    items,
+    page_info: { next_cursor, prev_cursor: null, limit: 25 },
+  };
 }
 
 const SECRET = "iapi_synthetic-token-shown-once";
@@ -57,7 +57,7 @@ const CREATED = {
   token_id: "t-2",
   token: SECRET,
   label: "ci",
-  hint: "iapi_v1_…once",
+  hint: "iapi_v1_0123ac******once",
   created_at: "2026-11-12T10:00:00Z",
   expires_at: "2026-12-12T10:00:00Z",
 };
@@ -127,29 +127,17 @@ describe("ApiTokensView", () => {
     await screen.findByText("laptop");
     const row = rowOf("laptop");
     expect(within(row).getByText("Created 12 Nov 2026")).toBeInTheDocument();
-    expect(within(row).getByText("iapi_v1_…k3Fq")).toBeInTheDocument();
+    expect(
+      within(row).getByText("iapi_v1_0123ab******k3Fq")
+    ).toBeInTheDocument();
     expect(within(row).getByText("Active")).toBeInTheDocument();
     expect(within(row).getByText("12 Nov 2099")).toBeInTheDocument();
-    expect(list).toHaveBeenCalledWith(
-      { includeInactive: false, cursor: undefined },
-      expect.anything()
-    );
+    expect(list).toHaveBeenCalledWith(undefined, expect.anything());
   });
 
   it.each([
     [entry({ expires_at: inDays(3.5) }), "Expires in 4 d"],
-    [
-      entry({ status: "expired", expires_at: "2026-01-01T00:00:00Z" }),
-      "Expired",
-    ],
-    [
-      entry({
-        status: "revoked",
-        revoked_at: "2026-11-20T10:00:00Z",
-        revoke_reason: "key_compromise",
-      }),
-      "Revoked",
-    ],
+    [entry({ expires_at: "2026-01-01T00:00:00Z" }), "Expired"],
   ])("marks the token's standing: %s", async (token, badge) => {
     list.mockResolvedValue(page([token]));
 
@@ -157,43 +145,6 @@ describe("ApiTokensView", () => {
 
     await screen.findByText("laptop");
     expect(within(rowOf("laptop")).getByText(badge)).toBeInTheDocument();
-  });
-
-  it("names the revocation reason and day under a revoked token, with no actions", async () => {
-    list.mockResolvedValue(
-      page([
-        entry({
-          status: "revoked",
-          revoked_at: "2026-11-20T10:00:00Z",
-          revoke_reason: "superseded",
-        }),
-      ])
-    );
-
-    renderView();
-
-    await screen.findByText("laptop");
-    const row = rowOf("laptop");
-    expect(
-      within(row).getByText("Revoked: Replaced by a new token · 20 Nov 2026")
-    ).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-  });
-
-  it("asks for expired and revoked tokens only when the switch is on", async () => {
-    const user = userEvent.setup();
-    list.mockResolvedValue(page([entry()]));
-
-    renderView();
-    await screen.findByText("laptop");
-    await user.click(screen.getByRole("switch"));
-
-    await waitFor(() =>
-      expect(list).toHaveBeenLastCalledWith(
-        { includeInactive: true, cursor: undefined },
-        expect.anything()
-      )
-    );
   });
 
   it("loads the next page only while the server names a cursor", async () => {
@@ -208,10 +159,7 @@ describe("ApiTokensView", () => {
     await user.click(await screen.findByRole("button", { name: "Load more" }));
 
     expect(await screen.findByText("older")).toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith(
-      { includeInactive: false, cursor: "c-2" },
-      expect.anything()
-    );
+    expect(list).toHaveBeenLastCalledWith("c-2", expect.anything());
     expect(
       screen.queryByRole("button", { name: "Load more" })
     ).not.toBeInTheDocument();
@@ -395,7 +343,7 @@ describe("ApiTokensView", () => {
   it("revokes a token only once a reason is chosen", async () => {
     const user = userEvent.setup();
     list.mockResolvedValueOnce(page([entry()])).mockResolvedValue(page([]));
-    revoke.mockResolvedValue(entry({ status: "revoked" }));
+    revoke.mockResolvedValue(undefined);
 
     renderView();
     await user.click(
@@ -418,5 +366,32 @@ describe("ApiTokensView", () => {
 
     expect(revoke).toHaveBeenCalledWith("t-1", "key_compromise");
     expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
+  });
+
+  it("tells the admin to refresh when the token no longer exists", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([entry()]));
+    revoke.mockRejectedValue(new CustomApiError(404, null));
+
+    renderView();
+    await user.click(
+      await screen.findByRole("button", { name: "Actions for laptop" })
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Revoke token…" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    await chooseOption(
+      user,
+      within(dialog).getByRole("combobox", { name: "Reason" }),
+      "No longer needed"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
+
+    expect(
+      await within(dialog).findByText(
+        "This token does not exist now. Refresh the list."
+      )
+    ).toBeInTheDocument();
   });
 });

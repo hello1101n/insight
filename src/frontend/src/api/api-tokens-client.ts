@@ -1,9 +1,7 @@
-import { CustomApiError, readJson } from "@/api/custom-client";
+import { CustomApiError, ensureOk, readJson } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 const BASE = "/api/authenticator/v1";
-
-export type ApiTokenStatus = "active" | "expired" | "revoked";
 
 export type RevokeReason = "no_longer_needed" | "superseded" | "key_compromise";
 
@@ -11,21 +9,19 @@ export interface ApiTokenEntry {
   token_id: string;
   label: string;
   hint: string;
-  status: ApiTokenStatus;
   created_at: string;
   expires_at: string;
-  revoked_at: string | null;
-  revoke_reason: RevokeReason | null;
+}
+
+export interface PageInfo {
+  next_cursor: string | null;
+  prev_cursor: string | null;
+  limit: number;
 }
 
 export interface ApiTokenPage {
   items: ApiTokenEntry[];
-  next_cursor: string | null;
-}
-
-export interface ApiTokenListRequest {
-  includeInactive: boolean;
-  cursor?: string;
+  page_info: PageInfo;
 }
 
 export interface ApiTokenRequest {
@@ -45,17 +41,15 @@ export interface CreatedApiToken {
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export async function listApiTokens(
-  request: ApiTokenListRequest,
+  cursor: string | undefined,
   signal?: AbortSignal
 ): Promise<ApiTokenPage> {
-  const query = new URLSearchParams({
-    include_inactive: String(request.includeInactive),
-  });
-  if (request.cursor !== undefined) query.set("cursor", request.cursor);
+  const query =
+    cursor === undefined
+      ? ""
+      : `?${new URLSearchParams({ cursor }).toString()}`;
 
-  const res = await fetchWithAuth(`${BASE}/api-tokens?${query.toString()}`, {
-    signal,
-  });
+  const res = await fetchWithAuth(`${BASE}/api-tokens${query}`, { signal });
   return readJson<ApiTokenPage>(res);
 }
 
@@ -73,7 +67,7 @@ export async function createApiToken(
 export async function revokeApiToken(
   tokenId: string,
   reason: RevokeReason
-): Promise<ApiTokenEntry> {
+): Promise<void> {
   const res = await fetchWithAuth(
     `${BASE}/api-tokens/${encodeURIComponent(tokenId)}/revoke`,
     {
@@ -82,9 +76,13 @@ export async function revokeApiToken(
       body: JSON.stringify({ reason }),
     }
   );
-  return readJson<ApiTokenEntry>(res);
+  await ensureOk(res);
 }
 
 export function isConflict(error: unknown): boolean {
   return error instanceof CustomApiError && error.status === 409;
+}
+
+export function isNotFound(error: unknown): boolean {
+  return error instanceof CustomApiError && error.status === 404;
 }

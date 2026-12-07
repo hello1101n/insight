@@ -18,7 +18,7 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import {
-  isConflict,
+  isNotFound,
   type ApiTokenEntry,
   type RevokeReason,
 } from "@/api/api-tokens-client";
@@ -35,8 +35,8 @@ function isRevokeReason(value: unknown): value is RevokeReason {
 }
 
 function failureKey(error: unknown) {
-  return isConflict(error)
-    ? "api_tokens.revoke.not_active"
+  return isNotFound(error)
+    ? "api_tokens.revoke.not_found"
     : "api_tokens.revoke.failed";
 }
 

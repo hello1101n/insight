@@ -14,7 +14,6 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -38,7 +37,6 @@ const DATE_PATTERN = "d MMM yyyy";
 export function ApiTokensView() {
   const { t } = useTranslation();
   const [creating, setCreating] = useState(false);
-  const [includeInactive, setIncludeInactive] = useState(false);
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-6">
@@ -53,14 +51,7 @@ export function ApiTokensView() {
           {t("api_tokens.create_token")}
         </Button>
       </div>
-      <label className="flex items-center gap-2 self-end text-sm">
-        <Switch
-          checked={includeInactive}
-          onCheckedChange={setIncludeInactive}
-        />
-        {t("api_tokens.list.show_inactive")}
-      </label>
-      <TokenList includeInactive={includeInactive} />
+      <TokenList />
       {creating ? (
         <ApiTokenCreateDialog onClose={() => setCreating(false)} />
       ) : null}
@@ -68,9 +59,9 @@ export function ApiTokensView() {
   );
 }
 
-function TokenList({ includeInactive }: { includeInactive: boolean }) {
+function TokenList() {
   const { t } = useTranslation();
-  const tokens = useApiTokens(includeInactive);
+  const tokens = useApiTokens();
   const [revoking, setRevoking] = useState<ApiTokenEntry | null>(null);
   const [now] = useState(() => new Date());
 
@@ -161,17 +152,16 @@ function TokenRow({
   onRevoke: () => void;
 }) {
   const { t } = useTranslation();
-  const active = entry.status === "active";
 
   return (
-    <TableRow className={active ? undefined : "text-muted-foreground"}>
+    <TableRow>
       <TableCell>
         <span className="flex flex-col">
-          <span className={active ? "font-medium" : undefined}>
-            {entry.label}
-          </span>
+          <span className="font-medium">{entry.label}</span>
           <span className="text-xs text-muted-foreground">
-            <TokenHistory entry={entry} />
+            {t("api_tokens.list.created_on", {
+              date: formatUtcClock(entry.created_at, DATE_PATTERN),
+            })}
           </span>
         </span>
       </TableCell>
@@ -185,46 +175,30 @@ function TokenRow({
         {formatUtcClock(entry.expires_at, DATE_PATTERN)}
       </TableCell>
       <TableCell className="text-right">
-        {active ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<MoreHorizontal />}
-                  aria-label={t("api_tokens.list.actions_named", {
-                    label: entry.label,
-                  })}
-                />
-              }
-            />
-            <DropdownMenuContent align="end">
-              <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" onClick={onRevoke}>
-                  {t("api_tokens.list.revoke")}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<MoreHorizontal />}
+                aria-label={t("api_tokens.list.actions_named", {
+                  label: entry.label,
+                })}
+              />
+            }
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuGroup>
+              <DropdownMenuItem variant="destructive" onClick={onRevoke}>
+                {t("api_tokens.list.revoke")}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </TableCell>
     </TableRow>
   );
-}
-
-function TokenHistory({ entry }: { entry: ApiTokenEntry }) {
-  const { t } = useTranslation();
-
-  if (entry.revoked_at !== null && entry.revoke_reason !== null) {
-    return t("api_tokens.list.revoked_on", {
-      reason: t(`api_tokens.reason.${entry.revoke_reason}`),
-      date: formatUtcClock(entry.revoked_at, DATE_PATTERN),
-    });
-  }
-  return t("api_tokens.list.created_on", {
-    date: formatUtcClock(entry.created_at, DATE_PATTERN),
-  });
 }
 
 function StatusBadge({ entry, now }: { entry: ApiTokenEntry; now: Date }) {
@@ -248,7 +222,5 @@ function StatusBadge({ entry, now }: { entry: ApiTokenEntry; now: Date }) {
       return (
         <Badge variant="secondary">{t("api_tokens.status.expired")}</Badge>
       );
-    case "revoked":
-      return <Badge variant="danger">{t("api_tokens.status.revoked")}</Badge>;
   }
 }

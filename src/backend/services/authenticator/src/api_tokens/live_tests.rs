@@ -1,10 +1,14 @@
 use chrono::{DateTime, Duration, SubsecRound as _, Utc};
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{
+    ColumnTrait as _, ConnectOptions, Database, DatabaseConnection, EntityTrait as _,
+    QueryFilter as _,
+};
 use sea_orm_migration::MigratorTrait as _;
 use uuid::Uuid;
 
+use super::entity::api_tokens;
 use super::store::{self, Inserted, NewToken, Page, Revoked};
-use super::{Owner, RevokeReason, TokenHash, TokenLabel, mint};
+use super::{Owner, TokenHash, TokenLabel, mint};
 use crate::migration::Migrator;
 
 const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
@@ -71,13 +75,26 @@ fn someone() -> Owner {
     }
 }
 
-fn page(include_inactive: bool, now: DateTime<Utc>) -> Page {
+fn page(now: DateTime<Utc>) -> Page {
     Page {
-        include_inactive,
         after: None,
         limit: store::PAGE_LIMIT_MAX,
         now,
     }
+}
+
+async fn stored_rows(
+    db: &DatabaseConnection,
+    owner: Owner,
+) -> Result<Vec<Uuid>, Box<dyn std::error::Error>> {
+    Ok(api_tokens::Entity::find()
+        .filter(api_tokens::Column::InsightTenantId.eq(owner.tenant_id))
+        .filter(api_tokens::Column::PersonId.eq(owner.person_id))
+        .all(db)
+        .await?
+        .iter()
+        .map(|row| row.id)
+        .collect())
 }
 
 async fn ids(
@@ -95,7 +112,7 @@ async fn ids(
 
 #[tokio::test]
 #[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
-async fn an_owner_lists_and_revokes_only_own_tokens_newest_first() -> R {
+async fn an_owner_lists_and_deletes_only_own_tokens_newest_first() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
@@ -120,36 +137,33 @@ async fn an_owner_lists_and_revokes_only_own_tokens_newest_first() -> R {
     let colleagues = stored(&db, colleague, "ci", now, day).await?.0;
     let elsewhere = stored(&db, other_tenant, "ci", now, day).await?.0;
 
-    assert_eq!(ids(&db, owner, page(false, now)).await?, vec![newer, older]);
+    assert_eq!(ids(&db, owner, page(now)).await?, vec![newer, older]);
     for (stranger, token_id) in [
         (colleague, older),
         (other_tenant, older),
         (owner, colleagues),
         (owner, elsewhere),
     ] {
-        let revoked = store::revoke(&db, stranger, token_id, RevokeReason::Superseded, now).await?;
-        assert!(
-            matches!(revoked, Revoked::NotFound),
+        let revoked = store::revoke(&db, stranger, token_id, now).await?;
+        assert_eq!(
+            revoked,
+            Revoked::NotFound,
             "{stranger:?} revoked {token_id}"
         );
-        assert!(store::get(&db, stranger, token_id).await?.is_none());
+        assert!(store::get(&db, stranger, token_id, now).await?.is_none());
     }
 
-    let revoked = store::revoke(&db, owner, older, RevokeReason::KeyCompromise, now).await?;
-    let Revoked::Done(row) = revoked else {
-        return Err(format!("expected a revoke, got {revoked:?}").into());
-    };
     assert_eq!(
-        (row.revoked_at, row.revoked_by, row.revoke_reason.as_deref()),
-        (Some(now), Some(owner.person_id), Some("key_compromise"))
+        store::revoke(&db, owner, older, now).await?,
+        Revoked::Deleted
     );
-    let again = store::revoke(&db, owner, older, RevokeReason::Superseded, now).await?;
-    assert!(
-        matches!(again, Revoked::NotActive),
-        "a second revoke: {again:?}"
+    assert_eq!(
+        store::revoke(&db, owner, older, now).await?,
+        Revoked::NotFound,
+        "a second revoke finds nothing"
     );
-    assert_eq!(ids(&db, owner, page(false, now)).await?, vec![newer]);
-    assert_eq!(ids(&db, owner, page(true, now)).await?, vec![newer, older]);
+    assert_eq!(ids(&db, owner, page(now)).await?, vec![newer]);
+    assert_eq!(stored_rows(&db, owner).await?, vec![newer]);
     Ok(())
 }
 
@@ -191,7 +205,7 @@ async fn a_label_is_unique_only_among_the_active_tokens_of_one_owner() -> R {
     .await?;
     assert_eq!(clash, Inserted::LabelInUse);
 
-    store::revoke(&db, owner, first, RevokeReason::Superseded, now).await?;
+    store::revoke(&db, owner, first, now).await?;
     stored(&db, owner, "ci", now, Duration::days(1)).await?;
     Ok(())
 }
@@ -231,7 +245,7 @@ async fn a_cursor_walks_every_token_once_across_pages() -> R {
             Page {
                 limit: 2,
                 after,
-                ..page(false, now)
+                ..page(now)
             },
         )
         .await?;
@@ -252,16 +266,15 @@ async fn a_cursor_walks_every_token_once_across_pages() -> R {
 
 #[tokio::test]
 #[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
-async fn the_exchange_finds_only_an_active_token_and_the_purge_drops_only_retired_ones() -> R {
+async fn an_expired_token_is_hidden_at_once_and_the_purge_deletes_its_row() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
     let owner = someone();
     let now = Utc::now().trunc_subsecs(0);
-    let long_ago = now - Duration::days(super::RETENTION_DAYS + 10);
 
     let (active, active_token) = stored(&db, owner, "active", now, Duration::days(1)).await?;
-    let (_, expired_token) = stored(
+    let (expired, expired_token) = stored(
         &db,
         owner,
         "expired",
@@ -269,40 +282,19 @@ async fn the_exchange_finds_only_an_active_token_and_the_purge_drops_only_retire
         Duration::days(1),
     )
     .await?;
-    let (old_expired, _) = stored(&db, owner, "old-expired", long_ago, Duration::days(1)).await?;
-    let (old_revoked, old_revoked_token) =
-        stored(&db, owner, "old-revoked", long_ago, Duration::days(365)).await?;
-    store::revoke(
-        &db,
-        owner,
-        old_revoked,
-        RevokeReason::NoLongerNeeded,
-        long_ago + Duration::days(1),
-    )
-    .await?;
 
     let holder = store::holder(&db, &TokenHash::of(&active_token), now).await?;
     assert_eq!(holder.map(|holder| holder.token_id), Some(active));
-    for token in [&expired_token, &old_revoked_token] {
-        assert!(
-            store::holder(&db, &TokenHash::of(token), now)
-                .await?
-                .is_none()
-        );
-    }
-
-    let cutoff = now - Duration::days(super::RETENTION_DAYS);
-    while store::purge_retired(&db, cutoff).await? > 0 {}
-
-    let left = ids(&db, owner, page(true, now)).await?;
-    assert!(left.contains(&active));
-    assert_eq!(
-        left.len(),
-        2,
-        "the recently expired token stays until its retention ends"
+    assert!(
+        store::holder(&db, &TokenHash::of(&expired_token), now)
+            .await?
+            .is_none()
     );
-    for purged in [old_expired, old_revoked] {
-        assert!(!left.contains(&purged), "{purged} must be purged");
-    }
+    assert_eq!(ids(&db, owner, page(now)).await?, vec![active]);
+    assert!(store::get(&db, owner, expired, now).await?.is_none());
+
+    while store::purge_expired(&db, now).await? > 0 {}
+
+    assert_eq!(stored_rows(&db, owner).await?, vec![active]);
     Ok(())
 }

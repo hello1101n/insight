@@ -688,7 +688,7 @@ pub async fn api_token_authz(
 
     crate::api_tokens::exchange::respond(
         &crate::api_tokens::exchange::ExchangeEnv {
-            db: state.api_tokens_db.as_ref(),
+            db: &state.api_tokens_db,
             slots: &state.api_token_lookup_slots,
             keystore: &state.keystore,
             cfg: &state.cfg,

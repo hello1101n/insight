@@ -11,10 +11,7 @@ export type LifetimeChoice =
   | { kind: "custom"; date: string };
 
 export type TokenStanding =
-  | { kind: "active" }
-  | { kind: "expiring"; days: number }
-  | { kind: "expired" }
-  | { kind: "revoked" };
+  { kind: "active" } | { kind: "expiring"; days: number } | { kind: "expired" };
 
 function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -65,18 +62,11 @@ export function expiryAfter(days: number, now: Date): Date {
 }
 
 export function tokenStanding(entry: ApiTokenEntry, now: Date): TokenStanding {
-  switch (entry.status) {
-    case "revoked":
-      return { kind: "revoked" };
-    case "expired":
-      return { kind: "expired" };
-    case "active": {
-      const leftMs = Date.parse(entry.expires_at) - now.getTime();
-      if (leftMs <= 0) return { kind: "expired" };
-      const days = Math.ceil(leftMs / DAY_MS);
-      return days <= EXPIRING_SOON_DAYS
-        ? { kind: "expiring", days }
-        : { kind: "active" };
-    }
-  }
+  const leftMs = Date.parse(entry.expires_at) - now.getTime();
+  if (leftMs <= 0) return { kind: "expired" };
+
+  const days = Math.ceil(leftMs / DAY_MS);
+  return days <= EXPIRING_SOON_DAYS
+    ? { kind: "expiring", days }
+    : { kind: "active" };
 }

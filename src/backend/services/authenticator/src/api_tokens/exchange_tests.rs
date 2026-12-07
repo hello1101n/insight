@@ -55,13 +55,10 @@ fn row(expires_at: DateTime<Utc>) -> api_tokens::Model {
         token_hash: vec![0; 32],
         person_id: PERSON,
         label: "laptop".to_owned(),
-        hint: "iapi_v1_...aaaa".to_owned(),
+        hint: "iapi_v1_0123ab******aaaa".to_owned(),
         created_by: PERSON,
         created_at: now() - Duration::days(1),
         expires_at,
-        revoked_at: None,
-        revoked_by: None,
-        revoke_reason: None,
     }
 }
 
@@ -105,7 +102,7 @@ fn minted_token() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 async fn answer(
-    db: Option<&sea_orm::DatabaseConnection>,
+    db: &sea_orm::DatabaseConnection,
     slots: &Semaphore,
     cfg: &AuthenticatorConfig,
     keystore: &KeyStore,
@@ -116,7 +113,7 @@ async fn answer(
 
 async fn answer_as(
     resolver: &Roles,
-    db: Option<&sea_orm::DatabaseConnection>,
+    db: &sea_orm::DatabaseConnection,
     slots: &Semaphore,
     cfg: &AuthenticatorConfig,
     keystore: &KeyStore,
@@ -174,7 +171,7 @@ async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() 
     };
     let token = minted_token()?;
 
-    let response = answer(Some(&db), &slots, &cfg, &keystore, Some(&bearer(&token))).await;
+    let response = answer(&db, &slots, &cfg, &keystore, Some(&bearer(&token))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let jwt = jwt_of(&response)?;
@@ -218,7 +215,7 @@ async fn the_jwt_and_its_cache_never_outlive_the_token() -> R {
             .into_connection();
 
         let response = answer(
-            Some(&db),
+            &db,
             &Semaphore::new(8),
             &cfg,
             &keystore,
@@ -252,11 +249,6 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
     let expired = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_results([[row(now())]])
         .into_connection();
-    let mut revoked_row = row(now() + Duration::days(1));
-    revoked_row.revoked_at = Some(now() - Duration::hours(1));
-    let revoked = MockDatabase::new(DatabaseBackend::MySql)
-        .append_query_results([[revoked_row]])
-        .into_connection();
     let other_key = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_results([[row(now() + Duration::days(1))]])
         .into_connection();
@@ -277,7 +269,6 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
         ("empty", Some("Bearer ".to_owned()), &untouched),
         ("unknown", Some(bearer(&minted)), &unknown),
         ("expired", Some(bearer(&minted)), &expired),
-        ("revoked", Some(bearer(&minted)), &revoked),
         (
             "key id of another token",
             Some(bearer(&another_key_id)),
@@ -291,7 +282,7 @@ async fn a_missing_malformed_unknown_or_expired_token_is_a_401_with_no_store() -
     ];
 
     for (name, authorization, db) in cases {
-        let response = answer(Some(db), &slots, &cfg, &keystore, authorization.as_deref()).await;
+        let response = answer(db, &slots, &cfg, &keystore, authorization.as_deref()).await;
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{name}");
         assert_eq!(cache_control(&response), "no-store", "{name}");
@@ -309,7 +300,7 @@ async fn the_lookup_is_by_the_hash_of_the_token() -> R {
     let token = minted_token()?;
 
     answer(
-        Some(&db),
+        &db,
         &Semaphore::new(8),
         &config(),
         &keystore()?,
@@ -323,24 +314,22 @@ async fn the_lookup_is_by_the_hash_of_the_token() -> R {
 }
 
 #[tokio::test]
-async fn tokens_off_or_a_failing_database_answers_503_not_401() -> R {
+async fn a_failing_database_answers_503_not_401() -> R {
     let failing = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_errors([DbErr::Custom("boom".to_owned())])
         .into_connection();
 
-    for db in [None, Some(&failing)] {
-        let response = answer(
-            db,
-            &Semaphore::new(8),
-            &config(),
-            &keystore()?,
-            Some(&bearer(&minted_token()?)),
-        )
-        .await;
+    let response = answer(
+        &failing,
+        &Semaphore::new(8),
+        &config(),
+        &keystore()?,
+        Some(&bearer(&minted_token()?)),
+    )
+    .await;
 
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(response.headers().get("x-gateway-jwt").is_none());
-    }
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().get("x-gateway-jwt").is_none());
     Ok(())
 }
 
@@ -359,7 +348,7 @@ async fn an_owner_without_the_admin_role_gets_401_and_a_failed_role_check_gets_5
 
         let response = answer_as(
             &roles,
-            Some(&db),
+            &db,
             &Semaphore::new(8),
             &cfg,
             &keystore,
@@ -381,7 +370,7 @@ async fn no_free_lookup_slot_within_two_seconds_answers_503() -> R {
     let started = tokio::time::Instant::now();
 
     let response = answer(
-        Some(&db),
+        &db,
         &slots,
         &config(),
         &keystore()?,
@@ -417,7 +406,7 @@ pub(crate) async fn exchange_outcomes() -> Result<Vec<String>, Box<dyn std::erro
 
     for db in [&succeeding, &unknown, &failing] {
         let token = minted_token()?;
-        answer(Some(db), &slots, &cfg, &keystore, Some(&bearer(&token))).await;
+        answer(db, &slots, &cfg, &keystore, Some(&bearer(&token))).await;
         tokens.push(token);
     }
     Ok(tokens)

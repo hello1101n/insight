@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{Condition, Expr};
+use sea_orm::sea_query::Condition;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait as _, ConnectionTrait, DbErr, EntityTrait as _, Order,
     QueryFilter as _, QueryOrder as _, QuerySelect as _, Statement,
@@ -7,9 +7,10 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::{Owner, PageCursor, RevokeReason, TokenHash, TokenHolder, TokenLabel};
+use super::{Owner, PageCursor, TokenHash, TokenHolder, TokenLabel};
 
-pub(crate) const PAGE_LIMIT_MAX: u64 = 100;
+pub(crate) const PAGE_LIMIT_DEFAULT: u64 = 25;
+pub(crate) const PAGE_LIMIT_MAX: u64 = 1000;
 pub(crate) const PURGE_BATCH_ROWS: u64 = 1000;
 
 #[derive(Debug)]
@@ -31,17 +32,15 @@ pub(crate) enum Inserted {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Page {
-    pub(crate) include_inactive: bool,
     pub(crate) after: Option<PageCursor>,
     pub(crate) limit: u64,
     pub(crate) now: DateTime<Utc>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Revoked {
-    Done(Box<api_tokens::Model>),
+    Deleted,
     NotFound,
-    NotActive,
 }
 
 fn owned_by(owner: Owner) -> Condition {
@@ -51,9 +50,7 @@ fn owned_by(owner: Owner) -> Condition {
 }
 
 fn active_at(now: DateTime<Utc>) -> Condition {
-    Condition::all()
-        .add(api_tokens::Column::RevokedAt.is_null())
-        .add(api_tokens::Column::ExpiresAt.gt(now))
+    Condition::all().add(api_tokens::Column::ExpiresAt.gt(now))
 }
 
 pub(crate) async fn insert(
@@ -80,9 +77,6 @@ pub(crate) async fn insert(
         created_by: Set(token.owner.person_id),
         created_at: Set(token.created_at),
         expires_at: Set(token.expires_at),
-        revoked_at: Set(None),
-        revoked_by: Set(None),
-        revoke_reason: Set(None),
     })
     .exec(db)
     .await?;
@@ -95,12 +89,11 @@ pub(crate) async fn list(
     owner: Owner,
     page: Page,
 ) -> Result<(Vec<api_tokens::Model>, Option<PageCursor>), DbErr> {
-    let limit = page.limit.clamp(1, PAGE_LIMIT_MAX);
+    let limit = page.limit;
 
-    let mut query = api_tokens::Entity::find().filter(owned_by(owner));
-    if !page.include_inactive {
-        query = query.filter(active_at(page.now));
-    }
+    let mut query = api_tokens::Entity::find()
+        .filter(owned_by(owner))
+        .filter(active_at(page.now));
     if let Some(after) = page.after {
         query = query.filter(
             Condition::any()
@@ -136,9 +129,11 @@ pub(crate) async fn get(
     db: &impl ConnectionTrait,
     owner: Owner,
     token_id: Uuid,
+    now: DateTime<Utc>,
 ) -> Result<Option<api_tokens::Model>, DbErr> {
     api_tokens::Entity::find()
         .filter(owned_by(owner))
+        .filter(active_at(now))
         .filter(api_tokens::Column::Id.eq(token_id))
         .one(db)
         .await
@@ -148,27 +143,18 @@ pub(crate) async fn revoke(
     db: &impl ConnectionTrait,
     owner: Owner,
     token_id: Uuid,
-    reason: RevokeReason,
     now: DateTime<Utc>,
 ) -> Result<Revoked, DbErr> {
-    let updated = api_tokens::Entity::update_many()
-        .col_expr(api_tokens::Column::RevokedAt, Expr::value(now))
-        .col_expr(api_tokens::Column::RevokedBy, Expr::value(owner.person_id))
-        .col_expr(
-            api_tokens::Column::RevokeReason,
-            Expr::value(reason.as_str()),
-        )
+    let deleted = api_tokens::Entity::delete_many()
         .filter(owned_by(owner))
-        .filter(api_tokens::Column::Id.eq(token_id))
         .filter(active_at(now))
+        .filter(api_tokens::Column::Id.eq(token_id))
         .exec(db)
         .await?;
 
-    let row = get(db, owner, token_id).await?;
-    Ok(match (row, updated.rows_affected) {
-        (None, _) => Revoked::NotFound,
-        (Some(_), 0) => Revoked::NotActive,
-        (Some(row), _) => Revoked::Done(Box::new(row)),
+    Ok(match deleted.rows_affected {
+        0 => Revoked::NotFound,
+        _ => Revoked::Deleted,
     })
 }
 
@@ -184,7 +170,7 @@ pub(crate) async fn holder(
         .await?;
 
     Ok(row
-        .filter(|row| row.revoked_at.is_none() && row.expires_at > at)
+        .filter(|row| row.expires_at > at)
         .map(|row| TokenHolder {
             token_id: row.id,
             tenant_id: row.insight_tenant_id,
@@ -194,15 +180,15 @@ pub(crate) async fn holder(
         }))
 }
 
-pub(crate) async fn purge_retired(
+pub(crate) async fn purge_expired(
     db: &impl ConnectionTrait,
-    cutoff: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<u64, DbErr> {
     let backend = db.get_database_backend();
     let statement = Statement::from_sql_and_values(
         backend,
-        "DELETE FROM api_tokens WHERE expires_at < ? OR revoked_at < ? LIMIT ?",
-        [cutoff.into(), cutoff.into(), PURGE_BATCH_ROWS.into()],
+        "DELETE FROM api_tokens WHERE expires_at <= ? LIMIT ?",
+        [now.into(), PURGE_BATCH_ROWS.into()],
     );
     Ok(db.execute_raw(statement).await?.rows_affected())
 }

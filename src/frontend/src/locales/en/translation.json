@@ -697,7 +697,6 @@
     "list": {
       "load_failed": "Tokens could not be loaded",
       "load_more": "Load more",
-      "show_inactive": "Show expired and revoked",
       "empty_title": "No tokens to show",
       "empty_description": "Create a token to call the SQL API from a script or an agent. You can create as many tokens as you need, each with its own name.",
       "name": "Name",
@@ -707,14 +706,12 @@
       "actions": "Actions",
       "actions_named": "Actions for {{label}}",
       "created_on": "Created {{date}}",
-      "revoked_on": "Revoked: {{reason}} · {{date}}",
       "revoke": "Revoke token…"
     },
     "status": {
       "active": "Active",
       "expiring": "Expires in {{count}} d",
-      "expired": "Expired",
-      "revoked": "Revoked"
+      "expired": "Expired"
     },
     "reason": {
       "no_longer_needed": "No longer needed",
@@ -723,12 +720,12 @@
     },
     "revoke": {
       "title": "Revoke “{{label}}”?",
-      "description": "Scripts that use {{hint}} stop working within 30 seconds. You cannot undo this.",
+      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 30 seconds. You cannot undo this.",
       "reason": "Reason",
       "reason_placeholder": "Choose a reason",
       "confirm": "Revoke",
       "cancel": "Cancel",
-      "not_active": "This token is not active now. Refresh the list.",
+      "not_found": "This token does not exist now. Refresh the list.",
       "failed": "The token could not be revoked"
     },
     "create": {

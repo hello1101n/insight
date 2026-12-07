@@ -89,7 +89,6 @@ impl Gear for AuthenticatorGear {
         )?;
 
         let api_tokens_db = connect_api_tokens_db(&cfg).await?;
-        tracing::info!(enabled = api_tokens_db.is_some(), "personal API tokens");
 
         let api_token_lookup_slots = Semaphore::new(cfg.api_token_lookup_slots);
 
@@ -153,23 +152,14 @@ impl RunnableCapability for AuthenticatorGear {
     }
 }
 
-async fn connect_api_tokens_db(
-    cfg: &AuthenticatorConfig,
-) -> anyhow::Result<Option<DatabaseConnection>> {
-    match cfg.api_tokens_database_url()? {
-        Some(url) => Ok(Some(
-            crate::api_tokens::db::connect_lazy(url.expose_secret()).await?,
-        )),
-        None => Ok(None),
-    }
+async fn connect_api_tokens_db(cfg: &AuthenticatorConfig) -> anyhow::Result<DatabaseConnection> {
+    let url = cfg.api_tokens_database_url()?;
+    crate::api_tokens::db::connect_lazy(url.expose_secret()).await
 }
 
 pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
     let cfg = extract_gear_config(app)?;
-    let Some(url) = cfg.api_tokens_database_url()? else {
-        tracing::info!("database_url is empty, personal API tokens are off, nothing to migrate");
-        return Ok(());
-    };
+    let url = cfg.api_tokens_database_url()?;
 
     insight_migration::with_migration_session(
         url.expose_secret(),
@@ -193,15 +183,19 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn migrating_with_an_empty_database_url_succeeds_without_connecting() -> anyhow::Result<()>
-    {
+    async fn migrating_without_a_database_url_fails() {
         let mut app = toolkit::bootstrap::AppConfig::default();
         app.gears.insert(
             "authenticator".to_owned(),
             serde_json::json!({"config": {}}),
         );
 
-        run_migrate(&app).await
+        let outcome = run_migrate(&app).await;
+
+        assert!(
+            outcome.is_err(),
+            "migrate must refuse an empty database_url"
+        );
     }
 
     #[tokio::test]
@@ -212,9 +206,7 @@ mod tests {
             database_url: SecretString::from("mysql://u:p@127.0.0.1:1/authenticator"),
             ..AuthenticatorConfig::default()
         };
-        let db = connect_api_tokens_db(&cfg)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("pool missing"))?;
+        let db = connect_api_tokens_db(&cfg).await?;
 
         let started = std::time::Instant::now();
         let outcome = db.execute_unprepared("SELECT 1").await;

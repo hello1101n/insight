@@ -16,11 +16,8 @@ function entry(overrides: Partial<ApiTokenEntry>): ApiTokenEntry {
     token_id: "t-1",
     label: "laptop",
     hint: "iapi_v1_…k3Fq",
-    status: "active",
     created_at: "2026-11-01T10:00:00Z",
     expires_at: "2027-11-01T10:00:00Z",
-    revoked_at: null,
-    revoke_reason: null,
     ...overrides,
   };
 }
@@ -61,20 +58,13 @@ describe("lifetimeDays", () => {
 
 describe("tokenStanding", () => {
   it.each<[Partial<ApiTokenEntry>, ReturnType<typeof tokenStanding>]>([
-    [{ status: "active", expires_at: inDays(30) }, { kind: "active" }],
-    [
-      { status: "active", expires_at: inDays(7) },
-      { kind: "expiring", days: 7 },
-    ],
-    [
-      { status: "active", expires_at: inDays(0.5) },
-      { kind: "expiring", days: 1 },
-    ],
-    [{ status: "active", expires_at: inDays(-1) }, { kind: "expired" }],
-    [{ status: "expired", expires_at: inDays(-1) }, { kind: "expired" }],
-    [{ status: "revoked", expires_at: inDays(3) }, { kind: "revoked" }],
+    [{ expires_at: inDays(30) }, { kind: "active" }],
+    [{ expires_at: inDays(7) }, { kind: "expiring", days: 7 }],
+    [{ expires_at: inDays(0.5) }, { kind: "expiring", days: 1 }],
+    [{ expires_at: inDays(0) }, { kind: "expired" }],
+    [{ expires_at: inDays(-1) }, { kind: "expired" }],
   ])(
-    "warns only in the last seven days of an active token: %j",
+    "warns only in the last seven days of a token: %j",
     (overrides, expected) => {
       expect(tokenStanding(entry(overrides), NOW)).toEqual(expected);
     }

@@ -1,9 +1,9 @@
 """`/v1/api-tokens` — an admin's own personal API tokens, and what they open.
 
-    GET  /v1/api-tokens                     200 · 400 limit/cursor · 403
+    GET  /v1/api-tokens                     200 · 400 cursor/$filter · 403
     POST /v1/api-tokens                     201 · 400 label/lifetime_days · 409 label · 422 · 403
     GET  /v1/api-tokens/{token_id}          200 · 404 · 403
-    POST /v1/api-tokens/{token_id}/revoke   200 · 404 · 409 not active · 403
+    POST /v1/api-tokens/{token_id}/revoke   204 · 404 · 403
     POST /api/sql/query                     200 · 401 revoked or unknown
 
 A personal token is a bearer credential for the SQL API that outlives the
@@ -42,11 +42,10 @@ from .. import scratch
 from ..operations import AUTHENTICATOR_OPERATIONS, Operation
 from ..schemas import (
     ApiTokenEntry,
-    ApiTokenListResponse,
+    ApiTokenPage,
     CreatedApiToken,
     ProblemDocument,
     RevokeReason,
-    TokenStatus,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -56,6 +55,8 @@ READ_ONLY_QUERY: Final[str] = "SELECT 1 AS one"
 REVOCATION_DEADLINE_S: Final[float] = 35.0
 MAX_PAGES: Final[int] = 200
 TOKEN_SHAPE: Final[re.Pattern[str]] = re.compile(r"iapi_v1_([0-9a-f]{32})\.[A-Za-z0-9_-]{43}")
+GEARS_PAGE_LIMIT_DEFAULT: Final[int] = 25
+GEARS_PAGE_LIMIT_MAX: Final[int] = 1000
 UNKNOWN_TOKEN: Final[str] = "iapi_v1_" + "0" * 32 + "." + "A" * 43
 
 
@@ -88,14 +89,14 @@ def _revoke(client: ApiClient, token_id: str, reason: RevokeReason) -> ApiRespon
 
 
 def _release(client: ApiClient, token_id: str) -> None:
-    """Teardown revoke, unchecked: a revoke-case test already revoked its token."""
+    """Teardown revoke, unchecked: a revoke-case test already deleted its token."""
     _revoke(client, token_id, RevokeReason.no_longer_needed)
 
 
-def _listed(client: ApiClient, *, include_inactive: bool = False) -> list[ApiTokenEntry]:
-    response = client.get(TOKENS, params={"include_inactive": str(include_inactive).lower()})
+def _listed(client: ApiClient) -> list[ApiTokenEntry]:
+    response = client.get(TOKENS, params={"limit": str(GEARS_PAGE_LIMIT_MAX)})
     assert response.status_code == 200, f"list: {response.status_code} {response.text[:300]}"
-    return response.parse(ApiTokenListResponse).items
+    return response.parse(ApiTokenPage).items
 
 
 def _problem(response: ApiResponse, status: int, what: str) -> ProblemDocument:
@@ -115,7 +116,7 @@ def _violated_fields(problem: ProblemDocument) -> set[str]:
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_an_admin_creates_reads_lists_and_revokes_an_own_token(
+def test_an_admin_creates_reads_lists_and_deletes_an_own_token(
     admin_operator_session: PersonaSession,
 ) -> None:
     client = admin_operator_session.client
@@ -126,56 +127,43 @@ def test_an_admin_creates_reads_lists_and_revokes_an_own_token(
         shape = TOKEN_SHAPE.fullmatch(token.token)
         assert shape is not None, "the token does not have the iapi_v1_<key id>.<secret> shape"
         assert shape.group(1) == token.token_id.replace("-", "")
-        assert token.hint == f"iapi_v1_...{token.token[-4:]}"
+        assert token.hint == f"{token.token[:14]}******{token.token[-4:]}"
         assert token.label == label, "the label was not trimmed"
 
         read = client.get(_token_path(token.token_id))
         assert read.status_code == 200, f"get: {read.status_code} {read.text[:300]}"
         entry = read.parse(ApiTokenEntry)
-        assert entry.status is TokenStatus.active
         assert (entry.label, entry.hint) == (label, token.hint)
         assert (entry.created_at, entry.expires_at) == (token.created_at, token.expires_at)
-        assert (entry.revoked_at, entry.revoke_reason) == (None, None)
 
         assert entry in _listed(client), "the created token is not listed as it reads"
-        listing = client.get(TOKENS, params={"include_inactive": "true"}).text
+        listing = client.get(TOKENS).text
         assert token.token not in listing, "the list carries the token itself"
 
         revoked = _revoke(client, token.token_id, RevokeReason.superseded)
-        assert revoked.status_code == 200, f"revoke: {revoked.status_code} {revoked.text[:300]}"
-        after = revoked.parse(ApiTokenEntry)
-        assert after.status is TokenStatus.revoked
-        assert after.revoke_reason is RevokeReason.superseded
-        assert after.revoked_at is not None
+        assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
         assert token.token_id not in {e.token_id for e in _listed(client)}, (
-            "a revoked token is still in the default list of active tokens"
+            "a revoked token is still listed"
         )
-        assert after in _listed(client, include_inactive=True), (
-            "the revoked token is missing from the list with include_inactive"
-        )
+        _problem(client.get(_token_path(token.token_id)), 404, "a read of a revoked token")
     finally:
         _release(client, token.token_id)
 
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_a_token_revokes_once_and_a_second_revoke_is_a_conflict(
+def test_a_token_revokes_once_and_a_second_revoke_finds_nothing(
     admin_operator_session: PersonaSession,
 ) -> None:
     client = admin_operator_session.client
     token = _create(client, scratch.scratch_name("api-token"))
     try:
         first = _revoke(client, token.token_id, RevokeReason.key_compromise)
-        assert first.status_code == 200, f"revoke: {first.status_code} {first.text[:300]}"
+        assert first.status_code == 204, f"revoke: {first.status_code} {first.text[:300]}"
 
         second = _revoke(client, token.token_id, RevokeReason.no_longer_needed)
-        _problem(second, 409, "a second revoke")
-
-        kept = client.get(_token_path(token.token_id)).parse(ApiTokenEntry)
-        assert kept.revoke_reason is RevokeReason.key_compromise, (
-            "the refused second revoke replaced the reason of the first"
-        )
+        _problem(second, 404, "a second revoke")
     finally:
         _release(client, token.token_id)
 
@@ -194,7 +182,7 @@ def test_a_label_is_unique_among_the_active_tokens_of_its_owner(
         _problem(clash, 409, "a second active token with the same trimmed label")
 
         revoked = _revoke(client, first.token_id, RevokeReason.superseded)
-        assert revoked.status_code == 200, f"revoke: {revoked.status_code} {revoked.text[:300]}"
+        assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
         successor = _create(client, label)
         assert successor.label == label
@@ -206,7 +194,7 @@ def test_a_label_is_unique_among_the_active_tokens_of_its_owner(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_the_list_pages_newest_first_through_next_cursor(
+def test_the_list_pages_newest_first_through_the_gears_cursor(
     admin_operator_session: PersonaSession,
 ) -> None:
     client = admin_operator_session.client
@@ -218,15 +206,16 @@ def test_the_list_pages_newest_first_through_next_cursor(
         seen: list[str] = []
         cursor: str | None = None
         for _ in range(MAX_PAGES):
-            params = {"limit": "1"} if cursor is None else {"limit": "1", "cursor": cursor}
+            params = {"$top": "1"} if cursor is None else {"$top": "1", "$skiptoken": cursor}
             response = client.get(TOKENS, params=params)
             assert response.status_code == 200, (
                 f"page {len(seen)}: {response.status_code} {response.text[:300]}"
             )
-            page = response.parse(ApiTokenListResponse)
-            assert len(page.items) <= 1, f"limit=1 answered {len(page.items)} items"
+            page = response.parse(ApiTokenPage)
+            assert len(page.items) <= 1, f"$top=1 answered {len(page.items)} items"
+            assert page.page_info.limit == 1, f"page_info: {page.page_info}"
             seen.extend(entry.token_id for entry in page.items)
-            cursor = page.next_cursor
+            cursor = page.page_info.next_cursor
             if cursor is None:
                 break
         else:
@@ -248,13 +237,35 @@ def test_the_list_pages_newest_first_through_next_cursor(
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
 @pytest.mark.parametrize(
+    ("asked", "served"),
+    [
+        (None, GEARS_PAGE_LIMIT_DEFAULT),
+        ("0", 1),
+        ("5000", GEARS_PAGE_LIMIT_MAX),
+    ],
+    ids=["limit-default", "limit-0", "limit-over-max"],
+)
+def test_a_page_size_is_clamped_to_the_gears_bounds(
+    admin_operator_session: PersonaSession, asked: str | None, served: int
+) -> None:
+    params = {} if asked is None else {"limit": asked}
+
+    response = admin_operator_session.client.get(TOKENS, params=params)
+
+    assert response.status_code == 200, f"list: {response.status_code} {response.text[:300]}"
+    assert response.parse(ApiTokenPage).page_info.limit == served
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.reliability
+@pytest.mark.parametrize(
     ("params", "field"),
     [
-        ({"limit": "0"}, "limit"),
-        ({"limit": "101"}, "limit"),
         ({"cursor": "!!"}, "cursor"),
+        ({"$skiptoken": "!!"}, "cursor"),
+        ({"$filter": "label eq 'x'"}, "$filter"),
     ],
-    ids=["limit-0", "limit-101", "cursor-not-base64"],
+    ids=["cursor-not-base64", "skiptoken-not-base64", "filter-unsupported"],
 )
 def test_a_list_request_outside_the_page_contract_is_refused(
     admin_operator_session: PersonaSession, params: dict[str, str], field: str
@@ -421,7 +432,7 @@ def test_a_revoked_token_gets_401_within_the_cache_window(
     revoked = _revoke(
         admin_operator_session.client, personal_token.token_id, RevokeReason.key_compromise
     )
-    assert revoked.status_code == 200, f"revoke: {revoked.status_code} {revoked.text[:300]}"
+    assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
     wait_until(
         lambda: _query(api_client, personal_token.token) == 401,

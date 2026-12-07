@@ -21,7 +21,7 @@ const SQL_API_ROLE: &str = "sql_api";
 const SUB_TYPE: &str = "api_token";
 
 pub(crate) struct ExchangeEnv<'a> {
-    pub(crate) db: Option<&'a DatabaseConnection>,
+    pub(crate) db: &'a DatabaseConnection,
     pub(crate) slots: &'a Semaphore,
     pub(crate) keystore: &'a KeyStore,
     pub(crate) cfg: &'a AuthenticatorConfig,
@@ -82,11 +82,6 @@ async fn exchange(
         .ok_or(Refusal::Unauthenticated)?;
     let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
 
-    let Some(db) = env.db else {
-        tracing::warn!("API token exchange refused: personal API tokens are off");
-        return Err(Refusal::Unavailable);
-    };
-
     let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
     let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, env.slots.acquire()).await else {
         tracing::warn!(
@@ -98,7 +93,7 @@ async fn exchange(
 
     let holder = match tokio::time::timeout_at(
         deadline,
-        store::holder(db, &TokenHash::of(token), now),
+        store::holder(env.db, &TokenHash::of(token), now),
     )
     .await
     {

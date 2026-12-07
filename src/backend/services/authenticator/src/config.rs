@@ -441,11 +441,12 @@ impl AuthenticatorConfig {
         Ok(())
     }
 
-    pub fn api_tokens_database_url(&self) -> anyhow::Result<Option<&SecretString>> {
+    pub fn api_tokens_database_url(&self) -> anyhow::Result<&SecretString> {
         let raw = self.database_url.expose_secret();
-        if raw.trim().is_empty() {
-            return Ok(None);
-        }
+        anyhow::ensure!(
+            !raw.trim().is_empty(),
+            "database_url is required: the authenticator stores personal API tokens in MariaDB"
+        );
 
         let url = url::Url::parse(raw)
             .map_err(|_| anyhow::anyhow!("database_url must be a MySQL URL"))?;
@@ -455,7 +456,7 @@ impl AuthenticatorConfig {
                 && !url.path().trim_matches('/').is_empty(),
             "database_url must select a MySQL database"
         );
-        Ok(Some(&self.database_url))
+        Ok(&self.database_url)
     }
 }
 
@@ -606,6 +607,7 @@ mod tests {
                 source_type: "ms-entra".to_owned(),
                 ..IdpConfig::default()
             },
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
             ..AuthenticatorConfig::default()
         }
     }
@@ -702,16 +704,16 @@ mod tests {
     }
 
     #[test]
-    fn database_url_is_empty_or_a_mysql_url_naming_a_database() {
-        for ok in ["", "  ", "mysql://u:p@mariadb:3306/authenticator"] {
-            let cfg = AuthenticatorConfig {
-                database_url: SecretString::from(ok),
-                ..valid_config()
-            };
-            assert!(cfg.validate().is_ok(), "should accept {ok:?}");
-        }
+    fn database_url_is_a_mysql_url_naming_a_database() {
+        let cfg = AuthenticatorConfig {
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
+            ..valid_config()
+        };
+        assert!(cfg.validate().is_ok(), "should accept a MySQL URL");
 
         for bad in [
+            "",
+            "  ",
             "postgres://u:p@db/authenticator",
             "mysql://u:p@mariadb:3306",
             "mysql://u:p@mariadb:3306/",
@@ -723,12 +725,6 @@ mod tests {
             };
             assert!(cfg.validate().is_err(), "should reject {bad:?}");
         }
-    }
-
-    #[test]
-    fn an_empty_database_url_turns_api_tokens_off() -> anyhow::Result<()> {
-        assert!(valid_config().api_tokens_database_url()?.is_none());
-        Ok(())
     }
 
     #[test]

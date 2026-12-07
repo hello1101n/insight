@@ -76,10 +76,11 @@ from .analytics import (
 )
 from .authenticator import (
     ApiTokenEntry,
-    ApiTokenListResponse,
     CreatedApiToken,
     RevokeReason,
-    TokenStatus,
+)
+from .authenticator import (
+    PageApiTokenEntry as ApiTokenPage,
 )
 from .common import (
     EXTRACTOR_REJECTION_CONTENT_TYPE,
@@ -151,7 +152,7 @@ __all__: Sequence[str] = (
     "AccountBindingResponse",
     "AccountSearchResponse",
     "ApiTokenEntry",
-    "ApiTokenListResponse",
+    "ApiTokenPage",
     "AttentionResponse",
     "BatchProfilesResponse",
     "BreakdownView",
@@ -194,7 +195,6 @@ __all__: Sequence[str] = (
     "SubchartNode",
     "SyncHistoryResponse",
     "SyncOperationList",
-    "TokenStatus",
     "UsageActionsResponse",
     "UsageConfigResponse",
     "UsagePage",

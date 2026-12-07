@@ -27,7 +27,9 @@ const FORMAT_VERSION: &str = "v1_";
 const SECRET_ENTROPY_BYTES: usize = 32;
 const SECRET_CHARS: usize = 43;
 const KEY_ID_CHARS: usize = 32;
+const HINT_HEAD_CHARS: usize = 6;
 const HINT_TAIL_CHARS: usize = 4;
+const HINT_MASK: &str = "******";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenHash([u8; 32]);
@@ -55,12 +57,10 @@ pub(crate) fn mint() -> Result<MintedToken, CryptoError> {
     rng::fill(&mut entropy)?;
 
     let token_id = Uuid::now_v7();
+    let key_id = token_id.simple().to_string();
     let secret = URL_SAFE_NO_PAD.encode(entropy);
-    let token = format!(
-        "{TOKEN_PREFIX}{FORMAT_VERSION}{}.{secret}",
-        token_id.simple()
-    );
-    let hint = hint_of(&secret);
+    let token = format!("{TOKEN_PREFIX}{FORMAT_VERSION}{key_id}.{secret}");
+    let hint = hint_of(&key_id, &secret);
     let hash = TokenHash::of(&token);
 
     Ok(MintedToken {
@@ -71,9 +71,10 @@ pub(crate) fn mint() -> Result<MintedToken, CryptoError> {
     })
 }
 
-fn hint_of(secret: &str) -> String {
+fn hint_of(key_id: &str, secret: &str) -> String {
+    let head = &key_id[..HINT_HEAD_CHARS];
     let tail = &secret[secret.len() - HINT_TAIL_CHARS..];
-    format!("{TOKEN_PREFIX}{FORMAT_VERSION}...{tail}")
+    format!("{TOKEN_PREFIX}{FORMAT_VERSION}{head}{HINT_MASK}{tail}")
 }
 
 pub(crate) fn presented_key_id(token: &str) -> Option<Uuid> {
@@ -130,7 +131,6 @@ impl TokenLabel {
 }
 
 pub(crate) const MAX_LIFETIME_DAYS: i64 = 365;
-pub(crate) const RETENTION_DAYS: i64 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenLifetime(i64);
@@ -178,36 +178,6 @@ impl RevokeReason {
             Self::Superseded => "superseded",
             Self::KeyCompromise => "key_compromise",
         }
-    }
-
-    pub(crate) fn parse(stored: &str) -> Option<Self> {
-        [Self::NoLongerNeeded, Self::Superseded, Self::KeyCompromise]
-            .into_iter()
-            .find(|reason| reason.as_str() == stored)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TokenStatus {
-    Active,
-    Expired,
-    Revoked,
-}
-
-impl TokenStatus {
-    pub(crate) fn of(
-        revoked_at: Option<DateTime<Utc>>,
-        expires_at: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> Self {
-        if revoked_at.is_some() {
-            return Self::Revoked;
-        }
-        if expires_at <= now {
-            return Self::Expired;
-        }
-        Self::Active
     }
 }
 

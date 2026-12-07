@@ -8,6 +8,7 @@ import { fetchWithAuth } from "@/api/fetch-with-auth";
 import {
   createApiToken,
   isConflict,
+  isNotFound,
   listApiTokens,
   revokeApiToken,
   type ApiTokenEntry,
@@ -29,12 +30,9 @@ function response(
 const ENTRY: ApiTokenEntry = {
   token_id: "t-1",
   label: "laptop",
-  hint: "iapi_v1_…k3Fq",
-  status: "active",
+  hint: "iapi_v1_0123ab******k3Fq",
   created_at: "2026-11-12T10:00:00Z",
   expires_at: "2027-11-12T10:00:00Z",
-  revoked_at: null,
-  revoke_reason: null,
 };
 
 beforeEach(() => {
@@ -43,23 +41,16 @@ beforeEach(() => {
 
 describe("listApiTokens", () => {
   it.each([
-    [
-      { includeInactive: false },
-      "/api/authenticator/v1/api-tokens?include_inactive=false",
-    ],
-    [
-      { includeInactive: true },
-      "/api/authenticator/v1/api-tokens?include_inactive=true",
-    ],
-    [
-      { includeInactive: false, cursor: "c/1+" },
-      "/api/authenticator/v1/api-tokens?include_inactive=false&cursor=c%2F1%2B",
-    ],
-  ])("asks for the page %j at %s", async (request, url) => {
-    const page = { items: [ENTRY], next_cursor: null };
+    [undefined, "/api/authenticator/v1/api-tokens"],
+    ["c/1+", "/api/authenticator/v1/api-tokens?cursor=c%2F1%2B"],
+  ])("asks for the page after %j at %s", async (cursor, url) => {
+    const page = {
+      items: [ENTRY],
+      page_info: { next_cursor: null, prev_cursor: null, limit: 25 },
+    };
     mockFetch.mockResolvedValueOnce(response(page));
 
-    await expect(listApiTokens(request)).resolves.toEqual(page);
+    await expect(listApiTokens(cursor)).resolves.toEqual(page);
     expect(mockFetch).toHaveBeenCalledWith(url, { signal: undefined });
   });
 
@@ -71,9 +62,7 @@ describe("listApiTokens", () => {
       )
     );
 
-    await expect(
-      listApiTokens({ includeInactive: false })
-    ).rejects.toMatchObject({
+    await expect(listApiTokens(undefined)).rejects.toMatchObject({
       status: 403,
     });
   });
@@ -85,7 +74,7 @@ describe("createApiToken", () => {
       token_id: "t-2",
       token: "iapi_synthetic-token-for-tests",
       label: "ci",
-      hint: "iapi_v1_…ests",
+      hint: "iapi_v1_0123ac******ests",
       created_at: "2026-11-12T10:00:00Z",
       expires_at: "2026-12-12T10:00:00Z",
     };
@@ -104,14 +93,9 @@ describe("createApiToken", () => {
 
 describe("revokeApiToken", () => {
   it("posts the reason to the token's revoke action", async () => {
-    const revoked = {
-      ...ENTRY,
-      status: "revoked",
-      revoke_reason: "superseded",
-    };
-    mockFetch.mockResolvedValueOnce(response(revoked));
+    mockFetch.mockResolvedValueOnce(response(null, { status: 204 }));
 
-    await expect(revokeApiToken("t-1", "superseded")).resolves.toEqual(revoked);
+    await expect(revokeApiToken("t-1", "superseded")).resolves.toBeUndefined();
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/authenticator/v1/api-tokens/t-1/revoke",
       {
@@ -132,5 +116,24 @@ describe("isConflict", () => {
     [null, false],
   ])("matches only a 409 answer: %o", (error, expected) => {
     expect(isConflict(error), `should be ${expected}`).toBe(expected);
+  });
+});
+
+describe("isNotFound", () => {
+  it.each([
+    [new CustomApiError(404, null), true],
+    [new CustomApiError(409, null), false],
+    [new Error("Custom API 404"), false],
+    [null, false],
+  ])("matches only a 404 answer: %o", (error, expected) => {
+    expect(isNotFound(error), `should be ${expected}`).toBe(expected);
+  });
+
+  it("raises a revoke of a deleted token as a 404", async () => {
+    mockFetch.mockResolvedValueOnce(response(null, { ok: false, status: 404 }));
+
+    await expect(revokeApiToken("t-1", "superseded")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });

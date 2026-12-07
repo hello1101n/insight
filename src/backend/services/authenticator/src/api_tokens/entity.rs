@@ -14,9 +14,6 @@ pub(crate) mod api_tokens {
         pub created_by: Uuid,
         pub created_at: ChronoDateTimeUtc,
         pub expires_at: ChronoDateTimeUtc,
-        pub revoked_at: Option<ChronoDateTimeUtc>,
-        pub revoked_by: Option<Uuid>,
-        pub revoke_reason: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

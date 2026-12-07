@@ -56,14 +56,20 @@ the instance token.
 
 An admin opens **API tokens** in the account menu and creates a token with a
 name and a lifetime of 1 to 365 days. The dialog shows the token one time only.
-Each admin sees and revokes only their own tokens.
+Each admin sees and revokes only their own tokens. The list shows a hint for
+each token, for example `iapi_v1_0190ab******k3Fq`: the start and the end of the
+token.
 
-The authenticator stores the tokens in MariaDB and needs its `database_url`.
+The authenticator stores the tokens in MariaDB. Set its `database_url`. The
+authenticator does not start without it.
 `docs/components/backend/authenticator/openapi.json` has the contract of
-`/api/authenticator/v1/api-tokens`.
+`/api/authenticator/v1/api-tokens`. The list uses the gears page contract:
+`limit` or `$top`, `cursor` or `$skiptoken`, and `page_info` in the answer.
 
 A token stops working when it expires, when its owner revokes it, or when its
-owner loses the admin role.
+owner loses the admin role. A revoke deletes the token at once. The audit event
+keeps the reason. The authenticator deletes an expired token in the next pass of
+its janitor.
 
 ## Query
 

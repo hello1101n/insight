@@ -91,13 +91,15 @@ fn only_a_token_in_the_v1_format_yields_its_key_id() -> R {
 }
 
 #[test]
-fn the_hint_shows_the_format_and_the_last_four_characters_only() -> R {
+fn the_hint_shows_the_start_and_the_end_of_the_token_only() -> R {
     let minted = mint()?;
     let token = minted.token.expose_secret();
 
+    let head = &token[..14];
     let tail = &token[token.len() - 4..];
 
-    assert_eq!(minted.hint, format!("iapi_v1_...{tail}"));
+    assert_eq!(minted.hint, format!("{head}******{tail}"));
+    assert!(head.starts_with("iapi_v1_"), "hint: {}", minted.hint);
     Ok(())
 }
 
@@ -126,33 +128,6 @@ fn a_lifetime_is_required_and_runs_from_one_day_to_the_maximum() -> R {
 }
 
 #[test]
-fn a_token_is_active_only_before_its_expiry_and_while_not_revoked() -> R {
-    let now = Utc
-        .with_ymd_and_hms(2026, 11, 19, 10, 0, 0)
-        .single()
-        .ok_or("synthetic date")?;
-    let later = now + Duration::days(1);
-
-    for (revoked_at, expires_at, expected) in [
-        (None, later, TokenStatus::Active),
-        (None, now, TokenStatus::Expired),
-        (Some(now), later, TokenStatus::Revoked),
-        (
-            Some(now - Duration::days(2)),
-            now - Duration::days(1),
-            TokenStatus::Revoked,
-        ),
-    ] {
-        assert_eq!(
-            TokenStatus::of(revoked_at, expires_at, now),
-            expected,
-            "case: {revoked_at:?} {expires_at}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
 fn a_page_cursor_survives_a_round_trip_and_garbage_is_rejected() -> R {
     let cursor = PageCursor {
         created_at: Utc
@@ -167,20 +142,4 @@ fn a_page_cursor_survives_a_round_trip_and_garbage_is_rejected() -> R {
         assert_eq!(PageCursor::decode(garbage), None, "cursor: {garbage:?}");
     }
     Ok(())
-}
-
-#[test]
-fn every_revoke_reason_reads_back_from_its_stored_form() {
-    for reason in [
-        RevokeReason::NoLongerNeeded,
-        RevokeReason::Superseded,
-        RevokeReason::KeyCompromise,
-    ] {
-        assert_eq!(
-            RevokeReason::parse(reason.as_str()),
-            Some(reason),
-            "reason: {reason:?}"
-        );
-    }
-    assert_eq!(RevokeReason::parse("other"), None);
 }

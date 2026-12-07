@@ -16,18 +16,13 @@ import { useAuth } from "@/auth/use-auth";
 
 const LIST_KEY = ["api-tokens", "list"] as const;
 
-export function useApiTokens(includeInactive: boolean) {
+export function useApiTokens() {
   const { session } = useAuth();
   return useInfiniteQuery({
-    queryKey: [
-      ...LIST_KEY,
-      sessionAuthorizationScope(session),
-      includeInactive,
-    ],
-    queryFn: ({ pageParam, signal }) =>
-      listApiTokens({ includeInactive, cursor: pageParam }, signal),
+    queryKey: [...LIST_KEY, sessionAuthorizationScope(session)],
+    queryFn: ({ pageParam, signal }) => listApiTokens(pageParam, signal),
     initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    getNextPageParam: (page) => page.page_info.next_cursor ?? undefined,
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -52,6 +47,6 @@ export function useRevokeApiToken() {
       tokenId: string;
       reason: RevokeReason;
     }) => revokeApiToken(tokenId, reason),
-    onSuccess: () => client.invalidateQueries({ queryKey: LIST_KEY }),
+    onSettled: () => client.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }

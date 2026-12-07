@@ -25,9 +25,12 @@ pub struct AppState {
     pub authn_client: Arc<dyn authenticator_sdk::AuthenticatorClientV1>,
     pub audit: crate::audit::AuditEmitter,
     pub mcp_oauth: McpOAuthStore,
-    pub api_tokens_db: Option<sea_orm::DatabaseConnection>,
+    pub api_tokens_db: sea_orm::DatabaseConnection,
     pub api_token_lookup_slots: tokio::sync::Semaphore,
 }
+
+#[cfg(test)]
+const UNREACHABLE_TEST_DATABASE_URL: &str = "mysql://u:p@127.0.0.1:1/authenticator";
 
 #[cfg(test)]
 impl AppState {
@@ -62,7 +65,10 @@ impl AppState {
             keystore,
             resolver,
             audit,
-            api_tokens_db,
+            api_tokens_db: match api_tokens_db {
+                Some(db) => db,
+                None => crate::api_tokens::db::connect_lazy(UNREACHABLE_TEST_DATABASE_URL).await?,
+            },
             api_token_lookup_slots: tokio::sync::Semaphore::new(8),
         }))
     }
@@ -309,32 +315,25 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .authenticated()
         .no_license_required()
         .query_param_typed(
-            "include_inactive",
-            false,
-            "Also return expired and revoked tokens (default false)",
-            "boolean",
-        )
-        .query_param_typed(
             "limit",
             false,
-            "Tokens on one page (1..=100, default 100)",
+            "Tokens on one page, also spelled `$top` (default 25, at most 1000)",
             "integer",
         )
         .query_param(
             "cursor",
             false,
-            "Opaque `next_cursor` from the previous page",
+            "`page_info.next_cursor` of the previous page, also spelled `$skiptoken`",
         )
-        .json_response_with_schema::<api::ApiTokenListResponse>(
+        .json_response_with_schema::<toolkit_odata::Page<api::ApiTokenEntry>>(
             openapi,
             StatusCode::OK,
-            "Newest first; never the token itself",
+            "Unexpired tokens, newest first; never the token itself",
         )
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
-        .error_503(openapi)
         .handler(api::list_api_tokens)
         .register(router, openapi);
 
@@ -356,7 +355,6 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .error_409(openapi)
         .error_415(openapi)
         .error_500(openapi)
-        .error_503(openapi)
         .handler(api::create_api_token)
         .register(router, openapi);
 
@@ -372,31 +370,24 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
-        .error_503(openapi)
         .handler(api::get_api_token)
         .register(router, openapi);
 
     OperationBuilder::post("/v1/api-tokens/{token_id}/revoke")
         .operation_id("authenticator.api_tokens.revoke")
-        .summary("Revoke a personal API token of the caller")
+        .summary("Revoke and delete a personal API token of the caller")
         .tag("api-tokens")
         .authenticated()
         .no_license_required()
         .path_param("token_id", "Token id from the list")
         .json_request::<api::RevokeApiTokenRequest>(openapi, "Why the token is revoked")
-        .json_response_with_schema::<api::ApiTokenEntry>(
-            openapi,
-            StatusCode::OK,
-            "The revoked token",
-        )
+        .no_content_response(StatusCode::NO_CONTENT, "The token is deleted")
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
-        .error_409(openapi)
         .error_415(openapi)
         .error_500(openapi)
-        .error_503(openapi)
         .handler(api::revoke_api_token)
         .register(router, openapi)
 }
