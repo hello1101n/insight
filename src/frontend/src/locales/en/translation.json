@@ -692,7 +692,7 @@
   },
   "api_tokens": {
     "title": "API tokens",
-    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you and reads only the data of your tenant. Today a token opens the SQL API only.",
+    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you. Today a token opens the SQL API only.",
     "create_token": "Create token",
     "list": {
       "load_failed": "Tokens could not be loaded",
@@ -751,7 +751,7 @@
       "custom_date": "Expiry date",
       "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
       "scope_title": "What the token can do",
-      "scope_body": "The token calls <code>POST /api/sql/query</code> as you. It reads only the data of your tenant. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
+      "scope_body": "The token calls <code>POST /api/sql/query</code> as you, with the same SQL access as the instance token. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
       "failed": "The token could not be created",
       "cancel": "Cancel",
       "submit": "Create token"

@@ -4,8 +4,8 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-KNOWN_PREFIX = "iapi_known"
-UNAVAILABLE_PREFIX = "iapi_unavailable"
+KNOWN_SECRET = "known"
+UNAVAILABLE_SECRET = "unavailable"
 LOCK = threading.Lock()
 CALLS = {"total": 0, "by_token": {}}
 
@@ -33,12 +33,13 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             CALLS["total"] += 1
             CALLS["by_token"][token] = CALLS["by_token"].get(token, 0) + 1
-        if token.startswith(KNOWN_PREFIX):
+        secret = token.partition(".")[2]
+        if secret.startswith(KNOWN_SECRET):
             return self._send(
                 200,
                 {"X-Gateway-Jwt": f"Bearer stub-jwt-for.{token}", "Cache-Control": "max-age=30"},
             )
-        if token.startswith(UNAVAILABLE_PREFIX):
+        if secret.startswith(UNAVAILABLE_SECRET):
             return self._send(503, {"Cache-Control": "no-store"})
         self._send(401, {"Cache-Control": "no-store"})
 

@@ -182,8 +182,12 @@ local function api_token_unavailable(reason)
 end
 
 local function exchange_api_token(token)
+    local key_id = string.match(token, "^iapi_v1_(%x+)%.")
+    if not key_id then
+        return nil, errors.sql_api_unauthorized
+    end
     local cache = ngx.shared[API_TOKEN_CACHE]
-    local key = "api_token:" .. sha256_hex(token)
+    local key = "api_token:" .. key_id .. ":" .. sha256_hex(token)
     local jwt = cache:get(key)
     if jwt then
         return jwt

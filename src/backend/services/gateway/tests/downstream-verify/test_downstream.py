@@ -86,7 +86,6 @@ def _api_token_claims(audience: str) -> dict:
         "roles": "sql_api",
         "sub_type": "api_token",
         "sid": str(uuid.uuid4()),
-        "token_label": "e2e",
         "iss": GATEWAY_ISSUER,
         "aud": audience,
         "iat": now,
@@ -99,8 +98,8 @@ def test_identity_resolution_refuses_a_sql_api_jwt(client):
     refused = mint_gateway_jwt(_api_token_claims("sql-api"))
     control = mint_gateway_jwt(_api_token_claims("internal-services"))
 
-    status, _, _ = client.request(IDENTITY_LIST_DIRECT, headers={"Authorization": f"Bearer {refused}"})
+    status, _, _ = client.request(f"{IDENTITY_DIRECT}/v1/roles", headers={"Authorization": f"Bearer {refused}"})
     assert status == 401, f"identity-resolution accepted a JWT with aud sql-api: {status}"
 
-    status, _, _ = client.request(IDENTITY_LIST_DIRECT, headers={"Authorization": f"Bearer {control}"})
+    status, _, _ = client.request(f"{IDENTITY_DIRECT}/v1/roles", headers={"Authorization": f"Bearer {control}"})
     assert status != 401, f"the control JWT with aud internal-services was refused: {status}"

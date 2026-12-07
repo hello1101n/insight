@@ -15,7 +15,6 @@ use crate::{Client, Error};
 use reads::Relation;
 
 const DEFAULT_TENANT_COLUMN: &str = "insight_tenant_id";
-const SYSTEM_DATABASE: &str = "system";
 
 /// Relations whose tenant column is not [`DEFAULT_TENANT_COLUMN`].
 const TENANT_COLUMNS: &[(&str, &str)] = &[("product_usage.usage_events", "tenant_id")];
@@ -77,38 +76,6 @@ pub fn check_scoped_read(sql: &str) -> Result<(), Error> {
     reads::relations_read(sql)
         .map(drop)
         .map_err(Error::InvalidQuery)
-}
-
-/// What a read reads: only the server's `system` tables, or tenant data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadTarget {
-    System,
-    Tenant,
-}
-
-/// Classifies `sql` for a caller that may read the `system` tables unscoped
-/// and everything else only through [`Scoped::query`].
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidQuery`] if `sql` is not one read the filter can
-/// bind, or if it reads `system` tables together with other relations.
-pub fn read_target(sql: &str) -> Result<ReadTarget, Error> {
-    let relations = reads::relations_read(sql).map_err(Error::InvalidQuery)?;
-    let system = relations
-        .iter()
-        .filter(|relation| relation.database.as_deref() == Some(SYSTEM_DATABASE))
-        .count();
-
-    if system == 0 {
-        return Ok(ReadTarget::Tenant);
-    }
-    if system == relations.len() {
-        return Ok(ReadTarget::System);
-    }
-    Err(Error::InvalidQuery(
-        "a query reads either system tables or tenant data, not both".to_owned(),
-    ))
 }
 
 /// A [`Client`] bound to one caller's tenant. Built by [`Client::scoped`].

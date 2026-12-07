@@ -4,7 +4,7 @@
     POST /v1/api-tokens                     201 · 400 label/lifetime_days · 409 label · 422 · 403
     GET  /v1/api-tokens/{token_id}          200 · 404 · 403
     POST /v1/api-tokens/{token_id}/revoke   200 · 404 · 409 not active · 403
-    POST /api/sql/query                     200 · 400 mixed read · 401 revoked or unknown
+    POST /api/sql/query                     200 · 401 revoked or unknown
 
 A personal token is a bearer credential for the SQL API that outlives the
 session that made it. The deployed path matters twice: the admin gate reads the
@@ -53,10 +53,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 TOKENS: Final[str] = authenticator_path("/v1/api-tokens")
 SQL_QUERY: Final[str] = "/api/sql/query"
 READ_ONLY_QUERY: Final[str] = "SELECT 1 AS one"
-SYSTEM_ONLY_QUERY: Final[str] = "SELECT name FROM system.tables LIMIT 1"
-MIXED_QUERY: Final[str] = (
-    "SELECT name FROM system.tables UNION ALL SELECT name FROM silver.example_absent"
-)
 REVOCATION_DEADLINE_S: Final[float] = 35.0
 MAX_PAGES: Final[int] = 200
 TOKEN_SHAPE: Final[re.Pattern[str]] = re.compile(r"iapi_v1_([0-9a-f]{32})\.[A-Za-z0-9_-]{43}")
@@ -410,25 +406,6 @@ def test_a_personal_token_returns_the_rows_the_instance_token_does(
     assert (
         _rows(api_client, personal_token.token) == _rows(api_client, instance_token) == [{"one": 1}]
     )
-
-
-@pytest.mark.requires_seed("admin_operator")
-@pytest.mark.versatility
-def test_a_personal_token_reads_the_system_tables_alone(
-    api_client: ApiClient, personal_token: PersonalToken
-) -> None:
-    assert len(_rows(api_client, personal_token.token, SYSTEM_ONLY_QUERY)) == 1
-
-
-@pytest.mark.requires_seed("admin_operator")
-@pytest.mark.security
-def test_a_personal_token_cannot_read_system_tables_together_with_tenant_data(
-    api_client: ApiClient, personal_token: PersonalToken
-) -> None:
-    response = _ask(api_client, personal_token.token, MIXED_QUERY)
-
-    problem = _problem(response, 400, "a personal-token query that mixes system and tenant reads")
-    assert "sql" in _violated_fields(problem), problem.context
 
 
 @pytest.mark.requires_seed("admin_operator")

@@ -12,8 +12,6 @@ mod api;
 pub(crate) mod executor;
 
 #[cfg(test)]
-mod executor_tests;
-#[cfg(test)]
 mod tests;
 
 pub(crate) fn validate_config(mcp: &McpConfig, api: &SqlApiConfig) -> anyhow::Result<()> {

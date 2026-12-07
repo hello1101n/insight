@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
-use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use crate::domain::query_gate::validate_mcp_sql;
@@ -100,47 +99,8 @@ fn exception_code(message: &str) -> Option<u16> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TokenHolder {
-    pub(crate) ctx: SecurityContext,
     pub(crate) person_id: String,
     pub(crate) token_id: String,
-    pub(crate) label: String,
-}
-
-pub(super) enum Read {
-    Unscoped(clickhouse::query::Query),
-    Scoped(insight_clickhouse::ScopedQuery),
-}
-
-// SAFETY: a personal token reads tenant data only through `Scoped::query`;
-// only a read of nothing but `system` tables goes unscoped. The instance
-// token and an admin MCP token have no holder and read every tenant.
-pub(super) fn prepare(
-    client: &insight_clickhouse::Client,
-    sql: &str,
-    scope: Option<&SecurityContext>,
-) -> Result<Read, QueryFailure> {
-    let Some(ctx) = scope else {
-        return Ok(Read::Unscoped(client.system_query(sql)));
-    };
-
-    match insight_clickhouse::read_target(sql).map_err(refused)? {
-        insight_clickhouse::ReadTarget::System => Ok(Read::Unscoped(client.system_query(sql))),
-        insight_clickhouse::ReadTarget::Tenant => {
-            let scoped = client.scoped(ctx).map_err(refused)?;
-            Ok(Read::Scoped(scoped.query(sql).map_err(refused)?))
-        }
-    }
-}
-
-fn refused(error: insight_clickhouse::Error) -> QueryFailure {
-    match error {
-        insight_clickhouse::Error::InvalidQuery(reason) => QueryFailure::InvalidSql(reason),
-        insight_clickhouse::Error::Timeout => QueryFailure::Timeout,
-        insight_clickhouse::Error::Clickhouse(error) => error.into(),
-        insight_clickhouse::Error::Topology(reason) => {
-            QueryFailure::ClickHouse(clickhouse::error::Error::Custom(reason))
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -166,11 +126,10 @@ impl QueryExecutor {
         }
     }
 
-    async fn execute_admitted(&self, read: Read) -> Result<QuerySqlResult, QueryFailure> {
-        let mut query = match read {
-            Read::Unscoped(query) => query.fetch_bytes("JSON")?,
-            Read::Scoped(query) => query.fetch_bytes("JSON")?,
-        };
+    async fn execute_admitted(&self, sql: &str) -> Result<QuerySqlResult, QueryFailure> {
+        // SAFETY: returns the rows of every tenant in `bronze_*`, `staging`, `silver` and `identity`.
+        // The instance token, an admin MCP token and a personal API token reach this read.
+        let mut query = self.client.system_query(sql).fetch_bytes("JSON")?;
 
         let fetch = async {
             let mut bytes = Vec::new();
@@ -221,12 +180,9 @@ impl QueryExecutor {
             .clone()
             .try_acquire_owned()
             .map_err(|_| QueryFailure::Busy)?;
-        let client = self.client.clone();
-        let scope = holder.map(|holder| holder.ctx.clone());
-        let (sql, read) = tokio::task::spawn_blocking(move || {
+        let sql = tokio::task::spawn_blocking(move || {
             validate_mcp_sql(&sql).map_err(QueryFailure::InvalidSql)?;
-            let read = prepare(&client, &sql, scope.as_ref())?;
-            Ok::<_, QueryFailure>((sql, read))
+            Ok::<_, QueryFailure>(sql)
         })
         .await??;
 
@@ -234,15 +190,13 @@ impl QueryExecutor {
         let query_hash = hex::encode(Sha256::digest(sql.as_bytes()));
         let person_id = holder.map(|holder| holder.person_id.as_str());
         let token_id = holder.map(|holder| holder.token_id.as_str());
-        let token_label = holder.map(|holder| holder.label.as_str());
-        let result = self.execute_admitted(read).await;
+        let result = self.execute_admitted(&sql).await;
         match result {
             Ok(result) => {
                 tracing::info!(
                     query_hash,
                     person_id,
                     token_id,
-                    token_label,
                     duration_ms = started.elapsed().as_millis(),
                     rows = result.row_count,
                     outcome = "success",
@@ -264,8 +218,7 @@ impl QueryExecutor {
                 }
             }
             Err(error) => {
-                tracing::warn!(query_hash, person_id, token_id, token_label,
-                    duration_ms = started.elapsed().as_millis(),
+                tracing::warn!(query_hash, person_id, token_id, duration_ms = started.elapsed().as_millis(),
                     %error, outcome = "error", "SQL explorer query failed");
                 Err(error)
             }

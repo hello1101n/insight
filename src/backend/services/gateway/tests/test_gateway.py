@@ -171,8 +171,12 @@ def _sql(client, token):
     )
 
 
+def _token(key_id, secret):
+    return f"iapi_v1_{key_id:032x}.{secret}" + "A" * (43 - len(secret))
+
+
 def test_personal_token_is_exchanged_for_a_jwt(client):
-    token = "iapi_known_exchange_" + "A" * 23
+    token = _token(1, "known-exchange")
     status, _, body = _sql(client, token)
     assert status == 200, f"got {status}"
     echoed = json.loads(body)["headers"]
@@ -182,14 +186,32 @@ def test_personal_token_is_exchanged_for_a_jwt(client):
 
 
 def test_personal_token_second_request_is_a_cache_hit(client):
-    token = "iapi_known_cached_" + "B" * 25
+    token = _token(2, "known-cached")
     assert _sql(client, token)[0] == 200
     assert _sql(client, token)[0] == 200
     assert _stub_calls(client, token) == 1
 
 
+def test_tokens_with_different_key_ids_never_share_a_cache_entry(client):
+    first = _token(6, "known-shared-secret")
+    second = _token(7, "known-shared-secret")
+    assert _sql(client, first)[0] == 200
+    status, _, body = _sql(client, second)
+    assert status == 200, f"got {status}"
+    assert json.loads(body)["headers"]["authorization"] == f"Bearer stub-jwt-for.{second}"
+    assert _stub_calls(client, second) == 1
+
+
+def test_a_personal_token_outside_the_format_is_401_without_an_exchange(client):
+    token = "iapi_" + "H" * 40
+    status, headers, _ = _sql(client, token)
+    assert status == 401, f"got {status}"
+    assert headers["www-authenticate"] == "Bearer"
+    assert _stub_calls(client, token) == 0
+
+
 def test_refused_personal_token_is_401_and_asked_again(client):
-    token = "iapi_refused_" + "C" * 30
+    token = _token(3, "refused")
     for attempt in (1, 2):
         status, headers, body = _sql(client, token)
         assert status == 401, f"got {status}"
@@ -220,21 +242,21 @@ def _assert_sql_api_unavailable(response):
 
 
 def test_exchange_failure_is_a_no_store_503(client):
-    _assert_sql_api_unavailable(_sql(client, "iapi_unavailable_" + "F" * 26))
+    _assert_sql_api_unavailable(_sql(client, _token(4, "unavailable")))
 
 
 def test_unreachable_exchange_is_a_503_without_its_error(client, api_token_stub_down):
-    response = _sql(client, "iapi_known_unreachable_" + "G" * 20)
+    response = _sql(client, _token(5, "known-unreachable"))
     _assert_sql_api_unavailable(response)
     assert b"api-token-stub" not in response[2]
 
 
 def test_unknown_token_flood_is_429_and_auth_stays_open(client):
     sid = client.login()
-    statuses = [_sql(client, f"iapi_flood_{i:04d}_" + "E" * 20)[0] for i in range(80)]
+    statuses = [_sql(client, _token(1000 + i, "flood"))[0] for i in range(80)]
     assert 429 in statuses, statuses
     assert set(statuses) <= {401, 429}, statuses
-    status, headers, body = _sql(client, "iapi_flood_after_" + "E" * 20)
+    status, headers, body = _sql(client, _token(2000, "flood-after"))
     assert status == 429
     assert headers["cache-control"] == "no-store"
     assert json.loads(body)["status"] == 429

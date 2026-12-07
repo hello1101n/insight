@@ -87,7 +87,6 @@ fn api_token_claims() -> Value {
         "sub": PERSON,
         "sub_type": "api_token",
         "sid": TOKEN_ID,
-        "token_label": "synthetic-label",
     })
 }
 
@@ -474,12 +473,11 @@ fn completed_and_failed_lines_name_the_person_for_api_tokens_only() -> R {
         assert!(personal.contains(message), "{personal}");
         assert!(personal.contains(PERSON), "{personal}");
         assert!(personal.contains("\"person_id\""), "{personal}");
-        assert!(personal.contains("synthetic-label"), "{personal}");
         assert!(personal.contains(TOKEN_ID), "{personal}");
         assert!(!personal.contains(&token), "the jwt leaked: {personal}");
 
         assert!(instance.contains(message), "{instance}");
-        for field in ["person_id", "token_label", "token_id"] {
+        for field in ["person_id", "token_id"] {
             assert!(!instance.contains(field), "{field} in {instance}");
         }
         assert!(!instance.contains(TOKEN), "the token leaked: {instance}");

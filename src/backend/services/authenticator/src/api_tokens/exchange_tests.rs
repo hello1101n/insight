@@ -186,7 +186,10 @@ async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() 
     assert_eq!(claims["roles"], "sql_api");
     assert_eq!(claims["sub_type"], "api_token");
     assert_eq!(claims["sid"], TOKEN_ID.to_string());
-    assert_eq!(claims["token_label"], "laptop");
+    assert!(
+        claims.get("token_label").is_none(),
+        "the label left the authenticator"
+    );
     assert_eq!(claims["iss"], ISSUER);
     assert_eq!(claims["aud"], "custom-sql");
     assert_eq!(claims["iat"], iat);

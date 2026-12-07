@@ -37,7 +37,6 @@ pub struct ApiTokenClaims {
     pub roles: Vec<String>,
     pub sub_type: String,
     pub sid: String,
-    pub token_label: String,
     pub iss: String,
     pub aud: String,
     pub iat: u64,

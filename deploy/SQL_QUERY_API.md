@@ -50,35 +50,20 @@ During a rolling rotation, old and new pods may temporarily accept different tok
 
 ## Personal tokens
 
-The authenticator service stores and manages personal tokens. It needs its
-`database_url`. When `database_url` is empty, the token API answers 503.
+A tenant admin can use a personal token in place of the instance token. The
+instance token continues to work. A personal token gives the same SQL access as
+the instance token.
 
-Only tenant admins use personal tokens. Each admin manages only their own
-tokens. An admin opens **API tokens** in the account menu and creates a token
-with a name and a lifetime of 1 to 365 days. The dialog shows the token one
-time only.
+An admin opens **API tokens** in the account menu and creates a token with a
+name and a lifetime of 1 to 365 days. The dialog shows the token one time only.
+Each admin sees and revokes only their own tokens.
 
-An admin can give a token to a colleague. The colleague then acts as that admin,
-and the audit log records the admin.
+The authenticator stores the tokens in MariaDB and needs its `database_url`.
+`docs/components/backend/authenticator/openapi.json` has the contract of
+`/api/authenticator/v1/api-tokens`.
 
-The API is on `/api/authenticator/v1/api-tokens` and needs a session:
-
-- `GET` lists the caller's tokens, newest first, 100 at most for each page.
-- `POST` creates a token.
-- `GET /{token_id}` reads one token.
-- `POST /{token_id}/revoke` revokes a token with a reason.
-
-`docs/components/backend/authenticator/openapi.json` has the contract.
-
-A token has the format `iapi_v1_<key id>.<secret>`. The authenticator stores
-only the SHA-256 of the whole token in MariaDB. A token works until it expires
-or its owner revokes it. A token also stops working when its owner loses the
-admin role. The authenticator deletes a token row 90 days after the token
-expires or is revoked.
-
-The gateway limits personal token lookups for each client address. Behind an
-ingress, set `gateway.gateway.setRealIpFrom` to the ingress address range.
-If you do not set it, all clients share one limit.
+A token stops working when it expires, when its owner revokes it, or when its
+owner loses the admin role.
 
 ## Query
 
@@ -124,23 +109,8 @@ no-store`. Database details and the token are not returned in errors.
 
 ## Access scope
 
-The instance token gives access to all SQL explorer data of the installation.
-It does not act for an individual user. Give the instance token only to
-operators, and require HTTPS. To revoke it, rotate it or disable
+The instance token and a personal token give access to all SQL explorer data of
+the installation. There are no automatic tenant-row filters on this endpoint.
+Give a token only to operators authorized to access the entire allowed dataset,
+and require HTTPS. To revoke the instance token, rotate it or disable
 `global.sqlApi.enabled`.
-
-A personal token reads only the data of its tenant. ClickHouse adds a filter on
-`insight_tenant_id` to every table that the query reads. A query that reads only
-`system` tables runs without the filter, because these tables hold schema
-metadata only. A personal token cannot run these queries:
-
-- A query that reads `system` tables together with other tables.
-- A query with a table function other than a row generator such as `numbers`.
-- A query with a `dictGet*` or `joinGet*` function.
-- A query with `IN <table>`.
-
-A table without the `insight_tenant_id` column fails the query.
-
-The explorer ClickHouse user has `readonly = 2`, so that the API can send the
-tenant filter. The settings profile `insight_mcp_limits` locks the resource
-limits. A query can lower a limit but cannot raise it.

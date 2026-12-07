@@ -131,7 +131,6 @@ async fn exchange(
         roles: vec![SQL_API_ROLE.to_owned()],
         sub_type: SUB_TYPE.to_owned(),
         sid: holder.token_id.to_string(),
-        token_label: holder.label.as_str().to_owned(),
         iss: env.cfg.gateway_issuer.clone(),
         aud: env.cfg.sql_api_audience.clone(),
         iat,

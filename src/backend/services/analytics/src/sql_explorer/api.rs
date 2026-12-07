@@ -45,7 +45,6 @@ enum AuthFailure {
 #[derive(Debug, Deserialize)]
 struct ApiTokenClaims {
     sid: String,
-    token_label: String,
 }
 
 pub(super) fn router(
@@ -121,9 +120,7 @@ async fn identify(
         .claims;
     Ok(Some(TokenHolder {
         person_id: subject.subject_id().to_string(),
-        ctx: subject,
         token_id: claims.sid,
-        label: claims.token_label,
     }))
 }
 
