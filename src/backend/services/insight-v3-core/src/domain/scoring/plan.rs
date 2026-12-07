@@ -624,12 +624,6 @@ fn formula_core(formula: &ScoringConfig) -> String {
             text.push_str(&source_key(&factor.source));
         }
     }
-    let mut context: Vec<_> = formula.context.iter().collect();
-    context.sort_by(|left, right| left.id.cmp(&right.id));
-    for item in context {
-        text.push('|');
-        text.push_str(&item.id);
-    }
     text
 }
 
@@ -659,8 +653,12 @@ fn compat_id(plan: &ScoringPlan) -> String {
         plan.default_cohort.as_deref().unwrap_or("")
     );
     for cohort in cohorts {
-        let mut titles = cohort.job_titles.clone();
-        titles.sort_by_key(|title| title_key(title));
+        let mut titles: Vec<String> = cohort
+            .job_titles
+            .iter()
+            .map(|title| title_key(title))
+            .collect();
+        titles.sort();
         text.push('|');
         text.push_str(&cohort.id);
         text.push('=');
@@ -1010,6 +1008,29 @@ mod tests {
         let second = ScoringPlan::parse(body).unwrap_or_else(|error| panic!("{error}"));
 
         assert_eq!(first.scoring_compat_id, second.scoring_compat_id);
+    }
+
+    #[test]
+    fn a_title_case_or_a_context_metric_does_not_change_the_compatibility_id() {
+        let first = ScoringPlan::parse(plan(false)).unwrap_or_else(|error| panic!("{error}"));
+        let mut second = first.clone();
+        second.cohorts[0].job_titles[0] = second.cohorts[0].job_titles[0].to_uppercase();
+        second.cohorts[0]
+            .formula
+            .context
+            .push(crate::domain::scoring::ContextMetric {
+                id: "commits".to_owned(),
+                label: "Commits".to_owned(),
+                description: String::new(),
+                format: crate::domain::scoring::ValueFormat::Number,
+                source: crate::domain::scoring::ContextSource::Value {
+                    source: crate::domain::scoring::FactorSource::Builtin {
+                        metric_key: "git.commits".to_owned(),
+                    },
+                },
+            });
+
+        assert_eq!(compat_id(&first), compat_id(&second));
     }
 
     #[test]
