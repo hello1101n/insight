@@ -136,7 +136,7 @@ pub(crate) fn empty_reason(config: &ScoringConfig, people: &[InputPerson]) -> St
     if people.is_empty() {
         return "the roster is empty".to_owned();
     }
-    let active = stabilize(config, people);
+    let active = prepare(config, people, 0).active;
     let quiet: Vec<&str> = config
         .pillars
         .iter()
@@ -254,50 +254,16 @@ pub(crate) struct CohortRun {
     pub(crate) report: Option<Report>,
 }
 
-pub(crate) fn available_weight(
-    config: &ScoringConfig,
-    person: &InputPerson,
-    cohort: &[InputPerson],
-) -> u32 {
-    let prepared = prepare(config, cohort);
+fn weight_of(config: &ScoringConfig, person: &InputPerson, scales: &HashMap<String, Scale>) -> u32 {
     let mut sum = 0u32;
     for pillar in &config.pillars {
         for factor in &pillar.factors {
-            if !prepared.scales.contains_key(&factor.id) || metric_is_constant(cohort, &factor.id) {
-                continue;
+            if scales.contains_key(&factor.id) && finite(person, &factor.id) {
+                sum += u32::from(pillar.weight) * u32::from(factor.weight);
             }
-            let Some(value) = person.factors.get(&factor.id).copied() else {
-                continue;
-            };
-            if !value.is_finite() {
-                continue;
-            }
-            sum += u32::from(pillar.weight) * u32::from(factor.weight);
         }
     }
     sum / 100
-}
-
-fn metric_is_constant(people: &[InputPerson], factor: &str) -> bool {
-    let mut seen: Option<f64> = None;
-    let mut count = 0usize;
-    for person in people {
-        let Some(value) = person
-            .factors
-            .get(factor)
-            .copied()
-            .filter(|value| value.is_finite())
-        else {
-            continue;
-        };
-        count += 1;
-        match seen {
-            None => seen = Some(value),
-            Some(previous) if previous.total_cmp(&value).is_ne() => return false,
-            Some(_) => {}
-        }
-    }
-    count > 0
 }
 
 pub(crate) fn score_plan(
@@ -334,70 +300,32 @@ pub(crate) fn score_plan(
             }
             let mut formula = cohort.formula.clone();
             formula.min_peers = formula.min_peers.max(plan.min_eligible);
-            let mut report = score(&formula, &current, &earlier);
-            for person in &mut report.people {
-                let weight =
-                    available_weight(&formula, &find_input(&current, &person.id), &current);
-                let metrics =
-                    counted_metrics(&formula, &find_input(&current, &person.id), &current);
-                if weight < plan.min_available_weight
-                    || metrics < usize::try_from(cohort.formula.min_factors).unwrap_or(usize::MAX)
-                {
-                    person.scored = false;
-                    person.score = None;
-                    person.band_id = None;
-                    person.band_label = None;
-                    person.pillars.clear();
-                    person.change = None;
-                    person.rank = None;
-                    person.ahead = None;
-                }
-            }
-            assign_ranks(&mut report.people);
-            report.scored = count_scored(&report.people);
-            report.median = median_score(&report.people);
             CohortRun {
                 id: cohort.id.clone(),
                 status: CohortRunStatus::Scored,
-                report: Some(report),
+                report: Some(score_covered(
+                    &formula,
+                    plan.min_available_weight,
+                    &current,
+                    &earlier,
+                )),
             }
         })
         .collect()
 }
 
-fn find_input(people: &[InputPerson], id: &str) -> InputPerson {
-    people
-        .iter()
-        .find(|person| person.id == id)
-        .cloned()
-        .unwrap_or_else(|| InputPerson {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            factors: std::collections::BTreeMap::new(),
-            context: std::collections::BTreeMap::new(),
-        })
-}
-
-fn counted_metrics(config: &ScoringConfig, person: &InputPerson, cohort: &[InputPerson]) -> usize {
-    let prepared = prepare(config, cohort);
-    config
-        .pillars
-        .iter()
-        .flat_map(|pillar| &pillar.factors)
-        .filter(|factor| {
-            prepared.scales.contains_key(&factor.id)
-                && !metric_is_constant(cohort, &factor.id)
-                && person
-                    .factors
-                    .get(&factor.id)
-                    .is_some_and(|value| value.is_finite())
-        })
-        .count()
-}
-
 pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputPerson]) -> Report {
-    let current = prepare(config, now);
-    let earlier = prepare(config, prior);
+    score_covered(config, 0, now, prior)
+}
+
+fn score_covered(
+    config: &ScoringConfig,
+    min_weight: u32,
+    now: &[InputPerson],
+    prior: &[InputPerson],
+) -> Report {
+    let current = prepare(config, now, min_weight);
+    let earlier = prepare(config, prior, min_weight);
     let prior_people = prior_by_id(prior);
     let mut people = Vec::with_capacity(now.len());
     for person in now {
@@ -463,18 +391,12 @@ pub(crate) fn score(config: &ScoringConfig, now: &[InputPerson], prior: &[InputP
 }
 
 struct Prepared {
+    active: HashSet<String>,
     eligible: HashSet<String>,
     scales: HashMap<String, Scale>,
 }
 
-fn prepare(config: &ScoringConfig, people: &[InputPerson]) -> Prepared {
-    let active = stabilize(config, people);
-    let eligible = eligible_ids(config, people, &active);
-    let scales = scales_of(config, people, &eligible, &active);
-    Prepared { eligible, scales }
-}
-
-fn stabilize(config: &ScoringConfig, people: &[InputPerson]) -> HashSet<String> {
+fn prepare(config: &ScoringConfig, people: &[InputPerson], min_weight: u32) -> Prepared {
     let mut active: HashSet<String> = config
         .pillars
         .iter()
@@ -482,20 +404,33 @@ fn stabilize(config: &ScoringConfig, people: &[InputPerson]) -> HashSet<String> 
         .filter(|factor| count_with(people, &factor.id, None) >= peers(config))
         .map(|factor| factor.id.clone())
         .collect();
-    let limit = active.len() + 1;
-    for _ in 0..limit {
-        let eligible = eligible_ids(config, people, &active);
-        let next: HashSet<String> = active
+    let mut eligible: HashSet<String> = people.iter().map(|person| person.id.clone()).collect();
+    loop {
+        let scales = scales_of(config, people, &eligible, &active);
+        let kept: HashSet<String> = people
             .iter()
-            .filter(|factor| count_with(people, factor, Some(&eligible)) >= peers(config))
+            .filter(|person| {
+                eligible.contains(person.id.as_str())
+                    && is_eligible(config, person, &active)
+                    && weight_of(config, person, &scales) >= min_weight
+            })
+            .map(|person| person.id.clone())
+            .collect();
+        let still: HashSet<String> = active
+            .iter()
+            .filter(|factor| count_with(people, factor, Some(&kept)) >= peers(config))
             .cloned()
             .collect();
-        if next == active {
-            break;
+        if kept == eligible && still == active {
+            return Prepared {
+                active,
+                eligible,
+                scales,
+            };
         }
-        active = next;
+        eligible = kept;
+        active = still;
     }
-    active
 }
 
 fn peers(config: &ScoringConfig) -> usize {
@@ -508,18 +443,6 @@ fn count_with(people: &[InputPerson], factor: &str, only: Option<&HashSet<String
         .filter(|person| only.is_none_or(|ids| ids.contains(person.id.as_str())))
         .filter(|person| finite(person, factor))
         .count()
-}
-
-fn eligible_ids(
-    config: &ScoringConfig,
-    people: &[InputPerson],
-    active: &HashSet<String>,
-) -> HashSet<String> {
-    people
-        .iter()
-        .filter(|person| is_eligible(config, person, active))
-        .map(|person| person.id.clone())
-        .collect()
 }
 
 fn is_eligible(config: &ScoringConfig, person: &InputPerson, active: &HashSet<String>) -> bool {

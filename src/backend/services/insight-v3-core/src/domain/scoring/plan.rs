@@ -140,7 +140,7 @@ pub(crate) fn from_v1(config: ScoringConfig) -> ScoringPlan {
         min_cohort_size: config.min_peers,
         min_eligible: config.min_peers,
         min_visible_stats: 1,
-        min_available_weight: 1,
+        min_available_weight: 0,
         hr_source: None,
         default_cohort: Some("general".to_owned()),
         cohorts: vec![Cohort {

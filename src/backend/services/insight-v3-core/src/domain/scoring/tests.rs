@@ -918,23 +918,19 @@ fn two_metric_pillar(id: &str, heavy: &str, light: &str) -> Pillar {
 
 #[test]
 fn coverage_uses_the_original_weights_before_renormalization() {
-    let config = ScoringConfig {
-        pillars: vec![
-            two_metric_pillar("left", "left_heavy", "left_light"),
-            two_metric_pillar("right", "right_heavy", "right_light"),
-        ],
-        min_factors: 1,
-        ..one_factor(2, 100)
-    };
-    let cohort = vec![
-        person("a", &[("left_light", 1.0), ("right_light", 2.0)]),
-        person("b", &[("left_light", 3.0), ("right_light", 4.0)]),
-        person("c", &[("left_light", 5.0), ("right_light", 6.0)]),
+    let now = vec![
+        placed("a", "general", &[("left_light", 1.0), ("right_light", 2.0)]),
+        placed("b", "general", &[("left_light", 3.0), ("right_light", 4.0)]),
+        placed("c", "general", &[("left_light", 5.0), ("right_light", 6.0)]),
     ];
+    let mut plan = coverage_plan(2);
+    plan.min_available_weight = 1;
+    let at_one = scores_of(&super::calculate::score_plan(&plan, &now, &[]));
+    plan.min_available_weight = 2;
+    let at_two = scores_of(&super::calculate::score_plan(&plan, &now, &[]));
 
-    let weight = super::calculate::available_weight(&config, &cohort[0], &cohort);
-
-    assert_eq!(weight, 1);
+    assert!(at_one.values().all(Option::is_some), "{at_one:?}");
+    assert!(at_two.values().all(Option::is_none), "{at_two:?}");
 }
 
 #[test]
@@ -1010,6 +1006,124 @@ fn a_person_below_the_coverage_limit_is_not_scored() {
     };
 
     assert!(report.people.iter().all(|person| !person.scored));
+}
+
+fn coverage_formula(min_factors: u32) -> ScoringConfig {
+    ScoringConfig {
+        pillars: vec![
+            two_metric_pillar("left", "left_heavy", "left_light"),
+            two_metric_pillar("right", "right_heavy", "right_light"),
+        ],
+        normalization: Normalization::CohortRelative,
+        min_factors,
+        ..one_factor(2, 100)
+    }
+}
+
+fn coverage_plan(min_eligible: u32) -> super::plan::ScoringPlan {
+    let mut plan = super::plan::from_v1(coverage_formula(1));
+    plan.min_cohort_size = 2;
+    plan.min_eligible = min_eligible;
+    plan.min_available_weight = 60;
+    plan
+}
+
+fn scores_of(runs: &[super::calculate::CohortRun]) -> BTreeMap<String, Option<i32>> {
+    runs.iter()
+        .filter_map(|run| run.report.as_ref())
+        .flat_map(|report| &report.people)
+        .map(|person| (person.id.clone(), person.score))
+        .collect()
+}
+
+#[test]
+fn a_person_below_the_coverage_limit_does_not_move_the_others() {
+    let plan = coverage_plan(2);
+    let full = vec![
+        placed("a", "general", &[("left_heavy", 1.0), ("right_heavy", 2.0)]),
+        placed("b", "general", &[("left_heavy", 3.0), ("right_heavy", 5.0)]),
+        placed("c", "general", &[("left_heavy", 4.0), ("right_heavy", 9.0)]),
+    ];
+    let mut with_partial = full.clone();
+    with_partial.push(placed("x", "general", &[("left_heavy", 100.0)]));
+
+    let alone = scores_of(&super::calculate::score_plan(&plan, &full, &[]));
+    let mut together = scores_of(&super::calculate::score_plan(&plan, &with_partial, &[]));
+
+    assert_eq!(together.remove("x"), Some(None));
+    assert_eq!(together, alone);
+}
+
+#[test]
+fn people_below_the_coverage_limit_do_not_count_toward_min_eligible() {
+    let plan = coverage_plan(3);
+    let now = vec![
+        placed("a", "general", &[("left_heavy", 1.0), ("right_heavy", 2.0)]),
+        placed("b", "general", &[("left_heavy", 3.0), ("right_heavy", 5.0)]),
+        placed("x", "general", &[("left_heavy", 100.0)]),
+        placed("y", "general", &[("right_heavy", 50.0)]),
+    ];
+
+    let scores = scores_of(&super::calculate::score_plan(&plan, &now, &[]));
+
+    assert!(scores.values().all(Option::is_none), "{scores:?}");
+}
+
+fn v1_parity(
+    config: ScoringConfig,
+    people: Vec<InputPerson>,
+) -> (BTreeMap<String, Option<i32>>, BTreeMap<String, Option<i32>>) {
+    let before = score(&config, &people, &[])
+        .people
+        .into_iter()
+        .map(|person| (person.id, person.score))
+        .collect();
+    let now: Vec<_> = people
+        .into_iter()
+        .map(|person| super::calculate::PlanPerson {
+            person,
+            cohort_id: Some("general".to_owned()),
+        })
+        .collect();
+    let after = scores_of(&super::calculate::score_plan(
+        &super::plan::from_v1(config),
+        &now,
+        &[],
+    ));
+    (before, after)
+}
+
+#[test]
+fn a_v1_plan_scores_a_person_with_only_a_light_metric() {
+    let (before, after) = v1_parity(
+        coverage_formula(1),
+        vec![
+            person("light", &[("left_light", 4.0)]),
+            person("a", &[("left_heavy", 1.0), ("left_light", 1.0)]),
+            person("b", &[("left_heavy", 3.0), ("left_light", 2.0)]),
+            person("c", &[("left_heavy", 5.0)]),
+        ],
+    );
+
+    assert!(before["light"].is_some(), "{before:?}");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_v1_plan_keeps_a_constant_metric_in_the_eligible_count() {
+    let (before, after) = v1_parity(
+        coverage_formula(2),
+        vec![
+            person("a", &[("left_heavy", 1.0), ("right_light", 1.0)]),
+            person("b", &[("left_heavy", 2.0), ("right_light", 1.0)]),
+            person("c", &[("left_heavy", 3.0), ("right_light", 1.0)]),
+            person("d", &[("left_heavy", 4.0), ("left_light", 1.0)]),
+            person("e", &[("left_heavy", 10.0), ("left_light", 2.0)]),
+        ],
+    );
+
+    assert!(before["d"].is_some(), "{before:?}");
+    assert_eq!(after, before);
 }
 
 fn placed(id: &str, cohort: &str, factors: &[(&str, f64)]) -> super::calculate::PlanPerson {
