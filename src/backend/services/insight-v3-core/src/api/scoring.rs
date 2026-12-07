@@ -324,13 +324,7 @@ pub(crate) async fn store_config(
             .unwrap_or(UNLABELLED_SCORING_VERSION);
         config.scoring_version = Some(kept.to_owned());
     }
-    if let Some(newest) = state
-        .scoring()
-        .latest_any()
-        .await
-        .map_err(|error| store_error(&error))?
-        && crate::domain::scoring::plan::is_v2_document(&newest.document)
-        && let Ok(plan) = crate::domain::scoring::plan::ScoringPlan::parse(newest.document)
+    if let Some((_version, plan)) = active_v2_plan(state).await?
         && !plan.safe_v1_projection()
     {
         return Err(ScoringApiError::invalid_field(
@@ -3042,13 +3036,6 @@ mod tests {
             Some(1),
             "{latest:?}"
         );
-        let caller = crate::domain::access::Caller::administrator(
-            crate::domain::access::PersonId::new(Uuid::nil()),
-        );
-        let config = crate::domain::scoring::ScoringConfig::parse(sample(2, 100))
-            .unwrap_or_else(|error| panic!("{error}"));
-        let refused = super::store_config(&state, &caller, config, None).await;
-        assert!(refused.is_err(), "{refused:?}");
     }
 
     #[tokio::test]
@@ -3081,6 +3068,39 @@ mod tests {
         assert_ne!(run["reason"], "no_active_plan", "{run}");
         assert_eq!(run["config_version"], saved["version"], "{run}");
         assert_ne!(run["config_version"], draft, "{run}");
+    }
+
+    #[tokio::test]
+    async fn an_inactive_draft_does_not_block_a_v1_save_and_an_active_plan_does() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let draft = state
+            .scoring()
+            .insert_config(&two_cohort_plan(), "admin", None)
+            .await
+            .unwrap_or(0);
+
+        let (draft_status, over_draft) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(labelled("1.2")),
+        )
+        .await;
+        let _ = state.scoring().activate(draft, "admin").await;
+        let (active_status, over_active) =
+            send(app, "PUT", "/v1/scoring/config", Some(labelled("1.3"))).await;
+
+        assert_eq!(draft_status, StatusCode::OK, "{over_draft}");
+        assert_eq!(active_status, StatusCode::BAD_REQUEST, "{over_active}");
     }
 
     #[tokio::test]
