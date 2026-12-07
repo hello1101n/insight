@@ -679,6 +679,11 @@ analytics:
     # own: every explanation is paid for by this key, and the SPA offers no
     # place to paste a personal one.
     apiKey: ""
+    # A Secret with `token-encryption-key` and, optionally, `api-key`. When set,
+    # the pod reads both keys from it, and the two values above are ignored.
+    # The GitOps path requires it. To move an install to it, seal the current
+    # `tokenEncryptionKey`: a new key makes every stored key unreadable.
+    credentialsSecret: ""
     # Restrict asking for an explanation to admins. On by default, because
     # the common setup is a stand key and then every call spends the
     # deployment's own money. Off for a stand where people bring their own.
