@@ -370,6 +370,15 @@ pub(crate) fn cohort_detail(
             "context": found.map(|item| item.context.clone()).unwrap_or_default(),
         },
     });
+    if hide_rank && let Some(pillars) = detail["person"]["pillars"].as_array_mut() {
+        for factor in pillars
+            .iter_mut()
+            .filter_map(|pillar| pillar["factors"].as_array_mut())
+            .flatten()
+        {
+            factor["median"] = Value::Null;
+        }
+    }
     if let Some(date) = document
         .get("baseline_as_of")
         .filter(|date| date.is_string())
@@ -820,6 +829,52 @@ mod tests {
             .as_ref()
             .map(|item| item["person"]["percentile"].clone());
         assert_eq!(percentile, Some(json!(0)), "{detail:?}");
+    }
+
+    #[test]
+    fn a_hidden_rank_hides_the_factor_medians() {
+        let pillar = json!({
+            "id": "flow", "label": "Flow", "weight": 100, "points": 75, "level": 75,
+            "band_id": "strong", "band_label": "Strong",
+            "factors": [{
+                "id": "prs", "label": "PRs", "unit": null, "raw": 4.0,
+                "percentile": 75.0, "median": 3.0, "weight": 100,
+                "direction": "higher_is_better", "source": null
+            }]
+        });
+        let document = json!({
+            "run_id": "run",
+            "show_ranks": false,
+            "min_visible_stats": 1,
+            "cohorts": [{
+                "id": "developer",
+                "label": "Developer",
+                "report": {
+                    "scoring_version": "2.0",
+                    "show_ranks": false,
+                    "normalization": "cohort_relative",
+                    "winsor_low": 0,
+                    "winsor_high": 100,
+                    "scored": 1,
+                    "median": 75,
+                    "bands": [],
+                    "pillars": [],
+                    "people": [
+                        {"id": SEEN, "name": "Seen", "scored": true, "score": 75, "rank": 1, "pillars": [pillar], "context": []}
+                    ]
+                }
+            }],
+            "members": [
+                {"person_id": SEEN, "cohort_id": "developer", "status": "scored"}
+            ]
+        });
+        let visible: HashSet<PersonId> = PersonId::parse(SEEN).into_iter().collect();
+
+        let detail = cohort_detail(&document, SEEN, &visible).unwrap_or_default();
+
+        let factor = &detail["person"]["pillars"][0]["factors"][0];
+        assert_eq!(factor["raw"], json!(4.0), "{detail}");
+        assert!(factor["median"].is_null(), "{detail}");
     }
 
     #[test]
