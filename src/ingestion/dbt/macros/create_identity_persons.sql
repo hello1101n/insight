@@ -1,10 +1,9 @@
 {#-
-  THE creator of `identity.identity_persons` — the persons-log copy that dbt
-  does NOT own the DATA of. It is written exclusively by the
-  identity-resolution service's persons-sync (REPLACE PARTITION for each
-  tenant), which issues no CREATE for it (#3552). The `account_assignment` view
-  reads it, `person_map` builds on that, and the analytics runtime joins
-  `person_map` when it serves a person.
+  The bootstrap creator of `identity.identity_persons` — the persons-log copy
+  that dbt does NOT own the DATA of. Only the identity-resolution service's
+  persons-sync writes rows into it (REPLACE PARTITION for each tenant). The
+  `account_assignment` view reads it, `person_map` builds on that, and the
+  analytics runtime joins `person_map` when it serves a person.
 
   Called from `on-run-start`
   so a build on an environment where the sync has never run — fresh cluster,
@@ -28,10 +27,17 @@
   same PR. A drifted live table gets one full snapshot by EXCHANGE on the next
   sync, but a fresh environment creates the shape of this macro.
 
-  An install whose first persons-sync beats its first dbt run has no table for
-  the swap to exchange with, and the sync renames its own staging into place.
-  That is the same shape by the contract above, and this hook finds it created
-  on the next build.
+  The sync also creates the table. Each full snapshot fills a staging table
+  from COLUMNS and EXCHANGEs it with the live table, or RENAMEs it into place
+  when no live table exists. This hook finds that table on the next build.
+
+  Why the service does not create the empty table for dbt:
+  - The sync writes only when the persons log has rows, and the log is empty
+    until the first seed. The seed reads `identity_inputs`, which dbt builds.
+  - A create at service startup has no order against the dbt runs. A dbt run
+    can start before the service, and `account_assignment` then fails.
+  - The datapath suite, the cluster rig and the dbt transform suites run dbt
+    without the service. They get the table from this hook only.
 -#}
 
 {% macro create_identity_persons() %}
