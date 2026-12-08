@@ -57,7 +57,11 @@ vi.mock("@/components/theme-switcher", () => ({
   ThemeSwitcher: () => null,
 }));
 
-const mocks = vi.hoisted(() => ({ openFeedback: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openFeedback: vi.fn(), isAdmin: false }));
+
+vi.mock("@/queries/identity-me", () => ({
+  useIsAdmin: () => ({ isAdmin: mocks.isAdmin }),
+}));
 
 vi.mock("@/components/feedback-context", () => ({
   useFeedbackDialog: () => ({ openFeedback: mocks.openFeedback }),
@@ -142,6 +146,7 @@ function releaseFile(status: number, body: string, contentType: string) {
 beforeEach(() => {
   currentPath = "/";
   mocks.openFeedback.mockClear();
+  mocks.isAdmin = false;
   vi.stubGlobal("fetch", vi.fn());
   releaseFile(404, "<html>404 Not Found</html>", "text/html");
 });
@@ -155,6 +160,22 @@ describe("AppSidebarFooter", () => {
     renderFooter(<AppSidebarFooter />);
 
     expect(linkOf("What's new")).toHaveAttribute("data-to", "/manage/news");
+  });
+
+  it("offers an admin the API tokens page", () => {
+    mocks.isAdmin = true;
+    renderFooter(<AppSidebarFooter />);
+
+    expect(linkOf("API tokens")).toHaveAttribute(
+      "data-to",
+      "/manage/api-tokens",
+    );
+  });
+
+  it("hides API tokens from a viewer who is not an admin", () => {
+    renderFooter(<AppSidebarFooter />);
+
+    expect(screen.queryByText("API tokens")).toBeNull();
   });
 
   it("marks the Manage surface the portal is showing", () => {

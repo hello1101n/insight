@@ -30,7 +30,7 @@ const MAX_LOGGED_IDP_ERROR_CHARS: usize = 200;
 const MAX_HOST_CHARS: usize = 255;
 const MAX_EMAIL_CHARS: usize = 254;
 
-static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
+pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -415,7 +415,7 @@ fn gateway_observed_client_ip(headers: &axum::http::HeaderMap) -> String {
         .to_owned()
 }
 
-fn correlation_id(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn correlation_id(headers: &axum::http::HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -609,6 +609,7 @@ async fn mint_and_store_session(
         sid: session_id.clone(),
         iss: cfg.gateway_issuer.clone(),
         aud: cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
@@ -676,6 +677,28 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
         Some(roles) if !roles.is_empty() => roles,
         Some(_) | None => default_roles.to_vec(),
     }
+}
+
+pub async fn api_token_authz(
+    Extension(state): Extension<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let authorization = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+
+    crate::api_tokens::exchange::respond(
+        &crate::api_tokens::exchange::ExchangeEnv {
+            db: &state.api_tokens_db,
+            slots: &state.api_token_lookup_slots,
+            keystore: &state.keystore,
+            cfg: &state.cfg,
+            resolver: state.resolver.as_ref(),
+        },
+        authorization,
+        chrono::Utc::now(),
+    )
+    .await
 }
 
 #[derive(Debug)]
@@ -774,6 +797,7 @@ async fn reissue_jwt(
         sid: session_id.to_owned(),
         iss: state.cfg.gateway_issuer.clone(),
         aud: state.cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
@@ -1527,7 +1551,11 @@ fn jwt_exp(jwt: &str) -> Option<u64> {
         .as_u64()
 }
 
-fn build_response(status: StatusCode, headers: Vec<(HeaderName, String)>, body: Body) -> Response {
+pub(crate) fn build_response(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Body,
+) -> Response {
     let mut resp = Response::new(body);
     *resp.status_mut() = status;
     let h = resp.headers_mut();

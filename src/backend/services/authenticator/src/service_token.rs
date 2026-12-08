@@ -184,6 +184,7 @@ fn build_service_claims(
         sid: format!("service:{service}"),
         iss: cfg.gateway_issuer.clone(),
         aud: cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp: now + cfg.service_tokens.token_ttl_seconds,
         jti: Uuid::now_v7().to_string(),

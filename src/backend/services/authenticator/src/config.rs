@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
+use toolkit::bootstrap::AppConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -218,6 +219,7 @@ pub struct AuthenticatorConfig {
     pub authz_cache_max_age_seconds: u64,
     pub gateway_issuer: String,
     pub jwt_audience: String,
+    pub api_token_lookup_slots: usize,
 
     pub redirect_uri: String,
     #[serde(deserialize_with = "de_list")]
@@ -238,6 +240,7 @@ pub struct AuthenticatorConfig {
     pub redis_url: String,
     pub signing_keys_path: String,
     pub identity_url: String,
+    pub database_url: SecretString,
 
     pub bind_addr: String,
 
@@ -332,6 +335,7 @@ impl Default for AuthenticatorConfig {
             authz_cache_max_age_seconds: 30,
             gateway_issuer: String::new(),
             jwt_audience: "internal-services".to_owned(),
+            api_token_lookup_slots: 8,
             redirect_uri: String::new(),
             // offline_access omitted: survives-logout token, wrong for a BFF.
             oidc_scopes: vec![
@@ -352,6 +356,7 @@ impl Default for AuthenticatorConfig {
             redis_url: String::new(),
             signing_keys_path: String::new(),
             identity_url: String::new(),
+            database_url: SecretString::default(),
             bind_addr: "0.0.0.0:8083".to_owned(),
             idp: IdpConfig::default(),
             service_tokens: ServiceTokensConfig::default(),
@@ -374,6 +379,7 @@ impl AuthenticatorConfig {
         );
 
         validate_required_fields(self)?;
+        validate_api_tokens(self)?;
 
         anyhow::ensure!(
             !(self.idp.resolve_by == ResolveBy::Email && self.idp.provision_on_login),
@@ -429,7 +435,26 @@ impl AuthenticatorConfig {
 
         validate_service_tokens(&self.service_tokens, &self.bind_addr)?;
         validate_mcp_oauth(&self.mcp_oauth)?;
+        self.api_tokens_database_url()?;
         Ok(())
+    }
+
+    pub fn api_tokens_database_url(&self) -> anyhow::Result<&SecretString> {
+        let raw = self.database_url.expose_secret();
+        anyhow::ensure!(
+            !raw.trim().is_empty(),
+            "database_url is required: the authenticator stores personal API tokens in MariaDB"
+        );
+
+        let url = url::Url::parse(raw)
+            .map_err(|_| anyhow::anyhow!("database_url must be a MySQL URL"))?;
+        anyhow::ensure!(
+            url.scheme() == "mysql"
+                && url.host_str().is_some()
+                && !url.path().trim_matches('/').is_empty(),
+            "database_url must select a MySQL database"
+        );
+        Ok(&self.database_url)
     }
 }
 
@@ -484,6 +509,14 @@ fn validate_required_fields(config: &AuthenticatorConfig) -> anyhow::Result<()> 
     Ok(())
 }
 
+fn validate_api_tokens(config: &AuthenticatorConfig) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        config.api_token_lookup_slots > 0,
+        "api_token_lookup_slots must be > 0"
+    );
+    Ok(())
+}
+
 fn validate_mcp_oauth(config: &McpOAuthConfig) -> anyhow::Result<()> {
     if !config.enabled {
         return Ok(());
@@ -526,6 +559,18 @@ fn validate_mcp_oauth(config: &McpOAuthConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn extract_gear_config(app: &AppConfig) -> anyhow::Result<AuthenticatorConfig> {
+    let raw = app
+        .gears
+        .get("authenticator")
+        .and_then(|gear| gear.get("config"))
+        .ok_or_else(|| {
+            anyhow::anyhow!("missing `gears.authenticator.config` section in configuration")
+        })?;
+    serde_json::from_value(raw.clone())
+        .map_err(|_| anyhow::anyhow!("invalid `gears.authenticator.config` configuration"))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -556,6 +601,7 @@ mod tests {
                 source_type: "ms-entra".to_owned(),
                 ..IdpConfig::default()
             },
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
             ..AuthenticatorConfig::default()
         }
     }
@@ -626,6 +672,65 @@ mod tests {
             };
             assert!(cfg.validate().is_err(), "should reject prefix {bad:?}");
         }
+    }
+
+    #[test]
+    fn the_lookup_slots_have_a_default_and_must_be_usable() {
+        assert_eq!(AuthenticatorConfig::default().api_token_lookup_slots, 8);
+
+        let cfg = AuthenticatorConfig {
+            api_token_lookup_slots: 0,
+            ..valid_config()
+        };
+        assert!(cfg.validate().is_err(), "should reject zero slots");
+    }
+
+    #[test]
+    fn database_url_is_a_mysql_url_naming_a_database() {
+        let cfg = AuthenticatorConfig {
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
+            ..valid_config()
+        };
+        assert!(cfg.validate().is_ok(), "should accept a MySQL URL");
+
+        for bad in [
+            "",
+            "  ",
+            "postgres://u:p@db/authenticator",
+            "mysql://u:p@mariadb:3306",
+            "mysql://u:p@mariadb:3306/",
+            "not a url",
+        ] {
+            let cfg = AuthenticatorConfig {
+                database_url: SecretString::from(bad),
+                ..valid_config()
+            };
+            assert!(cfg.validate().is_err(), "should reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn print_config_redacts_the_database_url() -> anyhow::Result<()> {
+        let mut app = AppConfig::default();
+        app.gears.insert(
+            "authenticator".to_owned(),
+            serde_json::json!({"config": {"database_url": "mysql://u:hunter2@mariadb/authenticator"}}),
+        );
+
+        let yaml = insight_print_config::redacted_yaml(&app)?;
+
+        assert!(!yaml.contains("hunter2"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_config_debug_output_hides_the_database_url() {
+        let cfg = AuthenticatorConfig {
+            database_url: SecretString::from("mysql://u:hunter2@mariadb/authenticator"),
+            ..valid_config()
+        };
+
+        assert!(!format!("{cfg:?}").contains("hunter2"));
     }
 
     #[test]
