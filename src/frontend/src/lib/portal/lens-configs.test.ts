@@ -160,8 +160,9 @@ describe("DIRECTION_LENSES registry", () => {
     ]) {
       expect(notes.some((note) => note.startsWith(label)), label).toBe(true);
     }
-    expect(notes.find((note) => note.startsWith("Code"))).toMatch(/Linguist/);
-    expect(notes.find((note) => note.startsWith("Code"))).toMatch(/\.ipynb/);
+    expect(notes.join(" ")).not.toMatch(/Linguist/);
+    expect(notes.find((note) => note.startsWith("Documentation"))).toMatch(/\.mdx/);
+    expect(notes.find((note) => note.startsWith("Other"))).toMatch(/\.ipynb/);
   });
 
   it("stays under the API metric cap per lens", () => {
