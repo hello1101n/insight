@@ -402,7 +402,8 @@ const GIT_CATEGORY_NOTES = [
   "Tests — files named *.test.* or *.spec.*, and anything under test/, tests/ or __tests__/.",
   "Documentation — .md, .rst and .adoc files, and anything under docs/.",
   "Configuration — .yaml, .toml, .cfg and .ini files, and lockfiles not already counted as generated.",
-  "Code — whatever the other categories did not claim.",
+  "Code — files with an extension that GitHub Linguist gives a programming or markup language, such as .py, .ts and .rs.",
+  "Other — every file that no rule above matches, such as .json, .csv, .txt and files with no extension.",
 ] as const;
 
 export const IN_FLIGHT_LENS = "Work in flight";
