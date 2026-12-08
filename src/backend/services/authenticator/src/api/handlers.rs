@@ -225,12 +225,21 @@ pub async fn callback(
         .await
     {
         Ok(idp) => idp,
-        Err(e) => {
+        Err(crate::oidc::ExchangeError::Exchange(e)) => {
             tracing::warn!(
                 error = format!("{e:#}"),
                 "oidc code exchange / id_token validation failed"
             );
             return login_error_redirect(&state.cfg.default_return_to, LoginError::ExchangeFailed);
+        }
+        Err(crate::oidc::ExchangeError::UnresolvableLogin(e)) => {
+            tracing::warn!(
+                target: "audit",
+                event = "login_denied_unresolvable_login",
+                error = format!("{e:#}"),
+                "Login denied: the id_token names no IdP or external id that this install resolves."
+            );
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
     };
 

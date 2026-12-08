@@ -74,6 +74,7 @@ def test_each_tenant_gets_a_realm_that_pins_only_its_tenant(chart_dependencies: 
             m["identityProviderAlias"]: m["config"]["attribute.value"]
             for m in realm["identityProviderMappers"]
             if m["identityProviderMapper"] == "hardcoded-attribute-idp-mapper"
+            and m["config"]["attribute"] == "tenant_id"
         }
         aliases = [idp["alias"] for idp in tenant["identityProviders"]]
         assert realm["attributes"]["insightTenantId"] == tenant["tenantId"], tenant["realm"]
@@ -89,6 +90,49 @@ def test_each_realm_serves_on_the_tenant_host(chart_dependencies: None) -> None:
         client = next(c for c in realm["clients"] if c["clientId"] == "insight-authenticator")
         assert realm["attributes"]["frontendUrl"] == f"https://{tenant['host']}/kc", tenant["realm"]
         assert client["redirectUris"] == [f"https://{tenant['host']}/auth/callback"], tenant["realm"]
+
+
+def test_each_token_names_the_identity_provider_of_its_login(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        (scope,) = [s for s in realm["clientScopes"] if s["name"] == "insight"]
+        (mapper,) = [m for m in scope["protocolMappers"] if m["name"] == "idp_alias"]
+        assert mapper["protocolMapper"] == "oidc-usersessionmodel-note-mapper", realm["realm"]
+        assert mapper["config"]["user.session.note"] == "identity_provider", realm["realm"]
+        assert mapper["config"]["claim.name"] == "idp_alias", realm["realm"]
+        assert mapper["config"]["id.token.claim"] == "true", realm["realm"]
+
+
+def _idp_mappers(realm: dict, alias: str) -> dict[str, dict]:
+    return {m["name"]: m for m in realm["identityProviderMappers"] if m["identityProviderAlias"] == alias}
+
+
+def test_each_provider_stamps_its_upstream_id_from_the_field_its_profile_carries(chart_dependencies: None) -> None:
+    realm = _realms()["tenant-b"]
+
+    oidc = _idp_mappers(realm, "upstream")["idp-sub"]
+    assert oidc["identityProviderMapper"] == "oidc-user-attribute-idp-mapper"
+    assert (oidc["config"]["claim"], oidc["config"]["user.attribute"]) == ("sub", "idp_sub")
+
+    github = _idp_mappers(realm, "github")["idp-sub"]
+    assert github["identityProviderMapper"] == "github-user-attribute-mapper"
+    assert (github["config"]["jsonField"], github["config"]["userAttribute"]) == ("id", "idp_sub")
+    assert github["config"]["syncMode"] == "FORCE"
+
+
+def test_each_token_names_the_provider_that_wrote_its_upstream_id(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        for idp in realm["identityProviders"]:
+            stamp = _idp_mappers(realm, idp["alias"])["idp-sub-alias"]
+            assert stamp["identityProviderMapper"] == "hardcoded-attribute-idp-mapper", idp["alias"]
+            assert stamp["config"] == {
+                "syncMode": "FORCE",
+                "attribute": "idp_sub_alias",
+                "attribute.value": idp["alias"],
+            }, idp["alias"]
+        (scope,) = [s for s in realm["clientScopes"] if s["name"] == "insight"]
+        (claim,) = [m for m in scope["protocolMappers"] if m["name"] == "idp_sub_alias"]
+        assert claim["config"]["user.attribute"] == "idp_sub_alias", realm["realm"]
+        assert claim["config"]["id.token.claim"] == "true", realm["realm"]
 
 
 def test_the_login_page_lists_every_provider_and_redirects_to_none(chart_dependencies: None) -> None:
@@ -156,7 +200,8 @@ TENANT_B = "keycloakConfig.tenants[1]"
         (f"{TENANT_A}.host=https://tenant-a.insight.example", "without a scheme or a path"),
         (f"{TENANT_A}.identityProviders=null", "has no sign-in"),
         (f"{TENANT_B}.identityProviders[1].alias=upstream", "is used twice in realm"),
-        (f"{TENANT_A}.identityProviders[0].providerId=", "providerId is required"),
+        (f"{TENANT_A}.identityProviders[0].providerId=", "providerId must be oidc, keycloak-oidc or github"),
+        (f"{TENANT_A}.identityProviders[0].providerId=google", "providerId must be oidc, keycloak-oidc or github"),
         (f"{TENANT_A}.clientSecretEnv=not-a-name", "must be an environment variable name"),
         (f"{TENANT_A}.identityProviders[0].config.clientSecret=plain-text", "config.clientSecret must be a $(env:VAR)"),
         (
