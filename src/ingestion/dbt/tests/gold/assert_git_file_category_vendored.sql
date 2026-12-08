@@ -34,7 +34,10 @@ WITH fixtures AS (
             ('db/schema.sql', 'code'),
             ('data/fixture.json', 'other'),
             ('notes.txt', 'other'),
-            ('Makefile', 'other')
+            ('Makefile', 'other'),
+            ('notebooks/analysis.ipynb', 'other'),
+            ('logs/app.log.1', 'other'),
+            ('man/tool.9', 'other')
         ]) AS row
     )
 )
