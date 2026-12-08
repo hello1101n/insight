@@ -20,5 +20,27 @@ blockExoticSubdeps: true
 
 trustPolicy: no-downgrade
 
-# Transitive pins for advisories with no fixed release from the direct dependency
-# yet. exceljs 4.4.0 still asks for the vulnerable ranges.
+allowBuilds:
+  esbuild: false
+  msw: false
+
+overrides:
+  react: 19.3.1
+  react-dom: 19.3.1
+  undici: '>=7.28.0 <8'
+  postcss: '>=8.5.18 <9'
+  js-yaml@4: '>=4.3.0 <5'
+  fast-uri: '>=3.1.4 <4'
+  brace-expansion@5: '>=5.0.9 <6'
+  brace-expansion@1: '>=1.1.18 <2'
+  brace-expansion@2: '>=2.1.4 <3'
+  uuid@8: '>=11.1.1 <12'
+  '@babel/core': '>=7.29.6 <8'
+  cross-spawn@7: '>=7.1.2 <8'
+  '@gears-frontx/ui-kit': 0.5.1
+
+patchedDependencies:
+  '@gears-frontx/ui-kit@0.5.1': patches/@gears-frontx__ui-kit@0.5.1.patch
+
+trustPolicyExclude:
+  - semver@6.3.1
