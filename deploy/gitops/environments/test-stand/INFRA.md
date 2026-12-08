@@ -166,11 +166,16 @@ rebuilding from the rendered release alone will miss all of it.
   `insight-clickhouse-migrate`. Every hook has `ttlSecondsAfterFinished: 600` —
   **capture hook logs immediately on a failure.**
 - **Secrets created outside the release** (in `insight`): `insight-db-creds`
-  (recomposed each run, no Helm label — §18). Keep its generate-once ClickHouse
-  keys: `clickhouse-sync-password` and one password per service user,
-  `clickhouse-{presentation,connectors,identity,reconcile}-password`. With
-  `global.insightV3Core.deploy: true` it also needs `clickhouse-v3-password` and
-  `clickhouse-v3-reader-password`. The upgrade stops at render if a key is missing.
+  (recomposed each run, no Helm label — §18). The upgrade stops at render if
+  it lacks any of these keys:
+  - the passwords the datastores already use: `clickhouse-password`,
+    `mariadb-password`, `mariadb-root-password` and `redis-password`;
+  - `clickhouse-sync-password`, generated once;
+  - one password per ClickHouse service user, generated once:
+    `clickhouse-{presentation,connectors,identity,reconcile}-password`, plus
+    `clickhouse-v3-password` and `clickhouse-v3-reader-password` with
+    `global.insightV3Core.deploy: true`.
+
   Other Secrets include `insight-authenticator-signing-keys`
   (ES256, generate-once — a new key logs everyone out), `insight-keycloak-admin`,
   `insight-oidc` (the config Job re-pushes the same client secret each deploy so
@@ -271,9 +276,10 @@ takes over.
     (no Helm label), the ES256 key, keycloak-admin + OIDC secrets,
     `insight-keycloak-config`, generate+pack the realm, apply the
     `argo-workflow` SA. Remove any maintenance route (§16).
-    Generate each ClickHouse key that *Secrets created outside the release* lists
-    once with `openssl rand -hex 16` (32 hex characters), and add it to
-    `insight-db-creds`. The upgrade stops at render if a key is missing.
+    Give `insight-db-creds` every key that
+    [*Secrets created outside the release*](#bootstrap-steps-that-are-not-a-helm-install)
+    lists. Generate each key the list marks *generated once* with
+    `openssl rand -hex 16` (32 hex characters).
 12. **Hand over to this repository** — the `helm upgrade` in
     [`README.md` step 3](README.md#deploying-by-hand) (the command CI runs),
     then the restart (§25) and route check (§26). Rehearse read-only with
