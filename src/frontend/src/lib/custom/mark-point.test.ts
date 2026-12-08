@@ -38,7 +38,7 @@ describe("markPoint", () => {
       "a bar of one series names the x of its row",
       { type: "bar", metric: "m", x: "bucket", y: "deploys" },
       DAYS,
-      { row: 2, series: 0, values: ["Oct 2", 2] },
+      { row: 2, series: 0 },
       undefined,
       { x: "2026-10-02" },
     ],
@@ -46,7 +46,7 @@ describe("markPoint", () => {
       "a stacked bar names its x place and its series value",
       { type: "bar", metric: "m", x: "bucket", y: "deploys", series: "team" },
       DAYS,
-      { row: 1, series: 1, values: ["Oct 2", 0, 2] },
+      { row: 1, series: 1 },
       undefined,
       { x: "2026-10-02", series: "web" },
     ],
@@ -54,7 +54,7 @@ describe("markPoint", () => {
       "a line band of a series chart names its x place only",
       { type: "line", metric: "m", x: "bucket", y: "deploys", series: "team" },
       DAYS,
-      { row: 0, values: ["Oct 1", 1, 3] },
+      { row: 0 },
       undefined,
       { x: "2026-10-01" },
     ],
@@ -68,7 +68,7 @@ describe("markPoint", () => {
           ["2026-10-01", "web", 1],
         ]
       ),
-      { row: 0, series: 0, values: ["Oct 1", 4, 1] },
+      { row: 0, series: 0 },
       undefined,
       { x: "2026-10-01", series: null },
     ],
@@ -76,7 +76,7 @@ describe("markPoint", () => {
       "a pie slice names its label",
       { type: "pie", metric: "m", label: "team", value: "deploys" },
       DAYS,
-      { row: 1, values: ["api", 1] },
+      { row: 1 },
       undefined,
       { label: "api" },
     ],
@@ -90,7 +90,7 @@ describe("markPoint", () => {
         group: "bucket",
       },
       DAYS,
-      { row: 1, values: ["web", "2026-10-02", 2] },
+      { row: 1 },
       undefined,
       { label: "web", group: "2026-10-02" },
     ],
@@ -104,7 +104,7 @@ describe("markPoint", () => {
         value: "deploys",
       },
       DAYS,
-      { row: 1, values: ["Oct 1", "api", 1] },
+      { row: 1 },
       undefined,
       { x: "2026-10-01", y: "api" },
     ],
@@ -119,7 +119,7 @@ describe("markPoint", () => {
           ["2026-10-02", 2],
         ]
       ),
-      { row: 1, values: ["2026-10-02", 2] },
+      { row: 1 },
       "P7D",
       { x: "2026-10-02" },
     ],
@@ -133,7 +133,7 @@ describe("markPoint", () => {
           ["2026-10-01", 3],
         ]
       ),
-      { row: 0, series: 0, values: ["unknown", 9] },
+      { row: 0, series: 0 },
       "P1Y",
       { x: "unknown" },
     ],
@@ -156,7 +156,7 @@ describe("markPoint", () => {
           ["example-app", "web", 5, 12],
         ]
       ),
-      { row: 2, series: 1, values: ["web", "example-app", 5, 12] },
+      { row: 2, series: 1 },
       undefined,
       { label: "example-app", series: "web" },
     ],
@@ -171,7 +171,7 @@ describe("markPoint", () => {
           [5, 12],
         ]
       ),
-      { row: 1, series: 0, values: ["lines", 5, 12] },
+      { row: 1, series: 0 },
       undefined,
       { x: 5, y: 12 },
     ],
@@ -179,7 +179,7 @@ describe("markPoint", () => {
       "a row past the answer names nothing",
       { type: "pie", metric: "m", label: "team", value: "deploys" },
       DAYS,
-      { row: 7, values: [] },
+      { row: 7 },
       undefined,
       undefined,
     ],
@@ -187,7 +187,7 @@ describe("markPoint", () => {
       "a widget with no marks names nothing",
       { type: "stat", metric: "m", value: "deploys" },
       DAYS,
-      { row: 0, values: [] },
+      { row: 0 },
       undefined,
       undefined,
     ],
@@ -222,7 +222,7 @@ describe("markPoint", () => {
     };
     const bar: Widget = { type: "bar", metric: "m", x: "bucket", y: "deploys" };
     const picked = (row: number) =>
-      markPoint(bar, frontxAnswer(weeks, bar), { row, values: [] });
+      markPoint(bar, frontxAnswer(weeks, bar), { row });
 
     expect(picked(0)).toEqual({ x: "2026-08-31T00:00:00Z" });
     expect(picked(1)).toEqual({ x: "2026-09-07 00:00:00" });
@@ -263,7 +263,7 @@ const pointOf = (
   markPoint(
     widget,
     frontxAnswer(answer, widget),
-    { row, ...(series === undefined ? {} : { series }), values: [] },
+    { row, ...(series === undefined ? {} : { series }) },
     range
   ) ?? {};
 

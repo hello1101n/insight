@@ -43,6 +43,15 @@
   --chart-10: light-dark(#4d7c0f, #84cc16);
   --chart-11: light-dark(#7c3aed, #a78bfa);
   --chart-12: light-dark(#ec4899, #ec4899);
+  /* INVARIANT: FrontX charts colour series 1 to 8 with these kit tokens. */
+  --dashboard-chart-1: var(--chart-5);
+  --dashboard-chart-2: var(--chart-4);
+  --dashboard-chart-3: var(--chart-2);
+  --dashboard-chart-4: var(--chart-1);
+  --dashboard-chart-5: var(--chart-3);
+  --dashboard-chart-6: var(--chart-category-purple);
+  --dashboard-chart-7: var(--chart-category-brown);
+  --dashboard-chart-8: var(--chart-category-teal);
   --brand-slack: oklch(0.46 0.16 325);
   --brand-m365: oklch(0.62 0.19 40);
   --brand-zoom: oklch(0.55 0.21 262);

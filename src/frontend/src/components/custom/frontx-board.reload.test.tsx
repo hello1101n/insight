@@ -6,8 +6,12 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import * as Sentry from "@sentry/react";
 import {
   RENDER_WIDGET_ACTION_ID,
+  loadWidgetParts,
+  type DashboardRoot,
   type WidgetEntries,
 } from "@gears-frontx/frontx-dashboard-root";
 
@@ -19,6 +23,7 @@ import METRIC_CARD from "../../../vendor/gears-frontx-templates/template-dashboa
 
 const fx = vi.hoisted(() => ({
   roots: 0,
+  root: undefined as DashboardRoot | undefined,
   loads: [] as Promise<unknown>[],
   requests: [] as string[],
   entries: {} as WidgetEntries,
@@ -50,6 +55,7 @@ vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => {
           },
         });
         fx.roots += 1;
+        fx.root = this;
       }
 
       load(dashboardId: string) {
@@ -88,7 +94,7 @@ const METRIC_CARD_PART = {
     ...METRIC_CARD.entries.map((entry) => ({
       ...entry,
       exposeAssets: {
-        js: { sync: [], async: [] },
+        js: { sync: ["assets/lifecycle.js"], async: [] },
         css: { sync: [], async: [] },
       },
     })),
@@ -126,6 +132,8 @@ fx.entries = Object.fromEntries(
 const fetchWithAuth = vi.hoisted(() => vi.fn());
 vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth }));
 
+vi.mock("@sentry/react", () => ({ captureMessage: vi.fn() }));
+
 const WIDGETS: DashboardWidget[] = [
   {
     id: "w1",
@@ -151,8 +159,8 @@ const readOf = (widgets: string[]): DashboardRead => ({
   carries: false,
 });
 
-// INVARIANT: the observer records each loader as React adds it, so a loader that a later commit removes still counts.
-function watchLoaders(inside: (status: Element) => boolean) {
+// INVARIANT: the observer records each status as React adds it, so a status that a later commit removes still counts.
+function watchStatuses(inside: (status: Element) => boolean) {
   const seen: Element[] = [];
   const observer = new MutationObserver((records) => {
     for (const record of records) {
@@ -181,6 +189,9 @@ const inCells = (status: Element) =>
 const inFramelessCell = (status: Element) =>
   status.closest('[data-cell-frame="none"]') !== null;
 
+const boardFailure = (status: Element) =>
+  status.getAttribute("aria-label") === "Couldn't load this dashboard.";
+
 const CANNOT = "This widget couldn't be loaded.";
 
 const json = (body: unknown) =>
@@ -196,7 +207,53 @@ const statOutput = (title: string) =>
 
 const statText = (title: string) => statOutput(title)?.textContent ?? "";
 
+const failRefreshes = () => {
+  const failing = Promise.reject(new Error("network down"));
+  failing.catch(() => undefined);
+  fx.gate = failing;
+};
+
+const holdRefreshes = () => {
+  let pass: () => void = () => undefined;
+  let fail: () => void = () => undefined;
+  const gate = new Promise<void>((resolve, reject) => {
+    pass = resolve;
+    fail = () => reject(new Error("network down"));
+  });
+  gate.catch(() => undefined);
+  fx.gate = gate;
+  return { pass, fail };
+};
+
+const partsLoads = () => vi.mocked(loadWidgetParts).mock.calls.length;
+
+const oneClient = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+};
+
+const dashboardReports = () =>
+  vi
+    .mocked(Sentry.captureMessage)
+    .mock.calls.filter(([message]) =>
+      message.startsWith("A FrontX dashboard failed: ")
+    );
+
+const reportOf = (id: string) => [
+  expect.stringMatching(/^A FrontX dashboard failed: /),
+  {
+    level: "error",
+    fingerprint: ["frontx-dashboard-failure", "file"],
+    tags: { "frontx.failure_kind": "file", "insight.dashboard_id": id },
+  },
+];
+
 beforeEach(() => {
+  vi.mocked(Sentry.captureMessage).mockClear();
   fx.parts = [];
   fx.gate = Promise.resolve();
   fx.requests.length = 0;
@@ -217,7 +274,8 @@ beforeEach(() => {
 });
 
 describe("FrontxBoard on the FrontX runtime", () => {
-  it("shows an edited board and another board without a page reload, on one root", async () => {
+  it("shows an edited board and another board without a page reload, on one root, and never fails either", async () => {
+    const errors = vi.spyOn(console, "error");
     const view = render(
       <FrontxBoard id="board-a" read={readOf(["w1"])} range={undefined} />,
       { wrapper }
@@ -255,6 +313,12 @@ describe("FrontxBoard on the FrontX runtime", () => {
       await screen.findByText("Lead time", {}, { timeout: 5000 })
     ).toBeInTheDocument();
     expect(fx.roots).toBe(1);
+    expect(
+      errors.mock.calls
+        .flat()
+        .filter((line) => String(line).includes("cannot be shown"))
+    ).toEqual([]);
+    errors.mockRestore();
   }, 20_000);
 
   it("draws the new value of a stat whose caption follows the range in its own frame, keeps a stat over all time, and draws no board loader, when the range changes", async () => {
@@ -309,7 +373,7 @@ describe("FrontxBoard on the FrontX runtime", () => {
     const allTimeOutput = statOutput("Repos");
     const loads = fx.loads.length;
     fx.requests.length = 0;
-    const boardLoaders = watchLoaders(outsideCells);
+    const boardLoaders = watchStatuses(outsideCells);
 
     view.rerender(<FrontxBoard id="board-r" read={read} range="PQC" />);
     await waitFor(() => expect(fx.loads.length).toBeGreaterThan(loads));
@@ -326,7 +390,7 @@ describe("FrontxBoard on the FrontX runtime", () => {
     expect(fx.requests.map((path) => path.split("/").at(-2))).toEqual(["s1"]);
   }, 20_000);
 
-  it("keeps the drawn stat on screen, busy and with no loader, until the answer for the new range draws", async () => {
+  it("keeps the drawn stat on screen, busy and with no loader, until the answer for a new range of the same grain draws", async () => {
     const lastPeriod: DashboardWidget = {
       id: "s1",
       name: "Deploys",
@@ -344,10 +408,10 @@ describe("FrontxBoard on the FrontX runtime", () => {
         const { range } = JSON.parse(String(init.body ?? "{}")) as {
           range?: string;
         };
-        if (range === "PQC") await answered;
+        if (range === "P30D") await answered;
         return json({
           columns: ["bucket", "n"],
-          rows: [["2026-01-01", range === "PQC" ? 5 : 3]],
+          rows: [["2026-01-01", range === "P30D" ? 5 : 3]],
           periods: [
             { start: "2026-01-01", end: "2026-01-02", complete: true, row: 0 },
           ],
@@ -359,15 +423,15 @@ describe("FrontxBoard on the FrontX runtime", () => {
       body: {
         title: "Board",
         items: [{ widget: "s1" }],
-        time_ranges: ["P30D", "PQC"],
+        time_ranges: ["P7D", "P30D"],
       },
     };
     const busy = () =>
       screen
         .getByRole("group", { name: "Deploys" })
         .querySelector('[aria-busy="true"]');
-    const firstLoaders = watchLoaders(inCells);
-    const view = render(<FrontxBoard id="board-k" read={read} range="P30D" />, {
+    const firstLoaders = watchStatuses(inCells);
+    const view = render(<FrontxBoard id="board-k" read={read} range="P7D" />, {
       wrapper,
     });
     await waitFor(() => expect(statText("Deploys")).toMatch(/: 3$/), {
@@ -377,9 +441,9 @@ describe("FrontxBoard on the FrontX runtime", () => {
     const drawn = statOutput("Deploys");
     const drawnText = statText("Deploys");
     fx.requests.length = 0;
-    const reloadLoaders = watchLoaders(inCells);
+    const reloadLoaders = watchStatuses(inCells);
 
-    view.rerender(<FrontxBoard id="board-k" read={read} range="PQC" />);
+    view.rerender(<FrontxBoard id="board-k" read={read} range="P30D" />);
     await waitFor(() => expect(fx.requests).toHaveLength(1), {
       timeout: 8000,
     });
@@ -401,7 +465,7 @@ describe("FrontxBoard on the FrontX runtime", () => {
   }, 20_000);
 
   it("never draws a loader in a text item, from the first frame until the widget under it settles", async () => {
-    const frameless = watchLoaders(inFramelessCell);
+    const frameless = watchStatuses(inFramelessCell);
     const read: DashboardRead = {
       ...readOf([]),
       body: {
@@ -836,6 +900,274 @@ describe("FrontxBoard on the FrontX runtime", () => {
       { timeout: 5000 }
     );
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  }, 20_000);
+
+  it("shows another board whose refresh fails as failed with a retry, reports it, and draws it on a retry", async () => {
+    const view = render(
+      <FrontxBoard id="board-f" read={readOf(["w1"])} range={undefined} />,
+      { wrapper }
+    );
+    await screen.findByText("Deploys", {}, { timeout: 5000 });
+    const user = userEvent.setup();
+    failRefreshes();
+
+    view.rerender(
+      <FrontxBoard id="board-g" read={readOf(["w2"])} range={undefined} />
+    );
+    const retry = await screen.findByRole(
+      "button",
+      { name: "Retry" },
+      { timeout: 5000 }
+    );
+    expect(
+      screen.getByText("Couldn't load this dashboard.")
+    ).toBeInTheDocument();
+    expect(dashboardReports()).toEqual([reportOf("board-g")]);
+
+    fx.gate = Promise.resolve();
+    await user.click(retry);
+    expect(
+      await screen.findByText("Lead time", {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Couldn't load this dashboard.")
+    ).not.toBeInTheDocument();
+  }, 20_000);
+
+  it("refreshes a board whose refresh failed again, and never shows that failure, when the viewer comes back to it", async () => {
+    const view = render(
+      <FrontxBoard id="board-h" read={readOf(["w1"])} range={undefined} />,
+      { wrapper }
+    );
+    await screen.findByText("Deploys", {}, { timeout: 5000 });
+    failRefreshes();
+    view.rerender(
+      <FrontxBoard id="board-i" read={readOf(["w2"])} range={undefined} />
+    );
+    await screen.findByText(
+      "Couldn't load this dashboard.",
+      {},
+      { timeout: 5000 }
+    );
+    fx.gate = Promise.resolve();
+    view.unmount();
+    const failures = watchStatuses(boardFailure);
+
+    render(
+      <FrontxBoard id="board-i" read={readOf(["w2"])} range={undefined} />,
+      { wrapper }
+    );
+
+    expect(
+      await screen.findByText("Lead time", {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    failures.stop();
+    expect(failures.seen).toEqual([]);
+  }, 20_000);
+
+  it("shows an edit whose refresh fails as failed with a retry, reports it, and draws the edited board on a retry", async () => {
+    const view = render(
+      <FrontxBoard id="board-j" read={readOf(["w1"])} range={undefined} />,
+      { wrapper }
+    );
+    await screen.findByText("Deploys", {}, { timeout: 5000 });
+    const user = userEvent.setup();
+    failRefreshes();
+
+    view.rerender(
+      <FrontxBoard id="board-j" read={readOf(["w1", "w2"])} range={undefined} />
+    );
+    const retry = await screen.findByRole(
+      "button",
+      { name: "Retry" },
+      { timeout: 5000 }
+    );
+    expect(
+      screen.getByText("Couldn't load this dashboard.")
+    ).toBeInTheDocument();
+    expect(dashboardReports()).toEqual([reportOf("board-j")]);
+
+    fx.gate = Promise.resolve();
+    await user.click(retry);
+    expect(
+      await screen.findByText("Lead time", {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(screen.getByText("Deploys")).toBeInTheDocument();
+  }, 20_000);
+
+  it("shows a board whose refresh fails as failed with a retry when the viewer left it and came back while it refreshed", async () => {
+    const shared = oneClient();
+    const view = render(
+      <FrontxBoard id="board-u" read={readOf(["w1"])} range={undefined} />,
+      { wrapper: shared }
+    );
+    await screen.findByText("Deploys", {}, { timeout: 5000 });
+    const refresh = holdRefreshes();
+    const loads = partsLoads();
+    view.rerender(
+      <FrontxBoard id="board-v" read={readOf(["w2"])} range={undefined} />
+    );
+    await waitFor(() => expect(partsLoads()).toBeGreaterThan(loads));
+    view.unmount();
+
+    render(
+      <FrontxBoard id="board-v" read={readOf(["w2"])} range={undefined} />,
+      { wrapper: shared }
+    );
+    refresh.fail();
+
+    expect(
+      await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn't load this dashboard.")
+    ).toBeInTheDocument();
+  }, 20_000);
+
+  it.each([
+    ["another board", "board-w", "board-x", ["w2"]],
+    ["an edit", "board-z", "board-z", ["w1", "w2"]],
+  ])(
+    "shows %s as failed with a retry when the same board arrives again while its refresh runs and the refresh fails",
+    async (_change, first, next, widgets) => {
+      const view = render(
+        <FrontxBoard id={first} read={readOf(["w1"])} range={undefined} />,
+        { wrapper: oneClient() }
+      );
+      await screen.findByText("Deploys", {}, { timeout: 5000 });
+      const refresh = holdRefreshes();
+      const loads = partsLoads();
+      view.rerender(
+        <FrontxBoard id={next} read={readOf(widgets)} range={undefined} />
+      );
+      await waitFor(() => expect(partsLoads()).toBeGreaterThan(loads));
+
+      view.rerender(
+        <FrontxBoard id={next} read={readOf(widgets)} range={undefined} />
+      );
+      refresh.fail();
+
+      expect(
+        await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Couldn't load this dashboard.")
+      ).toBeInTheDocument();
+    },
+    20_000
+  );
+
+  it("draws the last board the viewer opened when they open another one while a refresh runs", async () => {
+    const view = render(
+      <FrontxBoard id="board-aa" read={readOf(["w1"])} range={undefined} />,
+      { wrapper: oneClient() }
+    );
+    await screen.findByText("Deploys", {}, { timeout: 5000 });
+    const refresh = holdRefreshes();
+    const loads = partsLoads();
+    view.rerender(
+      <FrontxBoard id="board-ab" read={readOf(["w2"])} range={undefined} />
+    );
+    await waitFor(() => expect(partsLoads()).toBeGreaterThan(loads));
+    view.rerender(
+      <FrontxBoard
+        id="board-ac"
+        read={readOf(["w1", "w2"])}
+        range={undefined}
+      />
+    );
+    await waitFor(() => expect(partsLoads()).toBeGreaterThan(loads + 1));
+
+    refresh.pass();
+
+    expect(
+      await screen.findByText("Lead time", {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(screen.getByText("Deploys")).toBeInTheDocument();
+  }, 20_000);
+
+  function serveStats() {
+    const stat = (id: string, name: string): DashboardWidget => ({
+      id,
+      name,
+      body: { type: "stat", metric: "m", value: "n" },
+    });
+    fx.parts = [METRIC_CARD_PART];
+    fetchWithAuth.mockImplementation(
+      async (_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? json({ columns: ["n"], rows: [[1]] })
+          : json({ items: [stat("s1", "One"), stat("s2", "Two")] })
+    );
+  }
+
+  const extensionOf = (title: string) =>
+    screen
+      .getByRole("group", { name: title })
+      .querySelector("[data-widget-extension]")
+      ?.getAttribute("data-widget-extension") ?? "";
+
+  const registered = (extension: string) =>
+    fx.root?.registry?.getExtension(extension) !== undefined;
+
+  it("releases the widgets of a board the viewer left for another one, and registers them again on a return", async () => {
+    serveStats();
+    const view = render(
+      <FrontxBoard id="board-l" read={readOf(["s1"])} range={undefined} />,
+      { wrapper }
+    );
+    await waitFor(() => expect(statText("One")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+    const one = extensionOf("One");
+    expect(registered(one)).toBe(true);
+
+    view.rerender(
+      <FrontxBoard id="board-m" read={readOf(["s2"])} range={undefined} />
+    );
+    await waitFor(() => expect(statText("Two")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+    const two = extensionOf("Two");
+    await waitFor(() => expect(registered(one)).toBe(false));
+    view.unmount();
+
+    render(
+      <FrontxBoard id="board-l" read={readOf(["s1"])} range={undefined} />,
+      { wrapper }
+    );
+    await waitFor(() => expect(statText("One")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+    await waitFor(() => expect(registered(two)).toBe(false));
+    expect(registered(extensionOf("One"))).toBe(true);
+  }, 20_000);
+
+  it("releases the widgets of a board the viewer left when its cells leave in the same commit as the switch back to a board shown before", async () => {
+    serveStats();
+    const view = render(
+      <FrontxBoard id="board-sm" read={readOf(["s2"])} range={undefined} />,
+      { wrapper: oneClient() }
+    );
+    await waitFor(() => expect(statText("Two")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+    view.rerender(
+      <FrontxBoard id="board-sl" read={readOf(["s1"])} range={undefined} />
+    );
+    await waitFor(() => expect(statText("One")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+    const one = extensionOf("One");
+
+    view.rerender(
+      <FrontxBoard id="board-sm" read={readOf(["s2"])} range={undefined} />
+    );
+    await waitFor(() => expect(statText("Two")).toMatch(/: 1$/), {
+      timeout: 8000,
+    });
+
+    await waitFor(() => expect(registered(one)).toBe(false));
   }, 20_000);
 });
 
