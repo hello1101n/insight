@@ -24,22 +24,8 @@ pub struct GatewayClaims {
     pub sid: String,
     pub iss: String,
     pub aud: String,
-    pub iat: u64,
-    pub exp: u64,
-    pub jti: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpAccessClaims {
-    pub sub: String,
-    pub tenant_id: Uuid,
-    #[serde(with = "space_delimited")]
-    pub roles: Vec<String>,
-    pub sub_type: String,
-    pub sid: String,
-    pub iss: String,
-    pub aud: String,
-    pub scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
@@ -148,13 +134,6 @@ impl KeyStore {
             .context("sign gateway JWT")
     }
 
-    pub fn sign_mcp_access_token(&self, claims: &McpAccessClaims) -> anyhow::Result<String> {
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.current.kid.clone());
-        toolkit_security::jwt::encode(&header, claims, &self.current.signing)
-            .context("sign MCP access token")
-    }
-
     #[cfg(test)]
     pub(crate) fn from_pem_for_test(current_pem: &str) -> anyhow::Result<Self> {
         Ok(Self {
@@ -164,7 +143,7 @@ impl KeyStore {
     }
 
     #[cfg(test)]
-    fn verify(&self, token: &str, audience: &str) -> anyhow::Result<GatewayClaims> {
+    pub(crate) fn verify(&self, token: &str, audience: &str) -> anyhow::Result<GatewayClaims> {
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_audience(&[audience]);
         validation.validate_exp = true;
@@ -222,6 +201,7 @@ mod tests {
             sid: "sid-xyz".to_owned(),
             iss: "http://gateway.local".to_owned(),
             aud: "internal-services".to_owned(),
+            scope: None,
             iat: 1_000,
             exp: 4_000_000_000,
             jti: "jti-1".to_owned(),

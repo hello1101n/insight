@@ -38,14 +38,40 @@ Leave `global.mcp.enabled` and `global.mcp.publicUrl` unchanged.
 
 Inherit gateway route defaults. A custom `gateway.gateway.routes` list replaces
 the complete default list and must explicitly include `/api/sql/query` with
-`auth: instance_token`, upstream `http://{{ .Release.Name }}-analytics:8086`,
-`timeoutMs: 40000`, and `sqlApiOnly: true`.
+`auth: api_token`, upstream `http://{{ .Release.Name }}-analytics:8086`,
+`timeoutMs: 40000`, and `sqlApiOnly: true`. It must also keep `/api/authenticator`
+with `stripPrefix: true`.
 
 For Docker Compose, set `SQL_API_ENABLED=true`, `SQL_API_TOKEN`, and
 `CLICKHOUSE_MCP_PASSWORD` in your untracked environment file. Restart analytics
 after changing the token. In Kubernetes, update the token Secret and roll the
 analytics Deployment: environment-injected secrets are read only at startup.
 During a rolling rotation, old and new pods may temporarily accept different tokens.
+
+## Personal tokens
+
+A tenant admin can use a personal token in place of the instance token. The
+instance token continues to work. A personal token gives the same SQL access as
+the instance token.
+
+An admin opens **API tokens** in the account menu and creates a token with a
+name and a lifetime of 1 to 365 days. The dialog shows the token one time only.
+Each admin sees and revokes only their own tokens. The list shows a hint for
+each token, for example `iapi_v1_0190ab******k3Fq`: the start and the end of the
+token.
+
+The authenticator stores the tokens in MariaDB. Set its `database_url`. The
+authenticator does not start without it. MariaDB keeps a PBKDF2 hash of each
+token, never the token.
+`docs/components/backend/authenticator/openapi.json` has the contract of
+`/api/authenticator/v1/api-tokens`. The list uses the gears page contract:
+`limit` or `$top`, `cursor` or `$skiptoken`, and `page_info` in the answer.
+The default and the maximum page size is the gears `max_top`, 1000.
+
+A token stops working when it expires, when its owner revokes it, or when its
+owner loses the admin role. A revoke deletes the token at once. The audit event
+keeps the reason. An expired token stays in the list until its owner revokes it.
+Two tokens of one admin can have the same name.
 
 ## Query
 
@@ -91,8 +117,8 @@ no-store`. Database details and the token are not returned in errors.
 
 ## Access scope
 
-The instance token grants all SQL explorer access, not access on behalf of an
-individual user. There are no personal role checks, per-user revocation, or
-automatic tenant-row filters on this endpoint. Distribute it only to trusted
-operators authorized to access the entire allowed dataset, and require HTTPS.
-Revoke access by rotating the token or disabling `global.sqlApi.enabled`.
+The instance token and a personal token give access to all SQL explorer data of
+the installation. There are no automatic tenant-row filters on this endpoint.
+Give a token only to operators authorized to access the entire allowed dataset.
+To revoke the instance token, rotate it or disable
+`global.sqlApi.enabled`.

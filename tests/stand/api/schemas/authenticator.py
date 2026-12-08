@@ -28,9 +28,58 @@ Two consequences worth knowing while it stays this small:
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ApiTokenEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_at: str
+    expires_at: str
+    hint: str
+    label: str
+    token_id: str
+
+
+class ApiTokenRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    label: str
+    lifetime_days: int = Field(..., ge=1, le=365)
+
+
+class CreatedApiToken(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_at: str
+    expires_at: str
+    hint: str
+    label: str
+    token: str = Field(..., description='Shown in this response only; the service keeps its hash.')
+    token_id: str
+
+
+class PageInfo(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    limit: int = Field(..., ge=0)
+    next_cursor: str | None = None
+    prev_cursor: str | None = None
+
+
+class PageApiTokenEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[ApiTokenEntry]
+    page_info: PageInfo
 
 
 class Problem(BaseModel):
@@ -47,3 +96,16 @@ class Problem(BaseModel):
     title: str
     trace_id: str | None = None
     type: str
+
+
+class RevokeReason(StrEnum):
+    no_longer_needed = 'no_longer_needed'
+    superseded = 'superseded'
+    key_compromise = 'key_compromise'
+
+
+class RevokeApiTokenRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reason: RevokeReason

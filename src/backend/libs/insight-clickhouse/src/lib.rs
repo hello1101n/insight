@@ -4,6 +4,7 @@ mod coordination;
 pub mod ddl;
 pub mod error;
 pub mod missing_relation;
+mod probe;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -17,6 +18,8 @@ pub use error::Error;
 pub use missing_relation::MissingRelation;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
+
+use std::num::NonZeroU64;
 
 use clickhouse::Client as ChClient;
 use toolkit_security::SecurityContext;
@@ -81,6 +84,17 @@ impl Client {
             q = q.with_setting("max_memory_usage", max_memory_bytes.to_string());
         }
         q
+    }
+
+    /// Returns an unscoped read of system tables for a background poll. It
+    /// fails when a replica it names is unreachable, and the server stops it
+    /// after `limit_secs`. Wait on it for longer than `limit_secs`.
+    pub fn system_probe(&self, sql: &str, limit_secs: NonZeroU64) -> clickhouse::query::Query {
+        let mut query = self.system_query(sql);
+        for (name, value) in probe::settings(limit_secs) {
+            query = query.with_setting(name, value);
+        }
+        query
     }
 
     /// Returns an unscoped query whose answer includes every row a
@@ -497,6 +511,28 @@ mod tests {
         let sent = bounds_sent(|url| Config::new(url, "insight").without_query_bounds()).await?;
 
         assert_eq!(sent, [None, None, None]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_probe_stops_at_its_own_limit_and_fails_without_a_replica()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::start().await?;
+        let client = Client::new(Config::new(capture.url(), "insight"));
+
+        client
+            .system_probe("SELECT id FROM t", NonZeroU64::MIN)
+            .fetch_all::<IdRow>()
+            .await?;
+
+        let received = capture.received();
+        let [probe] = received.as_slice() else {
+            return Err(format!("expected one request, got {}", received.len()).into());
+        };
+        assert_eq!(probe.pair("max_execution_time"), Some("1"));
+        assert_eq!(probe.pair("skip_unavailable_shards"), Some("0"));
+        assert_eq!(probe.pair("max_threads"), Some("4"));
+        assert_eq!(probe.pair("max_memory_usage"), Some("1610612736"));
         Ok(())
     }
 
