@@ -7,7 +7,7 @@ description: >
   breakdown value is unique to the rows it should contain and no two
   classifications can be confused.
 
-  Classifier precedence pinned (vendored > test > docs > config > code):
+  Classifier precedence pinned (vendored > test > docs > config > code > other):
     * node_modules/pkg/x.test.js  — vendored, although its name says test
     * Cargo.lock                  — vendored, although lockfiles look like config
     * tests/fixture.yaml          — test, although .yaml looks like config
@@ -15,7 +15,7 @@ description: >
     * docs/guide.md               — docs
     * config.yaml                 — config
     * src/app.rs, src/new.rs, src/gone.rs, src/feature.rs — code
-    * assets/logo.png             — a binary file: the proxy reports no line
+    * assets/logo.png             — other, and a binary file: the proxy reports no line
       counts (null), so it contributes 0 lines, not null, and does not blank
       the commit
 
@@ -26,7 +26,7 @@ description: >
   commit (non-default): +9 / −4 on one code file. Totals +164 / −111.
 
   Per category (added/removed): code 22/37, test 11/1, docs 7/3, config 4/0,
-  vendored 120/70. Per change type: modified 46/29, added 115/51, renamed 3/1,
+  vendored 120/70, other 0/0. Per change type: modified 46/29, added 115/51, renamed 3/1,
   removed 0/30. Per extension: rs 27/38, yaml 10/0 (spans test AND config).
   Per branch scope: default 155/107, other 9/4 — and git.code_lines reads 22,
   the code category alone, so vendored lines never reach it.

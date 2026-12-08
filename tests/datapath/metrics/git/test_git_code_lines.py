@@ -1,8 +1,8 @@
 """Lines added to files the classifier calls code, and nothing else.
 
-Tests, configuration, documentation and vendored content are all excluded, so what this
-metric measures is decided entirely by where the classifier draws its lines. Precedence
-runs vendored, test, docs, config, code, and a path answering to two rules answers to the
+Tests, configuration, documentation, vendored and other content are all excluded, so what
+this metric measures is decided entirely by where the classifier draws its lines. Precedence
+runs vendored, test, docs, config, code, other, and a path answering to two rules answers to the
 earlier one. Because the metric is binary it cannot itself tell docs from config, so that
 one claim is asserted on the unclassified total's category split in the same request.
 """
@@ -22,7 +22,7 @@ REPOSITORY = "git-test:acme/codelines"
 
 
 def test_only_code_paths_reach_the_metric_and_docs_outranks_config(spec: SpecRun) -> None:
-    """24 of 130 lines are code. The category split says where the other 106 went, and
+    """24 of 143 lines are code. The category split says where the other 119 went, and
     `docs/settings.yaml` is the load-bearing row: `.yaml` answers to the config rule too,
     so 47 under docs with no config row at all is the only place that order is visible."""
     r = spec.call(
@@ -56,9 +56,9 @@ def test_only_code_paths_reach_the_metric_and_docs_outranks_config(spec: SpecRun
         entity_id=ERIN,
         dimensions={"key": "repository", "value": REPOSITORY},
     ).equals(value=24)
-    r.row("git.lines_added", "period", entity_id=ERIN).equals(value=130)
+    r.row("git.lines_added", "period", entity_id=ERIN).equals(value=143)
 
-    for category, added in (("code", 24), ("test", 59), ("docs", 47)):
+    for category, added in (("code", 24), ("test", 59), ("docs", 47), ("other", 13)):
         r.row(
             "git.lines_added",
             "breakdown",
@@ -169,7 +169,7 @@ def test_an_extension_gathers_every_code_file_sharing_it(spec: SpecRun) -> None:
         ).equals(value=lines)
 
     extensions = r.breakdown("git.code_lines")
-    for absent in ("yaml", "kt", "md", "ts"):
+    for absent in ("yaml", "kt", "md", "ts", "json"):
         assert not some(extensions, dimensions={"key": "file_extension", "value": absent}), (
             f"every {absent} file here is classified out of the metric"
         )

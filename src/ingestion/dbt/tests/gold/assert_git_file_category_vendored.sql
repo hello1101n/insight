@@ -27,8 +27,18 @@ WITH fixtures AS (
             ('lib/vendorize.py', 'code'),
             ('src/building_blocks/x.js', 'code'),
             ('README.md', 'docs'),
+            ('src/pages/intro.mdx', 'docs'),
             ('config/settings.yaml', 'config'),
-            ('tests/test_main.py', 'test')
+            ('tests/test_main.py', 'test'),
+            ('src/lib.c++', 'code'),
+            ('src/App.TSX', 'code'),
+            ('db/schema.sql', 'code'),
+            ('data/fixture.json', 'other'),
+            ('notes.txt', 'other'),
+            ('Makefile', 'other'),
+            ('notebooks/analysis.ipynb', 'other'),
+            ('logs/app.log.1', 'other'),
+            ('man/tool.9', 'other')
         ]) AS row
     )
 )
