@@ -120,7 +120,8 @@ vars:
     - '(^|/)mix\\.lock$'
     - '(^|/)flake\\.lock$'
 
-  # Written by scripts/ci/git_code_path_patterns.py from GitHub Linguist v9.8.1. Change the script, not this list.
+  # Extensions of the GitHub Linguist v9.8.1 programming and markup languages, without .ipynb and .1-.9.
+  # Linguist: MIT License, Copyright (c) 2017 GitHub, Inc.
   git_code_path_patterns:
     - '\\.1in$'
     - '\\.1m$'
