@@ -42,11 +42,9 @@ This tree owns the umbrella release and its application configuration.
   exists and is referenced by name (hence `inventory.yaml` lists them
   `enabled: false`). The one exception, the CI deploy credential, has its own
   [`credentials-runbook.md`](credentials-runbook.md).
-- `insight-db-creds` requires `clickhouse-sync-password` and
-  `clickhouse-{presentation,connectors,identity,reconcile}-password` with this
-  chart version: each service logs in to ClickHouse as its own user.
-  Generate each password once as 32 hex characters (`openssl rand -hex 16`).
-  The upgrade stops at render if a key is missing.
+- `insight-db-creds` must hold every key that
+  [INFRA.md lists](INFRA.md#bootstrap-steps-that-are-not-a-helm-install) under
+  *Secrets created outside the release*. The upgrade stops at render if one is missing.
 - **A change merged here reaches a published stand at merge speed.** No staging
   step. Review accordingly.
 
