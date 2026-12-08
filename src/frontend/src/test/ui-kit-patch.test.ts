@@ -30,10 +30,11 @@ const tokenOf = (declarations: string, declaration: RegExp) =>
   String(declaration.exec(declarations)?.[1]);
 
 function readChunk(component: string): string {
-  const name = readdirSync(path.join(KIT, "chunks")).find(
+  const folder = path.join(KIT, "chunks", "components", component);
+  const name = readdirSync(folder).find(
     (file) => file.startsWith(`${component}.`) && file.endsWith(".css")
   );
-  return readFileSync(path.join(KIT, "chunks", String(name)), "utf8");
+  return readFileSync(path.join(folder, String(name)), "utf8");
 }
 
 function luminance(hex: string): number {

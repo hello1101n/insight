@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DurationUnit } from "@/api/custom-client";
 
+import { formatValue } from "../../../vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/widgets/src/format";
 import { durationText } from "./duration";
 
 describe("durationText", () => {
@@ -20,7 +21,6 @@ describe("durationText", () => {
     expect(durationText(value, unit)).toBe(text);
   });
 
-  // INVARIANT: these are the cases of the FrontX compound duration with compound_max h, so a dialog and a chart write one text.
   it.each<[number, DurationUnit, string]>([
     [52, "h", "52h"],
     [16_078.5, "h", "16,078h 30m"],
@@ -31,10 +31,20 @@ describe("durationText", () => {
     [86_400, "s", "24h"],
     [0.25, "s", "250ms"],
     [-90, "min", "-1h 30m"],
+    [3570, "s", "59m 30s"],
+    [3599.6, "s", "1h"],
+    [59.5, "min", "59m 30s"],
   ])(
-    "writes %d %s in hours at most, never in days: %s",
+    "writes %d %s in hours at most, never in days, as a FrontX chart does: %s",
     (value, unit, text) => {
+      const chart = formatValue(
+        value,
+        { value_type: "duration", unit, compound: true, compound_max: "h" },
+        "en"
+      );
+
       expect(durationText(value, unit)).toBe(text);
+      expect(chart).toBe(text);
     }
   );
 });

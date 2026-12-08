@@ -659,12 +659,16 @@ function scatter(
             series: [{ name: name(widget.y), type: "scatter" }],
             legend_position: "none",
           }
-        : { unlisted_type: "scatter", legend_position: "bottom" }),
+        : {
+            series_default: { type: "scatter" },
+            legend_position: "bottom",
+          }),
       // INVARIANT: the FrontX scatter tooltip names x by the x axis label, and "x" without one.
       x_axis: {
         type: "value",
         label: name(widget.x),
-        ...formatted(xFormat),
+        // INVARIANT: FrontX writes x ticks in compact notation ("1K") only when x has a format.
+        ...formatted(xFormat ?? { value_type: "number" }),
         ...tickSteps(xFormat),
       },
       y_axis: { type: "value", label: name(widget.y), ...tickSteps(format) },
@@ -784,12 +788,14 @@ function drawn(
           { ...lines, ...values }
         );
       }
+      const area = widget.type === "area";
       return seriesPerValue({ ...widget, series: widget.series }, name, shown, {
         ...lines,
-        unlisted_type: widget.type,
-        ...(widget.type === "area"
-          ? { unlisted_stack_group: widget.series, ...values }
-          : {}),
+        series_default: {
+          type: widget.type,
+          ...(area ? { stack_group: widget.series } : {}),
+        },
+        ...(area ? values : {}),
       });
     }
     case "bar": {
@@ -835,7 +841,7 @@ function drawn(
           shown,
           {
             ...render,
-            unlisted_stack_group: widget.series,
+            series_default: { stack_group: widget.series },
             stack_labels: "total",
           }
         );
@@ -962,11 +968,7 @@ function widgetCell(
     return {
       size,
       height: tall ? "high" : "low",
-      widget: {
-        ...instance("cell"),
-        title_overflow: "truncate",
-        subtitle_overflow: "truncate",
-      },
+      widget: { ...instance("cell"), title_overflow: "truncate" },
     };
   }
   return {
@@ -991,7 +993,7 @@ const UNKNOWN = plain("Unknown widget type.");
 function noteCell(
   dashboard: string,
   key: string,
-  render: { body: string; tone?: "destructive" },
+  render: { body: string; tone?: "danger" },
   title?: string
 ): DashboardCell {
   return {
@@ -1020,7 +1022,7 @@ function proseCells(
       frame: false,
       widget: {
         id: markdownId(`${dashboard}/${key}`),
-        render,
+        render: { ...render, text_width: "reading" },
       },
     },
   ];
@@ -1099,7 +1101,7 @@ export function frontxBoard(
 
     const widget = byId.get(item.widget);
     if (!widget) {
-      return [noteCell(id, key, { body: GONE, tone: "destructive" })];
+      return [noteCell(id, key, { body: GONE, tone: "danger" })];
     }
 
     const shape = drawn(
@@ -1142,7 +1144,13 @@ export function frontxBoard(
     id: dashboardId,
     title: read.body.title || read.name,
     // INVARIANT: Insight draws two medium cells in a row, and a flexible grid packs three.
-    layout: { cells, flexible: false },
+    layout: {
+      cells,
+      flexible: false,
+      description_display: "badge",
+      narrow_actions: "title_row",
+      badge_width: "whole",
+    },
   };
 
   return {

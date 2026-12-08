@@ -32,7 +32,7 @@
             "title": {
               "type": "string",
               "minLength": 1,
-              "description": "The widget instance's title, when it has one: the widget names itself by it for assistive technology. The root still draws it in the cell frame."
+              "description": "The widget instance's title. The root sends it with the spaces at its ends trimmed, and only when that leaves a character; the schema checks only that it is not empty. The widget names itself by it, trimmed, for assistive technology, and keeps its own name when it has nothing but spaces. Like the widget base title it has no length limit. The root still draws the title in the cell frame."
             },
             "value_format": {
               "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
@@ -41,7 +41,8 @@
             "empty_text": {
               "type": "string",
               "minLength": 1,
-              "description": "Data widget only: the widget instance's empty_text, which the widget shows in its empty state."
+              "maxLength": 160,
+              "description": "Data widget only: the widget instance's empty_text, as written in the served file. The widget shows it in its empty state in place of its own No data to show, and its own text when it holds nothing visible (only spaces or invisible characters)."
             },
             "data": {
               "$ref": "gts://gts.frontx.dashboard.widget_data.widget_data.v1~",

@@ -400,9 +400,10 @@ const GIT_CATEGORY_NOTES = [
   "Every file gets one category, from its path — the first rule that matches wins.",
   "Vendored / Generated — dependency folders, build output, minified and generated files, lockfiles.",
   "Tests — files named *.test.* or *.spec.*, and anything under test/, tests/ or __tests__/.",
-  "Documentation — .md, .rst and .adoc files, and anything under docs/.",
+  "Documentation — .md, .mdx, .rst and .adoc files, and anything under docs/.",
   "Configuration — .yaml, .toml, .cfg and .ini files, and lockfiles not already counted as generated.",
-  "Code — whatever the other categories did not claim.",
+  "Code — source files in a programming or markup language, such as .py, .ts and .rs.",
+  "Other — every file that no rule above matches, such as .json, .csv, .txt, .ipynb and files with no extension.",
 ] as const;
 
 export const IN_FLIGHT_LENS = "Work in flight";

@@ -13,7 +13,6 @@ ref=$2
 
 frontend=$(cd "$(dirname "$0")/.." && pwd)
 dest="$frontend/vendor/gears-frontx-templates"
-# The widget bundle build imports template-shell/src/build/mf-gts.ts by a relative path.
 paths=(
   LICENSE
   NOTICE
@@ -21,7 +20,6 @@ paths=(
   template-dashboard/package-lock.json
   template-dashboard/src-app/mfe_packages/dashboard
   template-dashboard/src-app/mfe_packages/widgets
-  template-shell/src/build/mf-gts.ts
 )
 
 work=$(mktemp -d)

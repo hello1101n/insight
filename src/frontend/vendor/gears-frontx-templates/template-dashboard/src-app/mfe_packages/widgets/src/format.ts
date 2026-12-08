@@ -2,38 +2,47 @@ import { intlLocaleOf, type ValueFormat } from '@gears-frontx/frontx-dashboard-r
 
 const UNIT: Record<string, Intl.NumberFormatOptions['unit']> = { ms: 'millisecond', s: 'second', min: 'minute', h: 'hour', d: 'day' };
 
-const UNIT_MS = { ms: 1, s: 1_000, min: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+export const UNIT_MS = { ms: 1, s: 1_000, min: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
-type DurationUnit = keyof typeof UNIT_MS;
+export type DurationUnit = keyof typeof UNIT_MS;
 
 type DurationPart = readonly [amount: number, unit: DurationUnit];
 
-type CompoundFrom = Exclude<DurationUnit, 'ms'>;
+/**
+ * The unit of a value format that writes a compound duration, null when it does not: a compound duration rounds every
+ * part to a whole unit, so a value axis that shows it draws whole ticks of this unit, as `max_decimals` 0 draws them.
+ */
+export function compoundDurationUnitOf(format: ValueFormat | undefined): DurationUnit | null {
+  return format?.value_type === 'duration' && format.compound === true && Object.hasOwn(UNIT_MS, format.unit) ? format.unit : null;
+}
 
-// INVARIANT: a part shows at the precision of the part after it, so a compound duration has at most two parts.
-const PARTS: readonly (readonly [part: DurationUnit, next: DurationUnit | null])[] = [
-  ['d', 'h'],
-  ['h', 'min'],
-  ['min', 's'],
-  ['s', null],
+// A part shows at the precision of the part after it, so a compound duration has at most two parts. A part is used
+// only when the value reaches it at `reach`, the precision of the smaller parts that would show it otherwise.
+const PARTS: readonly (readonly [part: DurationUnit, next: DurationUnit | null, reach: DurationUnit])[] = [
+  ['d', 'h', 'min'],
+  ['h', 'min', 's'],
+  ['min', 's', 's'],
+  ['s', null, 'ms'],
 ];
 
 /**
  * A duration in `unit` as its two largest whole parts, the first one signed: 52 h is 2 d and 4 h, and 59.6 s carries
- * to 1 min. No part is larger than `max`: 52 h up to h is 52 h. Below one second it is whole milliseconds, and a value
- * that rounds to no millisecond is 0 in its own unit. Null when the value in milliseconds is beyond the largest number.
+ * to 1 min, while 23.5 h, short of a day in minutes, is 23 h and 30 min. No part is larger than `max`: 52 h up to h is
+ * 52 h. Below one second it is whole milliseconds, and a value that rounds to no millisecond is 0 in its own unit.
+ * Null when the value in milliseconds is beyond the largest number.
  */
-function durationPartsOf(value: number, unit: DurationUnit, max: CompoundFrom = 'd'): DurationPart[] | null {
+function durationPartsOf(value: number, unit: DurationUnit, max: Exclude<DurationUnit, 'ms'> = 'd'): DurationPart[] | null {
   const ms = Math.abs(value) * UNIT_MS[unit];
   if (!Number.isFinite(ms)) return null;
   if (Math.round(ms) === 0) return [[0, unit]];
 
   const sign = Math.sign(value);
-  for (const [part, next] of PARTS.slice(PARTS.findIndex(([largest]) => largest === max))) {
+  for (const [part, next, reach] of PARTS.slice(PARTS.findIndex(([largest]) => largest === max))) {
     const size = UNIT_MS[part];
+    if (Math.round(ms / UNIT_MS[reach]) * UNIT_MS[reach] < size) continue;
+
     const step = UNIT_MS[next ?? part];
     const rounded = Math.round(ms / step) * step;
-    if (rounded < size) continue;
 
     const whole = Math.floor(rounded / size);
     const rest = Math.round((rounded - whole * size) / step);
@@ -43,37 +52,21 @@ function durationPartsOf(value: number, unit: DurationUnit, max: CompoundFrom = 
 }
 
 /**
- * A duration in `unit` as `from` and the part after it only, rounded to the part after it: 16078.5 h from h is
- * 16078 h and 30 min, and 50 s from min is 1 min. A part of 0 is left out, and a value that rounds to none of the
- * part after it is 0 of that part. Null when the value in milliseconds is beyond the largest number.
- */
-function durationPartsFrom(value: number, unit: DurationUnit, from: CompoundFrom): DurationPart[] | null {
-  const ms = Math.abs(value) * UNIT_MS[unit];
-  if (!Number.isFinite(ms)) return null;
-
-  const next = PARTS.find(([part]) => part === from)?.[1] ?? null;
-  const step = UNIT_MS[next ?? from];
-  const rounded = Math.round(ms / step) * step;
-  const whole = Math.floor(rounded / UNIT_MS[from]);
-  const rest = Math.round((rounded - whole * UNIT_MS[from]) / step);
-  const sign = Math.sign(value);
-  if (whole === 0) return next ? [[rest === 0 ? 0 : sign * rest, next]] : [[0, from]];
-  return rest > 0 && next ? [[sign * whole, from], [rest, next]] : [[sign * whole, from]];
-}
-
-/**
- * Duration parts as the host language lists units in their narrow form, such as 2d 4h in English. A part has no
- * group separator, except the first part of a duration from a fixed part or up to a largest part, whose count can run
- * past a thousand.
+ * Duration parts as the host language lists units in their narrow form, such as 2d 4h in English. A part has no group
+ * separator, except the first part of a duration up to a largest part (`grouped`), whose count can run past a thousand.
  */
 function formatDurationParts(parts: DurationPart[], locale: string, grouped = false): string {
   const texts = parts.map(([amount, unit], index) => new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[unit], unitDisplay: 'narrow', useGrouping: grouped && index === 0 }).format(amount));
   return new Intl.ListFormat(locale, { type: 'unit', style: 'narrow' }).format(texts);
 }
 
-/** The Intl options of a value format; `decimals` fixes the fraction digits of every value type. */
+/**
+ * The Intl options of a value format; `decimals` fixes the fraction digits of every value type, and `max_decimals`
+ * caps them with a least of none, so each value shows only the digits it needs.
+ */
 function optionsOf(format: ValueFormat | undefined): Intl.NumberFormatOptions {
-  const digits = format?.decimals === undefined ? {} : { minimumFractionDigits: format.decimals, maximumFractionDigits: format.decimals };
+  const most = format?.decimals ?? format?.max_decimals;
+  const digits = most === undefined ? {} : { minimumFractionDigits: format?.decimals ?? 0, maximumFractionDigits: most };
   if (format?.value_type === 'percent') return { style: 'percent', maximumFractionDigits: 2, ...digits };
   if (format?.value_type === 'duration' && Object.hasOwn(UNIT, format.unit)) return { style: 'unit', unit: UNIT[format.unit], ...digits };
   if (format?.value_type === 'currency') return { style: 'currency', currency: format.currency, ...digits };
@@ -152,16 +145,33 @@ export function formatShare(formatter: Intl.NumberFormat, share: number): string
  */
 export function formatValue(value: number | null | undefined, format: ValueFormat | undefined, locale: string, notation?: 'standard' | 'compact'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '';
-  const compound = format?.value_type === 'duration' && format.compound && Object.hasOwn(UNIT_MS, format.unit) ? format : null;
-  const from = compound?.compound_from;
-  const max = compound?.compound_max;
-  const parts = compound ? (from ? durationPartsFrom(value, compound.unit, from) : durationPartsOf(value, compound.unit, max)) : null;
-  if (parts) return formatDurationParts(parts, intlLocaleOf(locale), from !== undefined || max !== undefined);
+  const compoundUnit = compoundDurationUnitOf(format);
+  const max = format?.value_type === 'duration' && format.compound === true ? format.compound_max : undefined;
+  const parts = compoundUnit ? durationPartsOf(value, compoundUnit, max) : null;
+  if (parts) return formatDurationParts(parts, intlLocaleOf(locale), max !== undefined);
   const formatter = new Intl.NumberFormat(intlLocaleOf(locale), { ...optionsOf(format), notation });
   const shown = format?.value_type === 'percent' ? formatShare(formatter, value) : formatter.format(value);
   const text = shown === formatter.format(-0) ? formatter.format(0) : shown;
   // A no-break space keeps the unit word on the number's line.
   return format?.value_type === 'number' && format.unit_label ? `${text} ${format.unit_label}` : text;
+}
+
+/**
+ * A change of a percent value in percentage points, as a number for the host language with no unit: `share` is the
+ * difference of two shares (-0.032 is -3.2 points), snapped like every share. The fraction digits are those of the
+ * value's own percent format, built from the same options: `decimals` fixes them, `max_decimals` caps them with a least
+ * of none, and without either a change shows up to 2, so the points round exactly as the headline beside them (12.8%
+ * against 16% is -3.2; with `decimals` or `max_decimals` 0, -3). A text that shows as zero carries no sign, as in
+ * `formatValue`. Empty for a change that is not finite.
+ */
+export function formatPoints(share: number, format: ValueFormat | undefined, locale: string): string {
+  const points = percentOfShare(share);
+  if (!Number.isFinite(points)) return '';
+  const { style: _percent, ...digits } = optionsOf({ ...format, value_type: 'percent' } as ValueFormat);
+  const formatter = new Intl.NumberFormat(intlLocaleOf(locale), digits);
+  // A decimal string, which Intl reads exactly (see formatShare); the project's lib (ES2022) types only numbers.
+  const shown = formatter.format(String(points) as unknown as number);
+  return shown === formatter.format(-0) ? formatter.format(0) : shown;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { ServedAnswer, ServedFile } from '../contract';
 import { RequestFailure, withTimeout } from './host';
-import { escapeControls } from './register';
+import { CANNOT_SHOW, escapeControls, firstLineOf } from './register';
 
 /** How long one part may take: a part that does not answer in time is left out, so the healthy parts still arrive within the served file's own 30 s. */
 export const PART_TIMEOUT_MS = 10_000;
@@ -46,7 +46,7 @@ async function readJson(url: URL, signal: AbortSignal): Promise<unknown> {
   try {
     response = await fetch(url, { signal });
   } catch (error) {
-    throw new RequestFailure(`network error for ${url.href}: ${String(error)}`);
+    throw new RequestFailure(`network error for ${url.href}: ${firstLineOf(error, CANNOT_SHOW)}`);
   }
   if (!response.ok) throw new RequestFailure(`${url.href} answered ${response.status}`);
   try {
@@ -95,7 +95,7 @@ export async function loadWidgetParts(listUrl: string, signal: AbortSignal, base
       } catch (error) {
         if (signal.aborted) throw error;
         // The address comes from the served list, so a line break in it would fake another console line.
-        console.error(`[dashboard] ${escapeControls(`the widget part ${at?.href ?? address} is left out: ${error instanceof Error ? error.message : String(error)}`)}`);
+        console.error(`[dashboard] ${escapeControls(`the widget part ${at?.href ?? address} is left out: ${error instanceof Error ? error.message : firstLineOf(error, CANNOT_SHOW)}`)}`);
         return undefined;
       }
     }),

@@ -122,7 +122,7 @@ whoever opened the request (#3197). A request the source names neither
 for is excluded, and an account nothing has bound stays unresolved
 rather than reaching some other person (honest absence). File classification
 for unified measures lives in the shared gold macro
-`dbt/macros/git_file_category.sql` (`vendored | code | test | config | docs`),
+`dbt/macros/git_file_category.sql` (`vendored | test | docs | config | code | other`),
 computed at read time so taxonomy changes apply retroactively. `vendored`
 (machine-produced deps/build/generated output, matched by the shared
 `git_vendored_path_patterns` var) is excluded from the `code_lines_added`
