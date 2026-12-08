@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Pinned-tenant contract guard (ADR-0003, insight#2196).
+"""Tenant contract guard: one Keycloak realm per tenant (ADR-0003, #4455).
 
-The tenant is ALWAYS the pinned per-registration value (a user attribute
-stamped by each IdP mapper); an IdP's own tenancy assertions are never
-consulted, and group-sourced tenants are rejected by policy. Imports the
-canonical broker realm into a throwaway Keycloak and asserts:
+Static part: every committed env realm file and every realm the chart renders
+from two-tenants.values.yaml passes realm_contract.realm_violations, and the
+check refuses the broken realms that broken_realms() builds.
 
-1. clean baseline            -> the canonical realm ships zero tenant groups
-2. no pinned attribute       -> token carries NO tenant_id (fail closed)
-3. pinned attribute          -> token tenant_id == the pin, a single string
-4. tenant-bearing group      -> must NOT influence the token (no aggregation)
-                                AND the realm scan flags it as a violation
+Live part: boots quay.io/keycloak/keycloak, serves an upstream realm, imports
+the two rendered tenant realms (env placeholders substituted with synthetic
+values) and asserts:
 
-Requires docker and PyYAML. Boots quay.io/keycloak/keycloak, converts the
-canonical realm YAML to a realm representation (env placeholders substituted
-with synthetic values), creates it via the admin API, and evaluates example
-tokens. Exit 0 = contract holds.
+1. issuer per host    -> each realm advertises https://<tenant host>/kc
+2. login page         -> lists every provider of its tenant and no other,
+                         and does not redirect to one provider
+3. one e-mail, two    -> sign-ins to A, B, A give one user per realm; each
+   tenants               token and user keeps the tenant of its realm
+4. no pin             -> token carries NO tenant_id (fail closed)
+5. tenant group       -> does not change the token; the realm scan flags it
+
+Requires docker, helm and PyYAML. Exit 0 = contract holds.
 """
 
 # ruff: noqa: T201  — stdout IS this script's CI report.
 
+import base64
+import copy
 import json
 import re
 import subprocess
@@ -28,35 +32,53 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
+from broker_browser import BrokerLoginError, Browser, Page
+from realm_contract import realm_violations
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-CANONICAL_REALM = REPO_ROOT / "deploy/gitops/environments/local/keycloak/realms/insight-broker.yaml"
+CHART = REPO_ROOT / "charts/insight"
+CHART_VALUES = CHART / "tests/values.yaml"
+TENANT_VALUES = Path(__file__).with_name("two-tenants.values.yaml")
 KC_IMAGE = "quay.io/keycloak/keycloak:26.7"
 KC_PORT = 18086
-BASE = f"http://127.0.0.1:{KC_PORT}"
+BASE = f"http://127.0.0.1:{KC_PORT}/kc"
 CONTAINER = "tenant-guard-kc"
 
 PLACEHOLDER = re.compile(r"\$\(env:([A-Za-z_][A-Za-z0-9_]*)\)")
 SYNTHETIC = {
     "INSIGHT_AUTHENTICATOR_CLIENT_SECRET": "guard-secret",
-    "INSIGHT_AUTHENTICATOR_REDIRECT_URI": "http://localhost/auth/callback",
-    "INSIGHT_TENANT_ID": "00000000-0000-0000-0000-00000000feed",
+    "TENANT_B_AUTHENTICATOR_CLIENT_SECRET": "guard-secret-b",
+    "GUARD_UPSTREAM_CLIENT_SECRET": "guard-upstream-secret",
 }
+UPSTREAM_USER = {"username": "alice", "email": "alice@example.com", "password": "guard-password"}
+TENANT_GROUP = "cccccccc-0000-4000-8000-00000000000c"
+OTHER_TENANT = "dddddddd-0000-4000-8000-00000000000d"
 
-TENANT_GROUP = "aaaaaaaa-0000-0000-0000-000000000001"
-TENANT_PIN = "cccccccc-0000-0000-0000-000000000003"
+Check = Callable[[str, bool, str], None]
 
 
-def sh(*args: str) -> None:
-    subprocess.run(args, check=True, capture_output=True)
+def sh(*args: str) -> str:
+    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+
+
+def render_tenant_realms() -> list[dict]:
+    sh("helm", "dependency", "build", str(CHART))
+    rendered = sh(
+        "helm", "template", "guard", str(CHART),
+        "--values", str(CHART_VALUES), "--values", str(TENANT_VALUES),
+        "--show-only", "templates/keycloak-tenant-realms.yaml",
+    )  # fmt: skip
+    configmap = yaml.safe_load(rendered)
+    return [yaml.safe_load(doc) for _, doc in sorted(configmap["data"].items())]
 
 
 def substitute(node):
     if isinstance(node, str):
-        return PLACEHOLDER.sub(lambda m: SYNTHETIC.get(m.group(1), f"missing-{m.group(1)}"), node)
+        return PLACEHOLDER.sub(lambda m: SYNTHETIC[m.group(1)], node)
     if isinstance(node, list):
         return [substitute(v) for v in node]
     if isinstance(node, dict):
@@ -64,38 +86,103 @@ def substitute(node):
     return node
 
 
+def broken_realms(realm: dict) -> dict[str, dict]:
+    """Realms the static check must refuse, each made from a valid one."""
+    alias = realm["identityProviders"][0]["alias"]
+
+    def mutate(change: Callable[[dict], None]) -> dict:
+        broken = copy.deepcopy(realm)
+        change(broken)
+        return broken
+
+    def pins(r: dict) -> list[dict]:
+        return [
+            m for m in r["identityProviderMappers"]
+            if m["identityProviderAlias"] == alias and m["identityProviderMapper"] == "hardcoded-attribute-idp-mapper"
+        ]  # fmt: skip
+
+    def drop_pin(r: dict) -> None:
+        r["identityProviderMappers"] = [m for m in r["identityProviderMappers"] if m not in pins(r)]
+
+    return {
+        "idp pins another tenant": mutate(lambda r: pins(r)[0]["config"].update({"attribute.value": OTHER_TENANT})),
+        "idp pins no tenant": mutate(drop_pin),
+        "idp pins the env tenant": mutate(
+            lambda r: pins(r)[0]["config"].update({"attribute.value": "$(env:INSIGHT_TENANT_ID)"})
+        ),
+        "realm declares no tenant": mutate(lambda r: r["attributes"].pop("insightTenantId")),
+        "tenant from an upstream claim": mutate(
+            lambda r: r["identityProviderMappers"].append(
+                {
+                    "name": "tenant-from-claim",
+                    "identityProviderAlias": alias,
+                    "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+                    "config": {"claim": "tid", "user.attribute": "tenant_id"},
+                }
+            )
+        ),
+        "login redirects to one provider": mutate(
+            lambda r: r.setdefault("authenticatorConfig", []).append(
+                {"alias": "redirect", "config": {"defaultProvider": alias}}
+            )
+        ),
+    }
+
+
+def static_checks(check: Check, tenant_realms: list[dict]) -> None:
+    for realm_file in sorted(REPO_ROOT.glob("deploy/gitops/environments/*/keycloak/realms/*.yaml")):
+        problems = realm_violations(yaml.safe_load(realm_file.read_text()))
+        check(f"static({realm_file.relative_to(REPO_ROOT)})", not problems, str(problems or "contract holds"))
+
+    for realm in tenant_realms:
+        problems = realm_violations(realm)
+        check(f"static(chart realm {realm['realm']})", not problems, str(problems or "contract holds"))
+
+    for case, broken in broken_realms(tenant_realms[0]).items():
+        problems = realm_violations(broken)
+        check(f"refuses({case})", bool(problems), str(problems or "accepted a broken realm"))
+
+
+def request(path: str, method: str = "GET", body=None, form: dict[str, str] | None = None, token: str | None = None):
+    headers = {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data = urllib.parse.urlencode(form).encode() if form else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(f"{BASE}{path}", method=method, headers=headers, data=data)
+    # URLs are module constants targeting the throwaway 127.0.0.1 Keycloak.
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = resp.read()
+        return json.loads(payload) if payload else None
+
+
 class Admin:
     def __init__(self) -> None:
-        self.token = self._call(
+        self.token = request(
             "/realms/master/protocol/openid-connect/token",
             method="POST",
-            raw=urllib.parse.urlencode(
-                {"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": "admin"}
-            ).encode(),
+            form={"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": "admin"},
         )["access_token"]
 
-    def _call(self, path: str, method: str = "GET", body=None, raw: bytes | None = None):
-        headers = {"Content-Type": "application/x-www-form-urlencoded" if raw else "application/json"}
-        if hasattr(self, "token"):
-            headers["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(
-            f"{BASE}{path}",
-            method=method,
-            headers=headers,
-            data=raw if raw is not None else (json.dumps(body).encode() if body is not None else None),
-        )
-        # URLs are module constants targeting the throwaway 127.0.0.1 Keycloak.
-        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            payload = resp.read()
-            return json.loads(payload) if payload else None
+    def call(self, path: str, method: str = "GET", body=None):
+        return request(path, method, body, token=self.token)
 
-    def realm(self, path: str, method: str = "GET", body=None):
-        return self._call(f"/admin/realms/insight-broker{path}", method, body)
+    def realm(self, realm: str, path: str, method: str = "GET", body=None):
+        return self.call(f"/admin/realms/{realm}{path}", method, body)
 
 
-def wait_for_keycloak(timeout_s: int = 180) -> None:
-    deadline = time.monotonic() + timeout_s
+def start_keycloak() -> None:
+    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
+    sh(
+        "docker", "run", "-d", "--name", CONTAINER,
+        "-p", f"127.0.0.1:{KC_PORT}:{KC_PORT}",
+        "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
+        "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=admin",
+        "-e", f"KC_HTTP_PORT={KC_PORT}",
+        "-e", "KC_HTTP_RELATIVE_PATH=/kc",
+        KC_IMAGE, "start-dev",
+    )  # fmt: skip
+    deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         try:
             # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected, python.lang.security.audit.insecure-transport.urllib.insecure-urlopen.insecure-urlopen
@@ -106,55 +193,190 @@ def wait_for_keycloak(timeout_s: int = 180) -> None:
     raise TimeoutError("Keycloak did not come up")
 
 
-def tenant_claim(admin: Admin, client_id: str, user_id: str):
-    token = admin.realm(f"/clients/{client_id}/evaluate-scopes/generate-example-id-token?userId={user_id}&scope=openid")
-    return token.get("tenant_id")
+def import_realms(admin: Admin, tenant_realms: list[dict]) -> None:
+    admin.call(
+        "/admin/realms",
+        "POST",
+        {
+            "realm": "upstream",
+            "enabled": True,
+            "users": [
+                {
+                    "username": UPSTREAM_USER["username"],
+                    "email": UPSTREAM_USER["email"],
+                    "firstName": "Alice",
+                    "lastName": "Example",
+                    "enabled": True,
+                    "emailVerified": True,
+                    "credentials": [{"type": "password", "value": UPSTREAM_USER["password"], "temporary": False}],
+                }
+            ],
+            "clients": [
+                {
+                    "clientId": "broker",
+                    "secret": SYNTHETIC["GUARD_UPSTREAM_CLIENT_SECRET"],
+                    "publicClient": False,
+                    "standardFlowEnabled": True,
+                    "redirectUris": ["*"],
+                }
+            ],
+        },
+    )
+    for realm in tenant_realms:
+        # The insight login theme ships with the chart's Keycloak, not with this image.
+        admin.call("/admin/realms", "POST", {k: v for k, v in substitute(realm).items() if k != "loginTheme"})
 
 
-def all_groups(admin: Admin) -> list[dict]:
-    groups, first, page = [], 0, 100
-    while True:
-        batch = admin.realm(f"/groups?first={first}&max={page}")
-        groups.extend(batch)
-        if len(batch) < page:
-            return groups
-        first += page
+def frontend(realm: dict) -> str:
+    return realm["attributes"]["frontendUrl"]
 
 
-def tenant_bearing_groups(admin: Admin) -> list[str]:
-    """Policy scan: NO group in the realm may carry a tenant_id attribute."""
-    offenders = []
-    for g in all_groups(admin):
-        detail = admin.realm(f"/groups/{g['id']}")
-        if (detail.get("attributes") or {}).get("tenant_id"):
-            offenders.append(g["name"])
-    return offenders
+def client_secret(realm: dict) -> str:
+    secret = next(c for c in realm["clients"] if c["clientId"] == "insight-authenticator")["secret"]
+    return substitute(secret)
 
 
-def registration_violations(realm_doc: dict) -> list[str]:
-    """Static contract on a realm file: every IdP registration must pin the
-    tenant (hardcoded mapper from the INSIGHT_TENANT_ID placeholder) and
-    stamp idp_sub; no group may carry a tenant_id attribute."""
-    problems = []
-    mappers = realm_doc.get("identityProviderMappers") or []
-    for idp in realm_doc.get("identityProviders") or []:
-        alias = idp.get("alias", "?")
-        mine = [m for m in mappers if m.get("identityProviderAlias") == alias]
-        pins = [
-            m
-            for m in mine
-            if m.get("identityProviderMapper") == "hardcoded-attribute-idp-mapper"
-            and (m.get("config") or {}).get("attribute") == "tenant_id"
-            and (m.get("config") or {}).get("attribute.value") == "$(env:INSIGHT_TENANT_ID)"
-        ]
-        if len(pins) != 1:
-            problems.append(f"idp '{alias}': expected exactly one INSIGHT_TENANT_ID pin mapper, found {len(pins)}")
-        if not any((m.get("config") or {}).get("user.attribute") == "idp_sub" for m in mine):
-            problems.append(f"idp '{alias}': no mapper stamps the idp_sub attribute")
-    for g in realm_doc.get("groups") or []:
-        if (g.get("attributes") or {}).get("tenant_id"):
-            problems.append(f"group '{g.get('name')}': carries a tenant_id attribute")
-    return problems
+def callback(realm: dict) -> str:
+    return next(c for c in realm["clients"] if c["clientId"] == "insight-authenticator")["redirectUris"][0]
+
+
+def login_page(browser: Browser, realm: dict) -> Page | str:
+    query = urllib.parse.urlencode(
+        {
+            "client_id": "insight-authenticator",
+            "redirect_uri": callback(realm),
+            "response_type": "code",
+            "scope": "openid",
+            # A repeat sign-in goes through the provider again, not through the realm session.
+            "prompt": "login",
+        }
+    )
+    return browser.walk(
+        f"{frontend(realm)}/realms/{realm['realm']}/protocol/openid-connect/auth?{query}", callback(realm)
+    )
+
+
+def broker_sign_in(browser: Browser, realm: dict, alias: str) -> dict:
+    """Sign in to the realm through one provider and return the id_token claims."""
+    page = login_page(browser, realm)
+    if not isinstance(page, Page):
+        raise BrokerLoginError(f"{realm['realm']}: the login page redirected to {page}")
+
+    step = browser.walk(page.social_links()[alias], callback(realm))
+    if isinstance(step, Page):
+        action = step.login_form_action()
+        if action is None:
+            raise BrokerLoginError(f"stopped on a page with no login form: {step.url}")
+        step = browser.walk(
+            action, callback(realm), {"username": UPSTREAM_USER["username"], "password": UPSTREAM_USER["password"]}
+        )
+    if isinstance(step, Page):
+        raise BrokerLoginError(f"{realm['realm']}: the broker login stopped on {step.url}")
+
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(step).query)["code"][0]
+    tokens = request(
+        f"/realms/{realm['realm']}/protocol/openid-connect/token",
+        "POST",
+        form={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": callback(realm),
+            "client_id": "insight-authenticator",
+            "client_secret": client_secret(realm),
+        },
+    )
+    payload = tokens["id_token"].split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def allow_unmanaged_attributes(admin: Admin, realm: str, policy: str) -> None:
+    profile = admin.realm(realm, "/users/profile")
+    profile["unmanagedAttributePolicy"] = policy
+    admin.realm(realm, "/users/profile", "PUT", profile)
+
+
+def users_by_email(admin: Admin, realm: dict) -> list[dict]:
+    # The admin API hides tenant_id, an unmanaged attribute, unless the profile shows it.
+    allow_unmanaged_attributes(admin, realm["realm"], "ADMIN_VIEW")
+    return admin.realm(realm["realm"], f"/users?email={UPSTREAM_USER['email']}&exact=true")
+
+
+def live_tenant_checks(check: Check, admin: Admin, tenant_realms: list[dict]) -> None:
+    hosts = {urllib.parse.urlsplit(frontend(r)).netloc for r in tenant_realms}
+    browser = Browser(BASE, hosts)
+
+    for realm in tenant_realms:
+        name = realm["realm"]
+        issuer = admin.call(f"/realms/{name}/.well-known/openid-configuration")["issuer"]
+        check(f"issuer({name})", issuer == f"{frontend(realm)}/realms/{name}", issuer)
+
+        page = login_page(Browser(BASE, hosts), realm)
+        expected = {idp["alias"] for idp in realm["identityProviders"]}
+        shown = set(page.social_links()) if isinstance(page, Page) else set()
+        check(f"login-page({name})", shown == expected, f"shows {sorted(shown)}, the tenant has {sorted(expected)}")
+
+    first, second = tenant_realms
+    sign_ins = [first, second, first]
+    for realm in sign_ins:
+        claims = broker_sign_in(browser, realm, realm["identityProviders"][0]["alias"])
+        tenant = realm["attributes"]["insightTenantId"]
+        check(
+            f"sign-in({realm['realm']})",
+            claims.get("tenant_id") == tenant and claims.get("email") == UPSTREAM_USER["email"],
+            f"tenant_id {claims.get('tenant_id')!r}, email {claims.get('email')!r}",
+        )
+
+    for realm in tenant_realms:
+        users = users_by_email(admin, realm)
+        tenants = [(u.get("attributes") or {}).get("tenant_id") for u in users]
+        expected = [[realm["attributes"]["insightTenantId"]]]
+        check(f"one-user-per-realm({realm['realm']})", tenants == expected, f"user tenants {tenants}")
+
+
+def tenant_claim(admin: Admin, realm: str, client_id: str, user_id: str):
+    path = f"/clients/{client_id}/evaluate-scopes/generate-example-id-token?userId={user_id}&scope=openid"
+    return admin.realm(realm, path).get("tenant_id")
+
+
+def tenant_bearing_groups(admin: Admin, realm: str) -> list[str]:
+    groups = admin.realm(realm, "/groups?max=1000")
+    return [
+        g["name"] for g in groups if (admin.realm(realm, f"/groups/{g['id']}").get("attributes") or {}).get("tenant_id")
+    ]
+
+
+def live_claim_checks(check: Check, admin: Admin, realm: dict) -> None:
+    name = realm["realm"]
+    tenant = realm["attributes"]["insightTenantId"]
+
+    allow_unmanaged_attributes(admin, name, "ADMIN_EDIT")
+
+    check("clean-baseline", not tenant_bearing_groups(admin, name), "the tenant realm ships zero tenant groups")
+
+    admin.realm(
+        name,
+        "/users",
+        "POST",
+        {"username": "guard@example.com", "email": "guard@example.com", "enabled": True, "emailVerified": True},
+    )
+    user = admin.realm(name, "/users?username=guard@example.com&exact=true")[0]["id"]
+    client = admin.realm(name, "/clients?clientId=insight-authenticator")[0]["id"]
+
+    claim = tenant_claim(admin, name, client, user)
+    check("fail-closed", claim is None, f"no pinned attribute -> claim {claim!r}")
+
+    u = admin.realm(name, f"/users/{user}")
+    u["attributes"] = {"tenant_id": [tenant]}
+    admin.realm(name, f"/users/{user}", "PUT", u)
+    claim = tenant_claim(admin, name, client, user)
+    check("pinned-tenant", claim == tenant and isinstance(claim, str), f"pinned attribute -> claim {claim!r}")
+
+    admin.realm(name, "/groups", "POST", {"name": "tenant-group", "attributes": {"tenant_id": [TENANT_GROUP]}})
+    group = {g["name"]: g["id"] for g in admin.realm(name, "/groups")}["tenant-group"]
+    admin.realm(name, f"/users/{user}/groups/{group}", "PUT")
+    claim = tenant_claim(admin, name, client, user)
+    check("group-inert", claim == tenant, f"a tenant group must not change the token -> claim {claim!r}")
+    check("group-policy-detected", bool(tenant_bearing_groups(admin, name)), "the realm scan flags the tenant group")
 
 
 def main() -> int:
@@ -165,75 +387,19 @@ def main() -> int:
         if not ok:
             failures.append(name)
 
-    for realm_file in sorted(REPO_ROOT.glob("deploy/gitops/environments/*/keycloak/realms/*.yaml")):
-        problems = registration_violations(yaml.safe_load(realm_file.read_text()))
-        check(
-            f"registrations({realm_file.parent.parent.parent.name})",
-            not problems,
-            f"{realm_file.name}: {problems or 'contract holds'}",
-        )
+    tenant_realms = render_tenant_realms()
+    static_checks(check, tenant_realms)
 
-    realm = substitute(yaml.safe_load(CANONICAL_REALM.read_text()))
-
-    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
-    sh(
-        "docker",
-        "run",
-        "-d",
-        "--name",
-        CONTAINER,
-        "-p",
-        f"127.0.0.1:{KC_PORT}:8080",
-        "-e",
-        "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
-        "-e",
-        "KC_BOOTSTRAP_ADMIN_PASSWORD=admin",
-        KC_IMAGE,
-        "start-dev",
-    )
+    start_keycloak()
     try:
-        wait_for_keycloak()
         admin = Admin()
         try:
-            admin._call("/admin/realms", "POST", realm)
+            import_realms(admin, tenant_realms)
         except urllib.error.HTTPError as e:
-            check("realm-import", False, f"canonical realm rejected: HTTP {e.code} {e.read()[:200]!r}")
+            check("realm-import", False, f"HTTP {e.code} {e.read()[:300]!r}")
             return 1
-
-        profile = admin.realm("/users/profile")
-        profile["unmanagedAttributePolicy"] = "ADMIN_EDIT"
-        admin.realm("/users/profile", "PUT", profile)
-
-        check("clean-baseline", not tenant_bearing_groups(admin), "canonical realm ships zero tenant groups")
-
-        admin.realm(
-            "/users",
-            "POST",
-            {"username": "guard@example.com", "email": "guard@example.com", "enabled": True, "emailVerified": True},
-        )
-        user = admin.realm("/users?username=guard@example.com&exact=true")[0]["id"]
-        client = admin.realm("/clients?clientId=insight-authenticator")[0]["id"]
-
-        claim = tenant_claim(admin, client, user)
-        check("fail-closed", claim is None, f"no pinned attribute -> claim {claim!r}")
-
-        u = admin.realm(f"/users/{user}")
-        u["attributes"] = {"tenant_id": [TENANT_PIN]}
-        admin.realm(f"/users/{user}", "PUT", u)
-        claim = tenant_claim(admin, client, user)
-        check("pinned-tenant", claim == TENANT_PIN, f"pinned attribute -> claim {claim!r}")
-        check("claim-is-scalar", isinstance(claim, str), f"claim type {type(claim).__name__}")
-
-        admin.realm("/groups", "POST", {"name": "tenant-a", "attributes": {"tenant_id": [TENANT_GROUP]}})
-        groups = {g["name"]: g["id"] for g in admin.realm("/groups")}
-        admin.realm(f"/users/{user}/groups/{groups['tenant-a']}", "PUT")
-        claim = tenant_claim(admin, client, user)
-        check("group-inert", claim == TENANT_PIN, f"tenant group must not affect the token -> claim {claim!r}")
-        check(
-            "group-policy-detected",
-            bool(tenant_bearing_groups(admin)),
-            "a tenant-bearing group exists and the realm scan flags it",
-        )
+        live_tenant_checks(check, admin, tenant_realms)
+        live_claim_checks(check, admin, tenant_realms[0])
     finally:
         subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
 

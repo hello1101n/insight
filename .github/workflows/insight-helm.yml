@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "charts/insight/**"
+      - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
       - "src/backend/services/**/helm/**"
       - "src/frontend/helm/**"
       - "tests/fixtures/connector-resource-parameters.json"

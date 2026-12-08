@@ -14,6 +14,7 @@ on:
       - "src/backend/services/keycloak/helm/**"
       - "deploy/gitops/environments/*/keycloak/realms/**"
       - "charts/insight/**"
+      - "deploy/compose/keycloak/tests/two-tenants.values.yaml"
       - ".github/workflows/keycloak-helm.yml"
   workflow_dispatch:
 

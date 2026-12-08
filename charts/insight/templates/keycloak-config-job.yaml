@@ -13,6 +13,17 @@ fails the helm upgrade. Gated on keycloakConfig.enabled.
 {{- if and (not (hasPrefix "https://" $kcUrl)) (not .Values.keycloakConfig.allowInsecureUrl) }}
 {{- fail (printf "keycloakConfig.url %q must be https:// — the Job sends the config-cli admin credentials to it. For an in-cluster dev/CI Keycloak reached over plain HTTP on the cluster network, set keycloakConfig.allowInsecureUrl=true explicitly." $kcUrl) }}
 {{- end }}
+{{- $tenants := include "insight.keycloakTenants" . | fromYamlArray }}
+{{- $locations := list }}
+{{- with .Values.keycloakConfig.filesLocations }}
+{{- $locations = append $locations . }}
+{{- end }}
+{{- if $tenants }}
+{{- $locations = append $locations "/tenant-realms/*.yaml" }}
+{{- end }}
+{{- if not $locations }}
+{{- fail "keycloakConfig: set filesLocations or tenants: the Job has no realm to apply." }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -50,7 +61,7 @@ spec:
             # config-cli errors on a glob with no matches, so list only the
             # patterns the env's realms dir actually contains.
             - name: IMPORT_FILES_LOCATIONS
-              value: {{ .Values.keycloakConfig.filesLocations | quote }}
+              value: {{ join "," $locations | quote }}
             # Resolves $(env:VAR) placeholders — how secrets reach realms.
             - name: IMPORT_VARSUBSTITUTION_ENABLED
               value: "true"
@@ -62,9 +73,12 @@ spec:
               value: "true"
             - name: KEYCLOAK_AVAILABILITYCHECK_TIMEOUT
               value: "120s"
-            # Env tenant pin for realm IdP mappers (never claim-derived).
+            {{- if not $tenants }}
+            # Tenant pin of a one-realm install. Tenant realms pin their own
+            # UUID, so an env realm file that names this variable fails import.
             - name: INSIGHT_TENANT_ID
               value: {{ include "insight.tenantId" . | quote }}
+            {{- end }}
             {{- with .Values.keycloakConfig.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -72,15 +86,29 @@ spec:
             - secretRef:
                 name: {{ tpl (required "keycloakConfig.existingSecret is required when keycloakConfig.enabled" .Values.keycloakConfig.existingSecret) . | quote }}
           volumeMounts:
+            {{- if .Values.keycloakConfig.filesLocations }}
             - name: realms
               mountPath: /config
               readOnly: true
+            {{- end }}
+            {{- if $tenants }}
+            - name: tenant-realms
+              mountPath: /tenant-realms
+              readOnly: true
+            {{- end }}
           {{- with .Values.keycloakConfig.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
+        {{- if .Values.keycloakConfig.filesLocations }}
         - name: realms
           configMap:
             name: {{ default (printf "%s-keycloak-config-realms" (include "insight.fullname" .)) .Values.keycloakConfig.realmsConfigMap | quote }}
+        {{- end }}
+        {{- if $tenants }}
+        - name: tenant-realms
+          configMap:
+            name: {{ include "insight.fullname" . }}-keycloak-tenant-realms
+        {{- end }}
 {{- end }}
