@@ -28,7 +28,13 @@ WITH fixtures AS (
             ('src/building_blocks/x.js', 'code'),
             ('README.md', 'docs'),
             ('config/settings.yaml', 'config'),
-            ('tests/test_main.py', 'test')
+            ('tests/test_main.py', 'test'),
+            ('src/lib.c++', 'code'),
+            ('src/App.TSX', 'code'),
+            ('db/schema.sql', 'code'),
+            ('data/fixture.json', 'other'),
+            ('notes.txt', 'other'),
+            ('Makefile', 'other')
         ]) AS row
     )
 )
