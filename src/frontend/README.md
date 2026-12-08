@@ -23,13 +23,13 @@ and Helm charts live alongside this directory. Connector specs and API contracts
 | i18n | `i18next` + `react-i18next` (English only today) |
 | Mocks | MSW (Mock Service Worker) |
 | Linting | ESLint (flat config) |
-| Package manager | pnpm 10 |
+| Package manager | pnpm 12 |
 | Node | 24 (see `.nvmrc`) |
 
 ## Prerequisites
 
 - Node.js 24 (`nvm use` picks up `.nvmrc`)
-- pnpm 10+
+- pnpm 12 (`corepack enable` installs the version `package.json` pins)
 - Docker (for container builds)
 
 ## Quick Start

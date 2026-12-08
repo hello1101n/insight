@@ -3,7 +3,7 @@ FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:0e0ff40c39bc087845bf
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-# INVARIANT: the frozen install applies each patch that package.json names, so the patch files come before it.
+# INVARIANT: the frozen install applies each patch that pnpm-workspace.yaml names, so the patch files come before it.
 COPY patches ./patches
 # INVARIANT: the frozen install reads the manifest of every workspace member.
 COPY vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/package.json vendor/gears-frontx-templates/template-dashboard/src-app/mfe_packages/dashboard/
