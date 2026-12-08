@@ -3,7 +3,7 @@
    baked at staging time would only apply to newly synced rows; computed in
    a gold view it applies retroactively on every read.
 
-   Precedence: vendored -> test -> docs -> config -> code. `vendored` wins
+   Precedence: vendored -> test -> docs -> config -> code -> other. `vendored` wins
    over everything so machine-produced content (vendored deps, build output,
    generated code, minified assets) never inflates authored line counts, no
    matter its extension or folder — a `.js` under `node_modules/` is vendored,
@@ -15,12 +15,17 @@
    consistently. Patterns are configurable via the `git_vendored_path_patterns`
    dbt var (see dbt_project.yml) so the list evolves without a code change. #}
 {% macro git_vendored_path_regex() -%}
-{%- set patterns = var('git_vendored_path_patterns') -%}
+{{ return(git_path_patterns_regex(var('git_vendored_path_patterns'))) }}
+{%- endmacro %}
+
+{% macro git_code_path_regex() -%}
+{{ return(git_path_patterns_regex(var('git_code_path_patterns'))) }}
+{%- endmacro %}
+
+{% macro git_path_patterns_regex(patterns) -%}
 {%- if patterns | length == 0 -%}
-{# Empty override disables the exclusion. Emit a never-match pattern rather
-   than an empty group `(?i)()`, which would match every path and flag all
-   files as vendored. `[^\s\S]` is the RE2-safe never-match (RE2 has no
-   lookahead), doubled-escaped for the ClickHouse string literal. #}
+{# An empty group `(?i)()` matches every path. `[^\s\S]` matches none: RE2 has
+   no lookahead. The backslashes are doubled for the ClickHouse string literal. #}
 {{ return("'[^\\\\s\\\\S]'") }}
 {%- else -%}
 {{ return("'(?i)(" ~ (patterns | join('|')) ~ ")'") }}
@@ -31,9 +36,10 @@
 multiIf(
     match({{ path_expr }}, {{ git_vendored_path_regex() }}), 'vendored',
     match({{ path_expr }}, '(?i)(\\.spec\\.|\\.test\\.|__tests__/|(^|/)tests?/)'), 'test',
-    match({{ path_expr }}, '(?i)(\\.(md|rst|adoc)$|(^|/)docs/)'), 'docs',
+    match({{ path_expr }}, '(?i)(\\.(md|mdx|rst|adoc)$|(^|/)docs/)'), 'docs',
     match({{ path_expr }}, '(?i)(\\.lock$|package-lock\\.json|yarn\\.lock|poetry\\.lock|\\.ya?ml$|\\.toml$|\\.cfg$|\\.ini$)'), 'config',
-    'code'
+    match({{ path_expr }}, {{ git_code_path_regex() }}), 'code',
+    'other'
 )
 {% endmacro %}
 
@@ -44,6 +50,7 @@ multiIf(
     {{ category_expr }} = 'config', 'Configuration',
     {{ category_expr }} = 'docs', 'Documentation',
     {{ category_expr }} = 'vendored', 'Vendored / Generated',
+    {{ category_expr }} = 'other', 'Other',
     {{ category_expr }}
 )
 {% endmacro %}
