@@ -2,7 +2,7 @@
 
 One commit carries every file kind the classifier distinguishes, each with its own counts,
 so a breakdown value is unique to the rows it should hold and no two classifications can be
-confused. Precedence runs vendored over test over docs over config over code; a binary file
+confused. Precedence runs vendored over test over docs over config over code over other; a binary file
 the proxy reports no counts for contributes zero rather than blanking the commit; and the
 branch-scope halves partition each total, which the scoped metrics read back.
 """
@@ -61,6 +61,7 @@ def test_lines_sum_over_every_file_row_and_split_by_category(spec: SpecRun) -> N
         ("docs", 7, 3),
         ("config", 4, 0),
         ("code", 22, 37),
+        ("other", 0, 0),
     ):
         selector = {"key": "category", "value": category}
         r.row("git.lines_added", "breakdown", entity_id=ERIN, dimensions=selector).equals(
