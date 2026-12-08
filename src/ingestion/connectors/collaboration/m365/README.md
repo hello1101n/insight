@@ -48,6 +48,16 @@ These fields are set by `reconcile-connectors.sh` and should NOT be in the Secre
 
 All connector parameters are in the K8s Secret. Tenant identity is read from the cluster ConfigMap.
 
+## Collect calendar replies
+
+Set `rsvp_mailboxes` to a JSON array with the addresses of the organizer mailboxes to read. Set `rsvp_robot_addresses` and `rsvp_personal_addresses` to JSON arrays with known senders. Use different addresses in the two sender lists. Omit the organizer list to disable collection.
+
+Grant the connector `Application Mail.Read` in Exchange Application RBAC for the selected mailboxes. Keep the existing report permissions. Verify that Graph denies access to a mailbox outside the scope.
+
+The `calendar_rsvp` stream reads the last four complete UTC days. A Graph batch returns the mailbox request status separately from the outer response. The stream records coverage for empty collections and denied mailboxes. The daily view counts replies only from complete attempts.
+
+Use the `includeDailyRsvp` option in the dashboard installer after dbt builds `silver.m365__calendar_rsvp_daily`. The personal mailbox group identifies the sender address. It includes replies sent by apps on behalf of those mailboxes.
+
 ## Multi-Instance
 
 To sync multiple Azure AD tenants, create separate Secrets with different `source-id` annotations:

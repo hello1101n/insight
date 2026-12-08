@@ -42,7 +42,7 @@ name: m365
 # 5.2.0: every stream stamps its source as `insight_source_id`, not `source_id`.
 # MINOR per ADR-0015: reconcile republishes the connector and refreshes the
 # catalog.
-version: "5.2.0"
+version: "5.3.0"
 schedule: 0 2 * * *
 dbt_select: tag:m365+
 workflow: sync
@@ -53,3 +53,7 @@ secret:
     - azure_tenant_id
     - azure_client_id
     - azure_client_secret
+  optional_fields:
+    - rsvp_mailboxes
+    - rsvp_robot_addresses
+    - rsvp_personal_addresses

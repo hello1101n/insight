@@ -651,6 +651,169 @@ streams:
       lookback_window: P4D
       cursor_granularity: P1D
 
+  - type: DeclarativeStream
+    name: calendar_rsvp
+    primary_key:
+      - unique_key
+    retriever:
+      type: SimpleRetriever
+      partition_router:
+        - type: ListPartitionRouter
+          cursor_field: mailbox
+          values: "{{ config.get('rsvp_mailboxes', []) | map('lower') | unique | list }}"
+        - type: ListPartitionRouter
+          cursor_field: collection
+          values: >-
+            {% set attempt = now_utc().strftime('%Y-%m-%d %H:%M:%S.%f') %}
+            {{ [
+              [(today_utc() - duration('P1D')).strftime('%Y-%m-%d'), attempt, today_utc().strftime('%Y-%m-%d')],
+              [(today_utc() - duration('P2D')).strftime('%Y-%m-%d'), attempt, (today_utc() - duration('P1D')).strftime('%Y-%m-%d')],
+              [(today_utc() - duration('P3D')).strftime('%Y-%m-%d'), attempt, (today_utc() - duration('P2D')).strftime('%Y-%m-%d')],
+              [(today_utc() - duration('P4D')).strftime('%Y-%m-%d'), attempt, (today_utc() - duration('P3D')).strftime('%Y-%m-%d')]
+            ] }}
+      paginator:
+        type: DefaultPaginator
+        pagination_strategy:
+          type: CursorPagination
+          cursor_value: >-
+            {{ response['responses'][0].get('body', {}).get('@odata.nextLink', '').split('/v1.0/', 1)[-1] }}
+          stop_condition: >-
+            {{ not response.get('responses') or response['responses'][0]['status'] != 200
+               or not response['responses'][0].get('body', {}).get('@odata.nextLink', '').startswith('https://graph.microsoft.com/v1.0/') }}
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [responses]
+      requester:
+        type: HttpRequester
+        http_method: POST
+        url: "https://graph.microsoft.com/v1.0/$batch"
+        authenticator:
+          type: SessionTokenAuthenticator
+          login_requester:
+            type: HttpRequester
+            url: "https://login.microsoftonline.com/{{ config['azure_tenant_id'] }}/oauth2/v2.0/token"
+            http_method: POST
+            request_body:
+              type: RequestBodyUrlEncodedForm
+              value:
+                scope: https://graph.microsoft.com/.default
+                client_id: "{{ config['azure_client_id'] }}"
+                grant_type: client_credentials
+                client_secret: "{{ config['azure_client_secret'] }}"
+          session_token_path:
+            - access_token
+          expiration_duration: PT1H
+          request_authentication:
+            type: Bearer
+        request_body:
+          type: RequestBodyJsonObject
+          value:
+            requests:
+              - id: rsvp
+                method: GET
+                headers:
+                  Prefer: 'IdType="ImmutableId"'
+                url: >-
+                  {%- if next_page_token -%}
+                  /{{ next_page_token['next_page_token'] }}
+                  {%- else -%}
+                  /users/{{ stream_partition['mailbox'] | urlencode }}/messages?%24top=100&%24filter={{
+                  ('receivedDateTime ge ' ~ stream_partition['collection'][0] ~ 'T00:00:00Z and receivedDateTime lt ' ~ stream_partition['collection'][2] ~ 'T00:00:00Z') | urlencode
+                  }}&%24select=id,from,sender,receivedDateTime,microsoft.graph.eventMessageResponse/responseType&%24expand=microsoft.graph.eventMessage/event(%24select=iCalUId,isOrganizer)
+                  {%- endif -%}
+        error_handler:
+          type: DefaultErrorHandler
+          max_retries: 3
+    transformations:
+      - type: AddFields
+        fields:
+          - type: AddedFieldDefinition
+            path: [insight_tenant_id]
+            value: "{{ config['insight_tenant_id'] }}"
+          - type: AddedFieldDefinition
+            path: [insight_source_id]
+            value: "{{ config['insight_source_id'] }}"
+          - type: AddedFieldDefinition
+            path: [mailbox]
+            value: "{{ stream_slice['mailbox'] | lower }}"
+          - type: AddedFieldDefinition
+            path: [day]
+            value: "{{ stream_slice['collection'][0] }}"
+          - type: AddedFieldDefinition
+            path: [attempt]
+            value: "{{ stream_slice['collection'][1] }}"
+          - type: AddedFieldDefinition
+            path: [expected_mailboxes]
+            value: "{{ config.get('rsvp_mailboxes', []) | map('lower') | unique | list | length }}"
+          - type: AddedFieldDefinition
+            path: [collection_status]
+            value: >-
+              {{ 'permission_skipped' if record['status'] == 403 and record.get('body', {}).get('error', {}).get('code')
+                    in ['ErrorAccessDenied', 'AccessDenied', 'Authorization_RequestDenied']
+                 else ('page' if record.get('body', {}).get('@odata.nextLink') else 'complete')
+                    if record['status'] == 200 and 'value' in record.get('body', {})
+                 else 'incomplete' }}
+          - type: AddedFieldDefinition
+            path: [robot_addresses]
+            value: "{{ config.get('rsvp_robot_addresses', []) | map('lower') | list }}"
+          - type: AddedFieldDefinition
+            path: [personal_addresses]
+            value: "{{ config.get('rsvp_personal_addresses', []) | map('lower') | list }}"
+          - type: AddedFieldDefinition
+            path: [replies]
+            value: "{{ record.get('body', {}).get('value', []) | selectattr('responseType', 'defined') | list }}"
+          - type: AddedFieldDefinition
+            path: [http_status]
+            value: "{{ record['status'] }}"
+          - type: AddedFieldDefinition
+            path: [retry_after_seconds]
+            value: "{{ record.get('headers', {}).get('Retry-After', record.get('headers', {}).get('retry-after', 0)) | int }}"
+          - type: AddedFieldDefinition
+            path: [unique_key]
+            value: >-
+              {{ config['insight_tenant_id'] }}|{{ config['insight_source_id'] }}|{{ stream_slice['mailbox'] | lower }}|{{
+              stream_slice['collection'] | join('|') }}|{{ record['body']['value'][0]['id'] if record.get('body', {}).get('value') else 'terminal' }}
+      - type: RemoveFields
+        field_pointers:
+          - [body]
+          - [headers]
+          - [id]
+          - [status]
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        type: object
+        properties:
+          unique_key: {type: string}
+          insight_tenant_id: {type: string}
+          insight_source_id: {type: string}
+          mailbox: {type: string}
+          day: {type: string}
+          attempt: {type: string}
+          expected_mailboxes: {type: integer}
+          collection_status: {type: string}
+          http_status: {type: integer}
+          retry_after_seconds: {type: integer}
+          replies: {type: array, items: {type: object, additionalProperties: true}}
+          robot_addresses: {type: array, items: {type: string}}
+          personal_addresses: {type: array, items: {type: string}}
+        required: [unique_key, insight_tenant_id, insight_source_id, mailbox, day, attempt, collection_status]
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: day
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ (today_utc() - duration('P4D')).strftime('%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+      end_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ (today_utc() - duration('P1D')).strftime('%Y-%m-%d') }}"
+        datetime_format: "%Y-%m-%d"
+      datetime_format: "%Y-%m-%d"
+      lookback_window: P4D
+
 spec:
   type: Spec
   connection_specification:
@@ -686,6 +849,21 @@ spec:
         order: 4
         title: Azure Client Secret
         airbyte_secret: true
+      rsvp_mailboxes:
+        type: array
+        title: Organizer mailboxes
+        uniqueItems: true
+        items: {type: string, format: email}
+      rsvp_robot_addresses:
+        type: array
+        title: RSVP robot mailboxes
+        uniqueItems: true
+        items: {type: string, format: email}
+      rsvp_personal_addresses:
+        type: array
+        title: Personal RSVP mailboxes
+        uniqueItems: true
+        items: {type: string, format: email}
     additionalProperties: true
 
 metadata:

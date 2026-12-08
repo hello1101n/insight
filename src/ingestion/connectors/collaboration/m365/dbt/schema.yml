@@ -21,6 +21,8 @@ sources:
       - name: teams_activity
       - name: onedrive_activity
       - name: sharepoint_activity
+      - name: calendar_rsvp
+        loaded_at_field: _airbyte_extracted_at
 
 models:
   - name: m365__collab_chat_activity
