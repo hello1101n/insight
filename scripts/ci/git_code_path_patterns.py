@@ -2,26 +2,28 @@
 
 Usage:
     curl -fsSLo languages.yml https://raw.githubusercontent.com/github-linguist/linguist/c09135bc6c34671e03daa576b228b2f8863ab44d/lib/linguist/languages.yml
-    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py languages.yml
-    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py languages.yml --check
+    python3 scripts/ci/git_code_path_patterns.py languages.yml
+    python3 scripts/ci/git_code_path_patterns.py languages.yml --check
+
+Needs PyYAML.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
-import yaml
-
 LINGUIST_VERSION = "v9.8.1"
+LANGUAGES_SHA256 = "bd94f41e98cbba24ccd0aa4349fa785a908e0a00dafdca878b14ba3d14f2b0ef"
 CODE_TYPES = ("programming", "markup")
 
 EXCLUDED_EXTENSIONS = frozenset({".ipynb", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".9"})
 
 REGEX_METACHARACTERS = frozenset(".^$*+?()[]{}|\\-")
 
-DBT_PROJECT = Path(__file__).resolve().parents[1] / "dbt" / "dbt_project.yml"
+DBT_PROJECT = Path(__file__).resolve().parents[2] / "src" / "ingestion" / "dbt" / "dbt_project.yml"
 VAR_LINE = "  git_code_path_patterns:"
 ITEM_PREFIX = "    - "
 
@@ -48,8 +50,8 @@ def pattern(extension: str) -> str:
 
 def block(extensions: list[str]) -> list[str]:
     header = (
-        f"  # Written by src/ingestion/scripts/git_code_path_patterns.py from GitHub "
-        f"Linguist {LINGUIST_VERSION}. Change the script, not this list."
+        f"  # Written by scripts/ci/git_code_path_patterns.py from GitHub Linguist {LINGUIST_VERSION}. "
+        "Change the script, not this list."
     )
 
     return [header, VAR_LINE, *(pattern(extension) for extension in extensions)]
@@ -69,14 +71,27 @@ def replace_block(text: str, new_block: list[str]) -> str:
     return "\n".join(lines[:start] + new_block + lines[end:])
 
 
+def read_languages(path: Path) -> dict:
+    content = path.read_bytes()
+
+    if hashlib.sha256(content).hexdigest() != LANGUAGES_SHA256:
+        raise SystemExit(
+            f"{path} is not the languages.yml of Linguist {LINGUIST_VERSION}; download it from the usage URL"
+        )
+
+    import yaml
+
+    return yaml.safe_load(content)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("languages", type=Path, help="Linguist languages.yml of the version in the usage")
+    parser.add_argument("languages", type=Path, help="Linguist languages.yml from the usage URL")
     parser.add_argument("--check", action="store_true", help="fail if dbt_project.yml is not current")
     args = parser.parse_args()
 
     current = DBT_PROJECT.read_text()
-    updated = replace_block(current, block(code_extensions(yaml.safe_load(args.languages.read_text()))))
+    updated = replace_block(current, block(code_extensions(read_languages(args.languages))))
 
     if args.check:
         if updated != current:
