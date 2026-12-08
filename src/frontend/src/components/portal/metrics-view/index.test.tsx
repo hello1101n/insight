@@ -831,6 +831,29 @@ describe("MetricsView", () => {
     expect(rowHeaders()).toEqual(["ada"]);
   });
 
+  it("omits Compare when the visible set holds one person", () => {
+    mocks.personId = pid("ada");
+    mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    render(<MetricsView />);
+
+    expect(screen.queryByRole("button", { name: "Compare" })).not.toBeInTheDocument();
+  });
+
+  it("omits Compare on a team link when the visible set holds one person", () => {
+    mocks.personId = pid("ada");
+    mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    act(() => portalRouter.set({ team: pid("ada") }));
+    render(<MetricsView />);
+
+    expect(screen.queryByRole("button", { name: "Compare" })).not.toBeInTheDocument();
+  });
+
+  it("offers Compare when the visible set holds more than one person", () => {
+    render(<MetricsView />);
+
+    expect(screen.getByRole("button", { name: "Compare" })).toBeInTheDocument();
+  });
+
   it("does not follow a scope outside the visible roster", () => {
     mocks.personId = pid("ada");
     mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
