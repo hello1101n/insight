@@ -22,6 +22,8 @@ pub enum AuditAction {
     McpAuthorization,
     McpTokenIssued,
     McpTokenRefreshed,
+    ApiTokenCreated,
+    ApiTokenRevoked,
 }
 
 impl AuditAction {
@@ -38,6 +40,8 @@ impl AuditAction {
             Self::McpAuthorization => "mcp_authorization",
             Self::McpTokenIssued => "mcp_token_issued",
             Self::McpTokenRefreshed => "mcp_token_refreshed",
+            Self::ApiTokenCreated => "api_token_created",
+            Self::ApiTokenRevoked => "api_token_revoked",
         }
     }
 }
@@ -240,6 +244,15 @@ impl AuditEmitter {
         }
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub fn recording() -> (Self, mpsc::Receiver<AuditEvent>) {
+        let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
+        let mut emitter = Self::disabled();
+        emitter.tx = Some(tx);
+        (emitter, rx)
+    }
+
     pub fn emit(&self, event: AuditEvent) {
         let Some(tx) = &self.tx else { return };
         if let Err(e) = tx.try_send(event) {
@@ -321,6 +334,8 @@ mod tests {
             (AuditAction::McpAuthorization, "mcp_authorization"),
             (AuditAction::McpTokenIssued, "mcp_token_issued"),
             (AuditAction::McpTokenRefreshed, "mcp_token_refreshed"),
+            (AuditAction::ApiTokenCreated, "api_token_created"),
+            (AuditAction::ApiTokenRevoked, "api_token_revoked"),
         ] {
             assert_eq!(action.as_str(), wire, "wire name changed for {action:?}");
         }

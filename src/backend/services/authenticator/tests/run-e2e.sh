@@ -17,6 +17,9 @@ TOKEN3_PORT="${TOKEN3_PORT:-8097}"
 KC_PORT="${KC_PORT:-8084}"
 IDENTITY_PORT="${IDENTITY_PORT:-8092}"
 REDIS_CT=authenticator-e2e-redis
+MARIADB_CT=authenticator-e2e-mariadb
+MARIADB_PORT="${MARIADB_PORT:-3399}"
+DATABASE_URL="mysql://root@127.0.0.1:$MARIADB_PORT/authenticator"
 KC_CT=authenticator-e2e-keycloak
 KC_IMAGE=quay.io/keycloak/keycloak:26.7
 KC_REALM=insight
@@ -32,7 +35,7 @@ cleanup() {
   set +e
   for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null; done
   docker unpause "$KC_CT" >/dev/null 2>&1
-  docker rm -f "$KC_CT" "$REDIS_CT" >/dev/null 2>&1
+  docker rm -f "$KC_CT" "$REDIS_CT" "$MARIADB_CT" >/dev/null 2>&1
   [[ -n "${KEYS_DIR:-}" ]] && rm -rf "$KEYS_DIR"
   [[ -n "${SVC_KEYS_DIR:-}" ]] && rm -rf "$SVC_KEYS_DIR"
   [[ -n "${AUTH_CONFIG:-}" ]] && rm -f "$AUTH_CONFIG"
@@ -55,6 +58,12 @@ openssl pkey -in "$SVC_KEYS_DIR/testclient.key.pem" -pubout -out "$SVC_KEYS_DIR/
 echo "==> Redis"
 docker rm -f "$REDIS_CT" >/dev/null 2>&1 || true
 docker run -d --name "$REDIS_CT" -p 6399:6379 redis:7-alpine >/dev/null
+
+echo "==> MariaDB (personal API tokens)"
+docker rm -f "$MARIADB_CT" >/dev/null 2>&1 || true
+docker run -d --name "$MARIADB_CT" -p "$MARIADB_PORT:3306" \
+  -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -e MARIADB_DATABASE=authenticator \
+  mariadb:11 >/dev/null
 
 echo "==> generate the Keycloak import set (roster realm + e2e overlay)"
 KC_IMPORT_DIR="$HERE/.artifacts/keycloak-import"
@@ -120,6 +129,16 @@ python3 "$HERE/identity-stub.py" "127.0.0.1:$IDENTITY_PORT" >/tmp/authenticator-
 pids+=($!)
 wait_ready identity-stub "http://localhost:$IDENTITY_PORT/internal/persons/by-external-id?source_type=faketest&external_id=probe"
 
+echo "==> wait for MariaDB and migrate the token schema"
+for _ in $(seq 1 60); do
+  if docker exec "$MARIADB_CT" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+APP__gears__authenticator__config__database_url="$DATABASE_URL" \
+  ./target/release/authenticator -c services/authenticator/config/insight.yaml migrate
+
 echo "==> authenticator :$AUTH_PORT"
 AUTH_CONFIG="$(mktemp "${TMPDIR:-/tmp}/authenticator-e2e-cfg.XXXXXX")"
 sed -e "s/8083/$AUTH_PORT/g" -e "s/8093/$TOKEN_PORT/g" \
@@ -127,6 +146,7 @@ sed -e "s/8083/$AUTH_PORT/g" -e "s/8093/$TOKEN_PORT/g" \
   services/authenticator/config/insight.yaml > "$AUTH_CONFIG"
 APP__gears__authenticator__config__override_enabled=true \
 APP__gears__authenticator__config__redis_url=redis://localhost:6399 \
+APP__gears__authenticator__config__database_url="$DATABASE_URL" \
 APP__gears__authenticator__config__signing_keys_path="$KEYS_DIR" \
 APP__gears__authenticator__config__identity_url="http://localhost:$IDENTITY_PORT" \
 APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
@@ -159,6 +179,7 @@ sed -e "s/8083/$AUTH2_PORT/g" -e "s/8093/$TOKEN2_PORT/g" \
     -e 's#/tmp/authenticator-grpc#/tmp/authenticator-e2e2-grpc#' \
   services/authenticator/config/insight.yaml > "$AUTH2_CONFIG"
 APP__gears__authenticator__config__redis_url=redis://localhost:6399 \
+APP__gears__authenticator__config__database_url="$DATABASE_URL" \
 APP__gears__authenticator__config__signing_keys_path="$KEYS_DIR" \
 APP__gears__authenticator__config__identity_url="http://localhost:$IDENTITY_PORT" \
 APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
@@ -185,6 +206,7 @@ sed -e "s/8083/$AUTH3_PORT/g" -e "s/8093/$TOKEN3_PORT/g" \
     -e 's#/tmp/authenticator-grpc#/tmp/authenticator-e2e3-grpc#' \
   services/authenticator/config/insight.yaml > "$AUTH3_CONFIG"
 APP__gears__authenticator__config__redis_url=redis://localhost:6399 \
+APP__gears__authenticator__config__database_url="$DATABASE_URL" \
 APP__gears__authenticator__config__signing_keys_path="$KEYS_DIR" \
 APP__gears__authenticator__config__identity_url="http://localhost:$IDENTITY_PORT" \
 APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
