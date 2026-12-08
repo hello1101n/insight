@@ -56,8 +56,12 @@ async fn api_token_routes_reject_a_caller_without_credentials_with_401() {
         (Method::GET, "/v1/api-tokens"),
         (Method::POST, "/v1/api-tokens"),
         (
-            Method::DELETE,
+            Method::GET,
             "/v1/api-tokens/00000000-0000-7000-8000-000000000000",
+        ),
+        (
+            Method::POST,
+            "/v1/api-tokens/00000000-0000-7000-8000-000000000000/revoke",
         ),
         (Method::GET, "/internal/api-token/authz"),
     ] {
