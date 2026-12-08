@@ -36,7 +36,7 @@
 multiIf(
     match({{ path_expr }}, {{ git_vendored_path_regex() }}), 'vendored',
     match({{ path_expr }}, '(?i)(\\.spec\\.|\\.test\\.|__tests__/|(^|/)tests?/)'), 'test',
-    match({{ path_expr }}, '(?i)(\\.(md|rst|adoc)$|(^|/)docs/)'), 'docs',
+    match({{ path_expr }}, '(?i)(\\.(md|mdx|rst|adoc)$|(^|/)docs/)'), 'docs',
     match({{ path_expr }}, '(?i)(\\.lock$|package-lock\\.json|yarn\\.lock|poetry\\.lock|\\.ya?ml$|\\.toml$|\\.cfg$|\\.ini$)'), 'config',
     match({{ path_expr }}, {{ git_code_path_regex() }}), 'code',
     'other'

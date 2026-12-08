@@ -27,6 +27,7 @@ WITH fixtures AS (
             ('lib/vendorize.py', 'code'),
             ('src/building_blocks/x.js', 'code'),
             ('README.md', 'docs'),
+            ('src/pages/intro.mdx', 'docs'),
             ('config/settings.yaml', 'config'),
             ('tests/test_main.py', 'test'),
             ('src/lib.c++', 'code'),
