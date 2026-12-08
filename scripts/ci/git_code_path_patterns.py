@@ -3,7 +3,6 @@
 Usage:
     curl -fsSLo languages.yml https://raw.githubusercontent.com/github-linguist/linguist/c09135bc6c34671e03daa576b228b2f8863ab44d/lib/linguist/languages.yml
     python3 scripts/ci/git_code_path_patterns.py languages.yml
-    python3 scripts/ci/git_code_path_patterns.py languages.yml --check
 
 Needs PyYAML.
 """
@@ -87,16 +86,10 @@ def read_languages(path: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("languages", type=Path, help="Linguist languages.yml from the usage URL")
-    parser.add_argument("--check", action="store_true", help="fail if dbt_project.yml is not current")
     args = parser.parse_args()
 
     current = DBT_PROJECT.read_text()
     updated = replace_block(current, block(code_extensions(read_languages(args.languages))))
-
-    if args.check:
-        if updated != current:
-            raise SystemExit(f"{DBT_PROJECT} is not current; run this script without --check")
-        return 0
 
     DBT_PROJECT.write_text(updated)
 

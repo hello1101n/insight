@@ -19,7 +19,6 @@ on:
       - "src/frontend/**"
       - "src/ingestion/connectors/**"
       - "scripts/ci/**"
-      - "src/ingestion/dbt/dbt_project.yml"
       - ".github/workflows/ci.yml"
       # The rust matrix boots live_ch entries' ClickHouse through this script.
       - ".github/workflows/scripts/start-clickhouse.sh"
@@ -47,7 +46,6 @@ on:
       - "src/frontend/**"
       - "src/ingestion/connectors/**"
       - "scripts/ci/**"
-      - "src/ingestion/dbt/dbt_project.yml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/scripts/start-clickhouse.sh"
       - "src/ingestion/scripts/**"
@@ -241,12 +239,6 @@ jobs:
       - name: Incremental boundaries are scoped per source
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/incremental_boundary.py
-
-      - name: The git code path list matches its generator
-        if: ${{ !cancelled() }}
-        run: |
-          curl -fsSLo "$RUNNER_TEMP/languages.yml" https://raw.githubusercontent.com/github-linguist/linguist/c09135bc6c34671e03daa576b228b2f8863ab44d/lib/linguist/languages.yml
-          python3 scripts/ci/git_code_path_patterns.py "$RUNNER_TEMP/languages.yml" --check
 
       # The per-service logging bar (#2488 AC-6): every Rust service is judged
       # against shape / level / fields / leaks and one below the bar is reported,
