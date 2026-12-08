@@ -394,7 +394,7 @@ Invoked from NOTES.txt so they fire on every install.
   {{- $auth := default dict .Values.authenticator -}}
   {{- $aoidc := default dict $auth.oidc -}}
   {{- if or (not $aoidc.issuerUrl) (not $aoidc.redirectUri) -}}
-    {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). Point issuerUrl at the broker realm of the bundled Keycloak, for example https://<host>/kc/realms/insight-broker." -}}
+    {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). Point issuerUrl at the broker realm of the bundled Keycloak, for example https://<host>/kc/realms/<realm of the tenant>." -}}
   {{- end -}}
 
   {{- /* INVARIANT: the authenticator refuses a token without a tenant_id claim, and only the broker realm's IdP mappers stamp it. */ -}}

@@ -1,0 +1,40 @@
+# Two tenants on one install. Both register the same upstream identity
+# provider, so one e-mail signs in to both. tenant_contract_guard.py renders
+# the chart with these values and serves the upstream realm from the same
+# throwaway Keycloak on 127.0.0.1:18086.
+keycloakConfig:
+  tenants:
+    - realm: tenant-a
+      tenantId: aaaaaaaa-0000-4000-8000-00000000000a
+      host: tenant-a.insight.example
+      displayName: Tenant A
+      identityProviders:
+        - alias: upstream
+          displayName: Tenant A SSO
+          providerId: oidc
+          config: &upstream
+            issuer: http://127.0.0.1:18086/kc/realms/upstream
+            authorizationUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/auth
+            tokenUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/token
+            jwksUrl: http://127.0.0.1:18086/kc/realms/upstream/protocol/openid-connect/certs
+            useJwksUrl: "true"
+            clientId: broker
+            clientSecret: $(env:GUARD_UPSTREAM_CLIENT_SECRET)
+            clientAuthMethod: client_secret_post
+            defaultScope: openid email profile
+            validateSignature: "true"
+            syncMode: FORCE
+    - realm: tenant-b
+      tenantId: bbbbbbbb-0000-4000-8000-00000000000b
+      host: tenant-b.insight.example
+      displayName: Tenant B
+      clientSecretEnv: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
+      identityProviders:
+        - alias: upstream
+          displayName: Tenant B SSO
+          providerId: oidc
+          config: *upstream
+        - alias: partner
+          displayName: Tenant B partner SSO
+          providerId: oidc
+          config: *upstream

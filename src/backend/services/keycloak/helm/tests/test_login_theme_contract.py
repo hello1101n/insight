@@ -3,12 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-import yaml
 from theme_harness import (
-    CANONICAL_REALMS,
     MOUNT_PATH,
     SUBCHART,
     SUBCHART_BASE,
+    TENANT_VALUES,
     THEME_NAME,
     THEME_ROOT,
     THEME_SOURCE,
@@ -17,6 +16,7 @@ from theme_harness import (
     keycloak_pod,
     render,
     render_error,
+    tenant_realms,
     theme_configmap,
     theme_properties,
 )
@@ -41,14 +41,8 @@ def test_shipped_default_carries_the_marker_the_spa_retries_on() -> None:
 
 
 def test_return_url_cannot_smuggle_a_theme_property_expression() -> None:
-    for hostile in (
-        "${env.KC_BOOTSTRAP_ADMIN_PASSWORD}",
-        "/?next=${env.KC_DB_PASSWORD}",
-        "/?a=b\nparent=base",
-    ):
-        message = render_error(
-            SUBCHART, *SUBCHART_BASE, "--set-string", f"theme.returnUrl={hostile}"
-        )
+    for hostile in ("${env.KC_BOOTSTRAP_ADMIN_PASSWORD}", "/?next=${env.KC_DB_PASSWORD}", "/?a=b\nparent=base"):
+        message = render_error(SUBCHART, *SUBCHART_BASE, "--set-string", f"theme.returnUrl={hostile}")
         assert "must be a literal URL" in message, hostile
 
 
@@ -70,34 +64,23 @@ def test_theme_mounts_where_keycloak_discovers_it() -> None:
 
 def test_theme_change_rolls_the_pods() -> None:
     def checksum(*extra: str) -> str:
-        return keycloak_pod(render(SUBCHART, *SUBCHART_BASE, *extra))["metadata"][
-            "annotations"
-        ]["checksum/theme"]
+        return keycloak_pod(render(SUBCHART, *SUBCHART_BASE, *extra))["metadata"]["annotations"]["checksum/theme"]
 
     assert checksum() == checksum()
     assert checksum() != checksum("--set", "theme.returnUrl=https://other.test/")
 
 
-def test_canonical_realms_agree_with_what_the_chart_ships() -> None:
-    assert CANONICAL_REALMS, "no canonical broker realm found to check"
+def test_tenant_realms_bind_what_the_chart_ships(umbrella_deps: Path) -> None:
+    realms = tenant_realms(render(umbrella_deps, *UMBRELLA_BASE, "--values", str(TENANT_VALUES)))
+    assert realms, "the chart rendered no tenant realm to check"
 
-    bound = []
-    for path in CANONICAL_REALMS:
-        realm = yaml.safe_load(path.read_text())
-
+    for realm in realms:
         # error.ftl — the page the timeout path actually renders — offers a way
-        # out only when the client names one. Pure realm config with no chart
-        # dependency, so it holds for every realm.
+        # out only when the client names one.
         clients = [c for c in realm.get("clients", []) if c["clientId"] == "insight-authenticator"]
-        assert clients, f"insight-authenticator missing from {path}"
-        assert clients[0].get("baseUrl") == "/", path
-
-        theme = realm.get("loginTheme")
-        if theme is not None:
-            assert theme == THEME_NAME, path
-            bound.append(path)
-
-    assert bound, "the chart ships a login theme no canonical realm binds"
+        assert clients, f"insight-authenticator missing from {realm['realm']}"
+        assert clients[0].get("baseUrl") == "/", realm["realm"]
+        assert realm.get("loginTheme") == THEME_NAME, realm["realm"]
 
 
 def test_umbrella_ships_a_usable_theme(umbrella_deps: Path) -> None:
@@ -105,9 +88,7 @@ def test_umbrella_ships_a_usable_theme(umbrella_deps: Path) -> None:
     # `.Files.Get` resolves against the PACKAGED subchart.
     assert_theme_payload(render(umbrella_deps, *UMBRELLA_BASE))
 
-    docs = render(
-        umbrella_deps, *UMBRELLA_BASE, "--set", "keycloak.theme.returnUrl=https://app.test/"
-    )
+    docs = render(umbrella_deps, *UMBRELLA_BASE, "--set", "keycloak.theme.returnUrl=https://app.test/")
     assert theme_properties(docs)["insightReturnUrl"] == "https://app.test/"
 
 
