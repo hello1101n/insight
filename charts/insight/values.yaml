@@ -482,6 +482,8 @@ gateway:
       # Target listener on the Gateway (e.g. https). Empty = all listeners.
       sectionName: ""
     host: ""
+    # More hostnames, e.g. "*.insight.example" for one host per tenant.
+    hosts: []
 # ─── Authenticator (OIDC login + Redis sessions + gateway-JWT mint) ─────────
 authenticator:
   replicaCount: 1
@@ -495,6 +497,15 @@ authenticator:
   # Leaf config (redis/identity/gateway_issuer/idp/redirect) is composed by the
   # umbrella into `insight-authenticator-config` (templates/secrets.yaml).
   existingSecret: "insight-authenticator-config"
+  # Host map of keycloakConfig.tenants (templates/authenticator-hosts.yaml).
+  # The chart renders it in GitOps mode too.
+  hostsConfigMap: "insight-authenticator-hosts"
+  # One entry per tenant whose clientSecretEnv is not the default. Read the
+  # value from the Secret that holds that variable for keycloakConfig:
+  #   - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+  #     valueFrom:
+  #       secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+  extraEnv: []
   databaseName: authenticator
   migrateEnvSecret: "insight-authenticator-migrate-env"
   # ES256 signing keys (current.pem PKCS#8). NOT auto-generated — supplied as a
@@ -674,6 +685,9 @@ keycloakConfig:
   # Keycloak serves the realm on https://<host><path of keycloak.hostname>,
   # and the login page lists every provider of the tenant. Put each provider
   # secret in `config` as a $(env:VAR) placeholder only.
+  # The authenticator gets one host per tenant (#4456): the Host of the
+  # sign-in selects the realm, and a token of another tenant gets no session.
+  # Put each host in gateway.route and keycloak.route (host or hosts).
   # When this list is not empty, the Job sets no INSIGHT_TENANT_ID: an env
   # realm file that names it fails the upgrade hook. To move a one-realm
   # install, see "Move a one-realm install to tenants" in deploy/gitops/README.md.
@@ -681,7 +695,7 @@ keycloakConfig:
   #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
   #     host: acme.insight.example
   #     displayName: Acme
-  #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET
+  #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
   #     identityProviders:
   #       - alias: entra
   #         displayName: Microsoft Entra ID
