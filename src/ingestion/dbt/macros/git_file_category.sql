@@ -24,10 +24,8 @@
 
 {% macro git_path_patterns_regex(patterns) -%}
 {%- if patterns | length == 0 -%}
-{# An empty list matches no path. Emit a never-match pattern rather than an
-   empty group `(?i)()`, which would match every path. `[^\s\S]` is the
-   RE2-safe never-match (RE2 has no lookahead), doubled-escaped for the
-   ClickHouse string literal. #}
+{# An empty group `(?i)()` matches every path. `[^\s\S]` matches none: RE2 has
+   no lookahead. The backslashes are doubled for the ClickHouse string literal. #}
 {{ return("'[^\\\\s\\\\S]'") }}
 {%- else -%}
 {{ return("'(?i)(" ~ (patterns | join('|')) ~ ")'") }}
