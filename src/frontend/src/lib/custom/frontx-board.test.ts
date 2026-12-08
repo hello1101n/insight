@@ -173,7 +173,7 @@ describe("frontxBoard", () => {
         id: expect.stringContaining(".widget.markdown_card.v1~"),
         render: {
           body: String.raw`This widget is no longer on the dashboard\.`,
-          tone: "destructive",
+          tone: "danger",
         },
       },
     });
@@ -218,7 +218,7 @@ describe("frontxBoard", () => {
     );
   });
 
-  it("draws a heading as a section heading and a text as plain prose", () => {
+  it("draws a heading as a section heading and a text as plain prose, both at a reading width", () => {
     const [heading, text] = cells([
       { heading: "Throughput" },
       { text: "Some words" },
@@ -227,8 +227,12 @@ describe("frontxBoard", () => {
     expect(heading.widget.render).toEqual({
       body: "## Throughput",
       heading_style: "section",
+      text_width: "reading",
     });
-    expect(text.widget.render).toEqual({ body: "Some words" });
+    expect(text.widget.render).toEqual({
+      body: "Some words",
+      text_width: "reading",
+    });
   });
 
   it("draws no cell for a blank heading or text, which a markdown card refuses", () => {
@@ -467,15 +471,13 @@ describe("frontxBoard", () => {
     expect(bound(bar).data.request).toMatchObject({ body: { bucket: false } });
   });
 
-  it("gives a stat cell a low frame with a one-line title and description, and every other widget a larger view with its title whole", () => {
+  it("gives a stat cell a low frame with a one-line title, and every other widget a larger view with its title whole", () => {
     const [stat] = cells([{ widget: "figure" }]);
     const [line] = cells([{ widget: "line" }]);
 
     expect(stat).toMatchObject({ size: "medium", height: "low" });
     expect(stat.widget.title_overflow).toBe("truncate");
-    expect(stat.widget.subtitle_overflow).toBe("truncate");
     expect(line.widget).not.toHaveProperty("title_overflow");
-    expect(line.widget).not.toHaveProperty("subtitle_overflow");
     expect(stat).not.toHaveProperty("larger_view");
     expect(line).toMatchObject({ size: "medium", height: "high" });
     expect(line.larger_view).toMatchObject({
@@ -627,14 +629,14 @@ describe("frontxBoard", () => {
     });
     expect(stacked.widget.render).toMatchObject({
       legend_position: "bottom",
-      unlisted_stack_group: "outcome",
+      series_default: { stack_group: "outcome" },
       max_bar_width: 24,
       value_labels: "always",
       stack_labels: "total",
     });
     expect(stacked.widget.render).not.toHaveProperty("series");
-    expect(bar.widget.render).not.toHaveProperty("unlisted_stack_group");
-    expect(plain.widget.render).not.toHaveProperty("unlisted_stack_group");
+    expect(bar.widget.render).not.toHaveProperty("series_default");
+    expect(plain.widget.render).not.toHaveProperty("series_default");
   });
 
   it.each<[string, Widget, Record<string, unknown>, string]>([
@@ -653,7 +655,10 @@ describe("frontxBoard", () => {
     [
       "a stacked area, as its totals",
       { type: "area", metric: "m", x: "bucket", y: "open", series: "team" },
-      { point_labels: "always", unlisted_stack_group: "team" },
+      {
+        point_labels: "always",
+        series_default: { type: "area", stack_group: "team" },
+      },
       "point_labels",
     ],
     [
@@ -803,7 +808,7 @@ describe("frontxBoard", () => {
     const [cell] = dashboardOf(board).layout.cells;
 
     expect(cell.widget.render).toMatchObject({
-      unlisted_stack_group: "outcome",
+      series_default: { stack_group: "outcome" },
       value_labels: "always",
       stack_labels: "total",
     });
@@ -1010,7 +1015,12 @@ describe("frontxBoard", () => {
     expect(dashboard).toMatchObject({
       id: board.dashboardId,
       title: "Board name",
-      layout: { flexible: false },
+      layout: {
+        flexible: false,
+        description_display: "badge",
+        narrow_actions: "title_row",
+        badge_width: "whole",
+      },
     });
     expect(dashboardOf(titled).title).toBe("Delivery");
     expect(dashboard.layout.cells.map((cell) => cell.widget.title)).toEqual([
@@ -2314,8 +2324,7 @@ describe("frontxBoard options", () => {
 
     expect(renderOf(body)).toEqual({
       legend_position: "bottom",
-      unlisted_type: "area",
-      unlisted_stack_group: "outcome",
+      series_default: { type: "area", stack_group: "outcome" },
       point_labels: "always",
       label_decimals: 1,
       x_axis: {
@@ -2355,7 +2364,7 @@ describe("frontxBoard options", () => {
 
     expect(renderOf(body)).toEqual({
       legend_position: "bottom",
-      unlisted_type: "line",
+      series_default: { type: "line" },
       reference_lines: [{ value: 2 }],
       x_axis: {
         type: "category",
@@ -3007,7 +3016,11 @@ describe("frontxBoard new types", () => {
 
     expect(cellOf(body).widget.render).toEqual({
       series: [{ name: "Hours", type: "scatter" }],
-      x_axis: { type: "value", label: "Size" },
+      x_axis: {
+        type: "value",
+        label: "Size",
+        value_format: { value_type: "number" },
+      },
       y_axis: { type: "value", label: "Hours" },
       legend_position: "none",
       size_label: "Comments",
@@ -3042,15 +3055,12 @@ describe("frontxBoard new types", () => {
       data: { series: [{ name: "Hours", points: [{ x: 40, y: 0.125 }] }] },
     });
     expect(cellOf(SCATTER, undefined, ["hours"]).widget.render).toMatchObject({
-      x_axis: { type: "value", label: "Size" },
+      x_axis: {
+        type: "value",
+        label: "Size",
+        value_format: { value_type: "number" },
+      },
     });
-    expect(
-      (
-        cellOf(SCATTER, undefined, ["hours"]).widget.render as {
-          x_axis: object;
-        }
-      ).x_axis
-    ).not.toHaveProperty("value_format");
   });
 
   it("formats a duration scatter x in two parts of its unit", () => {
@@ -3080,8 +3090,12 @@ describe("frontxBoard new types", () => {
     };
 
     expect(cellOf(body).widget.render).toEqual({
-      unlisted_type: "scatter",
-      x_axis: { type: "value", label: "Size" },
+      series_default: { type: "scatter" },
+      x_axis: {
+        type: "value",
+        label: "Size",
+        value_format: { value_type: "number" },
+      },
       y_axis: { type: "value", label: "Hours" },
       legend_position: "bottom",
       drill_down: "host",

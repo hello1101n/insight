@@ -3,6 +3,16 @@ import { useLayoutEffect, useState } from 'react';
 // The size helpers of every chart and card that measures its cell. This module imports no chart library, so a widget
 // drawn without one (the funnel, the radial progress) imports it without loading a chart library.
 
+/** The content box of an element, the box a ResizeObserver reports: its client size without its padding. */
+const contentSizeOf = (element: HTMLElement) => {
+  const style = getComputedStyle(element);
+  const padding = (start: string, end: string) => (Number.parseFloat(start) || 0) + (Number.parseFloat(end) || 0);
+  return {
+    width: Math.max(0, element.clientWidth - padding(style.paddingLeft, style.paddingRight)),
+    height: Math.max(0, element.clientHeight - padding(style.paddingTop, style.paddingBottom)),
+  };
+};
+
 /** The size of an element, measured when it mounts and kept current by a ResizeObserver; 0 by 0 until it is laid out. The element comes third. */
 export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
   const [element, setElement] = useState<T | null>(null);
@@ -10,7 +20,7 @@ export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
   useLayoutEffect(() => {
     if (!element) return;
     // The observer first reports at the next frame: measured now, the widget draws in the frame that shows it.
-    setSize({ width: element.clientWidth, height: element.clientHeight });
+    setSize(contentSizeOf(element));
     const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
     observer.observe(element);
     return () => observer.disconnect();

@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -14,8 +15,8 @@ import {
   loadWidgetParts,
   type CellAction,
   type CellActionTarget,
-  type CellFailureReport,
   type DashboardHost,
+  type FailureReport,
   type FrameTexts,
   type MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
@@ -62,7 +63,9 @@ import {
 
 const WIDGET_LIST = "/widgets/widgets.json";
 
-let shown: Drawn & { id: string; key: string } = {
+type Shown = Drawn & { id: string; key: string };
+
+const NO_BOARD: Shown = {
   id: "",
   key: "",
   dashboardId: "",
@@ -72,6 +75,31 @@ let shown: Drawn & { id: string; key: string } = {
   places: new Map(),
 };
 
+interface Boards {
+  served: Shown;
+  // INVARIANT: a Dashboard of another id loads from the older file and fails.
+  loaded: Shown;
+  // INVARIANT: each failure is a new object. A board compares objects to ignore a failure from before its mount.
+  failed: { key: string } | undefined;
+}
+
+let boards: Boards = {
+  served: NO_BOARD,
+  loaded: NO_BOARD,
+  failed: undefined,
+};
+const boardListeners = new Set<() => void>();
+
+function setBoards(change: Partial<Boards>): void {
+  boards = { ...boards, ...change };
+  for (const listener of boardListeners) listener();
+}
+
+function subscribeBoards(onChange: () => void): () => void {
+  boardListeners.add(onChange);
+  return () => boardListeners.delete(onChange);
+}
+
 // INVARIANT: FrontX hands a pick the answer object this host returned, so a lookup by identity proves its shape.
 const answers = new WeakMap<object, FrontxAnswer>();
 
@@ -80,14 +108,14 @@ const answerOf = (value: unknown): FrontxAnswer | undefined =>
 
 const host: DashboardHost = {
   loadFile: async (signal) => {
-    const { file } = shown;
+    const { file } = boards.served;
     return [
       file,
       ...(await loadWidgetParts(WIDGET_LIST, signal, location.href)),
     ];
   },
   request: async ({ path, body }) => {
-    const run = shown.runs.get(path);
+    const run = boards.served.runs.get(path);
     if (!run)
       throw new Error("The shown board has no widget that runs at this path.");
 
@@ -118,29 +146,29 @@ const host: DashboardHost = {
   },
 };
 
-// SAFETY: the report leaves out the reason message. It can quote answer values and host error text, and FrontX writes it to the console.
-function reportFailure({
-  dashboardId,
-  widgetId,
-  widgetType,
-  role,
-  reason,
-}: CellFailureReport): void {
-  const current = dashboardId === shown.dashboardId;
-  // WORKAROUND: Sentry drops an event with the same message and fingerprint as the event before it, so the message names the cell.
-  Sentry.captureMessage(`A FrontX dashboard cell failed: ${widgetId}`, {
-    level: "error",
-    fingerprint: ["frontx-cell-failure", reason.kind],
-    tags: {
-      "frontx.failure_kind": reason.kind,
-      "frontx.role": role,
-      "frontx.widget_type": widgetType,
-      "insight.dashboard_id": current ? shown.id : undefined,
-      "insight.widget_id": current
-        ? shown.widgets.get(widgetId)?.id
-        : undefined,
-    },
-  });
+// SAFETY: the report leaves out the message. It can quote answer values and host error text, and FrontX writes it to the console.
+function reportFailure(report: FailureReport): void {
+  const { served } = boards;
+  const current = report.dashboardId === served.dashboardId;
+  const cell = report.scope === "cell" ? report : undefined;
+  // WORKAROUND: Sentry drops an event with the same message and fingerprint as the event before it, so the message names the cell or the dashboard.
+  Sentry.captureMessage(
+    cell
+      ? `A FrontX dashboard cell failed: ${cell.widgetId}`
+      : `A FrontX dashboard failed: ${report.dashboardId}`,
+    {
+      level: "error",
+      fingerprint: [`frontx-${report.scope}-failure`, report.kind],
+      tags: {
+        "frontx.failure_kind": report.kind,
+        "frontx.role": cell?.role,
+        "frontx.widget_type": cell?.widgetType,
+        "insight.dashboard_id": current ? served.id : undefined,
+        "insight.widget_id":
+          current && cell ? served.widgets.get(cell.widgetId)?.id : undefined,
+      },
+    }
+  );
 }
 
 // INVARIANT: useSyncExternalStore compares snapshots by identity, so the busy widgets come as one string.
@@ -182,11 +210,15 @@ function drilldownRows(
 const subscribeRuns = (onChange: () => void) =>
   queryClient.getQueryCache().subscribe(onChange);
 
+const DASHBOARD_FAILED = "Couldn't load this dashboard.";
+
 const DRAW_FAILED = "Couldn't draw this widget.";
+
+const RUN_FAILED = "The metric could not be run.";
 
 function failureTexts(admin: boolean): FrameTexts["cannotBeShownFor"] {
   return {
-    ...(admin ? { request: "The metric could not be run." } : {}),
+    ...(admin ? { request: RUN_FAILED, request_refused: RUN_FAILED } : {}),
     transform: DRAW_FAILED,
     data: DRAW_FAILED,
     render_widget: DRAW_FAILED,
@@ -195,12 +227,30 @@ function failureTexts(admin: boolean): FrameTexts["cannotBeShownFor"] {
 
 let root: DashboardRoot | undefined;
 
-const appRoot = () =>
-  (root ??= new DashboardRoot({
-    host,
-    onFailure: reportFailure,
-    keepWhileReloading: true,
-  }));
+const appRoot = () => (root ??= new DashboardRoot({ host, keepDrawing: true }));
+
+function refreshTo(board: Shown): void {
+  setBoards({ served: board, failed: undefined });
+  void appRoot()
+    .refresh()
+    .then((outcome) => {
+      if (boards.served !== board) return;
+      if (outcome.ok) {
+        setBoards({ loaded: board, failed: undefined });
+        return;
+      }
+
+      reportFailure({
+        scope: "dashboard",
+        kind: "file",
+        dashboardId: board.dashboardId,
+        message: outcome.problem,
+      });
+      setBoards({ served: boards.loaded, failed: { key: board.key } });
+    });
+}
+
+let viewedId = "";
 
 function subscribeTheme(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
@@ -236,6 +286,12 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
   }>();
   const editable = dashboardAllows(read.access).edit;
   const widgetMenu = useWidgetMenu(id, read);
+  const { loaded, failed } = useSyncExternalStore(
+    subscribeBoards,
+    () => boards
+  );
+  // INVARIANT: a failure from before this mount is stale. The mount refreshes the board again or draws the loaded board.
+  const [failedBeforeMount] = useState(() => boards.failed);
   const board = useMemo(() => {
     if (!widgets.data) return undefined;
     const drawn = frontxBoard(id, read, widgets.data, range);
@@ -248,12 +304,23 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
     ).split("\n")
   );
 
-  // INVARIANT: a layout effect, so the shown file changes before the dashboard's own effect reads it.
+  // INVARIANT: a layout effect, so the served file changes before the dashboard's own effect reads it. The root reads the first file at its first load.
   useLayoutEffect(() => {
-    if (!board || board.key === shown.key) return;
-    shown = board;
-    appRoot().reload();
+    if (!board || board.key === boards.served.key) return;
+    if (boards.served.key === "") {
+      setBoards({ served: board, loaded: board });
+      return;
+    }
+    refreshTo(board);
   }, [board]);
+
+  const dashboardId = board?.dashboardId;
+  // INVARIANT: a passive effect, so the cells of the board before leave first and the release unregisters their extensions.
+  useEffect(() => {
+    if (dashboardId === undefined || dashboardId === viewedId) return;
+    if (viewedId !== "") void appRoot().release(viewedId);
+    viewedId = dashboardId;
+  }, [dashboardId]);
 
   if (widgets.isError) {
     return (
@@ -265,7 +332,18 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
       />
     );
   }
-  if (!board) return <CenteredSpinner className="min-h-40" />;
+  if (board && failed !== failedBeforeMount && failed?.key === board.key) {
+    return (
+      <ComingSoon
+        variant="card"
+        state="error"
+        label={DASHBOARD_FAILED}
+        onRetry={() => refreshTo(board)}
+      />
+    );
+  }
+  if (!board || board.dashboardId !== loaded.dashboardId)
+    return <CenteredSpinner className="min-h-40" />;
 
   const details = ({ widgetId }: CellActionTarget): CellAction[] => {
     const widget = board.widgets.get(widgetId);
@@ -274,6 +352,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
 
     return [
       {
+        id: "details",
         label: "Details",
         icon: <Table2 />,
         onSelect: () => setDrilldown({ widget, open: true }),
@@ -314,7 +393,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         texts={{
           dashboard: {
             loading: "Loading",
-            cannotBeShown: "Couldn't load this dashboard.",
+            cannotBeShown: DASHBOARD_FAILED,
           },
           frame: {
             loading: "Loading",
@@ -327,6 +406,7 @@ export default function FrontxBoard({ id, read, range }: FrontxBoardProps) {
         }}
         variables={range ? { range } : {}}
         overlayContainer={document.body}
+        onFailure={reportFailure}
         cellActions={(target) => [...details(target), ...more(target)]}
         onMarkPick={openMark}
       />

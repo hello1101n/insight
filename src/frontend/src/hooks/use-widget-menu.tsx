@@ -130,6 +130,7 @@ export function useWidgetMenu(id: string, read: DashboardRead) {
     let button: HTMLButtonElement | null = null;
 
     return {
+      id: "more",
       label: `More for ${title}`,
       icon: <Ellipsis />,
       buttonRef: (element) => {

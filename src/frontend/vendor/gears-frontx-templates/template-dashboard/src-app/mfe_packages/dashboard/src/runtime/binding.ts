@@ -1,6 +1,7 @@
 import type { CellFailureKind, DashboardRequest } from '../contract';
 import { compileTransform } from './cel';
 import { isSameOriginPath, quotedPath, withTimeout, type DashboardHost } from './host';
+import { CANNOT_SHOW, firstLineOf } from './register';
 
 /*
  * The binding runner (DESIGN §3.2, runtime FEATURE "Run a binding"): it turns
@@ -8,6 +9,9 @@ import { isSameOriginPath, quotedPath, withTimeout, type DashboardHost } from '.
  * request's answer; a static binding needs no request. The caller stamps and
  * registers the result.
  */
+
+/** The reason a failure line quotes of a thrown value: an Error's message, or the first line of one that can show a text. */
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : firstLineOf(error, CANNOT_SHOW));
 
 export type Binding =
   | { request: DashboardRequest; transform: string }
@@ -18,10 +22,7 @@ export type BindingForm = 'own' | 'shared' | 'static';
 
 export const formOf = (binding: Binding): BindingForm => ('request' in binding ? 'own' : 'source' in binding ? 'shared' : 'static');
 
-/**
- * True when a cell with this binding waits for a request (the own and shared forms), so its frame shows the loader
- * until the widget draws. A static binding, or no binding, sends nothing and shows no loader (DESIGN §3.6, Mount).
- */
+/** True when a cell with this binding waits for a request (the own and shared forms); a static binding, or none, sends nothing. */
 export const sendsRequest = (binding: Binding | undefined): boolean => binding !== undefined && formOf(binding) !== 'static';
 
 /**
@@ -40,11 +41,10 @@ export function variablesOfBinding(binding: Binding, shared: SharedRequests): st
   return form === 'shared' && typeof source === 'string' ? shared.variablesOf(source) : [];
 }
 
-/** A failure of one cell: its kind, and the developer-log text naming the failing step or request. */
+/** A failure of one cell, with the developer-log text naming the failing step or request, and the kind of that step. */
 export class CellFailure extends Error {
   readonly kind: CellFailureKind;
-
-  constructor(kind: CellFailureKind, message: string) {
+  constructor(message: string, kind: CellFailureKind) {
     super(message);
     this.kind = kind;
   }
@@ -55,11 +55,11 @@ export class CellFailure extends Error {
  * error, an HTTP status outside 2xx, an answer that is not JSON or is over the cap, a redirect answer) or
  * it timed out. Sending it again may help, so the cell offers a retry. A request the root refused to build or send
  * (a variable the host gives no value for, an unknown source, a method other than GET or POST, a path that is not same-origin) is a plain
- * `CellFailure` of kind `request`.
+ * `CellFailure` of kind `request_refused`.
  */
 export class RequestFailed extends CellFailure {
   constructor(message: string) {
-    super('request', message);
+    super(message, 'request');
   }
 }
 
@@ -104,18 +104,18 @@ export function buildRequest(request: DashboardRequest, values: VariableValues):
   const where = `request ${String(request.method)} ${request.path}`;
   const added = entries.map(([key, name]) => {
     const read = readValue(values, name);
-    if (read === UNREADABLE) throw new CellFailure('request', `${where}: the value of the variable ${name} cannot be read`);
-    if (!read) throw new CellFailure('request', `${where}: the host gives no value for the variable ${name}`);
+    if (read === UNREADABLE) throw new CellFailure(`${where}: the value of the variable ${name} cannot be read`, 'request_refused');
+    if (!read) throw new CellFailure(`${where}: the host gives no value for the variable ${name}`, 'request_refused');
     const { value } = read;
     const plainValue = typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
-    if (!plainValue) throw new CellFailure('request', `${where}: the value of the variable ${name} is not a string, a finite number or a boolean`);
+    if (!plainValue) throw new CellFailure(`${where}: the value of the variable ${name} is not a string, a finite number or a boolean`, 'request_refused');
     return [key, value as string | number | boolean] as const;
   });
   if (request.method === 'POST') {
     const body = request.body === undefined ? {} : request.body;
-    if (!isPlainObject(body)) throw new CellFailure('request', `${where}: the body is not an object, so it cannot take the key ${added[0][0]}`);
+    if (!isPlainObject(body)) throw new CellFailure(`${where}: the body is not an object, so it cannot take the key ${added[0][0]}`, 'request_refused');
     const taken = added.find(([key]) => Object.hasOwn(body, key));
-    if (taken) throw new CellFailure('request', `${where}: key ${taken[0]} is already set`);
+    if (taken) throw new CellFailure(`${where}: key ${taken[0]} is already set`, 'request_refused');
     return { ...plain, body: { ...body, ...Object.fromEntries(added) } };
   }
   const hash = request.path.indexOf('#');
@@ -125,7 +125,7 @@ export function buildRequest(request: DashboardRequest, values: VariableValues):
   const query = mark < 0 ? '' : beforeHash.slice(mark + 1);
   const present = new URLSearchParams(query);
   const taken = added.find(([key]) => present.has(key));
-  if (taken) throw new CellFailure('request', `${where}: key ${taken[0]} is already set`);
+  if (taken) throw new CellFailure(`${where}: key ${taken[0]} is already set`, 'request_refused');
   const appended = new URLSearchParams(added.map(([key, value]) => [key, String(value)])).toString();
   const path = `${mark < 0 ? beforeHash : beforeHash.slice(0, mark)}?${query ? `${query}&` : ''}${appended}${fragment}`;
   return { ...plain, path };
@@ -136,8 +136,8 @@ const keyOf = (request: DashboardRequest) => JSON.stringify([request.method, req
 
 /** Sends a request through the host, with the same-origin and method checks before anything leaves the root. */
 export function sendRequest(host: DashboardHost, request: DashboardRequest, origin: string): Promise<unknown> {
-  if (request.method !== 'GET' && request.method !== 'POST') return Promise.reject(new CellFailure('request', `request method ${String(request.method)} is not GET or POST`));
-  if (!isSameOriginPath(request.path, origin)) return Promise.reject(new CellFailure('request', `request ${quotedPath(request.path)} is not a same-origin path`));
+  if (request.method !== 'GET' && request.method !== 'POST') return Promise.reject(new CellFailure(`request method ${String(request.method)} is not GET or POST`, 'request_refused'));
+  if (!isSameOriginPath(request.path, origin)) return Promise.reject(new CellFailure(`request ${quotedPath(request.path)} is not a same-origin path`, 'request_refused'));
   return withTimeout((signal) => host.request(request, signal));
 }
 
@@ -171,7 +171,7 @@ export class SharedRequests {
 
   get(name: string, values: VariableValues = NO_VALUES): Promise<unknown> {
     const request = this.has(name) ? this.requests[name] : undefined;
-    if (!request) return Promise.reject(new CellFailure('request', `unknown source ${name}`));
+    if (!request) return Promise.reject(new CellFailure(`unknown source ${name}`, 'request_refused'));
     let built: DashboardRequest;
     try {
       built = buildRequest(request, values);
@@ -188,11 +188,6 @@ export class SharedRequests {
       this.held.set(key, answer);
     }
     return answer;
-  }
-
-  /** Drops every held answer that ended in a rejection, so the next `get` of each sends it again. */
-  forgetFailures(): void {
-    for (const [key, answer] of this.held) if (this.rejected.delete(answer)) this.held.delete(key);
   }
 
   /**
@@ -241,7 +236,7 @@ export async function runBinding({
   try {
     transform = compileTransform(binding.transform);
   } catch (error) {
-    throw new CellFailure('transform', `transform does not parse or check: ${error instanceof Error ? error.message : String(error)}`);
+    throw new CellFailure(`transform does not parse or check: ${reasonOf(error)}`, 'transform');
   }
   let variables: Record<string, unknown>;
   let response: unknown;
@@ -254,22 +249,26 @@ export async function runBinding({
         response = await sendRequest(host, buildRequest((binding as { request: DashboardRequest }).request, values), origin);
       } else {
         const { source } = binding as { source: string };
-        if (!shared.has(source)) throw new CellFailure('request', `unknown source ${source}`);
+        if (!shared.has(source)) throw new CellFailure(`unknown source ${source}`, 'request_refused');
         try {
           const answer = shared.get(source, values);
           onShared?.(answer);
           response = await answer;
         } catch (error) {
-          // A refusal before sending stays a plain failure; anything the host or the timeout gave is a failed request.
-          const problem = `shared request ${source} failed: ${error instanceof Error ? error.message : String(error)}`;
-          throw error instanceof CellFailure ? new CellFailure(error.kind, problem) : new RequestFailed(problem);
+          // A refusal before sending keeps its kind; anything the host or the timeout gave is a failed request.
+          const message = `shared request ${source} failed: ${reasonOf(error)}`;
+          throw error instanceof CellFailure ? new CellFailure(message, error.kind) : new RequestFailed(message);
         }
       }
     } catch (error) {
       if (!isLive()) return { dropped: true };
       if (error instanceof CellFailure) throw error;
-      const { method, path } = (binding as { request: DashboardRequest }).request;
-      throw new RequestFailed(`request ${method} ${path} failed: ${error instanceof Error ? error.message : String(error)}`);
+      // A shared binding names no request of its own: its source, which the inner catch above also names.
+      if (form === 'own') {
+        const { method, path } = (binding as { request: DashboardRequest }).request;
+        throw new RequestFailed(`request ${method} ${path} failed: ${reasonOf(error)}`);
+      }
+      throw new RequestFailed(`shared request ${(binding as { source: string }).source} failed: ${reasonOf(error)}`);
     }
     if (!isLive()) return { dropped: true };
     variables = form === 'own' ? { response } : { response, params: (binding as { params?: object }).params ?? {} };
@@ -277,6 +276,6 @@ export async function runBinding({
   try {
     return { dropped: false, data: transform.evaluate(variables), response };
   } catch (error) {
-    throw new CellFailure('transform', `transform failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw new CellFailure(`transform failed: ${reasonOf(error)}`, 'transform');
   }
 }

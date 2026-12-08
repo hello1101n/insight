@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis, useXAxisScale, useYAxisScale } from 'recharts';
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
-import type { PickedMark, RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
+import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, nonFiniteProblemOf, textOf } from '../format';
-import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { WaterfallData, WaterfallRender } from '../types';
 import { legendOf } from './legend';
 import { ChartShell } from './ChartShell';
@@ -216,19 +216,15 @@ export function WaterfallChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
-  pick: sendPick,
 }: {
   payload: RenderWidgetPayload<WaterfallRender, WaterfallData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
-  /** Sends a picked mark to the host; used only when `drill_down` is `host`. */
-  pick?: (mark: PickedMark) => void;
 }) {
   const { render, data, value_format } = payload;
-  const pick = render.drill_down === 'host' ? sendPick : undefined;
-  const label = labelProp ?? payload.title ?? texts.chart;
+  const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="waterfall_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('waterfall_chart', payload);
@@ -277,7 +273,6 @@ export function WaterfallChart({
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
         drillDown={render.drill_down === true}
-        pick={pick}
         laidOut={isLaidOut({ width, height })}
         table={table}
         label={texts.dataOf(label)}

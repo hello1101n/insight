@@ -35,7 +35,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "The text the widget shows in its empty state, in place of its own English No data to show."
+          "description": "The text the widget shows in its empty state, in place of its own No data to show: 1 to 160 characters, the limit of a description. Shown as given; it does not follow the host language. A text with nothing visible (only spaces or invisible characters) shows the widget's own text. The root sends it to the widget in the render_widget payload; a larger view shows its own instance's empty_text."
         },
         "data": {
           "oneOf": [

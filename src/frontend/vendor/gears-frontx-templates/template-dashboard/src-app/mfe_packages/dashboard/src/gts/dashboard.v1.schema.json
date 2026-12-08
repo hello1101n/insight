@@ -43,6 +43,26 @@
           "type": "boolean",
           "default": true,
           "description": "Whether spans may move inside each size class's range to fill rows (the ui-kit Grid's flexible mode). Without it, true."
+        },
+        "description_display": {
+          "enum": ["line", "badge"],
+          "default": "line",
+          "description": "How the frame of every framed cell draws its widget's description: line puts it under the title on one line, cut with an ellipsis, the full text in a tooltip, and takes its height from the cell's body; badge puts it in a badge at most 10 rem wide beside the cell's actions, on the title's row, taking 4 px of the body's height in place of the line's 24 px, and a text the badge cuts opens whole in a popover from the badge, by pointer, touch or keyboard. The larger view keeps the description under its title either way. Without it, line."
+        },
+        "card_size": {
+          "enum": ["sm", "default"],
+          "default": "sm",
+          "description": "The kit Card size of every framed cell. sm draws the title at the kit body size (14 px with a 20 px line) with 12 px card spacing; default draws it at the kit card title size (heading 2, 16 px with a 24 px line) with 16 px card spacing, which takes 16 px more of each cell's height from its body (a low cell's body is 86 px high in place of 102 px). A frameless cell starts its content where the cards of that size start theirs. Without it, sm."
+        },
+        "narrow_actions": {
+          "enum": ["own_row", "title_row"],
+          "default": "own_row",
+          "description": "Where the host's actions of every framed cell stand, with its description badge and larger-view button, in a header narrower than 18 rem. own_row puts them in a full-width row of their own under the title, the subtitle and the description line; title_row keeps them beside the title at every width, where they wrap onto more rows of their column. The larger view keeps its actions under its title either way. Without it, own_row."
+        },
+        "badge_width": {
+          "enum": ["shrink", "whole"],
+          "default": "shrink",
+          "description": "How the description badge of every framed cell with a title shares its header with the title. shrink narrows the badge first, its text cut and opening whole in its popover, so the title keeps at least half of the header; whole keeps the badge's whole text, up to its 10 rem, beside a title that keeps at least 6 rem or half of a header narrower than 12 rem: the title wraps, or with the widget's title_overflow truncate is cut shorter, and a subtitle is cut shorter too. Where the badge and the buttons do not fit beside that, the badge narrows as with shrink, so they stay inside the card. The larger view keeps the description under its title either way. Without it, shrink."
         }
       },
       "unevaluatedProperties": false
@@ -64,7 +84,7 @@
         "frame": {
           "type": "boolean",
           "default": true,
-          "description": "Whether the root draws the cell's card: border, background, header and larger-view button. Without it, true. With false the widget's content sits straight in the grid cell, for a section heading or paragraph from a markdown_card; the loader and the cannot-be-shown text still show. A widget in such a cell must carry no title, subtitle or description and the cell no larger_view, or the cell fails. Such a cell is drawn full width between the grid groups at the height of its content, so it must have size large and no height, or the cell fails."
+          "description": "Whether the root draws the cell's card: border, background, header and larger-view button. Without it, true. With false the widget's content sits straight in the grid cell, for a section heading or paragraph from a markdown_card; the loader and the cannot-be-shown text still show. A widget in such a cell must carry no title, description or subtitle and the cell no larger_view, or the cell fails. Such a cell is drawn full width between the grid groups at the height of its content, so it must have size large and no height, or the cell fails."
         },
         "widget": {
           "$ref": "gts://gts.frontx.dashboard.widget.widget.v1~",
