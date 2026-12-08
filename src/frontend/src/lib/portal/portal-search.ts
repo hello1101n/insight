@@ -45,7 +45,6 @@ export interface DashboardListSearch {
 
 export interface DashboardSearch {
   range?: string;
-  widget?: string;
 }
 
 export type PortalSearch = GlobalSearch &
@@ -154,7 +153,6 @@ export function validateDashboardListSearch(raw: Record<string, unknown>): Dashb
 export function validateDashboardSearch(raw: Record<string, unknown>): DashboardSearch {
   return {
     range: isRangeToken(str(raw.range) ?? "") ? str(raw.range) : undefined,
-    widget: str(raw.widget),
   };
 }
 

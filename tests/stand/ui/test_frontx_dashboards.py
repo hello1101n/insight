@@ -1,22 +1,14 @@
-"""Seeded custom dashboards drawn through FrontX after a person turns it on.
+"""Seeded custom dashboards drawn through FrontX for a new reader.
 
-"Show planned sections" picks the renderer of `/dashboards/<id>`. With it off,
-the current renderer draws the board. With it on, the FrontX dashboard template
-draws it. Every journey here starts with the setting off and turns it on in the
-rail's Settings, as a person does.
+FrontX draws every board at `/dashboards/<id>`. Every journey here starts with
+"Show planned sections" off, as a new reader has it, so no journey depends on
+that setting.
 
 Why these are browser tests and not API tests, measured on a compose stand
-against the seeded `every_widget_type` board as the admin operator. The setting
-is a key in the browser's local storage, and the renderer choice happens in the
-SPA, so no HTTP client can see it. With the key absent, the board drew 0
-`[data-cell-frame]` cells, 0 `group`s named after a widget and 0 `Details`
-buttons, and it fetched nothing under `/widgets/`. After one click on the
-Settings toggle, its `aria-pressed` went from `false` to `true`, the board drew
-one card cell and one `group` per widget name, each with a `Details` button, and it
-fetched `/widgets/widgets.json` and each `widget.gts.json` file it lists.
-The toggle sent no new run: FrontX answered its cells from the runs that
-the current renderer had already made. So the API answers are the same in both
-states, and only the drawn page shows which renderer ran.
+against the seeded `every_widget_type` board as the admin operator. The
+renderer runs in the SPA, so no HTTP client can see it. The API answers do not
+show which renderer drew the board. Only the drawn page shows it: one card cell
+and one `group` per widget name, each with a `Details` button.
 
 The `Details` button is a client-side cell action for each person who sees
 the board: the admin operator saw it on every cell. The drilldown it opens is
@@ -54,23 +46,13 @@ def admin_dashboard(
     return CustomDashboardPage(browser_page_with_planned_off_for("admin_operator"))
 
 
-def test_turning_on_planned_sections_draws_a_seeded_board_through_frontx(
+def test_a_seeded_board_draws_through_frontx_with_planned_sections_off(
     admin_dashboard: CustomDashboardPage, stand_manifest: Manifest
 ) -> None:
     board = stand_manifest.custom_board("every_widget_type")
     assert board.widgets, "the board names no widget; the journey would assert nothing"
 
     admin_dashboard.go(board.path)
-    for widget in board.widgets:
-        expect(admin_dashboard.card_menu(widget.name), "the current renderer").to_be_visible()
-    for widget in board.widgets:
-        expect(admin_dashboard.cell(widget.name)).to_have_count(0)
-
-    admin_dashboard.open_settings()
-    expect(admin_dashboard.planned_sections).to_have_attribute("aria-pressed", "false")
-    admin_dashboard.toggle_planned_sections()
-    expect(admin_dashboard.planned_sections).to_have_attribute("aria-pressed", "true")
-    admin_dashboard.close_settings()
 
     for widget in board.widgets:
         cell = admin_dashboard.cell(widget.name)
@@ -87,7 +69,6 @@ def test_details_opens_the_drilldown_of_a_frontx_cell_for_an_admin(
     widget = board.widgets[0]
 
     admin_dashboard.go(board.path)
-    admin_dashboard.turn_on_planned_sections()
     for drawn in board.widgets:
         expect(admin_dashboard.details(drawn.name), f"Details on {drawn.id}").to_be_visible()
 
@@ -111,7 +92,6 @@ def test_a_failing_frontx_cell_says_so_and_its_neighbour_still_draws(
     assert working, "the board names no working widget beside the failing one"
 
     admin_dashboard.go(board.path)
-    admin_dashboard.turn_on_planned_sections()
 
     for widget in failing:
         expect(admin_dashboard.cell_failure(widget.name), f"{widget.id} fails").to_be_visible()
