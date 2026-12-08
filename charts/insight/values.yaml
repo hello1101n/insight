@@ -234,14 +234,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.08.16.15-8d36570" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.08.16.15-8d36570" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -513,7 +513,7 @@ authenticator:
   # OIDC upstream + browser callback, folded into insight-authenticator-config.
   # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
   oidc:
-    issuerUrl: "" # the broker realm of the bundled Keycloak, e.g. https://<host>/kc/realms/insight-broker
+    issuerUrl: "" # the tenant realm of the bundled Keycloak, e.g. https://<host>/kc/realms/<realm>
     clientId: "insight-authenticator"
     clientSecret: ""
     redirectUri: "" # browser-facing callback, through the gateway edge
@@ -650,7 +650,39 @@ keycloakConfig:
   # always contains. Local adds ',/config/*.json' for the generated realm.
   filesLocations: "/config/*.yaml"
   # Pre-created realms ConfigMap (empty = <release>-keycloak-config-realms).
+  # Set filesLocations to "" when tenants holds all the realms of the install.
   realmsConfigMap: ""
+  # One Keycloak realm per tenant (#4455). The chart renders each realm: the
+  # insight claim scope, the insight-authenticator client and the identity
+  # providers below. Each provider pins tenantId as the tenant_id claim.
+  # Keycloak serves the realm on https://<host><path of keycloak.hostname>,
+  # and the login page lists every provider of the tenant. Put each provider
+  # secret in `config` as a $(env:VAR) placeholder only.
+  # When this list is not empty, the Job sets no INSIGHT_TENANT_ID: an env
+  # realm file that names it fails the upgrade hook. To move a one-realm
+  # install, see "Move a one-realm install to tenants" in deploy/gitops/README.md.
+  #   - realm: acme
+  #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+  #     host: acme.insight.example
+  #     displayName: Acme
+  #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET
+  #     identityProviders:
+  #       - alias: entra
+  #         displayName: Microsoft Entra ID
+  #         providerId: oidc
+  #         idpSubClaim: oid          # stamped as idp_sub; default sub
+  #         trustEmail: false         # default false: true links one e-mail across providers
+  #         config:                   # Keycloak provider settings, as is
+  #           issuer: https://login.microsoftonline.com/<tid>/v2.0
+  #           # Keycloak does not read the discovery document: copy these from it.
+  #           authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+  #           tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+  #           jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+  #           useJwksUrl: "true"
+  #           validateSignature: "true"
+  #           clientId: $(env:ACME_ENTRA_CLIENT_ID)
+  #           clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+  tenants: []
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 500m, memory: 512Mi}

@@ -302,47 +302,95 @@ or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
 placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
-The tenant is pinned per environment, and the realm never holds its
-value. The chart sets the keycloak-config Job's `INSIGHT_TENANT_ID` from
-`authenticator.oidc.defaultTenantId` (e.g.
-`0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f`); config-cli substitutes it into
-each IdP's `hardcoded-attribute-idp-mapper`, written literally as
-`$(env:INSIGHT_TENANT_ID)`. A UUID typed into the mapper instead stops
-following the chart value, and the token tenant drifts from the one
-identity and analytics check. The tenant is never derived from upstream
-claims, so an IdP swap or upstream drift cannot change it. Canonical
-realm shape to copy:
-[`environments/local/keycloak/realms/insight-broker.yaml`](environments/local/keycloak/realms/insight-broker.yaml).
-
-Every IdP registration carries the same two mappers — the tenant pin
-and the upstream-id stamp (a customer with several IdPs pins the same
-tenant on each; an IdP's own tenancy assertions are never consulted):
+Each tenant has its own Keycloak realm (#4455). Declare the tenants in
+`keycloakConfig.tenants` of the env values: realm name, tenant UUID,
+host and identity providers. The chart renders each realm into the
+`<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
+it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
+when the env has no realm files of its own.
 
 ```yaml
-identityProviderMappers:
-  - name: tenant-id
-    identityProviderAlias: <alias>
-    identityProviderMapper: hardcoded-attribute-idp-mapper
-    config:
-      syncMode: FORCE
-      attribute: tenant_id
-      attribute.value: $(env:INSIGHT_TENANT_ID)
-  - name: idp-sub
-    identityProviderAlias: <alias>
-    identityProviderMapper: oidc-user-attribute-idp-mapper
-    config:
-      syncMode: FORCE
-      claim: <upstream stable id claim, e.g. Entra oid>
-      user.attribute: idp_sub
+keycloakConfig:
+  tenants:
+    - realm: acme
+      tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+      host: acme.insight.example
+      identityProviders:
+        - alias: entra
+          providerId: oidc
+          idpSubClaim: oid
+          config:
+            # from the discovery document of the provider; Keycloak does not resolve them
+            issuer: https://login.microsoftonline.com/<tid>/v2.0
+            authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+            tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+            jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+            useJwksUrl: "true"
+            validateSignature: "true"
+            clientId: $(env:ACME_ENTRA_CLIENT_ID)
+            clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+            defaultScope: openid email profile
 ```
 
-CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py` — a
-contract test, not an audit of deployed realms: it statically checks
-every committed realm file (each registration has exactly one tenant
-pin and an `idp_sub` stamp; no group carries a `tenant_id` attribute)
-and imports the canonical realm into a throwaway Keycloak to assert
-token behavior (fail closed without the pin, pin emitted verbatim as a
-single string, tenant-bearing groups inert).
+The rendered realm of a tenant:
+
+- pins `tenantId` as the `tenant_id` claim on each identity provider,
+  with a `hardcoded-attribute-idp-mapper`, and stamps `idp_sub` from
+  `idpSubClaim`. The tenant never comes from upstream claims.
+- serves its issuer on the tenant host: the realm attribute
+  `frontendUrl` is `https://<host>` plus the path of `keycloak.hostname`.
+  Keycloak 26 uses it for that realm instead of `KC_HOSTNAME`.
+- lists all its identity providers on the login page. No flow redirects
+  to one default provider.
+- keeps its own users. One e-mail in the providers of two tenants gives
+  two Keycloak users, and the tenant of each user does not change.
+- reads the secret of its `insight-authenticator` client from
+  `clientSecretEnv` (default `INSIGHT_AUTHENTICATOR_CLIENT_SECRET`), so
+  each tenant host can have its own client secret.
+- does not link accounts by e-mail. `trustEmail` is `false` unless the
+  provider entry sets it. With `true`, one e-mail in two providers of the
+  tenant becomes one user, and `idp_sub` changes at each sign-in.
+
+An install without `keycloakConfig.tenants` keeps one realm from the env
+realm files. The Job then sets `INSIGHT_TENANT_ID` from
+`authenticator.oidc.defaultTenantId` for those files. With tenants, the
+Job does not set it.
+
+### Move a one-realm install to tenants
+
+Do these steps in one change. If you skip one, the upgrade hook fails or
+the users lose their accounts.
+
+1. Add the tenant to `keycloakConfig.tenants` with `realm: insight-broker`.
+   The realm name keeps the Keycloak users, the issuer and the redirect
+   URI that the upstream provider has registered.
+2. Set `host` to the host of the install. The upstream redirect URI
+   `https://<host>/kc/realms/insight-broker/broker/<alias>/endpoint`
+   then does not change.
+3. Keep the alias of each provider.
+4. Set `keycloakConfig.filesLocations: ""` and remove the env realm file.
+   With tenants, the Job does not set `INSIGHT_TENANT_ID`, so a realm
+   file that names it fails the import.
+5. Put each provider secret in `insight-keycloak-config` under the name
+   that its `$(env:...)` placeholder in `config` uses.
+
+The rendered realm sets `browserFlow: browser`. A custom browser flow of
+the old realm, for example one that redirects to a default provider, stays
+in Keycloak but is not used.
+
+CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py`. The
+guard does these checks:
+
+1. It checks every committed realm file and the realms the chart renders
+   from `deploy/compose/keycloak/tests/two-tenants.values.yaml`. Each
+   realm declares one UUID tenant in `attributes.insightTenantId`. Each
+   identity provider pins that tenant. No mapper takes the tenant from
+   upstream claims, and no flow redirects to one provider.
+2. It confirms that the check refuses broken realms, for example an
+   identity provider that pins another tenant or no tenant.
+3. It imports the two tenant realms into a throwaway Keycloak with one
+   upstream provider. Then it signs in one e-mail to tenant A, tenant B
+   and tenant A again, and asserts one user per realm with its own tenant.
 
 ## Secret management
 
