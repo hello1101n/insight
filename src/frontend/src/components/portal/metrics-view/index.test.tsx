@@ -822,6 +822,25 @@ describe("MetricsView", () => {
     ]);
   });
 
+  it("asks only for the viewer when the visible roster holds that person", () => {
+    mocks.personId = pid("ada");
+    mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    render(<MetricsView />);
+
+    expect([...mocks.requestedIds]).toEqual([pid("ada")]);
+    expect(rowHeaders()).toEqual(["ada"]);
+  });
+
+  it("does not follow a scope outside the visible roster", () => {
+    mocks.personId = pid("ada");
+    mocks.roster = peopleFromIdentityTree(identityPerson("ada"));
+    act(() => portalRouter.set({ scope: pid("boss") }));
+    render(<MetricsView />);
+
+    expect([...mocks.requestedIds]).toEqual([pid("ada")]);
+    expect(rowHeaders()).toEqual(["ada"]);
+  });
+
   it("asks for everyone under the scope even with direct reports only on", () => {
     act(() => portalRouter.set({ direct: true }));
     render(<MetricsView />);
