@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use crate::domain::query_gate::validate_mcp_sql;
@@ -97,12 +98,6 @@ fn exception_code(message: &str) -> Option<u16> {
         .ok()
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct TokenHolder {
-    pub(crate) person_id: String,
-    pub(crate) token_id: String,
-}
-
 #[derive(Clone)]
 pub(crate) struct QueryExecutor {
     client: insight_clickhouse::Client,
@@ -164,7 +159,7 @@ impl QueryExecutor {
     pub(crate) async fn query<T, F>(
         &self,
         sql: String,
-        holder: Option<&TokenHolder>,
+        caller: Option<&SecurityContext>,
         encode: F,
     ) -> Result<T, QueryFailure>
     where
@@ -188,15 +183,14 @@ impl QueryExecutor {
 
         let started = Instant::now();
         let query_hash = hex::encode(Sha256::digest(sql.as_bytes()));
-        let person_id = holder.map(|holder| holder.person_id.as_str());
-        let token_id = holder.map(|holder| holder.token_id.as_str());
+        let person_id = caller.map(|caller| caller.subject_id().to_string());
+        let person_id = person_id.as_deref();
         let result = self.execute_admitted(&sql).await;
         match result {
             Ok(result) => {
                 tracing::info!(
                     query_hash,
                     person_id,
-                    token_id,
                     duration_ms = started.elapsed().as_millis(),
                     rows = result.row_count,
                     outcome = "success",
@@ -218,7 +212,7 @@ impl QueryExecutor {
                 }
             }
             Err(error) => {
-                tracing::warn!(query_hash, person_id, token_id, duration_ms = started.elapsed().as_millis(),
+                tracing::warn!(query_hash, person_id, duration_ms = started.elapsed().as_millis(),
                     %error, outcome = "error", "SQL explorer query failed");
                 Err(error)
             }

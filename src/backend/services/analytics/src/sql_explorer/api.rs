@@ -11,9 +11,10 @@ use axum::{Extension, Json, Router};
 use secrecy::ExposeSecret as _;
 use serde::Deserialize;
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 
-use super::executor::{MAX_REQUEST_BODY_BYTES, QueryExecutor, QueryFailure, TokenHolder};
+use super::executor::{MAX_REQUEST_BODY_BYTES, QueryExecutor, QueryFailure};
 use crate::config::SqlApiConfig;
 
 const API_TOKEN_SUB_TYPE: &str = "api_token";
@@ -42,11 +43,6 @@ enum AuthFailure {
     Unavailable,
 }
 
-#[derive(Debug, Deserialize)]
-struct ApiTokenClaims {
-    sid: String,
-}
-
 pub(super) fn router(
     config: &SqlApiConfig,
     authn: Arc<dyn AuthNResolverClient>,
@@ -70,8 +66,8 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     let mut response = match identify(&state, &headers).await {
-        Ok(holder) => {
-            request.extensions_mut().insert(holder);
+        Ok(caller) => {
+            request.extensions_mut().insert(caller);
             next.run(request).await
         }
         Err(AuthFailure::Unauthorized) => {
@@ -98,7 +94,7 @@ async fn authenticate(
 async fn identify(
     state: &AuthState,
     headers: &HeaderMap,
-) -> Result<Option<TokenHolder>, AuthFailure> {
+) -> Result<Option<SecurityContext>, AuthFailure> {
     let token = bearer_credential(headers).ok_or(AuthFailure::Unauthorized)?;
     if constant_time_eq(&Sha256::digest(token.as_bytes()), &state.token_hash) {
         return Ok(None);
@@ -115,13 +111,7 @@ async fn identify(
     if subject.subject_type() != Some(API_TOKEN_SUB_TYPE) {
         return Err(AuthFailure::Unauthorized);
     }
-    let claims = jsonwebtoken::dangerous::insecure_decode::<ApiTokenClaims>(token)
-        .map_err(|_| AuthFailure::Unauthorized)?
-        .claims;
-    Ok(Some(TokenHolder {
-        person_id: subject.subject_id().to_string(),
-        token_id: claims.sid,
-    }))
+    Ok(Some(subject))
 }
 
 fn bearer_credential(headers: &HeaderMap) -> Option<&str> {
@@ -142,7 +132,7 @@ fn bearer_credential(headers: &HeaderMap) -> Option<&str> {
 
 async fn query(
     State(executor): State<QueryExecutor>,
-    Extension(holder): Extension<Option<TokenHolder>>,
+    Extension(caller): Extension<Option<SecurityContext>>,
     body: Result<Json<QueryRequest>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
     let Json(request) = body.map_err(|error| {
@@ -153,7 +143,7 @@ async fn query(
         }
     })?;
     let bytes = executor
-        .query(request.sql, holder.as_ref(), |result| {
+        .query(request.sql, caller.as_ref(), |result| {
             serde_json::to_vec(&result)
         })
         .await

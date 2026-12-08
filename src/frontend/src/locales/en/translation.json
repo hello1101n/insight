@@ -725,7 +725,6 @@
       "reason_placeholder": "Choose a reason",
       "confirm": "Revoke",
       "cancel": "Cancel",
-      "not_found": "This token does not exist now. Refresh the list.",
       "failed": "The token could not be revoked"
     },
     "create": {
@@ -734,7 +733,6 @@
       "name": "Name",
       "name_placeholder": "e.g. Laptop — weekly report script",
       "name_hint": "Say where the token lives. Then you can find it later and revoke it.",
-      "name_in_use": "You already have an active token with this name.",
       "expires": "Expires",
       "expires_placeholder": "Choose a lifetime",
       "expires_hint": "Required. The longest lifetime is one year.",

@@ -70,8 +70,8 @@ The default and the maximum page size is the gears `max_top`, 1000.
 
 A token stops working when it expires, when its owner revokes it, or when its
 owner loses the admin role. A revoke deletes the token at once. The audit event
-keeps the reason. The authenticator deletes an expired token in the next pass of
-its janitor.
+keeps the reason. An expired token stays in the list until its owner revokes it.
+Two tokens of one admin can have the same name.
 
 ## Query
 

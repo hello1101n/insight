@@ -1,9 +1,9 @@
 """`/v1/api-tokens` — an admin's own personal API tokens, and what they open.
 
     GET  /v1/api-tokens                     200 · 400 cursor/$filter · 403
-    POST /v1/api-tokens                     201 · 400 label/lifetime_days · 409 label · 422 · 403
+    POST /v1/api-tokens                     201 · 400 label/lifetime_days · 422 · 403
     GET  /v1/api-tokens/{token_id}          200 · 404 · 403
-    POST /v1/api-tokens/{token_id}/revoke   204 · 404 · 403
+    POST /v1/api-tokens/{token_id}/revoke   204 · 403
     POST /api/sql/query                     200 · 401 revoked or unknown
 
 A personal token is a bearer credential for the SQL API that outlives the
@@ -152,7 +152,7 @@ def test_an_admin_creates_reads_lists_and_deletes_an_own_token(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_a_token_revokes_once_and_a_second_revoke_finds_nothing(
+def test_a_second_revoke_of_one_token_also_answers_204(
     admin_operator_session: PersonaSession,
 ) -> None:
     client = admin_operator_session.client
@@ -162,33 +162,31 @@ def test_a_token_revokes_once_and_a_second_revoke_finds_nothing(
         assert first.status_code == 204, f"revoke: {first.status_code} {first.text[:300]}"
 
         second = _revoke(client, token.token_id, RevokeReason.no_longer_needed)
-        _problem(second, 404, "a second revoke")
+        assert second.status_code == 204, f"second revoke: {second.status_code} {second.text[:300]}"
+        _problem(client.get(_token_path(token.token_id)), 404, "a read of a revoked token")
     finally:
         _release(client, token.token_id)
 
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-def test_a_label_is_unique_among_the_active_tokens_of_its_owner(
+def test_one_admin_may_give_two_tokens_the_same_label(
     admin_operator_session: PersonaSession,
 ) -> None:
     client = admin_operator_session.client
     label = scratch.scratch_name("api-token")
     first = _create(client, label)
-    successor: CreatedApiToken | None = None
+    second: CreatedApiToken | None = None
     try:
-        clash = client.post(TOKENS, json_body=_create_body(f" {label} "))
-        _problem(clash, 409, "a second active token with the same trimmed label")
+        second = _create(client, label)
 
-        revoked = _revoke(client, first.token_id, RevokeReason.superseded)
-        assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
-
-        successor = _create(client, label)
-        assert successor.label == label
+        assert second.token_id != first.token_id
+        listed = {entry.token_id for entry in _listed(client) if entry.label == label}
+        assert listed == {first.token_id, second.token_id}, f"listed: {listed}"
     finally:
         _release(client, first.token_id)
-        if successor is not None:
-            _release(client, successor.token_id)
+        if second is not None:
+            _release(client, second.token_id)
 
 
 @pytest.mark.requires_seed("admin_operator")
@@ -319,18 +317,14 @@ def test_a_create_request_outside_the_body_contract_is_refused(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.reliability
-@pytest.mark.parametrize("method", ["GET", "POST"])
-def test_an_unknown_token_id_is_not_found(
-    admin_operator_session: PersonaSession, method: str
+def test_an_unknown_token_id_is_not_found_and_its_revoke_is_a_no_op(
+    admin_operator_session: PersonaSession,
 ) -> None:
-    if method == "GET":
-        response = admin_operator_session.client.get(_token_path(scratch.UNKNOWN_ID))
-    else:
-        response = _revoke(
-            admin_operator_session.client, scratch.UNKNOWN_ID, RevokeReason.no_longer_needed
-        )
+    client = admin_operator_session.client
 
-    _problem(response, 404, f"{method} on an unknown token id")
+    _problem(client.get(_token_path(scratch.UNKNOWN_ID)), 404, "GET on an unknown token id")
+    revoked = _revoke(client, scratch.UNKNOWN_ID, RevokeReason.no_longer_needed)
+    assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
 
 def _valid_body(operation: Operation) -> dict[str, JsonValue] | None:

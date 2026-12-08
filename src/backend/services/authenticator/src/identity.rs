@@ -115,6 +115,7 @@ impl IdentityPersonResolver {
             sid: "service:authenticator".to_owned(),
             iss: self.issuer.clone(),
             aud: self.audience.clone(),
+            scope: None,
             iat: now,
             exp: now + 60,
             jti: Uuid::now_v7().to_string(),

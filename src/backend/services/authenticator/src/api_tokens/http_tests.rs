@@ -194,7 +194,6 @@ async fn stored_for(db: &DatabaseConnection, tenant: Uuid) -> Result<usize, Box<
     let page = store::Page {
         after: None,
         limit: gears_max_top(),
-        now: chrono::Utc::now(),
     };
     let owner = Owner {
         tenant_id: tenant,
@@ -338,14 +337,6 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
         "the shown token must be the one the exchange looks up"
     );
 
-    let (status, clash) =
-        answer_json(&app, request("POST", TOKENS, Some(&create_body("laptop")))?).await?;
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "a second active token with one label: {clash}"
-    );
-
     let one = format!("{TOKENS}/{token_id}");
     let (_, listed) = answer_json(&app, request("GET", TOKENS, None)?).await?;
     let (_, read) = answer_json(&app, request("GET", &one, None)?).await?;
@@ -405,7 +396,11 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
         request("POST", &revoke_uri, Some(&revoke_body("superseded")))?,
     )
     .await?;
-    assert_eq!(again.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        again.status(),
+        StatusCode::NO_CONTENT,
+        "a repeated revoke is not an error"
+    );
     let holder = super::holder_of(&env.db, &token, chrono::Utc::now()).await?;
     assert!(
         holder.is_none(),
@@ -484,7 +479,11 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
 
         assert_eq!(listed["items"], json!([]), "caller {caller:?}");
         assert_eq!(read.status(), StatusCode::NOT_FOUND, "caller {caller:?}");
-        assert_eq!(revoked.status(), StatusCode::NOT_FOUND, "caller {caller:?}");
+        assert_eq!(
+            revoked.status(),
+            StatusCode::NO_CONTENT,
+            "caller {caller:?}"
+        );
     }
     let read = answer(&owner, request("GET", &one, None)?).await?;
     assert_eq!(read.status(), StatusCode::OK);

@@ -1,4 +1,4 @@
-import { CustomApiError, ensureOk, readJson } from "@/api/custom-client";
+import { ensureOk, readJson } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 const BASE = "/api/authenticator/v1";
@@ -77,12 +77,4 @@ export async function revokeApiToken(
     }
   );
   await ensureOk(res);
-}
-
-export function isConflict(error: unknown): boolean {
-  return error instanceof CustomApiError && error.status === 409;
-}
-
-export function isNotFound(error: unknown): boolean {
-  return error instanceof CustomApiError && error.status === 404;
 }

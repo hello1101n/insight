@@ -19,7 +19,6 @@ import {
   SelectValue,
 } from "@gears-frontx/ui-kit";
 
-import { isConflict } from "@/api/api-tokens-client";
 import { ApiTokenShown } from "@/components/portal/api-token-shown";
 import { formatDate } from "@/lib/format";
 import {
@@ -90,7 +89,6 @@ function CreateTokenForm({
   const choice = choiceOf(option, customDate);
   const days = choice === null ? null : lifetimeDays(choice, now);
   const trimmed = label.trim();
-  const labelInUse = isConflict(create.error);
   const dateInvalid = option === CUSTOM && customDate !== "" && days === null;
   const ready = trimmed !== "" && days !== null && !create.isPending;
 
@@ -119,7 +117,6 @@ function CreateTokenForm({
             value={label}
             maxLength={LABEL_MAX_CHARS}
             placeholder={t("api_tokens.create.name_placeholder")}
-            aria-invalid={labelInUse}
             aria-describedby="api-token-label-hint"
             onChange={(event) => {
               setLabel(event.target.value);
@@ -128,11 +125,9 @@ function CreateTokenForm({
           />
           <span
             id="api-token-label-hint"
-            className={`text-xs ${labelInUse ? "text-destructive" : "text-muted-foreground"}`}
+            className="text-xs text-muted-foreground"
           >
-            {labelInUse
-              ? t("api_tokens.create.name_in_use")
-              : t("api_tokens.create.name_hint")}
+            {t("api_tokens.create.name_hint")}
           </span>
         </div>
 
@@ -199,7 +194,7 @@ function CreateTokenForm({
           </div>
         </div>
 
-        {create.isError && !labelInUse ? (
+        {create.isError ? (
           <Alert variant="destructive">
             <AlertDescription>{t("api_tokens.create.failed")}</AlertDescription>
           </Alert>

@@ -5,7 +5,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::AppState;
-use crate::api_tokens;
 
 const LEADER_KEY: &str = "{asm}:leader:janitor";
 const ORPHAN_GRACE_SECONDS: u64 = 600;
@@ -68,18 +67,5 @@ async fn run(state: Arc<AppState>, cancel: CancellationToken) {
             }
             Err(e) => tracing::warn!(error = %e, "janitor pass failed"),
         }
-
-        purge_expired_api_tokens(&state).await;
-    }
-}
-
-async fn purge_expired_api_tokens(state: &AppState) {
-    match api_tokens::store::purge_expired(&state.api_tokens_db, chrono::Utc::now()).await {
-        Ok(0) => {}
-        Ok(removed) => tracing::debug!(removed, "janitor deleted expired personal API tokens"),
-        Err(error) => tracing::warn!(
-            %error,
-            "Expired API token purge in MariaDB failed. The next janitor pass retries."
-        ),
     }
 }

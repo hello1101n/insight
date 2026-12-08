@@ -17,11 +17,7 @@ import {
   SelectValue,
 } from "@gears-frontx/ui-kit";
 
-import {
-  isNotFound,
-  type ApiTokenEntry,
-  type RevokeReason,
-} from "@/api/api-tokens-client";
+import { type ApiTokenEntry, type RevokeReason } from "@/api/api-tokens-client";
 import { useRevokeApiToken } from "@/queries/api-tokens";
 
 const REASONS: readonly RevokeReason[] = [
@@ -32,12 +28,6 @@ const REASONS: readonly RevokeReason[] = [
 
 function isRevokeReason(value: unknown): value is RevokeReason {
   return REASONS.some((reason) => reason === value);
-}
-
-function failureKey(error: unknown) {
-  return isNotFound(error)
-    ? "api_tokens.revoke.not_found"
-    : "api_tokens.revoke.failed";
 }
 
 export function ApiTokenRevokeDialog({
@@ -51,7 +41,7 @@ export function ApiTokenRevokeDialog({
   const revoke = useRevokeApiToken();
   const [reason, setReason] = useState<RevokeReason | null>(null);
 
-  const failure = revoke.isError ? t(failureKey(revoke.error)) : null;
+  const failure = revoke.isError ? t("api_tokens.revoke.failed") : null;
 
   return (
     <Dialog

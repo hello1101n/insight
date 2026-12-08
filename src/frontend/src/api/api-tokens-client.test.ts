@@ -2,13 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth: vi.fn() }));
 
-import { CustomApiError } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 import {
   createApiToken,
-  isConflict,
-  isNotFound,
   listApiTokens,
   revokeApiToken,
   type ApiTokenEntry,
@@ -104,36 +101,5 @@ describe("revokeApiToken", () => {
         body: JSON.stringify({ reason: "superseded" }),
       }
     );
-  });
-});
-
-describe("isConflict", () => {
-  it.each([
-    [new CustomApiError(409, null), true],
-    [new CustomApiError(400, null), false],
-    [new CustomApiError(403, null), false],
-    [new Error("Custom API 409"), false],
-    [null, false],
-  ])("matches only a 409 answer: %o", (error, expected) => {
-    expect(isConflict(error), `should be ${expected}`).toBe(expected);
-  });
-});
-
-describe("isNotFound", () => {
-  it.each([
-    [new CustomApiError(404, null), true],
-    [new CustomApiError(409, null), false],
-    [new Error("Custom API 404"), false],
-    [null, false],
-  ])("matches only a 404 answer: %o", (error, expected) => {
-    expect(isNotFound(error), `should be ${expected}`).toBe(expected);
-  });
-
-  it("raises a revoke of a deleted token as a 404", async () => {
-    mockFetch.mockResolvedValueOnce(response(null, { ok: false, status: 404 }));
-
-    await expect(revokeApiToken("t-1", "superseded")).rejects.toMatchObject({
-      status: 404,
-    });
   });
 });

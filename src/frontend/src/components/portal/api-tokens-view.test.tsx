@@ -14,7 +14,6 @@ vi.mock("@/api/api-tokens-client", async (importOriginal) => ({
   revokeApiToken: vi.fn(),
 }));
 
-import { CustomApiError } from "@/api/custom-client";
 import * as client from "@/api/api-tokens-client";
 import type { ApiTokenEntry, ApiTokenPage } from "@/api/api-tokens-client";
 
@@ -305,28 +304,6 @@ describe("ApiTokensView", () => {
     expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
   });
 
-  it("shows a name already in use on the Name field", async () => {
-    const user = userEvent.setup();
-    list.mockResolvedValue(page([]));
-    create.mockRejectedValue(new CustomApiError(409, null));
-
-    const dialog = await openCreateDialog(user);
-    await fillAndSubmit(user, dialog);
-
-    expect(
-      await within(dialog).findByText(
-        "You already have an active token with this name."
-      )
-    ).toBeInTheDocument();
-    expect(within(dialog).getByLabelText("Name")).toHaveAttribute(
-      "aria-invalid",
-      "true"
-    );
-    expect(
-      within(dialog).queryByText("The token could not be created")
-    ).not.toBeInTheDocument();
-  });
-
   it("keeps the dialog open with the reason when creation is refused", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
@@ -366,32 +343,5 @@ describe("ApiTokensView", () => {
 
     expect(revoke).toHaveBeenCalledWith("t-1", "key_compromise");
     expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
-  });
-
-  it("tells the admin to refresh when the token no longer exists", async () => {
-    const user = userEvent.setup();
-    list.mockResolvedValue(page([entry()]));
-    revoke.mockRejectedValue(new CustomApiError(404, null));
-
-    renderView();
-    await user.click(
-      await screen.findByRole("button", { name: "Actions for laptop" })
-    );
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Revoke token…" })
-    );
-    const dialog = await screen.findByRole("dialog");
-    await chooseOption(
-      user,
-      within(dialog).getByRole("combobox", { name: "Reason" }),
-      "No longer needed"
-    );
-    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
-
-    expect(
-      await within(dialog).findByText(
-        "This token does not exist now. Refresh the list."
-      )
-    ).toBeInTheDocument();
   });
 });

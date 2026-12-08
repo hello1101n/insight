@@ -20,7 +20,6 @@ const TOKEN: &str = "synthetic-test-token-not-a-real-secret";
 const PERSON: &str = "11111111-1111-4111-8111-111111111111";
 const PERSON_ID: Uuid = Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
 const TENANT_ID: Uuid = Uuid::from_u128(0x2222_2222_2222_4222_8222_2222_2222_2222);
-const TOKEN_ID: &str = "33333333-3333-4333-8333-333333333333";
 type R = Result<(), Box<dyn std::error::Error>>;
 type Verdict = dyn Fn(&str) -> Result<AuthenticationResult, AuthNResolverError> + Send + Sync;
 
@@ -86,7 +85,6 @@ fn api_token_claims() -> Value {
     json!({
         "sub": PERSON,
         "sub_type": "api_token",
-        "sid": TOKEN_ID,
     })
 }
 
@@ -341,7 +339,6 @@ async fn a_jwt_gears_refuses_or_that_is_not_an_api_token_gets_the_bad_instance_t
     let baseline_body = body_of(baseline).await?;
     assert_eq!(baseline_status, StatusCode::UNAUTHORIZED);
     let token = jwt(&api_token_claims());
-    let incomplete = jwt(&json!({"sub": PERSON, "sub_type": "api_token"}));
 
     for (case, gears, credential) in [
         ("refused by gears", refusing(), token.clone()),
@@ -359,11 +356,6 @@ async fn a_jwt_gears_refuses_or_that_is_not_an_api_token_gets_the_bad_instance_t
             "no subject type",
             accepting(token.clone(), None),
             token.clone(),
-        ),
-        (
-            "no token id or label",
-            accepting(incomplete.clone(), Some("api_token")),
-            incomplete.clone(),
         ),
     ] {
         let response = send(
@@ -473,13 +465,10 @@ fn completed_and_failed_lines_name_the_person_for_api_tokens_only() -> R {
         assert!(personal.contains(message), "{personal}");
         assert!(personal.contains(PERSON), "{personal}");
         assert!(personal.contains("\"person_id\""), "{personal}");
-        assert!(personal.contains(TOKEN_ID), "{personal}");
         assert!(!personal.contains(&token), "the jwt leaked: {personal}");
 
         assert!(instance.contains(message), "{instance}");
-        for field in ["person_id", "token_id"] {
-            assert!(!instance.contains(field), "{field} in {instance}");
-        }
+        assert!(!instance.contains("person_id"), "{instance}");
         assert!(!instance.contains(TOKEN), "the token leaked: {instance}");
     }
     Ok(())

@@ -160,14 +160,14 @@ fn payload(jwt: &str) -> Result<Value, Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() -> R {
+async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() -> R {
     let db = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_results([[row(now() + Duration::days(30))]])
         .into_connection();
     let slots = Semaphore::new(8);
     let keystore = keystore()?;
     let cfg = AuthenticatorConfig {
-        sql_api_audience: "custom-sql".to_owned(),
+        jwt_audience: "custom-audience".to_owned(),
         ..config()
     };
     let token = minted_token();
@@ -176,7 +176,7 @@ async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() 
 
     assert_eq!(response.status(), StatusCode::OK);
     let jwt = jwt_of(&response)?;
-    keystore.verify(&jwt, "custom-sql")?;
+    keystore.verify(&jwt, "custom-audience")?;
     let claims = payload(&jwt)?;
     let iat = u64::try_from(now().timestamp())?;
     assert_eq!(claims["sub"], PERSON.to_string());
@@ -189,7 +189,7 @@ async fn a_known_token_is_exchanged_for_a_sql_api_jwt_with_the_decided_claims() 
         "the label left the authenticator"
     );
     assert_eq!(claims["iss"], ISSUER);
-    assert_eq!(claims["aud"], "custom-sql");
+    assert_eq!(claims["aud"], "custom-audience");
     assert_eq!(claims["iat"], iat);
     assert_eq!(claims["exp"], iat + cfg.jwt_ttl_seconds);
     assert!(Uuid::parse_str(claims["jti"].as_str().unwrap_or_default()).is_ok());

@@ -7,7 +7,7 @@ use sea_orm_migration::MigratorTrait as _;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::store::{self, Inserted, NewToken, Page, Revoked};
+use super::store::{self, NewToken, Page, Revoked};
 use super::{Owner, TokenLabel, mint};
 use crate::migration::Migrator;
 
@@ -48,7 +48,7 @@ async fn stored(
 ) -> Result<(Uuid, String), Box<dyn std::error::Error>> {
     let minted = mint()?;
     let label = TokenLabel::parse(label)?;
-    let inserted = store::insert(
+    store::insert(
         db,
         NewToken {
             token_id: minted.token_id,
@@ -61,7 +61,6 @@ async fn stored(
         },
     )
     .await?;
-    assert_eq!(inserted, Inserted::Created);
     Ok((
         minted.token_id,
         secrecy::ExposeSecret::expose_secret(&minted.token).to_owned(),
@@ -75,11 +74,10 @@ fn someone() -> Owner {
     }
 }
 
-fn page(now: DateTime<Utc>) -> Page {
+fn page() -> Page {
     Page {
         after: None,
         limit: 1000,
-        now,
     }
 }
 
@@ -137,76 +135,54 @@ async fn an_owner_lists_and_deletes_only_own_tokens_newest_first() -> R {
     let colleagues = stored(&db, colleague, "ci", now, day).await?.0;
     let elsewhere = stored(&db, other_tenant, "ci", now, day).await?.0;
 
-    assert_eq!(ids(&db, owner, page(now)).await?, vec![newer, older]);
+    assert_eq!(ids(&db, owner, page()).await?, vec![newer, older]);
     for (stranger, token_id) in [
         (colleague, older),
         (other_tenant, older),
         (owner, colleagues),
         (owner, elsewhere),
     ] {
-        let revoked = store::revoke(&db, stranger, token_id, now).await?;
+        let revoked = store::revoke(&db, stranger, token_id).await?;
         assert_eq!(
             revoked,
             Revoked::NotFound,
             "{stranger:?} revoked {token_id}"
         );
-        assert!(store::get(&db, stranger, token_id, now).await?.is_none());
+        assert!(store::get(&db, stranger, token_id).await?.is_none());
     }
 
+    assert_eq!(store::revoke(&db, owner, older).await?, Revoked::Deleted);
     assert_eq!(
-        store::revoke(&db, owner, older, now).await?,
-        Revoked::Deleted
-    );
-    assert_eq!(
-        store::revoke(&db, owner, older, now).await?,
+        store::revoke(&db, owner, older).await?,
         Revoked::NotFound,
         "a second revoke finds nothing"
     );
-    assert_eq!(ids(&db, owner, page(now)).await?, vec![newer]);
+    assert_eq!(ids(&db, owner, page()).await?, vec![newer]);
     assert_eq!(stored_rows(&db, owner).await?, vec![newer]);
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
-async fn a_label_is_unique_only_among_the_active_tokens_of_one_owner() -> R {
+async fn one_owner_may_give_two_tokens_the_same_label() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
     let owner = someone();
     let now = Utc::now().trunc_subsecs(0);
-    let first = stored(&db, owner, "ci", now, Duration::days(1)).await?.0;
-    stored(
+
+    let first = stored(
         &db,
-        Owner {
-            person_id: Uuid::now_v7(),
-            ..owner
-        },
+        owner,
         "ci",
-        now,
+        now - Duration::minutes(1),
         Duration::days(1),
     )
-    .await?;
+    .await?
+    .0;
+    let second = stored(&db, owner, "ci", now, Duration::days(1)).await?.0;
 
-    let minted = mint()?;
-    let label = TokenLabel::parse("ci")?;
-    let clash = store::insert(
-        &db,
-        NewToken {
-            token_id: minted.token_id,
-            owner,
-            label: &label,
-            hint: &minted.hint,
-            hash: &minted.hash,
-            created_at: now,
-            expires_at: now + Duration::days(1),
-        },
-    )
-    .await?;
-    assert_eq!(clash, Inserted::LabelInUse);
-
-    store::revoke(&db, owner, first, now).await?;
-    stored(&db, owner, "ci", now, Duration::days(1)).await?;
+    assert_eq!(ids(&db, owner, page()).await?, vec![second, first]);
     Ok(())
 }
 
@@ -239,16 +215,7 @@ async fn a_cursor_walks_every_token_once_across_pages() -> R {
     let mut seen = Vec::new();
     let mut after = None;
     loop {
-        let (rows, next) = store::list(
-            &db,
-            owner,
-            Page {
-                limit: 2,
-                after,
-                ..page(now)
-            },
-        )
-        .await?;
+        let (rows, next) = store::list(&db, owner, Page { limit: 2, after }).await?;
         assert!(rows.len() <= 2);
         seen.extend(rows.iter().map(|row| row.id));
         let Some(next) = next else {
@@ -266,7 +233,7 @@ async fn a_cursor_walks_every_token_once_across_pages() -> R {
 
 #[tokio::test]
 #[ignore = "requires live MariaDB 11+; set INTEGRATION_TESTS_MARIADB_URL to enable"]
-async fn an_expired_token_is_hidden_at_once_and_the_purge_deletes_its_row() -> R {
+async fn an_expired_token_stays_listed_but_passes_no_exchange() -> R {
     let Some(db) = connect_or_skip().await else {
         return Ok(());
     };
@@ -286,11 +253,10 @@ async fn an_expired_token_is_hidden_at_once_and_the_purge_deletes_its_row() -> R
     let holder = super::holder_of(&db, &active_token, now).await?;
     assert_eq!(holder.map(|holder| holder.token_id), Some(active));
     assert!(super::holder_of(&db, &expired_token, now).await?.is_none());
-    assert_eq!(ids(&db, owner, page(now)).await?, vec![active]);
-    assert!(store::get(&db, owner, expired, now).await?.is_none());
+    assert_eq!(ids(&db, owner, page()).await?, vec![active, expired]);
+    assert!(store::get(&db, owner, expired).await?.is_some());
 
-    while store::purge_expired(&db, now).await? > 0 {}
-
+    assert_eq!(store::revoke(&db, owner, expired).await?, Revoked::Deleted);
     assert_eq!(stored_rows(&db, owner).await?, vec![active]);
     Ok(())
 }

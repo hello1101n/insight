@@ -796,7 +796,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Exchange a personal API token for a SQL API JWT",
+        "summary": "Exchange a personal API token for a gateway JWT",
         "tags": [
           "internal"
         ],
@@ -860,7 +860,7 @@
                 }
               }
             },
-            "description": "Unexpired tokens, newest first; never the token itself"
+            "description": "The tokens of the caller, expired ones included, newest first; never the token itself"
           },
           "400": {
             "content": {
@@ -966,16 +966,6 @@
               }
             },
             "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "415": {
             "content": {
@@ -1113,7 +1103,7 @@
         },
         "responses": {
           "204": {
-            "description": "The token is deleted"
+            "description": "The token is deleted, or the caller has no token with this id"
           },
           "400": {
             "content": {
@@ -1144,16 +1134,6 @@
               }
             },
             "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Not Found"
           },
           "415": {
             "content": {

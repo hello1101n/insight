@@ -11,11 +11,11 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::api::has_admin_role;
-use super::{TokenHash, TokenHolder, presented_key_id, store};
+use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
 use crate::config::AuthenticatorConfig;
 use crate::identity::PersonResolver;
-use crate::jwt::{ApiTokenClaims, KeyStore};
+use crate::jwt::{GatewayClaims, KeyStore};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const SQL_API_ROLE: &str = "sql_api";
@@ -118,26 +118,26 @@ async fn exchange(
 
     let iat = seconds(now);
     let exp = (iat + env.cfg.jwt_ttl_seconds).min(seconds(holder.expires_at));
-    let claims = ApiTokenClaims {
+    let claims = GatewayClaims {
         sub: holder.person_id.to_string(),
-        tenant_id: holder.tenant_id.to_string(),
+        tenant_id: holder.tenant_id,
         roles: vec![SQL_API_ROLE.to_owned()],
         sub_type: SUB_TYPE.to_owned(),
         sid: holder.token_id.to_string(),
         iss: env.cfg.gateway_issuer.clone(),
-        aud: env.cfg.sql_api_audience.clone(),
+        aud: env.cfg.jwt_audience.clone(),
+        scope: None,
         iat,
         exp,
         jti: Uuid::now_v7().to_string(),
     };
-    let jwt = env.keystore.sign_api_token(&claims).map_err(|error| {
+    let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
         Refusal::Unavailable
     })?;
 
     tracing::debug!(
         person_id = %holder.person_id,
-        token_id = %holder.token_id,
         "personal API token exchanged"
     );
     Ok(Exchanged { jwt, exp })
@@ -173,7 +173,11 @@ async fn require_admin_owner(
     holder: &TokenHolder,
     deadline: tokio::time::Instant,
 ) -> Result<(), Refusal> {
-    let check = has_admin_role(env.resolver, holder.person_id, holder.tenant_id);
+    let owner = Owner {
+        tenant_id: holder.tenant_id,
+        person_id: holder.person_id,
+    };
+    let check = has_admin_role(env.resolver, owner);
     match tokio::time::timeout_at(deadline, check).await {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => {

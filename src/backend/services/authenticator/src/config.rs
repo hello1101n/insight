@@ -219,7 +219,6 @@ pub struct AuthenticatorConfig {
     pub authz_cache_max_age_seconds: u64,
     pub gateway_issuer: String,
     pub jwt_audience: String,
-    pub sql_api_audience: String,
     pub api_token_lookup_slots: usize,
 
     pub redirect_uri: String,
@@ -336,7 +335,6 @@ impl Default for AuthenticatorConfig {
             authz_cache_max_age_seconds: 30,
             gateway_issuer: String::new(),
             jwt_audience: "internal-services".to_owned(),
-            sql_api_audience: "sql-api".to_owned(),
             api_token_lookup_slots: 8,
             redirect_uri: String::new(),
             // offline_access omitted: survives-logout token, wrong for a BFF.
@@ -513,10 +511,6 @@ fn validate_required_fields(config: &AuthenticatorConfig) -> anyhow::Result<()> 
 
 fn validate_api_tokens(config: &AuthenticatorConfig) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !config.sql_api_audience.trim().is_empty(),
-        "sql_api_audience is required (empty)"
-    );
-    anyhow::ensure!(
         config.api_token_lookup_slots > 0,
         "api_token_lookup_slots must be > 0"
     );
@@ -681,21 +675,9 @@ mod tests {
     }
 
     #[test]
-    fn the_sql_api_audience_and_lookup_slots_have_defaults_and_must_be_usable() {
-        let defaults = AuthenticatorConfig::default();
-        assert_eq!(defaults.sql_api_audience, "sql-api");
-        assert_eq!(defaults.api_token_lookup_slots, 8);
+    fn the_lookup_slots_have_a_default_and_must_be_usable() {
+        assert_eq!(AuthenticatorConfig::default().api_token_lookup_slots, 8);
 
-        for audience in ["", "  "] {
-            let cfg = AuthenticatorConfig {
-                sql_api_audience: audience.to_owned(),
-                ..valid_config()
-            };
-            assert!(
-                cfg.validate().is_err(),
-                "should reject audience {audience:?}"
-            );
-        }
         let cfg = AuthenticatorConfig {
             api_token_lookup_slots: 0,
             ..valid_config()

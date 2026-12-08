@@ -10,8 +10,7 @@ const CREATE: &str = "CREATE TABLE IF NOT EXISTS api_tokens (
     created_by BINARY(16) NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     expires_at DATETIME(3) NOT NULL,
-    KEY idx_api_tokens_owner (insight_tenant_id, person_id, created_at, id),
-    KEY idx_api_tokens_expires (expires_at)
+    KEY idx_api_tokens_owner (insight_tenant_id, person_id, created_at, id)
 )";
 
 #[derive(DeriveMigrationName)]

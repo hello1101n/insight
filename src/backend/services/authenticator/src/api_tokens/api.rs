@@ -16,7 +16,7 @@ use toolkit_security::crypto::CryptoError;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::store::{self, Inserted, NewToken, Page, Revoked};
+use super::store::{self, NewToken, Page, Revoked};
 use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
@@ -80,7 +80,7 @@ pub async fn list_api_tokens(
     Query(query): Query<ODataParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
-    let page = page_of(&query, Utc::now())?;
+    let page = page_of(&query)?;
 
     let (rows, next) = store::list(db, owner(&ctx), page)
         .await
@@ -103,7 +103,7 @@ pub async fn get_api_token(
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
 
-    let row = store::get(db, owner(&ctx), token_id, Utc::now())
+    let row = store::get(db, owner(&ctx), token_id)
         .await
         .map_err(|error| store_failed("get", &error))?
         .ok_or_else(|| not_found(token_id))?;
@@ -142,13 +142,9 @@ pub async fn create_api_token(
         expires_at,
     };
 
-    match store::insert(db, new)
+    store::insert(db, new)
         .await
-        .map_err(|error| store_failed("create", &error))?
-    {
-        Inserted::Created => {}
-        Inserted::LabelInUse => return Err(label_in_use()),
-    }
+        .map_err(|error| store_failed("create", &error))?;
     record(
         &state,
         &ctx,
@@ -180,12 +176,12 @@ pub async fn revoke_api_token(
 ) -> Result<impl IntoResponse, CanonicalError> {
     let db = authorize(&state, &ctx).await?;
 
-    let revoked = store::revoke(db, owner(&ctx), token_id, Utc::now())
+    let revoked = store::revoke(db, owner(&ctx), token_id)
         .await
         .map_err(|error| store_failed("revoke", &error))?;
     match revoked {
         Revoked::Deleted => {}
-        Revoked::NotFound => return Err(not_found(token_id)),
+        Revoked::NotFound => return Ok(StatusCode::NO_CONTENT),
     }
     let details = serde_json::json!({ "reason": req.reason.as_str() });
     record(
@@ -207,7 +203,7 @@ fn owner(ctx: &SecurityContext) -> Owner {
     }
 }
 
-fn page_of(query: &ODataParams, now: DateTime<Utc>) -> Result<Page, CanonicalError> {
+fn page_of(query: &ODataParams) -> Result<Page, CanonicalError> {
     for (option, given) in [
         ("$filter", query.filter.is_some()),
         ("$orderby", query.orderby.is_some()),
@@ -234,7 +230,7 @@ fn page_of(query: &ODataParams, now: DateTime<Utc>) -> Result<Page, CanonicalErr
             PageCursor::decode(raw).ok_or_else(|| violation("cursor", "cursor is not valid"))?,
         ),
     };
-    Ok(Page { after, limit, now })
+    Ok(Page { after, limit })
 }
 
 fn record(
@@ -282,7 +278,7 @@ async fn authorize<'a>(
     state: &'a AppState,
     ctx: &SecurityContext,
 ) -> Result<&'a DatabaseConnection, CanonicalError> {
-    if !is_admin(state, ctx.subject_id(), ctx.subject_tenant_id()).await {
+    if !is_admin(state, ctx).await {
         return Err(ApiTokenError::permission_denied()
             .with_reason("admin_role_required")
             .create());
@@ -291,8 +287,8 @@ async fn authorize<'a>(
     Ok(&state.api_tokens_db)
 }
 
-async fn is_admin(state: &AppState, person_id: Uuid, tenant_id: Uuid) -> bool {
-    match has_admin_role(state.resolver.as_ref(), person_id, tenant_id).await {
+async fn is_admin(state: &AppState, ctx: &SecurityContext) -> bool {
+    match has_admin_role(state.resolver.as_ref(), owner(ctx)).await {
         Ok(admin) => admin,
         Err(error) => {
             tracing::warn!(error = %error, "admin role check for an API token request failed. The request is refused.");
@@ -303,11 +299,10 @@ async fn is_admin(state: &AppState, person_id: Uuid, tenant_id: Uuid) -> bool {
 
 pub(crate) async fn has_admin_role(
     resolver: &dyn crate::identity::PersonResolver,
-    person_id: Uuid,
-    tenant_id: Uuid,
+    owner: Owner,
 ) -> anyhow::Result<bool> {
     let roles = resolver
-        .active_roles(&person_id.to_string(), &tenant_id.to_string())
+        .active_roles(&owner.person_id.to_string(), &owner.tenant_id.to_string())
         .await?;
     Ok(crate::identity::holds_admin_role(&roles))
 }
@@ -335,12 +330,6 @@ fn violation(field: &str, description: &str) -> CanonicalError {
 fn not_found(token_id: Uuid) -> CanonicalError {
     ApiTokenError::not_found("token not found")
         .with_resource(token_id.to_string())
-        .create()
-}
-
-fn label_in_use() -> CanonicalError {
-    ApiTokenError::already_exists("an active token with this label exists")
-        .with_resource("label".to_owned())
         .create()
 }
 

@@ -266,7 +266,7 @@ The authenticator is an idiomatic gears-rust gear built on the published `cf-gea
 | `IdpRefreshSchedule` | Sessions due for IdP token refresh, scored by due time | Redis ZSET `{asm}:idp_refresh_due` |
 | `ServiceRegistryEntry` | Service name, public key(s) (inline or by file path), allowed roles | Gitops-reviewable config (mounted) |
 | `SigningKey` | Current + previous JWT signing keys | Mounted K8s Secret, in-process cache |
-| `PersonalApiToken` | Long-lived API token of one person: tenant, person, label, hint, creator, creation and expiry time, and a PBKDF2-HMAC-SHA256 hash of the token with the key id as the salt; the token itself is never stored. A revoke deletes the row; the janitor deletes expired rows | MariaDB table `api_tokens` in schema `authenticator` |
+| `PersonalApiToken` | Long-lived API token of one person: tenant, person, label, hint, creator, creation and expiry time, and a PBKDF2-HMAC-SHA256 hash of the token with the key id as the salt; the token itself is never stored. A revoke deletes the row; an expired row stays until its owner revokes it | MariaDB table `api_tokens` in schema `authenticator` |
 
 Relationships:
 - `Person` (owned by Identity Service) has 0..N `Session`s.

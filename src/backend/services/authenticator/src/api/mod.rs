@@ -328,7 +328,7 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .json_response_with_schema::<toolkit_odata::Page<api::ApiTokenEntry>>(
             openapi,
             StatusCode::OK,
-            "Unexpired tokens, newest first; never the token itself",
+            "The tokens of the caller, expired ones included, newest first; never the token itself",
         )
         .error_400(openapi)
         .error_401(openapi)
@@ -352,7 +352,6 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
-        .error_409(openapi)
         .error_415(openapi)
         .error_500(openapi)
         .handler(api::create_api_token)
@@ -381,11 +380,13 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
         .no_license_required()
         .path_param("token_id", "Token id from the list")
         .json_request::<api::RevokeApiTokenRequest>(openapi, "Why the token is revoked")
-        .no_content_response(StatusCode::NO_CONTENT, "The token is deleted")
+        .no_content_response(
+            StatusCode::NO_CONTENT,
+            "The token is deleted, or the caller has no token with this id",
+        )
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
-        .error_404(openapi)
         .error_415(openapi)
         .error_500(openapi)
         .handler(api::revoke_api_token)
@@ -395,7 +396,7 @@ fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> R
 fn register_internal_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let router = OperationBuilder::get("/internal/api-token/authz")
         .operation_id("authenticator.api_token_authz")
-        .summary("Exchange a personal API token for a SQL API JWT")
+        .summary("Exchange a personal API token for a gateway JWT")
         .tag("internal")
         .anonymous()
         .exposed()

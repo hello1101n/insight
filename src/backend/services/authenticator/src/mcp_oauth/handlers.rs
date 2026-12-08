@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::api::AppState;
 use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::cookie;
-use crate::jwt::{McpAccessClaims, signable_tenant};
+use crate::jwt::{GatewayClaims, signable_tenant};
 use crate::ratelimit::BucketSpec;
 use crate::session::SessionRecord;
 
@@ -708,7 +708,7 @@ fn token_response(
     if expires_in == 0 {
         return invalid_grant();
     }
-    let claims = McpAccessClaims {
+    let claims = GatewayClaims {
         sub: grant.person_id.clone(),
         tenant_id: grant.tenant_id,
         roles: vec![crate::identity::ADMIN_ROLE.to_owned()],
@@ -716,12 +716,12 @@ fn token_response(
         sid: grant.grant_id.clone(),
         iss: public_origin(state),
         aud: grant.resource.clone(),
-        scope: grant.scope.clone(),
+        scope: Some(grant.scope.clone()),
         iat: now,
         exp: now + expires_in,
         jti: Uuid::now_v7().to_string(),
     };
-    let access_token = match state.keystore.sign_mcp_access_token(&claims) {
+    let access_token = match state.keystore.sign(&claims) {
         Ok(token) => token,
         Err(error) => {
             tracing::error!(error = %error, "could not sign MCP access token");

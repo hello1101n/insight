@@ -22,7 +22,6 @@ service:
 sqlApi:
   tokenSecret: insight-sql-api-creds
   tokenKey: token
-  jwtAudience: sql-api
 
 aiAssist:
   enabled: false

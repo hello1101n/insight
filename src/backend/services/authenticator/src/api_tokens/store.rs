@@ -2,14 +2,12 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Condition;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait as _, ConnectionTrait, DbErr, EntityTrait as _, Order,
-    QueryFilter as _, QueryOrder as _, QuerySelect as _, Statement,
+    QueryFilter as _, QueryOrder as _, QuerySelect as _,
 };
 use uuid::Uuid;
 
 use super::entity::api_tokens;
 use super::{Owner, PageCursor, TokenHash, TokenHolder, TokenLabel};
-
-pub(crate) const PURGE_BATCH_ROWS: u64 = 1000;
 
 #[derive(Debug)]
 pub(crate) struct NewToken<'a> {
@@ -22,17 +20,10 @@ pub(crate) struct NewToken<'a> {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Inserted {
-    Created,
-    LabelInUse,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Page {
     pub(crate) after: Option<PageCursor>,
     pub(crate) limit: u64,
-    pub(crate) now: DateTime<Utc>,
 }
 
 #[derive(Debug)]
@@ -57,20 +48,7 @@ fn active_at(now: DateTime<Utc>) -> Condition {
     Condition::all().add(api_tokens::Column::ExpiresAt.gt(now))
 }
 
-pub(crate) async fn insert(
-    db: &impl ConnectionTrait,
-    token: NewToken<'_>,
-) -> Result<Inserted, DbErr> {
-    let clash = api_tokens::Entity::find()
-        .filter(owned_by(token.owner))
-        .filter(active_at(token.created_at))
-        .filter(api_tokens::Column::Label.eq(token.label.as_str()))
-        .one(db)
-        .await?;
-    if clash.is_some() {
-        return Ok(Inserted::LabelInUse);
-    }
-
+pub(crate) async fn insert(db: &impl ConnectionTrait, token: NewToken<'_>) -> Result<(), DbErr> {
     api_tokens::Entity::insert(api_tokens::ActiveModel {
         id: Set(token.token_id),
         insight_tenant_id: Set(token.owner.tenant_id),
@@ -84,8 +62,7 @@ pub(crate) async fn insert(
     })
     .exec(db)
     .await?;
-
-    Ok(Inserted::Created)
+    Ok(())
 }
 
 pub(crate) async fn list(
@@ -95,9 +72,7 @@ pub(crate) async fn list(
 ) -> Result<(Vec<api_tokens::Model>, Option<PageCursor>), DbErr> {
     let limit = page.limit;
 
-    let mut query = api_tokens::Entity::find()
-        .filter(owned_by(owner))
-        .filter(active_at(page.now));
+    let mut query = api_tokens::Entity::find().filter(owned_by(owner));
     if let Some(after) = page.after {
         query = query.filter(
             Condition::any()
@@ -133,11 +108,9 @@ pub(crate) async fn get(
     db: &impl ConnectionTrait,
     owner: Owner,
     token_id: Uuid,
-    now: DateTime<Utc>,
 ) -> Result<Option<api_tokens::Model>, DbErr> {
     api_tokens::Entity::find()
         .filter(owned_by(owner))
-        .filter(active_at(now))
         .filter(api_tokens::Column::Id.eq(token_id))
         .one(db)
         .await
@@ -147,11 +120,9 @@ pub(crate) async fn revoke(
     db: &impl ConnectionTrait,
     owner: Owner,
     token_id: Uuid,
-    now: DateTime<Utc>,
 ) -> Result<Revoked, DbErr> {
     let deleted = api_tokens::Entity::delete_many()
         .filter(owned_by(owner))
-        .filter(active_at(now))
         .filter(api_tokens::Column::Id.eq(token_id))
         .exec(db)
         .await?;
@@ -184,17 +155,4 @@ pub(crate) async fn holder(
             },
             hash: row.token_hash,
         }))
-}
-
-pub(crate) async fn purge_expired(
-    db: &impl ConnectionTrait,
-    now: DateTime<Utc>,
-) -> Result<u64, DbErr> {
-    let backend = db.get_database_backend();
-    let statement = Statement::from_sql_and_values(
-        backend,
-        "DELETE FROM api_tokens WHERE expires_at <= ? LIMIT ?",
-        [now.into(), PURGE_BATCH_ROWS.into()],
-    );
-    Ok(db.execute_raw(statement).await?.rows_affected())
 }
