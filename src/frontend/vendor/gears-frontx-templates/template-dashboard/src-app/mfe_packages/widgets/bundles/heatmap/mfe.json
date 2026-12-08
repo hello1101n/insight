@@ -175,7 +175,7 @@
                 "host"
               ],
               "default": false,
-              "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
+              "description": "Whether the heatmap offers its data view and opens it from a click on a tile; the tiles are then buttons. With host, a click on a tile goes to the host as the pick_mark action, and the heatmap offers no data view. Without it, false."
             },
             "empty_tile_drill_down": {
               "type": "boolean",

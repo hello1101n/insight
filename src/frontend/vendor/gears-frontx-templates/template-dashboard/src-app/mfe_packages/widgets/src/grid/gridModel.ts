@@ -49,6 +49,7 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-positions
 
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-total-rows
+  if (typeof data.total_rows === 'number' && !Number.isInteger(data.total_rows)) return 'grid: total_rows is not a whole number';
   if (typeof data.total_rows === 'number' && data.total_rows < data.rows.length) return 'grid: total_rows is below the number of rows';
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-total-rows
 
@@ -78,19 +79,19 @@ function valueProblemOf({ kind = 'text', above_one }: GridColumn, value: GridVal
 /** Whether a header click sorts by the column: a sparkline column never sorts, any other unless `sortable` is false. */
 export const isSortable = (column: GridColumn) => column.kind !== 'sparkline' && column.sortable !== false;
 
-/** The format of a column's numbers: the column's own `value_format`, or the widget's when the column has none. */
-export const formatOf = (column: GridColumn, widgetFormat: ValueFormat | undefined): ValueFormat | undefined => column.value_format ?? widgetFormat;
+/** The value format of a column: its own `value_format`, or the widget's for a column without one. */
+export const valueFormatOf = (column: GridColumn, widgetFormat: ValueFormat | undefined): ValueFormat | undefined => column.value_format ?? widgetFormat;
 
 /**
- * The text a cell shows, which the search matches: a link's text, the text of a value shown as text, a number formatted
- * by the column's notation and its format (`formatOf`), a progress value as its percent (neither format applies), a
- * string as it is; a sparkline shows none.
+ * The text a cell shows, which the search matches: a link's text, the text of a value shown as text, a number
+ * formatted by the column's value format (its own, or the widget's) and its notation, a progress value as its percent
+ * (neither format applies), a string as it is; a sparkline shows none.
  */
 export function shownTextOf(value: GridValue, column: GridColumn, valueFormat: ValueFormat | undefined, locale: string): string {
   if (column.kind === 'sparkline') return '';
   if (column.kind === 'progress') return typeof value === 'number' ? formatValue(value, { value_type: 'percent' }, locale) : '';
   if (isLink(value) || isTextValue(value)) return value.text;
-  if (typeof value === 'number') return formatValue(value, formatOf(column, valueFormat), locale, column.format?.notation);
+  if (typeof value === 'number') return formatValue(value, valueFormatOf(column, valueFormat), locale, column.format?.notation);
   return typeof value === 'string' ? value : '';
 }
 

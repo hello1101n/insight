@@ -26,27 +26,24 @@
       "$id": "gts://gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.cartesian_chart.v1~",
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "title": "CartesianChartData",
-      "description": "Data of a cartesian_chart widget, in long format.",
+      "description": "Data of a cartesian_chart widget: named series, each with its points, or long-form points that each name their series. Exactly one of the two.",
       "allOf": [
         {
           "$ref": "gts://gts.frontx.dashboard.widget_data.widget_data.v1~"
         },
         {
           "type": "object",
-          "required": [
-            "series"
-          ],
           "properties": {
             "x_axis_label": {
               "type": [
                 "string",
                 "null"
               ],
-              "description": "The title of the x axis in place of the render's `x_axis.label`, such as the grain of a time bucket that changes with the range. The axis title, the text alternative and the data view use it. Null or absent keeps `x_axis.label`."
+              "description": "In either form: the title of the x axis in place of the render's x_axis.label, such as the grain of a time bucket that changes with the range. The axis title, the text alternative and the data view use it. Null, absent or blank keeps x_axis.label."
             },
             "series": {
               "type": "array",
-              "description": "One entry per series, each with its name and points.",
+              "description": "One entry per series, each with its name and points. The series form; with it, no points.",
               "items": {
                 "type": "object",
                 "required": [
@@ -99,22 +96,93 @@
                             "string",
                             "null"
                           ],
-                          "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null or absent shows none."
+                          "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null, absent or blank shows none."
                         },
                         "x_label": {
                           "type": [
                             "string",
                             "null"
                           ],
-                          "description": "A category x axis only (another axis ignores it): the name of the point's x in the tooltip, such as the whole span of a time bucket. The tick, the text alternative and the data view keep the x. Over several series, the first point at an x that has one names it. Null or absent shows the x."
+                          "description": "A category x axis only (another axis ignores it): the name of the point's x in the tooltip, such as the whole span of a time bucket. The tick, the text alternative and the data view keep the x. Over several series, the first point at an x that has one names it. Null, absent or blank shows the x."
                         }
                       }
                     }
                   }
                 }
               }
+            },
+            "points": {
+              "type": "array",
+              "description": "The long form: one entry per point, each naming its series; with it, no series. The widget builds one series per distinct name. Series order (which sets colours, stack order and legend order): the series that have an entry of their own in render.series first, in the order of those entries, then the others in the order their names first appear in the points. A check that fails on a point names the point's index here.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "x",
+                  "y",
+                  "series"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "x": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ],
+                    "description": "On a value axis, a number. On a time axis, an ISO 8601 date-time string, a bare YYYY-MM-DD date read as its UTC midnight (a date of the calendar: 2026-02-30 fails), or a number of epoch milliseconds. On a category axis, any value. A mismatch is checked by the widget."
+                  },
+                  "y": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "On a series of a log y axis, above zero. A y not above zero there is checked by the widget."
+                  },
+                  "series": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The name of the series the point belongs to. The widget gathers the points of one name into one series, in the order of the points; a series' points keep their order."
+                  },
+                  "size": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "A scatter series only (on another type, a cross-check the widget runs): the point's size; its area grows in proportion to it, within the radius range the widget sets. Null or absent draws the smallest point."
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null, absent or blank shows none."
+                  },
+                  "x_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A category x axis only (another axis ignores it): the name of the point's x in the tooltip, such as the whole span of a time bucket. The tick, the text alternative and the data view keep the x. Over several series, the first point at an x that has one names it. Null, absent or blank shows the x."
+                  }
+                }
+              }
             }
-          }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "series"
+              ]
+            },
+            {
+              "required": [
+                "points"
+              ]
+            }
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -133,7 +201,7 @@
           "properties": {
             "series": {
               "type": "array",
-              "description": "How each data series is drawn. A data series without an entry here draws as unlisted_type (bars when it is not set) on the primary y axis, in the stack group of unlisted_stack_group when it is set.",
+              "description": "How each data series is drawn. A data series without an entry here draws by series_default, or, without it, as bars on the primary y axis.",
               "items": {
                 "type": "object",
                 "required": [
@@ -192,20 +260,39 @@
                       "always",
                       "never"
                     ],
-                    "description": "A line, or an area outside a stack group, only: whether values are written over the points of this series, always or never, in place of point_labels of the chart. A series in a stack group, and a series without it, follow point_labels of the chart."
+                    "description": "A line, or an area outside a stack group, only: whether values are written by the points of this series, always or never, in place of point_labels of the chart. A series in a stack group, and a series without it, follow point_labels of the chart."
                   }
                 }
               }
             },
-            "unlisted_type": {
-              "enum": [
-                "bar",
-                "line",
-                "area",
-                "scatter"
-              ],
-              "default": "bar",
-              "description": "How each data series without an entry in series is drawn, such as a series whose name comes only with the data. Such a series draws as if it had an entry of this type on the primary y axis, so it follows the rules of that type. An entry in series keeps its own type. Without it, bar."
+            "series_default": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "How every data series without an entry of its own in series is drawn, so a chart whose series names arrive with the data can still stack them. Each field left out takes its own default.",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "bar",
+                    "line",
+                    "area",
+                    "scatter"
+                  ],
+                  "description": "How such a series is drawn. Without it, bars.",
+                  "default": "bar"
+                },
+                "y_axis": {
+                  "enum": [
+                    "primary",
+                    "secondary"
+                  ],
+                  "default": "primary",
+                  "description": "Which y axis such a series uses. Without it, the primary axis."
+                },
+                "stack_group": {
+                  "type": "string",
+                  "description": "The stack group of such a series. Series with the same stack group on the same y axis are stacked in series order."
+                }
+              }
             },
             "series_tones": {
               "$ref": "gts://gts.frontx.dashboard.widget.tones.v1~",
@@ -222,10 +309,6 @@
                 "pattern": "^#[0-9A-Fa-f]{6}$"
               },
               "description": "Optional colour of each data series by its name, # and six hex digits, drawn in place of its tone and its palette colour: its bars, line, area or points, and its marks in the legend and the tooltip. A series with no colour here keeps its tone or palette colour. The colour is the same in both themes, so it must stand out on the card in each."
-            },
-            "unlisted_stack_group": {
-              "type": "string",
-              "description": "The stack group of each data series without an entry in series, such as a series whose name comes only with the data. Such a series draws as if it had an entry of type unlisted_type (bar without it) on the primary y axis with this stack_group, so it stacks by the same rules. An entry in series keeps its own stack_group or none. Without it, a series without an entry is in no stack group."
             },
             "x_axis": {
               "type": "object",
@@ -246,7 +329,7 @@
                 },
                 "value_format": {
                   "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
-                  "description": "Optional format of the x numbers on a value axis, of the shared value_format type: the ticks in compact notation, as the y ticks, and the tooltip, the data view and the text alternative in full. A category or time axis ignores it. Without it, the x numbers show as plain numbers."
+                  "description": "Optional format of the x numbers on a value axis, of the shared value_format type: the ticks in compact notation, as the y ticks, except a format that shows whole values (a cap of no fraction digits that is not a percent, or a compound duration), whose ticks are whole numbers in standard notation (a compound duration in its own form); the tooltip, the data view and the text alternative in full. A category or time axis ignores it. Without it, the x numbers show as plain numbers."
                 },
                 "tick_labels": {
                   "enum": [
@@ -255,7 +338,7 @@
                     "all"
                   ],
                   "default": "auto",
-                  "description": "auto skips tick labels that would collide, and on a category axis keeps the first and the last category labelled; every labels each category, thinning out to every second, third and so on only when the labels cannot fit; a value or time axis has no categories, so there every acts as auto. On a category axis, with either value, a label longer than its room is first cut with an ellipsis: a level label on a vertical chart to its category's band, a turned label to a third of the chart's height, and a category of a horizontal chart to its column, a third of the chart's width. A cut label keeps at least 10 characters. A level label on a vertical chart keeps as many more as two categories need to read apart, and the labels thin out when they do not fit. A turned label and a category of a horizontal chart never grow past their room, so two names that differ only after it show the same label. The tooltip, the data view and the text alternative show each whole name. Without it, auto. all names every category of a horizontal chart: each category takes a tick line, or a value label and its gap when bars write values, so the chart is as tall as its categories need and scrolls in its cell; on a vertical chart all labels as every does."
+                  "description": "On a category axis auto labels each category: a label longer than the room its tick has (the width of its slot on an upright chart, the category axis beside a horizontal chart, a third of the chart's height when turned) is cut with an ellipsis, and the full name shows on hover; only where a slot cannot hold even a few characters is every second, third and so on category labelled. every labels as auto does, except on the level ticks of an upright chart wide enough for its longest label: there each label is whole, and where a slot cannot hold the longest label, every second, third and so on category is labelled, so no two labels touch. On a value or time axis auto skips number labels that would collide, and every acts as auto. all names every category of a horizontal chart: each category takes a tick line, or a value label and its gap when bars write values, so the chart is as tall as its categories need and scrolls in its cell; on a vertical chart all labels as auto does. Without it, auto."
                 },
                 "tick_angle": {
                   "enum": [
@@ -265,7 +348,7 @@
                     "auto"
                   ],
                   "default": 0,
-                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them. On a category axis it grows to a third of the chart's height at most, and a longer label is cut with an ellipsis to fit it, by the rule of tick_labels. auto turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when no turn fits every label, the turn that labels more categories, -45 on a tie; a value or time axis stays level. Without it, 0."
+                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, up to a third of the chart's height, past which a category label is cut. auto keeps the angle that shows the most of each category label: an angle at which every whole label fits its band wins, and past that it compares, for 0, -45 and -90, the characters of the labels each angle keeps over the bands it names (a level label by the room of its band, a turned one by its cap of a third of the chart's height), and takes the angle that keeps the most, the lower one on a tie; a value or time axis stays level. Without it, 0."
                 },
                 "tick_steps": {
                   "enum": [
@@ -273,7 +356,7 @@
                     "duration"
                   ],
                   "default": "auto",
-                  "description": "A value x axis of a scatter chart only, by the rule of y_axis.tick_steps on the x numbers and x_axis.value_format. Without it, auto."
+                  "description": "A value x axis only, by the rule of y_axis.tick_steps on the x numbers and x_axis.value_format. Without it, auto."
                 }
               }
             },
@@ -299,7 +382,7 @@
                     "duration"
                   ],
                   "default": "auto",
-                  "description": "auto takes the ticks the chart finds for plain numbers. duration ticks a duration axis at whole steps of the duration: 1, 2 or 5 of a power of ten below a second, then 1, 2, 5, 10, 15 or 30 seconds or minutes, 1, 2, 3, 4, 6, 8 or 12 hours, and 1, 2 or 5 of a power of ten of days, the smallest step that leaves at most five steps from the first tick to the last. The axis then ends at its first and its last tick, so no tick reads like 51m or 6m 40s. An axis whose numbers are not a duration ticks as auto. Without it, auto."
+                  "description": "auto takes the ticks the chart finds itself. duration ticks a duration axis at whole steps of the duration: 1, 2 or 5 of a power of ten below a second, then 1, 2, 5, 10, 15 or 30 seconds or minutes, 1, 2, 3, 4, 6, 8 or 12 hours, and 1, 2 or 5 of a power of ten of days, the smallest step that leaves at most five steps from the first tick to the last. The axis then ends at its first and its last tick, so no tick reads like 51m or 6m 40s, and its zero tick reads a bare 0. A percent or log axis, and an axis whose numbers are not a duration, tick as auto. Without it, auto."
                 }
               }
             },
@@ -344,7 +427,7 @@
                 "never"
               ],
               "default": "never",
-              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto when every bar is wide enough for its value. Labels that would touch the next one thin out to every 2nd, 3rd... category, as category ticks do, and bars side by side whose values do not fit their bars write none. Without it, never."
+              "description": "Values written at the end of the bars (above a bar that grows up, below one that grows down; a zero bar has none): always, never, or auto when every bar is wide enough for its value. Labels that would touch the next one thin out to every 2nd, 3rd... bar, the bars of a category side by side, so no two labels touch. Without it, never."
             },
             "stack_labels": {
               "enum": [
@@ -352,7 +435,7 @@
                 "total"
               ],
               "default": "segments",
-              "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the end of the stack. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
+              "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the drawn end of the stack, the bar whose end Recharts stacks the stack out to. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
             },
             "point_labels": {
               "enum": [
@@ -360,13 +443,13 @@
                 "never"
               ],
               "default": "never",
-              "description": "Values written over the points of the line and area series, formatted by value_format: always or never. A stacked area writes the total of its stack over the top of the stack, and the areas under it write none. Labels that would touch the next one thin out to every 2nd, 3rd... point from the first, and a label at an edge of the plot ends at that edge. Without it, never."
+              "description": "Values written by the points of the line and area series, formatted by value_format: always or never. A label stands on the side its own line leaves free, above a peak and below a trough, and a stacked area writes the total of its stack by the top of the stack, the areas under it none. Labels that would touch the next one thin out to every 2nd, 3rd... point from the first, and a label at an edge of the plot ends at that edge. Without it, never."
             },
             "label_decimals": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 20,
-              "description": "The most fraction digits that a value label, a stack total, a point label or an extreme mark writes for a plain number: one with no value_format, or a number value_format without decimals. The label rounds half away from zero. The bars, the points, the tooltip, the axes, the data view and the text alternative keep the delivered value. Without it, a label writes the number as value_format does."
+              "maximum": 6,
+              "description": "The most fraction digits that a value label, a stack total, a point label or an extreme mark writes for a plain number: one with no value_format, or a number value_format without decimals, and a number on the secondary axis. The label rounds half away from zero. The bars, the points, the tooltip, the axes, the data view and the text alternative keep the delivered value. Without it, a label writes the number as value_format does."
             },
             "max_bar_width": {
               "type": "integer",
@@ -380,7 +463,7 @@
                 "host"
               ],
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a mark. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a mark. With host, a click on a mark, or Enter or Space on the row under the keyboard tooltip, goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
             },
             "orientation": {
               "enum": [
