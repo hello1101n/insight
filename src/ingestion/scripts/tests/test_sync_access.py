@@ -73,8 +73,9 @@ def test_sync_access_is_idempotent_and_only_syncs_are_memory_limited() -> None:
         exists = execute(f"SELECT count() FROM system.users WHERE name = '{user}'")
         assert exists == "1", "The database bootstrap must create the sync user."
         first = account()
+        execute(f"GRANT CREATE DATABASE ON dbt_test__audit.* TO {user}")
         bootstrap()
-        assert account() == first
+        assert account() == first, "A re-run must restore the grants, without CREATE DATABASE on dbt_test__audit."
 
         names = ", ".join(f"'{name}'" for name in sync_settings)
         rows = execute(f"SELECT name, value FROM system.settings WHERE name IN ({names}) FORMAT JSONEachRow", sync=True)

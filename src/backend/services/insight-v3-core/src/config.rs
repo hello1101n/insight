@@ -289,6 +289,7 @@ pub(crate) struct GearConfig {
     pub(crate) clickhouse_password: Option<SecretString>,
     pub(crate) clickhouse_query_user: Option<String>,
     pub(crate) clickhouse_query_password: Option<SecretString>,
+    pub(crate) clickhouse_query: insight_clickhouse::QueryBounds,
     pub(crate) ingest_token: SecretString,
     pub(crate) anthropic_token: SecretString,
     pub(crate) chat_model: String,
@@ -320,6 +321,7 @@ impl Default for GearConfig {
             clickhouse_password: None,
             clickhouse_query_user: None,
             clickhouse_query_password: None,
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             ingest_token: SecretString::from(String::new()),
             anthropic_token: SecretString::from(String::new()),
             chat_model: DEFAULT_CHAT_MODEL.to_owned(),
@@ -374,10 +376,9 @@ pub(crate) struct ValidatedConfig {
     dataset_preview_rows: u64,
     dataset_lease_secs: i64,
     topology: insight_clickhouse::Topology,
-    clickhouse_user: Option<String>,
-    clickhouse_password: Option<SecretString>,
-    clickhouse_query_user: Option<String>,
-    clickhouse_query_password: Option<SecretString>,
+    clickhouse_writer: Credentials,
+    clickhouse_query: Credentials,
+    query_bounds: insight_clickhouse::QueryBounds,
     ingest_token: IngestToken,
     anthropic_token: SecretString,
     chat_model: String,
@@ -408,34 +409,15 @@ impl ValidatedConfig {
         config.validate_stores().map_err(ConfigLoadError::Invalid)
     }
 
-    pub(crate) fn clickhouse_client(&self) -> insight_clickhouse::Client {
-        self.client_as(
-            self.clickhouse_user.as_deref(),
-            self.clickhouse_password.as_ref(),
-        )
-    }
-
     pub(crate) fn clickhouse_query_client(&self) -> insight_clickhouse::Client {
-        match (
-            self.clickhouse_query_user.as_deref(),
-            self.clickhouse_query_password.as_ref(),
-        ) {
-            (Some(user), Some(password)) => self.client_as(Some(user), Some(password)),
-            _ => self.clickhouse_client(),
-        }
-    }
-
-    fn client_as(
-        &self,
-        user: Option<&str>,
-        password: Option<&SecretString>,
-    ) -> insight_clickhouse::Client {
-        let mut config =
+        let config =
             insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
-                .with_topology(self.topology);
-        if let (Some(user), Some(password)) = (user, password) {
-            config = config.with_auth(user, password.expose_secret());
-        }
+                .with_query_bounds(self.query_bounds)
+                .with_topology(self.topology)
+                .with_auth(
+                    &self.clickhouse_query.user,
+                    self.clickhouse_query.password.expose_secret(),
+                );
 
         insight_clickhouse::Client::new(config)
     }
@@ -513,15 +495,13 @@ impl ValidatedConfig {
     }
 
     pub(crate) fn datasets_client(&self) -> insight_clickhouse::Client {
-        let mut config =
-            insight_clickhouse::Config::new(&self.clickhouse_url, &self.datasets_database)
-                .with_topology(self.topology);
-        if let (Some(user), Some(password)) = (
-            self.clickhouse_user.as_deref(),
-            self.clickhouse_password.as_ref(),
-        ) {
-            config = config.with_auth(user, password.expose_secret());
-        }
+        let config = insight_clickhouse::Config::new(&self.clickhouse_url, &self.datasets_database)
+            .with_query_bounds(self.query_bounds)
+            .with_topology(self.topology)
+            .with_auth(
+                &self.clickhouse_writer.user,
+                self.clickhouse_writer.password.expose_secret(),
+            );
 
         insight_clickhouse::Client::new(config)
     }
@@ -540,32 +520,20 @@ impl GearConfig {
         require_non_empty("clickhouse_database", &self.clickhouse_database)?;
         validate_datasets_database(&self.datasets_database, &self.clickhouse_database)?;
         require_non_empty("database_url", self.database_url.expose_secret())?;
-        validate_credentials(
-            self.clickhouse_user.as_deref(),
-            self.clickhouse_password.as_ref(),
-        )?;
-
         let topology = self.topology();
+        let writer = Credentials::parse(
+            self.clickhouse_user,
+            self.clickhouse_password,
+            ConfigError::MissingCredentials,
+        )?;
+        let clickhouse =
+            insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
+                .with_query_bounds(self.clickhouse_query)
+                .with_topology(topology)
+                .with_auth(&writer.user, writer.password.expose_secret());
 
         Ok(StoreConfig {
-            clickhouse: insight_clickhouse::Client::new(
-                match (
-                    self.clickhouse_user.as_deref(),
-                    self.clickhouse_password.as_ref(),
-                ) {
-                    (Some(user), Some(password)) => insight_clickhouse::Config::new(
-                        &self.clickhouse_url,
-                        &self.clickhouse_database,
-                    )
-                    .with_topology(topology)
-                    .with_auth(user, password.expose_secret()),
-                    _ => insight_clickhouse::Config::new(
-                        &self.clickhouse_url,
-                        &self.clickhouse_database,
-                    )
-                    .with_topology(topology),
-                },
-            ),
+            clickhouse: insight_clickhouse::Client::new(clickhouse),
             datasets_database: self.datasets_database,
             database_url: self.database_url,
         })
@@ -587,19 +555,16 @@ impl GearConfig {
         require_non_empty("identity_url", &self.identity_url)?;
         let topology = self.topology();
         let ingest_token = IngestToken::parse(self.ingest_token)?;
-        validate_credentials(
-            self.clickhouse_user.as_deref(),
-            self.clickhouse_password.as_ref(),
+        let clickhouse_writer = Credentials::parse(
+            self.clickhouse_user,
+            self.clickhouse_password,
+            ConfigError::MissingCredentials,
         )?;
-        let clickhouse_query_user = self
-            .clickhouse_query_user
-            .filter(|user| !user.trim().is_empty());
-        let clickhouse_query_password = self
-            .clickhouse_query_password
-            .filter(|password| !password.expose_secret().trim().is_empty());
-        if clickhouse_query_user.is_some() != clickhouse_query_password.is_some() {
-            return Err(ConfigError::IncompleteQueryCredentials);
-        }
+        let clickhouse_query = Credentials::parse(
+            self.clickhouse_query_user,
+            self.clickhouse_query_password,
+            ConfigError::MissingQueryCredentials,
+        )?;
         validate_mcp(&self.mcp)?;
         validate_service_credential(
             &self.service_token_endpoint,
@@ -619,10 +584,9 @@ impl GearConfig {
             dataset_preview_rows: self.dataset_preview_rows,
             dataset_lease_secs: self.dataset_lease_secs,
             topology,
-            clickhouse_user: self.clickhouse_user,
-            clickhouse_password: self.clickhouse_password,
-            clickhouse_query_user,
-            clickhouse_query_password,
+            clickhouse_writer,
+            clickhouse_query,
+            query_bounds: self.clickhouse_query,
             ingest_token,
             anthropic_token: self.anthropic_token,
             chat_model: self.chat_model,
@@ -833,19 +797,25 @@ fn is_destination_name(name: &str) -> bool {
         })
 }
 
-fn validate_credentials(
-    user: Option<&str>,
-    password: Option<&SecretString>,
-) -> Result<(), ConfigError> {
-    match (user, password) {
-        (None, None) => Ok(()),
-        (Some(user), Some(password))
-            if !user.trim().is_empty() && !password.expose_secret().is_empty() =>
-        {
-            Ok(())
-        }
-        (Some(_), Some(_)) => Err(ConfigError::EmptyCredentials),
-        (Some(_), None) | (None, Some(_)) => Err(ConfigError::IncompleteCredentials),
+#[derive(Debug)]
+struct Credentials {
+    user: String,
+    password: SecretString,
+}
+
+impl Credentials {
+    fn parse(
+        user: Option<String>,
+        password: Option<SecretString>,
+        missing: ConfigError,
+    ) -> Result<Self, ConfigError> {
+        let user = user.filter(|user| !user.trim().is_empty());
+        let password = password.filter(|password| !password.expose_secret().trim().is_empty());
+        let (Some(user), Some(password)) = (user, password) else {
+            return Err(missing);
+        };
+
+        Ok(Self { user, password })
     }
 }
 
@@ -853,12 +823,14 @@ fn validate_credentials(
 pub(crate) enum ConfigError {
     #[error("gears.insight-v3-core.config.{0} must not be empty")]
     Empty(&'static str),
-    #[error("ClickHouse user and password must both be configured or both omitted")]
-    IncompleteCredentials,
-    #[error("ClickHouse credentials must not be empty")]
-    EmptyCredentials,
-    #[error("clickhouse_query_user and clickhouse_query_password must both be set or both empty")]
-    IncompleteQueryCredentials,
+    #[error(
+        "clickhouse_user and clickhouse_password are required. The service writes datasets only as this user"
+    )]
+    MissingCredentials,
+    #[error(
+        "clickhouse_query_user and clickhouse_query_password are required. The service runs metric queries only as this reader"
+    )]
+    MissingQueryCredentials,
     #[error(
         "service_token_endpoint, service_private_key_path and tenant_id must all be set or all empty"
     )]

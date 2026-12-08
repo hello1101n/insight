@@ -71,6 +71,8 @@ if [[ -n "$clickhouse_user" || -n "$clickhouse_password" ]]; then
   app_env+=(
     "APP__gears__insight_v3_core__config__clickhouse_user=$clickhouse_user"
     "APP__gears__insight_v3_core__config__clickhouse_password=$clickhouse_password"
+    "APP__gears__insight_v3_core__config__clickhouse_query_user=$clickhouse_user"
+    "APP__gears__insight_v3_core__config__clickhouse_query_password=$clickhouse_password"
   )
   clickhouse_curl+=(--user "$clickhouse_user:$clickhouse_password")
 fi

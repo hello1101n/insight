@@ -167,6 +167,7 @@
         "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
         "storageClass":     { "type": "string" },
         "observability":    { "$ref": "#/definitions/observability" },
+        "clickhouseQuery":  { "$ref": "#/definitions/clickhouseQuery" },
         "sqlApi": {
           "type": "object",
           "properties": {
@@ -251,6 +252,15 @@
   },
 
   "definitions": {
+    "clickhouseQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSecs":    { "type": "integer", "minimum": 1 },
+        "maxThreads":     { "type": "integer", "minimum": 1 },
+        "maxMemoryBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
     "observability": {
       "type": "object",
       "properties": {

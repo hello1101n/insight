@@ -231,10 +231,10 @@ def test_syncs_always_use_the_sync_user(charts: dict[str, dict]) -> None:
     assert {"name": "RECONCILE_SYNC_PASSWORD_SECRET", "value": "insight-db-creds"} in env
     assert {"name": "RECONCILE_SYNC_PASSWORD_KEY", "value": "clickhouse-sync-password"} in env
     assert not {entry["name"] for entry in env} & {"RECONCILE_DEST_CLICKHOUSE_PASSWORD", "RECONCILE_SYNC_USER_ENABLED"}
-    assert {"name": "RECONCILE_SWEEP_CLICKHOUSE_USERNAME", "value": "test"} in env
+    assert {"name": "RECONCILE_SWEEP_CLICKHOUSE_USERNAME", "value": "insight_reconcile"} in env
     assert {
         "name": "RECONCILE_SWEEP_CLICKHOUSE_PASSWORD",
-        "valueFrom": {"secretKeyRef": {"name": "insight-db-creds", "key": "clickhouse-password"}},
+        "valueFrom": {"secretKeyRef": {"name": "insight-db-creds", "key": "clickhouse-reconcile-password"}},
     } in env
     assert ("ConfigMap", "contract-reconcile-destinations") in default
     password = default["Secret", "insight-db-creds"]["stringData"]["clickhouse-sync-password"]
@@ -302,9 +302,13 @@ def test_syncs_always_use_the_sync_user(charts: dict[str, dict]) -> None:
         if provision:
             assert env["CLICKHOUSE_SYNC_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "etl-credentials"
             assert env["CLICKHOUSE_SYNC_TOTAL_MEMORY_BYTES"]["value"] == "12884901888"
-        for service, key in [("analytics", "analytics"), ("identity-resolution", "identity_resolution")]:
-            field = f"APP__gears__{key}__config__clickhouse_user"
-            assert chart["Secret", f"insight-{service}-config"]["stringData"][field] == "test"
+        for service, key, user in [
+            ("analytics", "analytics", "presentation"),
+            ("identity-resolution", "identity_resolution", "insight_identity"),
+        ]:
+            pod = chart["Deployment", f"contract-{service}"]["spec"]["template"]["spec"]["containers"][0]
+            env = {entry["name"]: entry for entry in pod["env"]}
+            assert env[f"APP__gears__{key}__config__clickhouse_user"]["value"] == user
 
 
 def test_operator_credentials_carry_the_sync_password() -> None:

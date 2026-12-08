@@ -31,7 +31,7 @@ spec:
           - name: clickhouse_port
             default: {{ include "insight.clickhouse.port" . | quote }}
           - name: clickhouse_user
-            default: {{ required "clickhouse.username is required" .Values.clickhouse.username | quote }}
+            default: {{ include "insight.clickhouse.syncUser" . | quote }}
       activeDeadlineSeconds: 1800
       script:
         image: {{ `"{{inputs.parameters.toolbox_image}}"` }}
@@ -39,10 +39,7 @@ spec:
         command: [bash]
         env:
           - name: CLICKHOUSE_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: {{ required "clickhouse.passwordSecret.name is required" .Values.clickhouse.passwordSecret.name | quote }}
-                key:  {{ required "clickhouse.passwordSecret.key is required"  .Values.clickhouse.passwordSecret.key  | quote }}
+            {{- include "insight.clickhouse.syncPasswordRef" . | nindent 12 }}
           - name: CLICKHOUSE_HOST
             value: {{ `"{{inputs.parameters.clickhouse_host}}"` }}
           - name: CLICKHOUSE_PORT

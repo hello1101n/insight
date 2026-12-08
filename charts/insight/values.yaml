@@ -129,6 +129,14 @@ global:
   #     webBaseUrl: https://github.example.com
   # An entry that is not valid stops both services at startup.
   externalSources: []
+  # Bounds of each ClickHouse query that analytics, connectors,
+  # identity-resolution and insight-v3-core send: timeoutSecs, maxThreads,
+  # maxMemoryBytes. A key left out keeps the default of the insight-clickhouse
+  # library (30 s, 4 threads, 1.5 GiB). A service's own clickhouseQuery wins.
+  # Example:
+  #   clickhouseQuery:
+  #     maxMemoryBytes: 3221225472
+  clickhouseQuery: {}
   security:
     # bitnami charts check that the image belongs to their "secure images"
     # list. We use bitnamilegacy (see mariadb.image / redis.image) so we
@@ -226,14 +234,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.07.13.24-5e26248" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.07.13.24-5e26248" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -373,8 +381,11 @@ clickhouse:
   createDatabases: true
   # When true (default), create-databases.sh also provisions the roles and
   # grant-less users that read those databases (presentation, grafana, the
-  # MCP explorer and the custom assistant's reader), from both Jobs that run
-  # it. Set false where access is the operator's: a cluster whose ClickHouse
+  # MCP explorer and the custom assistant's reader), and one user for each
+  # service (insight_connectors, insight_identity, insight_reconcile,
+  # insight_v3), from both Jobs that run it. Each service logs in as its own
+  # user; only the hooks log in as `username`.
+  # Set false where access is the operator's: a cluster whose ClickHouse
   # stores access entities locally (no `<replicated>` user directory) cannot
   # take them from one deploy, so the operator creates them on every replica
   # and this release creates, grants and revokes nothing. The topology guard
@@ -646,6 +657,12 @@ keycloakConfig:
 # ─── Analytics ────────────────────────────────────────────────────────────
 analytics:
   replicaCount: 2
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: presentation
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-presentation-password
   image:
     repository: ghcr.io/hello1101n/insight-analytics
     tag: "" # MUST be set (e.g. "0.1.0")
@@ -719,6 +736,12 @@ analytics:
 # raw-data envelope; callers do not define ClickHouse columns or types.
 insightV3Core:
   replicaCount: 2
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: insight_v3
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-v3-password
   image:
     repository: ghcr.io/hello1101n/insight-v3-core
     tag: ""
@@ -881,6 +904,12 @@ gitCliProxy:
         values: []
 identityResolution:
   deploy: true
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: insight_identity
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-identity-password
   replicaCount: 1
   visibilityPolicy: "org_chart"
   image:

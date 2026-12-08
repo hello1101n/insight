@@ -62,7 +62,7 @@ pub(crate) async fn start(
                 &mcp.clickhouse_user,
                 mcp.clickhouse_password.expose_secret(),
             )
-            .without_query_timeout(),
+            .without_query_bounds(),
     );
     let executor = executor::QueryExecutor::new(client, mcp.max_concurrent_queries);
     let mut router = Router::new();

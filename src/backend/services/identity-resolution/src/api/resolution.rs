@@ -4,7 +4,6 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::Extension;
 use axum::response::IntoResponse;
-use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -24,7 +23,7 @@ use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, 
 use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
 use crate::infra::identity_evidence::{
-    self, AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
+    AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
 };
 
 const DEFAULT_ACCOUNT_SEARCH_LIMIT: u64 = 20;
@@ -1361,12 +1360,7 @@ async fn candidate_cards(
 }
 
 pub(super) fn evidence_client(state: &AppState) -> insight_clickhouse::Client {
-    identity_evidence::evidence_client(
-        &state.config.clickhouse_url,
-        &state.config.clickhouse_database,
-        &state.config.clickhouse_user,
-        state.config.clickhouse_password.expose_secret(),
-    )
+    insight_clickhouse::Client::new(state.config.clickhouse_config())
 }
 
 fn evidence_reader(state: &AppState, ctx: &SecurityContext) -> ClickHouseEvidenceReader {

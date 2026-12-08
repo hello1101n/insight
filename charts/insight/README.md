@@ -285,6 +285,9 @@ Replace `insight_sync`, the example password, and `insight` with your account, p
 Replace the example limits with your values.
 Remove the per-query limit and the four spill settings if `clickhouse.syncUser.queryMemoryBytes` is unset.
 Set each spill threshold to half the per-query limit in bytes, rounded down.
+Keep `CREATE DATABASE` on `bronze_*`.
+The Airbyte destination sends `CREATE DATABASE IF NOT EXISTS` for its database at the start of each sync.
+ClickHouse checks this grant also when the database exists.
 
 ```sql
 CREATE USER IF NOT EXISTS insight_sync IDENTIFIED WITH sha256_password BY 'example-password';
@@ -303,7 +306,8 @@ GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP V
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON silver.* TO insight_sync;
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON identity.* TO insight_sync;
 GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE, CREATE VIEW, DROP VIEW, TRUNCATE ON insight.* TO insight_sync;
-GRANT CREATE DATABASE, SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
+GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO insight_sync;
+REVOKE CREATE DATABASE ON dbt_test__audit.* FROM insight_sync;
 GRANT SELECT ON config.* TO insight_sync;
 GRANT CREATE TABLE ON config.task_field_roles TO insight_sync;
 GRANT CREATE TABLE ON config.task_value_map TO insight_sync;
@@ -323,6 +327,45 @@ Airbyte uses `ON CLUSTER` DDL. dbt reads table metadata through `clusterAllRepli
 ```sql
 GRANT CLUSTER, REMOTE ON *.* TO insight_sync;
 ```
+
+### Provision the service users on an operator-managed ClickHouse server
+
+Each service logs in to ClickHouse as its own user. Only the hooks log in as `clickhouse.username`.
+With `clickhouse.provisionAccess: false`, create these users before the upgrade.
+Use the passwords from the matching `insight-db-creds` keys.
+The `bronze_*` grants are wildcard grants, which need ClickHouse 24.10 or later.
+
+| User | Role | `insight-db-creds` key | Service |
+|---|---|---|---|
+| `presentation` | `presentation_ro` | `clickhouse-presentation-password` | analytics |
+| `insight_connectors` | `insight_connectors_ro` | `clickhouse-connectors-password` | connectors |
+| `insight_identity` | `insight_identity_rw` | `clickhouse-identity-password` | identity-resolution |
+| `insight_reconcile` | `insight_reconcile_rw` | `clickhouse-reconcile-password` | reconcile sweep |
+| `insight_v3` | `insight_v3_rw` | `clickhouse-v3-password` | insight-v3-core |
+| `insight_v3_reader` | `insight_v3_ro` | `clickhouse-v3-reader-password` | insight-v3-core |
+
+The role grants are in `src/ingestion/scripts/bootstrap-db/<name>-role.sql`: `presentation-role.sql`, `connectors-role.sql`, `identity-role.sql`, `reconcile-role.sql`, `v3-writer-role.sql` and `v3-role.sql`.
+Apply each file, then create its user.
+Replace `insight` with your `clickhouse.database` value in `presentation-role.sql` and in the connectors grant below.
+
+```sql
+GRANT SELECT ON insight.bronze_insert_events TO insight_connectors_ro;
+
+CREATE USER IF NOT EXISTS insight_connectors IDENTIFIED BY 'example-password';
+GRANT insight_connectors_ro TO insight_connectors;
+ALTER USER insight_connectors DEFAULT ROLE insight_connectors_ro;
+```
+
+Create the other users in the same way.
+Limit the query log of `insight_connectors_ro` to the sync user, because `system.query_log` holds the query text of every user.
+Replace `insight_sync` with your `clickhouse.syncUser.username` value.
+
+```sql
+CREATE ROW POLICY OR REPLACE insight_connectors_query_log ON system.query_log
+    FOR SELECT USING user = 'insight_sync' TO insight_connectors_ro;
+```
+
+On a cluster, also grant `REMOTE ON *.*` to `insight_connectors_ro` and `insight_reconcile_rw`: both read through `clusterAllReplicas`.
 
 ## Release name convention
 
@@ -363,7 +406,7 @@ Before going to prod:
 
 - [ ] Decide on credentials strategy:
   - **Auto-gen (default):** `credentials.autoGenerate: true` — the umbrella creates `insight-db-creds` with random 24-char passwords on first install and reuses them via `lookup` on every upgrade.
-  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install.
+  - **BYO / Constructor Platform:** Create `insight-db-creds` before the first `helm install`. Add `clickhouse-password`, `clickhouse-sync-password`, `mariadb-password`, `mariadb-root-password`, and `redis-password`. A missing or empty key stops the install. Also add one password for each ClickHouse service user: `clickhouse-presentation-password`, `clickhouse-connectors-password`, `clickhouse-identity-password` and `clickhouse-reconcile-password`, plus `clickhouse-v3-password` and `clickhouse-v3-reader-password` when insight-v3-core is deployed. A missing key stops the install, because no service logs in as `clickhouse.username`.
     - Works regardless of `credentials.autoGenerate`: the chart auto-detects BYO via absence of the `app.kubernetes.io/managed-by=Helm` label on the existing Secret and skips its own Secret-template emission, so Helm never tries to take ownership of the customer-managed Secret. No manual labeling required.
     - **Dry run**. `helm install --dry-run=client` skips `lookup` and shows the chart creating `insight-db-creds`.
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.
@@ -578,6 +621,7 @@ Key groups:
 - `clickhouse.createDatabases` — whether the pre-install Hook creates the release's ClickHouse databases. `false` is for a warehouse provisioned out of band: the post-install Hook converges them only with `clickhouse.runMigrations: true` and `ingestion.toolboxImage` set, and on a fresh install with v3-core deployed its pre-install migrate Job (weight 10) asserts `insight_datasets` before that Hook runs, so the install fails unless the database already stands (see [ClickHouse topology](#clickhouse-topology))
 - `clickhouse.provisionAccess` — whether the release provisions the ClickHouse roles and grant-less users beside them; `false` leaves access to the operator (a cluster without a replicated user directory)
 - `clickhouse.syncUser.*` — [credentials and memory limits for connector syncs](#configure-the-clickhouse-sync-user)
+- `global.clickhouseQuery.{timeoutSecs,maxThreads,maxMemoryBytes}` — the bounds of each ClickHouse query from analytics, connectors, identity-resolution and insight-v3-core. A key left out keeps the `insight-clickhouse` default: 30 s, 4 threads, 1.5 GiB. A service's own `clickhouseQuery` overrides the global value
 - `clickhouse.fieldValueMap.*` — insert-only seed of operator-authored `config.field_value_map` / `config.field_value_defaults` rows from a TSV ConfigMap (post-upgrade hook, weight 300)
 - `gitCliProxy.*`, `frontend.*` — optional services, on by default
 - `ingestion.templates.enabled` — whether to ship Argo WorkflowTemplates; requires Argo CRDs to be present in the cluster

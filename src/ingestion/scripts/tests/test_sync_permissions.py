@@ -155,8 +155,8 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         "DBT_LOG_PATH": str(tmp_path / "logs"),
         "DBT_TARGET_PATH": str(tmp_path / "target"),
     }
-    schemas = ("staging", "silver", "insight", "identity", "config")
-    isolated = ("bronze_hubspot", "bronze_jira", "dbt_test__audit")
+    schemas = ("staging", "silver", "insight", "identity", "config", "dbt_test__audit")
+    isolated = ("bronze_hubspot", "bronze_jira")
     owned = [
         *(f"config.{name}" for name in CONFIG_TABLES),
         "identity.identity_persons",
@@ -165,6 +165,7 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         "staging.hubspot__crm_teams",
         "silver.class_crm_teams",
         "insight.bronze_insert_events",
+        "dbt_test__audit.assert_changelog_items_not_double_encoded",
     ]
     for name in isolated:
         assert sql(f"EXISTS DATABASE {name}") == "0", f"Fixture database already exists: {name}"
@@ -219,9 +220,10 @@ def test_sync_account_runs_the_warehouse_paths(tmp_path: Path, provisioning: str
         sql(f"DROP TABLE {staging}", sync=True)
         assert sql("SELECT max(id) FROM identity.identity_persons", sync=True) == "1"
 
-        with pytest.raises(HTTPError) as denied:
-            sql("TRUNCATE TABLE config.task_value_map", sync=True)
-        assert "ACCESS_DENIED" in denied.value.read().decode()
+        for statement in ("TRUNCATE TABLE config.task_value_map", "CREATE DATABASE IF NOT EXISTS dbt_test__audit"):
+            with pytest.raises(HTTPError) as denied:
+                sql(statement, sync=True)
+            assert "ACCESS_DENIED" in denied.value.read().decode(), f"should deny the sync user: {statement}"
     finally:
         for name in reversed(owned):
             sql(f"DROP TABLE IF EXISTS {name}")

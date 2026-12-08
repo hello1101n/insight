@@ -114,20 +114,23 @@ def test_the_databases_are_still_created_and_the_other_guards_still_run(tmp_path
     result, sent, _ = run(DEPLOY, provision_access="false", tmp_path=tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert sent.count("CREATE DATABASE IF NOT EXISTS") == 9, sent
+    assert sent.count("CREATE DATABASE IF NOT EXISTS") == 10, sent
     for probe in ("system.clusters", "system.zookeeper", "system.macros", "system.databases"):
         assert probe in sent, f"{probe} was never read with {THE_VALUE} off"
 
 
 def test_by_default_every_provisioning_script_runs(tmp_path: Path) -> None:
-    """The one block, unchanged: the presentation and grafana readers, the
-    MCP explorer and the assistant's reader -- or its revocation."""
+    """The one block: the presentation and grafana readers, the MCP explorer,
+    the assistant's reader -- or its revocation -- and one user per service."""
     result, _, invoked = run(DEPLOY, provision_access=None, replicated_directories="1", tmp_path=tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert invoked == ["provision-presentation-access.sh", "revoke-v3-access.sh", "provision-grafana-access.sh"], (
-        invoked
-    )
+    assert invoked == [
+        "provision-presentation-access.sh",
+        "revoke-v3-access.sh",
+        "provision-service-users.sh",
+        "provision-grafana-access.sh",
+    ], invoked
 
 
 def test_a_missing_replicated_directory_is_a_note_when_access_is_the_operators(tmp_path: Path) -> None:
@@ -164,4 +167,4 @@ def test_a_standalone_install_may_also_leave_access_to_the_operator(tmp_path: Pa
 
     assert result.returncode == 0, result.stderr
     assert not invoked, invoked
-    assert sent.count("CREATE DATABASE IF NOT EXISTS") == 9, sent
+    assert sent.count("CREATE DATABASE IF NOT EXISTS") == 10, sent

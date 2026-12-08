@@ -6,7 +6,6 @@ use chrono::Utc;
 use clickhouse::Row;
 use insight_clickhouse::{
     Client, Config, Ddl, Error as ChError, InactiveReplicasPending, ReplicaNotInQuorum, TableSpec,
-    Topology,
 };
 use sea_orm::prelude::DateTime;
 use serde::{Deserialize, Serialize};
@@ -131,13 +130,11 @@ impl ClickHouseIdentityPersonsWriter {
     }
 
     #[must_use]
-    pub fn connect(url: &str, user: &str, password: &str, topology: Topology) -> Self {
-        let mut config = Config::new(url, DATABASE)
-            .with_query_timeout(WRITE_TIMEOUT)
-            .with_topology(topology);
-        if !user.is_empty() {
-            config = config.with_auth(user, password);
-        }
+    pub fn connect(config: Config) -> Self {
+        let config = Config {
+            database: DATABASE.to_owned(),
+            ..config.with_query_timeout(WRITE_TIMEOUT)
+        };
         Self::new(super::tag_seed_queries(Client::new(config)))
     }
 

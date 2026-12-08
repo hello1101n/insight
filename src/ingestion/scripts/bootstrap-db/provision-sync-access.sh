@@ -93,11 +93,15 @@ printf 'ALTER USER `%s` SETTINGS %s' "$user" "$settings" | _ch_http_query
 
 table_access='SELECT, INSERT, CREATE TABLE, ALTER TABLE, DROP TABLE'
 dbt_access="$table_access, CREATE VIEW, DROP VIEW, TRUNCATE"
+# INVARIANT: destination-clickhouse sends CREATE DATABASE IF NOT EXISTS for its namespace at
+# the start of every sync, and ClickHouse checks the grant before it checks that the database exists.
 printf 'GRANT CREATE DATABASE, %s, TRUNCATE ON bronze_*.* TO `%s`' "$table_access" "$user" | _ch_http_query
 for target in staging silver identity "$database"; do
   printf 'GRANT %s ON `%s`.* TO `%s`' "$dbt_access" "$target" "$user" | _ch_http_query
 done
-printf 'GRANT CREATE DATABASE, SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO `%s`' "$user" | _ch_http_query
+printf 'GRANT SELECT, INSERT, CREATE TABLE, DROP TABLE ON dbt_test__audit.* TO `%s`' "$user" | _ch_http_query
+# INVARIANT: repairs releases without #4445 (main before 0.7.253); delete once every CH_FLOOR_RELEASES release runs it.
+printf 'REVOKE CREATE DATABASE ON dbt_test__audit.* FROM `%s`' "$user" | _ch_http_query
 for table in task_field_roles task_value_map field_value_map field_value_defaults ai_seat_tier_map ai_credit_pricing; do
   printf 'GRANT CREATE TABLE ON config.%s TO `%s`' "$table" "$user" | _ch_http_query
 done

@@ -23,11 +23,12 @@
 #
 # The script reads from `environments/$ENV/values.yaml`:
 #   .mariadb.host    .mariadb.port   .mariadb.username    .mariadb.database
-#   .clickhouse.host .clickhouse.port .clickhouse.username .clickhouse.database
+#   .clickhouse.host .clickhouse.port .clickhouse.database
 #   .redis.host      .redis.port
 #   .identityResolution.databaseName (defaults to "identity")
-#   .insightV3Core.existingSecret (optional; when set, compose that Secret and
-#                                  require insight-v3-core-token to exist)
+#   .insightV3Core.existingSecret (optional; when set and
+#                                  .global.insightV3Core.deploy is true, compose
+#                                  that Secret and require insight-v3-core-token)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -84,7 +85,6 @@ MDB_USER=$(yq -r '.mariadb.username'         "$VALUES")
 MDB_DB=$(  yq -r '.mariadb.database'         "$VALUES")
 CH_HOST=$( yq -r '.clickhouse.host'          "$VALUES")
 CH_PORT=$( yq -r '.clickhouse.port  // 8123' "$VALUES")
-CH_USER=$( yq -r '.clickhouse.username'      "$VALUES")
 CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 # Topology of the warehouse (epic #2010). The chart renders these into the
 # service Secrets under credentials.autoGenerate; in gitops mode this script is
@@ -93,6 +93,10 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+# A Secret name left behind after the service is turned off composes nothing.
+if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
+  CORE_CONFIG_SECRET=""
+fi
 CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
@@ -238,7 +242,7 @@ if [ "$AUTH_RESOLVE_BY" = "email" ]; then
   fi
 fi
 
-for v in MDB_HOST MDB_USER MDB_DB CH_HOST CH_USER CH_DB RD_HOST; do
+for v in MDB_HOST MDB_USER MDB_DB CH_HOST CH_DB RD_HOST; do
   [ -n "${!v}" ] && [ "${!v}" != "null" ] || {
     echo "ERROR: $v not set in $VALUES" >&2
     exit 1
@@ -257,30 +261,31 @@ fi
 
 MDB_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
   -o jsonpath='{.data.mariadb-password}'   | base64 -d)
-CH_PW=$( kubectl -n "$NS_APP" get secret insight-db-creds \
-  -o jsonpath='{.data.clickhouse-password}'| base64 -d)
 RD_PW=$( kubectl -n "$NS_APP" get secret insight-db-creds \
   -o jsonpath='{.data.redis-password}'     | base64 -d)
-# Which ClickHouse user analytics connects as — the #1964 admin→read-only
-# cutover switch, same contract as identityUrl above. Empty keeps the
-# historical admin user, so environments pinned to a release without
-# insight#2036 (which provisions the user) are untouched; per env, set
-# .clickhouse.analyticsUsername to "presentation" once its pin carries #2036
-# (the clickhouse-<user>-password key must be sealed into insight-db-creds).
-# Rollback is clearing it back (+ rollout restart of analytics).
-CH_ANALYTICS_USER=$(yq -r '.clickhouse.analyticsUsername // ""' "$VALUES")
-[ "$CH_ANALYTICS_USER" != "null" ] || CH_ANALYTICS_USER=""
-if [ -n "$CH_ANALYTICS_USER" ]; then
-  CH_ANALYTICS_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
-    -o jsonpath="{.data.clickhouse-${CH_ANALYTICS_USER}-password}" | base64 -d)
-else
-  CH_ANALYTICS_USER="$CH_USER"
-  CH_ANALYTICS_PW="$CH_PW"
-fi
+# Each service logs in to ClickHouse as its own user, never as the admin. The
+# pods read those passwords from insight-db-creds by secretKeyRef, and
+# create-databases.sh provisions the users from the same keys.
+read_creds_key() {
+  kubectl -n "$NS_APP" get secret insight-db-creds -o jsonpath="{.data.$1}" | base64 -d
+}
 
-for v in MDB_PW CH_PW CH_ANALYTICS_PW; do
+for v in MDB_PW; do
   [ -n "${!v}" ] || {
     echo "ERROR: $v missing from $NS_APP/insight-db-creds — refusing to compose with empty password" >&2
+    exit 1
+  }
+done
+# The chart reads these keys by secretKeyRef (insight.clickhouse.serviceUserKeys).
+# A missing key holds the database hook in CreateContainerConfigError until the
+# Helm timeout, so the composer refuses it first.
+SERVICE_KEYS=(clickhouse-presentation-password clickhouse-identity-password clickhouse-connectors-password clickhouse-reconcile-password)
+if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
+  SERVICE_KEYS+=(clickhouse-v3-password clickhouse-v3-reader-password)
+fi
+for key in "${SERVICE_KEYS[@]}"; do
+  [ -n "$(read_creds_key "$key")" ] || {
+    echo "ERROR: $key missing from $NS_APP/insight-db-creds. Seal it before the deploy: each service logs in to ClickHouse as its own user." >&2
     exit 1
   }
 done
@@ -292,10 +297,15 @@ done
 #
 # The Deployment takes the token by secretKeyRef, so it is read here only to
 # fail the apply with a named Secret rather than a pod that never starts.
-CORE_CH_READER_PW=""
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
-  CORE_CH_READER_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
-    -o jsonpath='{.data.clickhouse-v3-reader-password}' 2>/dev/null | base64 -d 2>/dev/null || true)
+  CORE_CH_PW=$(read_creds_key clickhouse-v3-password)
+  CORE_CH_READER_PW=$(read_creds_key clickhouse-v3-reader-password)
+  for v in CORE_CH_PW CORE_CH_READER_PW; do
+    [ -n "${!v}" ] || {
+      echo "ERROR: $v missing from $NS_APP/insight-db-creds. insight-v3-core does not start without its own ClickHouse users." >&2
+      exit 1
+    }
+  done
   for _ in $(seq 1 30); do
     kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 && break
     sleep 1
@@ -407,8 +417,6 @@ stringData:
   APP__gears__analytics__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${MDB_DB}"
   APP__gears__analytics__config__clickhouse_url: "http://${CH_HOST}:${CH_PORT}"
   APP__gears__analytics__config__clickhouse_database: "${CH_DB}"
-  APP__gears__analytics__config__clickhouse_user: "${CH_ANALYTICS_USER}"
-  APP__gears__analytics__config__clickhouse_password: "${CH_ANALYTICS_PW}"
   APP__gears__analytics__config__identity_url: "${IDENTITY_URL}"
   APP__gears__analytics__config__ai_assist__enabled: "${AI_ASSIST_ENABLED}"
   APP__gears__analytics__config__ai_assist__admin_only: "${AI_ASSIST_ADMIN_ONLY}"
@@ -423,8 +431,8 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_database="${CH_DB}" \
-    --from-literal=APP__gears__insight_v3_core__config__clickhouse_user="${CH_USER}" \
-    --from-literal=APP__gears__insight_v3_core__config__clickhouse_password="${CH_PW}" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_user="insight_v3" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_password="${CORE_CH_PW}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_mode="${CH_CLUSTER_MODE}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
@@ -432,8 +440,8 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
-    ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
-    ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}" \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
@@ -510,8 +518,6 @@ stringData:
   APP__gears__identity_resolution__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${IDENTITY_RESOLUTION_DB}"
   APP__gears__identity_resolution__config__clickhouse_url: "http://${CH_HOST}:${CH_PORT}"
   APP__gears__identity_resolution__config__clickhouse_database: "${CH_DB}"
-  APP__gears__identity_resolution__config__clickhouse_user: "${CH_USER}"
-  APP__gears__identity_resolution__config__clickhouse_password: "${CH_PW}"
   APP__gears__identity_resolution__config__clickhouse_cluster_mode: "${CH_CLUSTER_MODE}"
   APP__gears__identity_resolution__config__clickhouse_cluster_name: "${CH_CLUSTER_NAME}"
 EOF
@@ -525,4 +531,4 @@ EOF
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
 # Don't echo any of the passwords; clear the shell env explicitly.
-unset MDB_PW CH_PW RD_PW REDIS_URL CH_ANALYTICS_PW CORE_TOKEN CORE_CH_READER_PW
+unset MDB_PW RD_PW REDIS_URL CORE_TOKEN CORE_CH_PW CORE_CH_READER_PW

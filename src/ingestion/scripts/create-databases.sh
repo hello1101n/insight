@@ -41,6 +41,10 @@
 #                            (clickhouse.provisionAccess)
 #   MCP_ENABLED / SQL_API_ENABLED  provision the MCP SQL-explorer reader
 #   INSIGHT_V3_CORE_ENABLED  provision the custom assistant's reader
+#   CLICKHOUSE_STRIP_DISABLED_ACCESS  false -> leave the access of a disabled
+#                            insight-v3-core for a later run to strip
+#   CLICKHOUSE_{CONNECTORS,V3,IDENTITY,RECONCILE}_PASSWORD  provision that
+#                            service's own user (bootstrap-db/provision-service-users.sh)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
@@ -55,7 +59,8 @@ source "$SCRIPT_DIR/lib/ch-topology.sh"
 # sources, `presentation` the writable namespace for saved results (#1964),
 # `product_usage` adoption events (#2573), `ingestion_history` what the sweep
 # copies out of the data mover, `insight_datasets` the record tables
-# insight-v3-core declares a dataset into.
+# insight-v3-core declares a dataset into, `dbt_test__audit` the failing rows
+# a `store_failures` test keeps.
 DATABASES=(
   "${CLICKHOUSE_DATABASE}"
   staging
@@ -66,6 +71,7 @@ DATABASES=(
   product_usage
   ingestion_history
   insight_datasets
+  dbt_test__audit
 )
 
 # Nothing is created or granted until the server can serve the topology the
@@ -100,9 +106,19 @@ provision_access() {
   if [[ "${INSIGHT_V3_CORE_ENABLED:-false}" == "true" ]]; then
     echo "=== Provisioning insight-v3-core query access (grant-less reader) ==="
     bash "$SCRIPT_DIR/bootstrap-db/provision-v3-access.sh"
-  else
+  elif [[ "${CLICKHOUSE_STRIP_DISABLED_ACCESS:-true}" == "true" ]]; then
     echo "=== insight-v3-core disabled; stripping the assistant's read ==="
     bash "$SCRIPT_DIR/bootstrap-db/revoke-v3-access.sh"
+  else
+    echo "=== insight-v3-core disabled; the post-upgrade hook strips its access after the upgrade succeeds ==="
+  fi
+
+  echo "=== Provisioning one user per service (connectors, insight-v3-core, identity-resolution, reconcile) ==="
+  # INVARIANT: a disabled insight-v3-core gets no dataset writer back after the strip above.
+  if [[ "${INSIGHT_V3_CORE_ENABLED:-false}" == "true" ]]; then
+    bash "$SCRIPT_DIR/bootstrap-db/provision-service-users.sh"
+  else
+    CLICKHOUSE_V3_PASSWORD="" bash "$SCRIPT_DIR/bootstrap-db/provision-service-users.sh"
   fi
 
   if [[ "${MCP_ENABLED:-false}" == "true" || "${SQL_API_ENABLED:-false}" == "true" ]]; then

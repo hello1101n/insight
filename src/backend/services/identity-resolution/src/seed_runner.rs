@@ -180,12 +180,7 @@ async fn guarded_seed(
     force: bool,
 ) -> Result<SeedSummary, SeedRunError> {
     let tenant = ctx.subject_tenant_id();
-    let reader = ClickHouseIdentityInputsReader::connect(
-        &config.clickhouse_url,
-        &config.clickhouse_database,
-        &config.clickhouse_user,
-        config.clickhouse_password.expose_secret(),
-    );
+    let reader = ClickHouseIdentityInputsReader::connect(config.clickhouse_config());
     let store = seed_repo::MariaDbSeedStore::new(db, lock);
     let roster = roster_source(config);
     if let Some(roster) = roster.as_ref() {

@@ -1,6 +1,33 @@
+use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
+use serde::Deserialize;
+
 use crate::topology::Topology;
+
+const DEFAULT_QUERY_TIMEOUT_SECS: NonZeroU64 = NonZeroU64::new(30).unwrap();
+const DEFAULT_QUERY_MAX_THREADS: NonZeroU32 = NonZeroU32::new(4).unwrap();
+const DEFAULT_QUERY_MAX_MEMORY_BYTES: NonZeroU64 = NonZeroU64::new(1_536 * 1024 * 1024).unwrap();
+
+/// The resources one query may take from the server. Every service reads it
+/// from its config, so an operator changes the bounds without a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QueryBounds {
+    pub timeout_secs: NonZeroU64,
+    pub max_threads: NonZeroU32,
+    pub max_memory_bytes: NonZeroU64,
+}
+
+impl Default for QueryBounds {
+    fn default() -> Self {
+        Self {
+            timeout_secs: DEFAULT_QUERY_TIMEOUT_SECS,
+            max_threads: DEFAULT_QUERY_MAX_THREADS,
+            max_memory_bytes: DEFAULT_QUERY_MAX_MEMORY_BYTES,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Config {
@@ -38,7 +65,7 @@ impl core::fmt::Debug for Config {
 }
 
 impl Config {
-    /// Defaults: no auth, 30-second query timeout, standalone topology.
+    /// Defaults: no auth, [`QueryBounds::default`], standalone topology.
     #[must_use]
     pub fn new(url: impl Into<String>, database: impl Into<String>) -> Self {
         Self {
@@ -46,11 +73,12 @@ impl Config {
             database: database.into(),
             user: None,
             password: None,
-            query_timeout: Some(Duration::from_secs(30)),
+            query_timeout: None,
             query_max_threads: None,
             query_max_memory_bytes: None,
             topology: Topology::Standalone,
         }
+        .with_query_bounds(QueryBounds::default())
     }
 
     #[must_use]
@@ -67,20 +95,20 @@ impl Config {
     }
 
     #[must_use]
-    pub fn without_query_timeout(mut self) -> Self {
+    pub fn with_query_bounds(mut self, bounds: QueryBounds) -> Self {
+        self.query_timeout = Some(Duration::from_secs(bounds.timeout_secs.get()));
+        self.query_max_threads = Some(bounds.max_threads.get());
+        self.query_max_memory_bytes = Some(bounds.max_memory_bytes.get());
+        self
+    }
+
+    /// For a user whose settings profile bounds each query and refuses a
+    /// query that sends a setting (`readonly = 1`).
+    #[must_use]
+    pub fn without_query_bounds(mut self) -> Self {
         self.query_timeout = None;
-        self
-    }
-
-    #[must_use]
-    pub fn with_query_max_threads(mut self, max_threads: u32) -> Self {
-        self.query_max_threads = Some(max_threads);
-        self
-    }
-
-    #[must_use]
-    pub fn with_query_max_memory_bytes(mut self, max_memory_bytes: u64) -> Self {
-        self.query_max_memory_bytes = Some(max_memory_bytes);
+        self.query_max_threads = None;
+        self.query_max_memory_bytes = None;
         self
     }
 
@@ -96,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_config_has_30s_timeout() {
+    fn a_new_config_bounds_every_query() {
         let cfg = Config::new("http://localhost:8123", "test_db");
 
         assert_eq!(cfg.url, "http://localhost:8123");
@@ -104,7 +132,37 @@ mod tests {
         assert!(cfg.user.is_none());
         assert!(cfg.password.is_none());
         assert_eq!(cfg.query_timeout, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.query_max_threads, Some(4));
+        assert_eq!(cfg.query_max_memory_bytes, Some(1_610_612_736));
         assert_eq!(cfg.topology, Topology::Standalone);
+    }
+
+    #[test]
+    fn bounds_the_config_omits_keep_the_library_default() -> Result<(), serde_json::Error> {
+        let bounds: QueryBounds = serde_json::from_value(serde_json::json!({ "max_threads": 2 }))?;
+
+        let defaults = QueryBounds::default();
+
+        assert_eq!(bounds.max_threads.get(), 2);
+        assert_eq!(bounds.timeout_secs, defaults.timeout_secs);
+        assert_eq!(bounds.max_memory_bytes, defaults.max_memory_bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bound_the_server_cannot_run_refuses_to_load() {
+        for json in [
+            serde_json::json!({ "timeout_secs": 0 }),
+            serde_json::json!({ "max_threads": 0 }),
+            serde_json::json!({ "max_memory_bytes": 0 }),
+            serde_json::json!({ "max_threads": -1 }),
+            serde_json::json!({ "max_thread": 2 }),
+        ] {
+            assert!(
+                serde_json::from_value::<QueryBounds>(json.clone()).is_err(),
+                "should refuse: {json}"
+            );
+        }
     }
 
     #[test]
@@ -124,10 +182,12 @@ mod tests {
     }
 
     #[test]
-    fn disable_timeout() {
-        let cfg = Config::new("http://ch:8123", "insight").without_query_timeout();
+    fn a_profile_bounded_user_sends_no_bound() {
+        let cfg = Config::new("http://ch:8123", "insight").without_query_bounds();
 
         assert!(cfg.query_timeout.is_none());
+        assert!(cfg.query_max_threads.is_none());
+        assert!(cfg.query_max_memory_bytes.is_none());
     }
 
     #[test]

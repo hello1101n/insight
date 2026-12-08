@@ -32,6 +32,10 @@ healthcheck() {
 APP__gears__api_gateway__config__bind_addr="127.0.0.1:$port" \
   APP__gears__insight_v3_core__config__clickhouse_url="$clickhouse_url" \
   APP__gears__insight_v3_core__config__clickhouse_database="insight" \
+  APP__gears__insight_v3_core__config__clickhouse_user="${INTEGRATION_TESTS_CLICKHOUSE_USER:-insight}" \
+  APP__gears__insight_v3_core__config__clickhouse_password="${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" \
+  APP__gears__insight_v3_core__config__clickhouse_query_user="${INTEGRATION_TESTS_CLICKHOUSE_USER:-insight}" \
+  APP__gears__insight_v3_core__config__clickhouse_query_password="${INTEGRATION_TESTS_CLICKHOUSE_PASSWORD:-insight}" \
   APP__gears__insight_v3_core__config__ingest_token="health-test-token-0123456789abcdefghi" \
   APP__gears__insight_v3_core__config__database_url="$database_url" \
   APP__gears__insight_v3_core__config__identity_url="$identity_url" \

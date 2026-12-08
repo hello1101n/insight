@@ -99,9 +99,16 @@ def test_the_reader_carries_no_other_role() -> None:
 
 
 def test_nothing_revokes_the_reader_s_own_access() -> None:
-    """A REVOKE after the grant breaks the page without failing any grant check."""
+    """A REVOKE after the grant breaks the page without failing any grant check.
+
+    A REVOKE of a right the page never uses (CREATE DATABASE) is allowed."""
     for stmt in statements():
-        assert not stmt.startswith("REVOKE "), f"unexpected REVOKE: {stmt}"
+        if not stmt.startswith("REVOKE "):
+            continue
+        privileges, _, tail = stmt[len("REVOKE ") :].partition(" ON ")
+        revoked_from = tail.split(" FROM ")[0].strip()
+        assert revoked_from not in LEDGER_OBJECTS, f"a REVOKE reaches the ledger: {stmt}"
+        assert "SELECT" not in privileges, f"a REVOKE takes a read away: {stmt}"
 
 
 def test_the_reader_reaches_the_ledger_in_exactly_one_statement() -> None:

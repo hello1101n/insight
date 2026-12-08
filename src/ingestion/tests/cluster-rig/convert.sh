@@ -32,7 +32,7 @@ CLUSTER_NAME="${CLICKHOUSE_CLUSTER_NAME}"
 FIRST_NODE="${RIG_NODES%%,*}"
 # INVARIANT: create-databases.sh DATABASES, in the order the views between
 # them read: a view is validated against what it reads when it is created.
-OWNED_DATABASES=(staging silver identity config product_usage ingestion_history insight_datasets "${CLICKHOUSE_DATABASE}" presentation)
+OWNED_DATABASES=(staging silver identity config product_usage ingestion_history insight_datasets "${CLICKHOUSE_DATABASE}" presentation dbt_test__audit)
 
 teardown() {
   stop_v3_core
