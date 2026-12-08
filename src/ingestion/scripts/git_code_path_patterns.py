@@ -1,25 +1,20 @@
 """Write the `git_code_path_patterns` dbt var from GitHub Linguist.
 
 Usage:
-    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py
-    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py --check
-    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py --languages languages.yml
+    curl -fsSLo languages.yml https://raw.githubusercontent.com/github-linguist/linguist/c09135bc6c34671e03daa576b228b2f8863ab44d/lib/linguist/languages.yml
+    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py languages.yml
+    uv run --with pyyaml python src/ingestion/scripts/git_code_path_patterns.py languages.yml --check
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-import urllib.request
 from pathlib import Path
 
 import yaml
 
 LINGUIST_VERSION = "v9.8.1"
-LINGUIST_COMMIT = "c09135bc6c34671e03daa576b228b2f8863ab44d"
-LANGUAGES_URL = (
-    f"https://raw.githubusercontent.com/github-linguist/linguist/{LINGUIST_COMMIT}/lib/linguist/languages.yml"
-)
 CODE_TYPES = ("programming", "markup")
 
 EXCLUDED_EXTENSIONS = frozenset({".ipynb", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".9"})
@@ -74,22 +69,14 @@ def replace_block(text: str, new_block: list[str]) -> str:
     return "\n".join(lines[:start] + new_block + lines[end:])
 
 
-def load_languages(path: str | None) -> dict:
-    if path:
-        return yaml.safe_load(Path(path).read_text())
-
-    with urllib.request.urlopen(LANGUAGES_URL, timeout=60) as response:
-        return yaml.safe_load(response.read())
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--languages", help="a local copy of Linguist languages.yml")
+    parser.add_argument("languages", type=Path, help="Linguist languages.yml of the version in the usage")
     parser.add_argument("--check", action="store_true", help="fail if dbt_project.yml is not current")
     args = parser.parse_args()
 
     current = DBT_PROJECT.read_text()
-    updated = replace_block(current, block(code_extensions(load_languages(args.languages))))
+    updated = replace_block(current, block(code_extensions(yaml.safe_load(args.languages.read_text()))))
 
     if args.check:
         if updated != current:
