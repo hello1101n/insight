@@ -2,6 +2,7 @@ mod m20261014_000019_drop_dbup_ledger_lowercase;
 mod m20261030_000001_baseline;
 mod m20261124_000020_drop_previews_admin_role;
 mod m20261205_000021_org_chart_watermark;
+mod m20261208_000022_roles_tenant;
 
 use insight_migration::squash;
 use sea_orm_migration::prelude::*;
@@ -43,6 +44,7 @@ impl MigratorTrait for Migrator {
             m20261124_000020_drop_previews_admin_role::Migration,
         ));
         migrations.push(Box::new(m20261205_000021_org_chart_watermark::Migration));
+        migrations.push(Box::new(m20261208_000022_roles_tenant::Migration));
         migrations
     }
 }
@@ -101,6 +103,11 @@ mod tests {
                 "021_org_chart_watermark",
                 include_str!("sql/021_org_chart_watermark.sql"),
                 1,
+            ),
+            (
+                "022_roles_tenant",
+                include_str!("sql/022_roles_tenant.sql"),
+                6,
             ),
         ];
         for (name, script, expected) in cases {
@@ -171,6 +178,7 @@ mod tests {
                 "m20261014_000019_drop_dbup_ledger_lowercase",
                 "m20261124_000020_drop_previews_admin_role",
                 "m20261205_000021_org_chart_watermark",
+                "m20261208_000022_roles_tenant",
             ],
             "a squashed name that is renamed, reordered or dropped stops matching \
              the ledger rows existing installations already hold"

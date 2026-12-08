@@ -2021,7 +2021,7 @@ async fn a_role(f: &Fixture, caller: Uuid, name: &str) -> anyhow::Result<Uuid> {
 }
 
 async fn forget_role(f: &Fixture, role_id: Uuid) -> anyhow::Result<()> {
-    let removed = roles_repo::try_delete_if_unused(&f.db, role_id).await?;
+    let removed = roles_repo::try_delete_if_unused(&f.db, &f.service_ctx()?, role_id).await?;
     anyhow::ensure!(removed == 1, "role {role_id} outlived its case");
     Ok(())
 }
@@ -2098,7 +2098,9 @@ async fn a_role_nobody_holds_can_be_deleted_and_one_in_use_cannot() -> TestResul
         "the refusal must name itself: {answer}"
     );
     assert!(
-        roles_repo::get_by_id(&f.db, held).await?.is_some(),
+        roles_repo::get_by_id(&f.db, &f.service_ctx()?, held)
+            .await?
+            .is_some(),
         "and it must still be in the catalogue"
     );
 
@@ -2110,6 +2112,126 @@ async fn a_role_nobody_holds_can_be_deleted_and_one_in_use_cannot() -> TestResul
     )
     .await?;
     forget_role(&f, held).await
+}
+
+fn names_of(listed: &Value) -> anyhow::Result<Vec<String>> {
+    Ok(listed["items"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("no items in {listed}"))?
+        .iter()
+        .filter_map(|r| r["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
+#[tokio::test]
+async fn a_tenant_admin_sees_and_changes_only_the_roles_of_their_own_tenant() -> TestResult {
+    let Some(ours) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let theirs = ours.in_another_tenant();
+    let our_admin = operator(&ours).await?;
+    let their_admin = operator(&theirs).await?;
+    let their_person = theirs.person("their-holder@http-live.test").await?;
+    let name = format!("auditor-{}", Uuid::now_v7().simple());
+    let (created, body) = post(app(&ours, our_admin), "/v1/roles", &json!({"name": name})).await?;
+    assert_eq!(created, StatusCode::CREATED, "{body}");
+    let our_role: Uuid = body["role_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no role_id in {body}"))?
+        .parse()?;
+
+    let (_, listed) = get(app(&theirs, their_admin), "/v1/roles").await?;
+    let their_names = names_of(&listed)?;
+    assert!(
+        !their_names.contains(&name),
+        "another tenant must not see the role: {listed}"
+    );
+    assert!(
+        their_names.contains(&"admin".to_owned()),
+        "every tenant must see the built-in role: {listed}"
+    );
+
+    let (deleted, _) = delete(app(&theirs, their_admin), &format!("/v1/roles/{our_role}")).await?;
+    assert_eq!(
+        deleted,
+        StatusCode::NOT_FOUND,
+        "another tenant must not delete the role"
+    );
+
+    let (granted, answer) = post(
+        app(&theirs, their_admin),
+        "/v1/person-roles",
+        &json!({"person_id": their_person.to_string(), "role_id": our_role.to_string()}),
+    )
+    .await?;
+    assert_eq!(
+        granted,
+        StatusCode::BAD_REQUEST,
+        "another tenant must not grant the role: {answer}"
+    );
+
+    let (same_name, answer) = post(
+        app(&theirs, their_admin),
+        "/v1/roles",
+        &json!({"name": name}),
+    )
+    .await?;
+    assert_eq!(
+        same_name,
+        StatusCode::CREATED,
+        "a role name of one tenant must stay free in another: {answer}"
+    );
+    let their_role: Uuid = answer["role_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no role_id in {answer}"))?
+        .parse()?;
+
+    let (_, listed) = get(app(&ours, our_admin), "/v1/roles").await?;
+    let our_ids: Vec<&str> = listed["items"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("no items in {listed}"))?
+        .iter()
+        .filter_map(|r| r["role_id"].as_str())
+        .collect();
+    assert!(
+        our_ids.contains(&our_role.to_string().as_str()),
+        "the role must stay in its own tenant: {listed}"
+    );
+    assert!(
+        !our_ids.contains(&their_role.to_string().as_str()),
+        "the role of another tenant must not leak back: {listed}"
+    );
+
+    forget_role(&theirs, their_role).await?;
+    forget_role(&ours, our_role).await
+}
+
+#[tokio::test]
+async fn a_built_in_role_is_read_only() -> TestResult {
+    let Some(f) = fixture_or_skip().await? else {
+        return Ok(());
+    };
+    let caller = operator(&f).await?;
+
+    let (refused, answer) = delete(
+        app(&f, caller),
+        &format!("/v1/roles/{}", roles_repo::ADMIN_ROLE_ID),
+    )
+    .await?;
+    assert_eq!(
+        refused,
+        StatusCode::CONFLICT,
+        "a tenant admin deleted a built-in role: {answer}"
+    );
+    assert_eq!(answer["context"]["reason"], "role_built_in", "{answer}");
+
+    let (taken, answer) = post(app(&f, caller), "/v1/roles", &json!({"name": "admin"})).await?;
+    assert_eq!(
+        taken,
+        StatusCode::CONFLICT,
+        "a tenant role must not shadow a built-in name: {answer}"
+    );
+    Ok(())
 }
 
 #[tokio::test]
