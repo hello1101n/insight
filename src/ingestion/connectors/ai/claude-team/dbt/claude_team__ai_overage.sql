@@ -51,9 +51,7 @@
 WITH per_seat_day AS (
     -- One reading per seat per day: Bronze keys a reading by seat and day, but
     -- ReplacingMergeTree collapses on merge rather than on insert.
-    -- WORKAROUND: the vendor keeps a member's own limit after its seat tier is
-    -- removed, and a ceiling in the class marks a billed tier.
-    SELECT * REPLACE (if(seat_tier = 'unassigned', NULL, monthly_credit_limit) AS monthly_credit_limit)
+    SELECT * REPLACE ({{ claude_team_seat_limit() }} AS monthly_credit_limit)
     FROM {{ source('bronze_claude_team', 'claude_team_overage_spend') }}
     WHERE account_uuid IS NOT NULL
       AND trim(account_uuid) != ''
