@@ -95,6 +95,7 @@ class DbtRunner:
         )
         if not res.success:
             raise DbtError(self._failure_message("closure build failed", res.exception))
+        self._require_parsed_models("closure build")
 
     def build(
         self,
@@ -107,9 +108,10 @@ class DbtRunner:
 
         Reuses the session runner (no interpreter cold-start), and dbt's
         partial-parse cache — warmed in `setup()` — keeps this build's parse
-        cheap, unless it sets vars. Each build parses fresh so ephemeral models inject their CTEs
-        correctly. Raises DbtError on failure, with the failing model + compiled
-        SQL excerpt from `run_results.json` surfaced in the message.
+        cheap, unless it sets vars. Each build parses fresh so ephemeral models
+        inject their CTEs correctly. Raises DbtError on failure, with the failing
+        model + compiled SQL excerpt from `run_results.json` surfaced in the
+        message, and when the parse found no model.
         """
         if self._runner is None:
             raise DbtError("dbt_runner.setup() must be called before build()")
@@ -138,6 +140,7 @@ class DbtRunner:
             raise DbtError(
                 self._failure_message(f"dbt build failed for selector {selector!r}", res.exception)
             )
+        self._require_parsed_models(f"dbt build for selector {selector!r}")
 
     def run(self, selector: str, *, full_refresh: bool = False) -> None:
         if self._runner is None:
@@ -160,6 +163,7 @@ class DbtRunner:
             raise DbtError(
                 self._failure_message(f"dbt run failed for selector {selector!r}", res.exception)
             )
+        self._require_parsed_models(f"dbt run for selector {selector!r}")
 
     def derive_selectors(self, tables: set[tuple[str, str]]) -> tuple[list[str], list[str]]:
         """From the seeded bronze tables, find the dbt models to build.
@@ -293,6 +297,13 @@ class DbtRunner:
     def _partial_parse_cache(self) -> Path:
         return self.target_dir / "partial_parse.msgpack"
 
+    def _require_parsed_models(self, invocation: str) -> None:
+        """dbt reports success for a parse that found no model, and selects nothing."""
+        manifest = json.loads((self.target_dir / "manifest.json").read_text(encoding="utf-8"))
+        nodes = manifest.get("nodes", {}).values()
+        if not any(node.get("resource_type") == "model" for node in nodes):
+            raise DbtError(f"{invocation}: the dbt parse found no model, so nothing ran")
+
     def _base_flags(self) -> list[str]:
         """Flags shared by every invocation: which project, profile, target.
 
@@ -348,6 +359,7 @@ class DbtRunner:
         manifest = self.target_dir / "manifest.json"
         if not manifest.exists():
             raise DbtError(f"dbt parse did not produce {manifest}")
+        self._require_parsed_models("dbt parse")
 
     def _failure_message(self, prefix: str, exception: object) -> str:
         """Compose a DbtError message from run_results.json.
