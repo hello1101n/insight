@@ -6,7 +6,6 @@ use super::provenance::Provenance;
 use super::resolution::EXCLUDED_PERSON;
 use super::seed::{
     AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, casefold_email,
-    claimant,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,18 +264,19 @@ fn has_matchable_evidence(account: &EvidenceAccount) -> bool {
 }
 
 #[must_use]
-pub fn address_holder(
+pub(crate) fn address_holder(
     email: Option<&str>,
     binding: Option<&KnownBinding>,
-    claimed: &HashMap<NormalizedEmail, Uuid>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
 ) -> Option<Uuid> {
     if binding.is_some() {
         return None;
     }
 
-    email
-        .map(casefold_email)
-        .and_then(|email| claimant(&email, claimed))
+    match claims.get(&casefold_email(email?))? {
+        AddressClaim::Person(person) => Some(*person),
+        AddressClaim::Contested(_) => None,
+    }
 }
 
 fn unconfirmed_item(account: &EvidenceAccount, binding: &KnownBinding) -> Option<QueueItem> {
@@ -1010,50 +1010,61 @@ mod tests {
     }
 
     #[test]
-    fn the_address_holder_is_the_person_an_unbound_address_resolves_to() {
-        let holder = Uuid::from_u128(7);
-        let claimed = HashMap::from([
-            (casefold_email("a@example.com"), holder),
-            (casefold_email("bot@example.com"), EXCLUDED_PERSON),
-        ]);
-        let bound = seed_bound(9);
+    fn the_address_holder_is_the_one_person_whose_accounts_claim_the_address() {
+        let ann = carrying("directory", "U1", &["ann@example.com", "team@example.com"]);
+        let bob = carrying("directory", "U2", &["bob@example.com", "team@example.com"]);
+        let minted = carrying("bamboohr", "e-1", &["ann@example.com"]);
+        let bot = carrying("github", "gh-bot", &["bot@example.com"]);
         let excluded = KnownBinding {
             person_id: EXCLUDED_PERSON,
             author: Author::System,
             provenance: Provenance::Resolved,
         };
+        let bindings = HashMap::from([
+            (ann.account.clone(), seed_bound(5)),
+            (bob.account.clone(), seed_bound(6)),
+            (minted.account.clone(), roster_bound(7)),
+            (bot.account.clone(), excluded),
+        ]);
+        let carriers = [ann, bob, minted, bot];
+        let claims = address_claims(
+            carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
+            &bindings,
+        );
+        let bound = seed_bound(9);
 
         for (case, email, binding, expected) in [
-            ("bound", Some("a@example.com"), Some(&bound), None),
+            (
+                "unbound, a confirmed carrier outranks a mint",
+                Some("ann@example.com"),
+                None,
+                Some(Uuid::from_u128(5)),
+            ),
+            (
+                "an address differing only in case",
+                Some("Ann@Example.COM"),
+                None,
+                Some(Uuid::from_u128(5)),
+            ),
+            ("a contested address", Some("team@example.com"), None, None),
+            ("bound", Some("ann@example.com"), Some(&bound), None),
             (
                 "bound to the excluded person",
-                Some("a@example.com"),
+                Some("ann@example.com"),
                 Some(&excluded),
                 None,
             ),
             (
-                "unbound and claimed",
-                Some("a@example.com"),
-                None,
-                Some(holder),
-            ),
-            (
-                "claimed by the excluded person",
+                "only an excluded account carries it",
                 Some("bot@example.com"),
                 None,
                 None,
             ),
             ("no address", None, None, None),
-            (
-                "address differing only in case",
-                Some("A@Example.COM"),
-                None,
-                Some(holder),
-            ),
-            ("unclaimed address", Some("b@example.com"), None, None),
+            ("nobody carries it", Some("carol@example.com"), None, None),
         ] {
             assert_eq!(
-                address_holder(email, binding, &claimed),
+                address_holder(email, binding, &claims),
                 expected,
                 "wrong holder for: {case}"
             );

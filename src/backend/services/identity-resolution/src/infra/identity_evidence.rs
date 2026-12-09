@@ -237,6 +237,88 @@ impl ClickHouseEvidenceReader {
     }
 }
 
+#[derive(Debug)]
+pub struct AddressCarrier {
+    pub account: SourceAccountKey,
+    pub emails: Vec<NormalizedEmail>,
+}
+
+const CARRIERS_SQL: &str = r"
+    SELECT
+        ifNull(insight_source_type, '')                 AS source_type,
+        ifNull(toString(insight_source_id), '')         AS source_id,
+        ifNull(source_account_id, '')                   AS account_id,
+        groupUniqArray(ifNull(value, ''))               AS emails
+    FROM identity.identity_inputs
+    WHERE source_account_id IS NOT NULL AND source_account_id != ''
+      AND value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
+      AND has(?, lowerUTF8(ifNull(value, '')))
+    GROUP BY source_type, source_id, account_id
+    LIMIT ?
+";
+
+const MAX_CARRIER_ACCOUNTS: usize = 10_000;
+
+#[derive(Debug, Row, Deserialize)]
+struct CarrierRow {
+    source_type: String,
+    source_id: String,
+    account_id: String,
+    emails: Vec<String>,
+}
+
+impl ClickHouseEvidenceReader {
+    pub async fn address_carriers(
+        &self,
+        addresses: &[NormalizedEmail],
+    ) -> anyhow::Result<Option<Vec<AddressCarrier>>> {
+        if addresses.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+
+        let wanted: Vec<&str> = addresses.iter().map(NormalizedEmail::as_str).collect();
+        let read = self
+            .client
+            .scoped(&self.ctx)?
+            .query(CARRIERS_SQL)?
+            .bind(wanted)
+            .bind(MAX_CARRIER_ACCOUNTS + 1)
+            .fetch_all()
+            .await;
+        let rows: Vec<CarrierRow> = match read {
+            Ok(rows) => rows,
+            Err(e) if MissingRelation::from_error(&e).is_some() => return Ok(Some(Vec::new())),
+            Err(e) => return Err(e.into()),
+        };
+
+        if rows.len() > MAX_CARRIER_ACCOUNTS {
+            tracing::warn!(
+                cap = MAX_CARRIER_ACCOUNTS,
+                "account search: the accounts that carry the page addresses exceed the read \
+                 cap. The page shows no address holder."
+            );
+            return Ok(None);
+        }
+
+        Ok(Some(
+            rows.into_iter()
+                .filter_map(|row| map_carrier(row).ok())
+                .collect(),
+        ))
+    }
+}
+
+fn map_carrier(row: CarrierRow) -> anyhow::Result<AddressCarrier> {
+    Ok(AddressCarrier {
+        account: SourceAccountKey {
+            source_type: row.source_type,
+            source_id: Uuid::parse_str(&row.source_id)?,
+            account_id: row.account_id,
+        },
+        emails: carried_addresses(&row.emails),
+    })
+}
+
 const EXISTS_SQL: &str = r"
     SELECT count() AS hits
     FROM identity.identity_inputs
@@ -498,12 +580,13 @@ mod tests {
     use super::*;
     use crate::domain::seed::casefold_email;
 
-    fn scoped_reads() -> [(&'static str, String); 4] {
+    fn scoped_reads() -> [(&'static str, String); 5] {
         [
             ("fold", fold_sql()),
             ("listing", list_sql(true, true, true)),
             ("sources", SOURCES_SQL.to_owned()),
             ("existence", EXISTS_SQL.to_owned()),
+            ("address carriers", CARRIERS_SQL.to_owned()),
         ]
     }
 
@@ -630,6 +713,21 @@ mod tests {
                 casefold_email("ann@example.com"),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_carrier_holds_each_address_once_casefolded_and_no_blank() -> anyhow::Result<()> {
+        let carrier = map_carrier(CarrierRow {
+            source_type: "github".to_owned(),
+            source_id: Uuid::from_u128(1).to_string(),
+            account_id: "gh-1".to_owned(),
+            emails: ["Ann@Example.com", "  ", "ann@example.com"]
+                .map(str::to_owned)
+                .to_vec(),
+        })?;
+
+        assert_eq!(carrier.emails, vec![casefold_email("ann@example.com")]);
         Ok(())
     }
 

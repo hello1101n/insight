@@ -157,14 +157,6 @@ pub fn casefold_email(email: &str) -> NormalizedEmail {
     NormalizedEmail(email.to_lowercase())
 }
 
-#[must_use]
-pub fn claimant(email: &NormalizedEmail, claimed: &HashMap<NormalizedEmail, Uuid>) -> Option<Uuid> {
-    claimed
-        .get(email)
-        .copied()
-        .filter(|person| *person != EXCLUDED_PERSON)
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AddressClaim {
     Person(Uuid),

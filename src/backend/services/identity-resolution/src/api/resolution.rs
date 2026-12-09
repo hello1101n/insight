@@ -20,8 +20,10 @@ use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
 use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
 use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, Review};
-use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
-use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
+use crate::domain::seed::{
+    Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_address,
+};
+use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
     AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
 };
@@ -870,8 +872,9 @@ pub struct AccountMatchResponse {
     /// The person holding it, hydrated. Absent means nobody holds it yet —
     /// except when `excluded` is set, which is a different fact entirely.
     pub person: Option<PersonSummaryResponse>,
-    /// The person an unbound account's address resolves to. Present only
-    /// when the account has no binding.
+    /// The person that the address of an unbound account names, by the rule
+    /// that the seed links with. Absent when the account has a binding or
+    /// when the address is contested.
     pub address_holder: Option<PersonSummaryResponse>,
     /// The account is deliberately excluded from person metrics (a bot, CI, a
     /// service account). Without this an exclusion — an operator's recorded
@@ -955,20 +958,7 @@ pub async fn search_accounts(
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
-    let claimed = seed_repo::latest_email_to_person(&state.db, &ctx)
-        .await
-        .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
-    let holders: HashMap<SourceAccountKey, Uuid> = found
-        .iter()
-        .filter_map(|account| {
-            let holder = review_queue::address_holder(
-                account.email.as_deref(),
-                bindings.get(&account.account),
-                &claimed,
-            )?;
-            Some((account.account.clone(), holder))
-        })
-        .collect();
+    let holders = address_holders(&state, &ctx, &reader, &found, &bindings).await?;
 
     let person_ids: Vec<Uuid> = bindings
         .values()
@@ -1008,6 +998,48 @@ pub async fn search_accounts(
         .collect();
 
     Ok(Json(AccountSearchResponse { items, next_cursor }))
+}
+
+async fn address_holders(
+    state: &AppState,
+    ctx: &SecurityContext,
+    reader: &ClickHouseEvidenceReader,
+    found: &[AccountEvidence],
+    bindings: &HashMap<SourceAccountKey, KnownBinding>,
+) -> Result<HashMap<SourceAccountKey, Uuid>, CanonicalError> {
+    let addresses: Vec<NormalizedEmail> = found
+        .iter()
+        .filter(|account| !bindings.contains_key(&account.account))
+        .filter_map(|account| account.email.as_deref().and_then(carried_address))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let carriers = reader
+        .address_carriers(&addresses)
+        .await
+        .map_err(|e| internal(&e, "failed to read the accounts that carry the addresses"))?
+        .unwrap_or_default();
+
+    let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
+    let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
+        .await
+        .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
+    let claims = address_claims(
+        carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
+        &carrier_bindings,
+    );
+
+    Ok(found
+        .iter()
+        .filter_map(|account| {
+            let holder = review_queue::address_holder(
+                account.email.as_deref(),
+                bindings.get(&account.account),
+                &claims,
+            )?;
+            Some((account.account.clone(), holder))
+        })
+        .collect())
 }
 
 #[derive(Debug, Serialize, ToSchema)]

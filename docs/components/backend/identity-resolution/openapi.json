@@ -57,7 +57,7 @@
               },
               {
                 "$ref": "#/components/schemas/PersonSummaryResponse",
-                "description": "The person an unbound account's address resolves to. Present only\nwhen the account has no binding."
+                "description": "The person that the address of an unbound account names, by the rule\nthat the seed links with. Absent when the account has a binding or\nwhen the address is contested."
               }
             ]
           },
