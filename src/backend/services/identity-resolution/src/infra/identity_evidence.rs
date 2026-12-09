@@ -25,11 +25,9 @@ pub struct EvidenceSnapshot {
     pub truncated: bool,
 }
 
-/// Aggregates break ties on `(_synced_at, _version)`: a `ReplacingMergeTree(_version)` holds
-/// duplicate rows until a merge, and `_synced_at` alone would pick between them arbitrarily;
-/// the replacing version picks the row `FINAL` would keep.
-// INVARIANT: `email` is the smallest value among the newest email rows, the row that the
-// seed's `_synced_at DESC, value_type, value` order reads first. Both must name one address.
+/// Aggregates other than `email` break ties on `(_synced_at, _version)`: a
+/// `ReplacingMergeTree(_version)` holds duplicate rows until a merge, and `_synced_at` alone
+/// would pick between them arbitrarily; the replacing version picks the row `FINAL` would keep.
 const FOLD_SQL_TEMPLATE: &str = r"
     SELECT
         ifNull(insight_source_type, '')                 AS source_type,
