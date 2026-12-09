@@ -14,13 +14,33 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && \
     rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx && \
     rm -rf /var/lib/apt/lists/*
 
-# yq (YAML processor)
-RUN curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_$(dpkg --print-architecture)" \
-    -o /usr/local/bin/yq && chmod +x /usr/local/bin/yq
+# INVARIANT: change the version and both sha256 values together.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    ver="v4.54.3"; \
+    case "${arch}" in \
+      amd64) YQ_SHA256=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973 ;; \
+      arm64) YQ_SHA256=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67 ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/yq "https://github.com/mikefarah/yq/releases/download/${ver}/yq_linux_${arch}"; \
+    echo "${YQ_SHA256}  /tmp/yq" | sha256sum -c -; \
+    install -m 0755 /tmp/yq /usr/local/bin/yq; \
+    rm /tmp/yq
 
-# kubectl
-RUN curl -fsSL "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/$(dpkg --print-architecture)/kubectl" \
-    -o /usr/local/bin/kubectl && chmod +x /usr/local/bin/kubectl
+# INVARIANT: change the version and both sha256 values together.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    ver="v1.37.4"; \
+    case "${arch}" in \
+      amd64) KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8 ;; \
+      arm64) KUBECTL_SHA256=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871 ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${ver}/bin/linux/${arch}/kubectl"; \
+    echo "${KUBECTL_SHA256}  /tmp/kubectl" | sha256sum -c -; \
+    install -m 0755 /tmp/kubectl /usr/local/bin/kubectl; \
+    rm /tmp/kubectl
 
 # dbt at the pin every dbt step reads (scripts/bootstrap-db/pins.env), so the
 # adapter the cluster rig proves is the one the migrate hook runs. certifi is
