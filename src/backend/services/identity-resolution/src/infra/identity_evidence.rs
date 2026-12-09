@@ -90,9 +90,20 @@ fn fold_sql() -> String {
     FOLD_SQL_TEMPLATE.replace("{MAX_ID_CHARS}", &MAX_VALUE_ID_CHARS.to_string())
 }
 
-const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, emails, username, \
+const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, {EMAILS}, username, \
      display_name, first_name, last_name, job_title, department, status, manager_email, \
      binding_id";
+
+const LISTED_EMAILS_SQL: &str = "CAST([] AS Array(String)) AS emails";
+
+fn evidence_sql() -> String {
+    format!(
+        "SELECT {}, '' AS order_label FROM ({}) \
+         ORDER BY source_type, source_id, account_id LIMIT {MAX_EVIDENCE_ACCOUNTS}",
+        FOLD_COLUMNS.replace("{EMAILS}", "emails"),
+        fold_sql(),
+    )
+}
 
 const COMPOSED_NAME_SQL: &str = "trimBoth(concatWithSeparator(' ', first_name, last_name))";
 
@@ -185,15 +196,10 @@ impl ClickHouseEvidenceReader {
     }
 
     pub async fn accounts(&self) -> anyhow::Result<EvidenceSnapshot> {
-        let fold = fold_sql();
-        let sql = format!(
-            "SELECT {FOLD_COLUMNS}, '' AS order_label FROM ({fold}) \
-             ORDER BY source_type, source_id, account_id LIMIT {MAX_EVIDENCE_ACCOUNTS}"
-        );
         let read = self
             .client
             .scoped(&self.ctx)?
-            .query(&sql)?
+            .query(&evidence_sql())?
             .fetch_all()
             .await;
         let rows: Vec<FoldedRow> = match read {
@@ -415,6 +421,7 @@ fn carried_addresses(values: &[String]) -> Vec<NormalizedEmail> {
 fn list_sql(filtered: bool, by_source: bool, resuming: bool) -> String {
     LIST_SQL
         .replace("{COLUMNS}", FOLD_COLUMNS)
+        .replace("{EMAILS}", LISTED_EMAILS_SQL)
         .replace("{FOLD}", &fold_sql())
         .replace(
             "{SOURCES}",
@@ -582,7 +589,7 @@ mod tests {
 
     fn scoped_reads() -> [(&'static str, String); 5] {
         [
-            ("fold", fold_sql()),
+            ("evidence", evidence_sql()),
             ("listing", list_sql(true, true, true)),
             ("sources", SOURCES_SQL.to_owned()),
             ("existence", EXISTS_SQL.to_owned()),
@@ -662,6 +669,24 @@ mod tests {
                  value_type = 'email' AND operation_type = 'UPSERT' AND value != '' )"
             ),
             "the newest sync first, then the smallest value, as the seed reads its rows"
+        );
+    }
+
+    #[test]
+    fn only_the_queue_read_selects_the_carried_addresses() {
+        let selected = |sql: String| {
+            sql.split_once(" FROM (")
+                .map(|(columns, _)| columns.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default()
+        };
+
+        assert!(
+            selected(evidence_sql()).contains("email, emails, username"),
+            "the queue builds its address claims from the carried addresses"
+        );
+        assert!(
+            selected(list_sql(true, true, true)).contains(LISTED_EMAILS_SQL),
+            "the listing never reads the carried addresses, so it must not fold them"
         );
     }
 
