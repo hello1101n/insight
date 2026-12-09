@@ -2697,6 +2697,7 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
+    body["role_id"] = json!("00000000-0000-4000-8000-0000000000a1");
     body["expected_version"] = json!(2);
     let Ok(saved) = serde_json::from_value::<super::SaveScoringConfig>(body) else {
         panic!("expected_version sits beside the config");
@@ -2706,6 +2707,7 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
+    extra["role_id"] = json!("00000000-0000-4000-8000-0000000000a1");
     extra["not_a_field"] = json!(true);
     assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
 }

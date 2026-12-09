@@ -385,6 +385,7 @@ mod tests {
                 "m20261026_000012_folders_lock",
                 "m20261124_000013_personal_metrics",
                 "m20261128_000014_scoring",
+                "m20261209_000015_scoring_roles",
             ],
             "a migration's name is the ledger's key, so it is written down here"
         );
