@@ -141,6 +141,7 @@ where
         reused = outcome.reused_known,
         linked = outcome.linked_by_email,
         linked_by_employee_id = outcome.linked_by_employee_id,
+        skipped_contested_email = outcome.skipped_contested_email,
         roster = roster.map(RosterSource::name),
         "persons-seed: resolved"
     );
@@ -278,6 +279,8 @@ mod tests {
     use crate::domain::resolution::BINDING_VALUE_TYPE;
     use crate::domain::seed::Author;
 
+    type RowKey = (Uuid, String, Uuid, String, DateTime);
+
     #[derive(Default)]
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
@@ -298,6 +301,51 @@ mod tests {
                         && row.value_id.as_deref() == Some(account_id)
                 })
                 .map(|row| row.person_id))
+        }
+
+        fn applied_rows(&self) -> anyhow::Result<Vec<SeedObservationRow>> {
+            Ok(self
+                .applied
+                .lock()
+                .map_err(|_| anyhow::anyhow!("applied rows poisoned"))?
+                .clone())
+        }
+
+        fn bindings(&self) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
+            Ok(self
+                .applied_rows()?
+                .into_iter()
+                .filter(|row| row.value_type == BINDING_VALUE_TYPE)
+                .filter_map(|row| {
+                    let account = SourceAccountKey {
+                        source_type: row.source_type,
+                        source_id: row.source_id,
+                        account_id: row.value_id?,
+                    };
+                    let binding = KnownBinding {
+                        person_id: row.person_id,
+                        author: Author::from_wire(row.author_person_id),
+                        provenance: Provenance::of_reason(row.reason.as_deref()),
+                    };
+                    Some((account, binding))
+                })
+                .collect())
+        }
+
+        fn row_keys(&self) -> anyhow::Result<HashSet<RowKey>> {
+            Ok(self
+                .applied_rows()?
+                .into_iter()
+                .map(|row| {
+                    (
+                        row.person_id,
+                        row.source_type,
+                        row.source_id,
+                        row.value_type,
+                        row.created_at,
+                    )
+                })
+                .collect())
         }
     }
     #[async_trait]
@@ -598,6 +646,97 @@ mod tests {
             "(linked by email, minted, skipped as contested)"
         );
         assert_eq!(store.person_of("G1")?, None);
+        Ok(())
+    }
+
+    fn contested_beside_a_bound_account(
+        earlier: DateTime,
+        later: DateTime,
+    ) -> Vec<IdentityInputRow> {
+        let mut rows = carrying("directory", "U1", &["ann@example.com"], later);
+        rows.push(input(
+            "directory",
+            "U1",
+            "email",
+            "alerts@example.com",
+            earlier,
+        ));
+        rows.extend(carrying(
+            "directory",
+            "U2",
+            &["alerts@example.com", "bob@example.com"],
+            later,
+        ));
+        rows.extend(carrying("github", "G1", &["alerts@example.com"], later));
+        rows
+    }
+
+    #[tokio::test]
+    async fn a_newcomer_on_a_contested_address_joins_no_person_even_beside_a_bound_account()
+    -> anyhow::Result<()> {
+        let earlier: DateTime = "2026-01-01T00:00:00".parse()?;
+        let later: DateTime = "2026-02-01T00:00:00".parse()?;
+        let store = FakeStore {
+            known: HashMap::from([
+                (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+                (key("directory", "U2"), bound(BOB, Provenance::Resolved)),
+            ]),
+            ..FakeStore::default()
+        };
+
+        let summary = seed(
+            contested_beside_a_bound_account(earlier, later),
+            &store,
+            None,
+        )
+        .await?;
+
+        assert_eq!(store.person_of("G1")?, None, "the newcomer joined a person");
+        assert_eq!(store.person_of("U2")?, Some(BOB), "the bound account moved");
+        assert_eq!(summary.skipped_contested_email, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_second_run_over_the_first_runs_bindings_writes_nothing_new_and_moves_nobody()
+    -> anyhow::Result<()> {
+        let earlier: DateTime = "2026-01-01T00:00:00".parse()?;
+        let later: DateTime = "2026-02-01T00:00:00".parse()?;
+        let rows = [
+            contested_beside_a_bound_account(earlier, later),
+            carrying("jira", "J1", &["ann@example.com"], later),
+            carrying("zoom", "Z1", &["carol@example.com"], later),
+        ]
+        .concat();
+        let first = FakeStore {
+            known: HashMap::from([
+                (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+                (key("directory", "U2"), bound(BOB, Provenance::Resolved)),
+            ]),
+            ..FakeStore::default()
+        };
+        let ctx = job_ctx(Uuid::from_u128(9))?;
+        let system = Author::System.wire_id();
+
+        seed_from_rows(rows.clone(), &first, &ctx, system, None, counter()).await?;
+        let second = FakeStore {
+            known: first.bindings()?,
+            ..FakeStore::default()
+        };
+        let mut unseen = 0xFFFF_0000_u128;
+        seed_from_rows(rows, &second, &ctx, system, None, move || {
+            unseen += 1;
+            Uuid::from_u128(unseen)
+        })
+        .await?;
+
+        let new_keys: Vec<_> = second
+            .row_keys()?
+            .difference(&first.row_keys()?)
+            .cloned()
+            .collect();
+        assert_eq!(new_keys, Vec::new(), "the second run wrote new rows");
+        assert_eq!(second.bindings()?, first.bindings()?, "an account moved");
         Ok(())
     }
 

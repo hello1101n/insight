@@ -387,7 +387,7 @@ fn resolve_group(
     //    intentional split when any binding is operator-authored (ADR-0003);
     //    otherwise it is a conflict to surface. Either way the e-mail is
     //    contested evidence, so unbound group members are not auto-linked.
-    let (bound, unbound): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|p| {
+    let (bound, mut unbound): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|p| {
         known
             .get(&p.account)
             .is_some_and(|b| !yields_to_address(b, claimed_by))
@@ -403,14 +403,18 @@ fn resolve_group(
         }
 
         let mut profiles = bound;
-        profiles.extend(unbound);
+        if address != Some(AddressClaim::Contested) {
+            profiles.append(&mut unbound);
+        }
         out.reused_known += profiles.len();
         out.assignments.push(PersonAssignment {
             person_id: first_person,
             kind: AssignmentKind::ReusedKnown,
             profiles,
         });
-        return;
+        if unbound.is_empty() {
+            return;
+        }
     }
     let group = ProfileGroup { profiles: unbound };
 
@@ -450,7 +454,7 @@ fn resolve_group(
     }
 
     if address == Some(AddressClaim::Contested) {
-        record_contested_newcomers(group.profiles.len(), out);
+        out.skipped_contested_email += group.profiles.len();
         return;
     }
 
@@ -532,17 +536,13 @@ fn record_divergent_group(
     }
 
     if !unbound.is_empty() {
-        record_contested_newcomers(unbound.len(), out);
+        out.skipped_contested_email += unbound.len();
+        tracing::warn!(
+            accounts = unbound.len(),
+            "persons-seed: e-mail contested between persons; not auto-linking \
+             new accounts"
+        );
     }
-}
-
-fn record_contested_newcomers(accounts: usize, out: &mut ResolveOutcome) {
-    out.skipped_contested_email += accounts;
-    tracing::warn!(
-        accounts,
-        "persons-seed: e-mail contested between persons; not auto-linking \
-         new accounts"
-    );
 }
 
 fn yields_to_address(binding: &KnownBinding, claimed_by: Option<Uuid>) -> bool {
@@ -1207,6 +1207,44 @@ mod tests {
             p.observations.len(),
             2,
             "only the latest current value per type is persisted"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_profile_carries_each_address_its_account_stated_once_casefolded() -> anyhow::Result<()> {
+        let newer: DateTime = "2026-02-01T00:00:00".parse()?;
+        let older: DateTime = "2026-01-01T00:00:00".parse()?;
+        let profiles = build_profiles(vec![
+            input("directory", "U1", "email", "Ann@Example.com", false, newer),
+            input("directory", "U1", "email", "gone@example.com", true, newer),
+            input("directory", "U1", "email", "", false, newer),
+            input("directory", "U1", "email", "  ", false, newer),
+            input(
+                "directory",
+                "U1",
+                "username",
+                "ann.handle@example.com",
+                false,
+                newer,
+            ),
+            input("directory", "U1", "email", "ann@example.com", false, older),
+            input(
+                "directory",
+                "U1",
+                "email",
+                "ann.old@example.com",
+                false,
+                older,
+            ),
+        ]);
+
+        assert_eq!(
+            profiles[0].emails,
+            vec![
+                casefold_email("ann@example.com"),
+                casefold_email("ann.old@example.com"),
+            ]
         );
         Ok(())
     }
