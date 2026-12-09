@@ -3,6 +3,11 @@
 # the chart with these values and serves the upstream realm from the same
 # throwaway Keycloak on 127.0.0.1:18086. Tenant B also has a GitHub provider,
 # which the guard serves from fake_github.py on the Keycloak network.
+authenticator:
+  extraEnv:
+    - name: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: TENANT_B_AUTHENTICATOR_CLIENT_SECRET}
 keycloakConfig:
   tenants:
     - realm: tenant-a

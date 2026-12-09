@@ -167,7 +167,9 @@ for multi-customer (cloud) installations (see realm selection below).
   customers -- the cloud case, where the issuer must be known while the user is still anonymous
   -- the customer's hostname selects the realm: the authenticator's `issuerUrl` becomes a
   host-keyed issuer map, with a single-entry map preserving today's behaviour for dedicated
-  installs. Keycloak **Organizations** (one shared realm, email-domain discovery) is rejected
+  installs. Amended 2026-12-08 (#4456): each host entry names the tenant of its realm. A sign-in
+  gets no session when its callback arrives on another host or its token names another tenant.
+  The chart renders the map from `keycloakConfig.tenants`. Keycloak **Organizations** (one shared realm, email-domain discovery) is rejected
   for now: it weakens the per-customer realm isolation this decision builds on, and ADR-0002
   already scoped it out; revisit only if per-customer hostnames are unavailable.
 - **Unknown users are refused by the existing boundary.** Brokering does not change person

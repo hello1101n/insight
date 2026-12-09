@@ -90,6 +90,13 @@ resources:
 # `existingSecret` to its name.
 existingSecret: ""
 
+# ConfigMap with the env of the host map (idp__hosts, csrf_origins), read
+# after existingSecret. The umbrella renders `insight-authenticator-hosts`.
+hostsConfigMap: ""
+# More env entries. Use valueFrom.secretKeyRef for a secret, for example the
+# client secret that idp.hosts.<host>.client_secret_env names.
+extraEnv: []
+
 # MariaDB schema of personal API tokens; the umbrella puts it in database_url.
 databaseName: authenticator
 

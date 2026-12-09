@@ -254,6 +254,18 @@ pub async fn callback(
     };
     idp.identity.tenant_id = tenant_id.to_string();
 
+    let callback_host_client = state.oidc.for_host(&request_host(&headers));
+    if let Err(denial) = crate::host_binding::check(
+        oidc.issuer(),
+        callback_host_client
+            .as_deref()
+            .map(crate::oidc::OidcClient::issuer),
+        oidc.host_tenant(),
+        tenant_id,
+    ) {
+        return login_denied_host_binding(&state, &headers, &idp, denial);
+    }
+
     if let Some(old_token) = cookie::read(&jar)
         && let Ok(Some((old_sid, _))) = state.sessions.resolve_by_token(&old_token).await
     {
@@ -388,6 +400,41 @@ fn login_denied_unknown_host(
         .with_reason("unknown_host")
         .create()
         .into_response()
+}
+
+fn login_denied_host_binding(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    idp: &crate::oidc::AuthenticatedIdp,
+    denial: crate::host_binding::HostBindingDenial,
+) -> Response {
+    let host = sanitize_for_log(&request_host(headers), MAX_HOST_CHARS);
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_host_binding",
+        reason = denial.reason(),
+        host,
+        idp_sub = %idp.identity.sub,
+        "Login denied: the callback Host or its tenant does not match the sign-in."
+    );
+    let client = ClientInfo::from_headers(headers);
+    state.audit.emit(AuditEvent {
+        action: AuditAction::Login,
+        outcome: AuditOutcome::Failure,
+        tenant_id: idp.identity.tenant_id.clone(),
+        actor_person_id: String::new(),
+        actor_ip: client.ip,
+        actor_user_agent: client.user_agent,
+        correlation_id: correlation_id(headers),
+        resource_type: "session",
+        resource_id: String::new(),
+        details: serde_json::json!({
+            "reason": denial.reason(),
+            "host": host,
+            "idp_sub": idp.identity.sub,
+        }),
+    });
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
 
 struct ClientInfo {
