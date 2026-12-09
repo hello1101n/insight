@@ -369,6 +369,62 @@ describe("ScoringScreen", () => {
     expect(portalRouter.search.role).toBeUndefined();
   });
 
+  it("shows the main role after the name and opens an additional role", async () => {
+    const user = userEvent.setup();
+    const manager = "00000000-0000-4000-8000-0000000000a2";
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = {
+      data: {
+        ...detail(),
+        additional_roles: [{ id: manager, name: "Manager", score: 70, band: "Strong" }],
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("Main role · IC")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Additional role · Manager" }));
+    expect(portalRouter.search.role).toBe(manager);
+  });
+
+  it("marks an additional role page and links back to the main role", async () => {
+    const user = userEvent.setup();
+    const manager = "00000000-0000-4000-8000-0000000000a2";
+    portalRouter.set({ focus: REPORT, role: manager });
+    mocks.detail = {
+      data: { ...detail(), is_additional: true, role: { id: manager, name: "Manager" } },
+      isPending: false,
+      isError: false,
+      error: null,
+    };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("Additional role · Manager")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Main role · IC" }));
+    expect(portalRouter.search.role).toBeUndefined();
+  });
+
+  it("shows a missing metric as 0 with a highlight and a dash when the median is absent", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    const missing = detail();
+    missing.person.pillars[0].metrics[0] = {
+      ...missing.person.pillars[0].metrics[0],
+      raw: null,
+      median: null,
+    };
+    mocks.detail = { data: missing, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    const value = screen.getByRole("button", { name: "Records behind Review wait" });
+    expect(value).toHaveTextContent("0");
+    expect(value).toHaveClass("bg-amber-100");
+    expect(screen.getByText("Median —")).toBeInTheDocument();
+  });
+
   it("opens the caller's own profile when the caller has no reports", () => {
     mocks.list = { data: { ...list(), has_reports: false }, isPending: false, isError: false };
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };

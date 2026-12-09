@@ -754,6 +754,7 @@ async fn read_scores(
             &live,
             selected,
             has_reports,
+            &viewed,
         ))
         .into_response());
     }
@@ -1342,6 +1343,7 @@ fn detail_json(
     live: &HashSet<Uuid>,
     selected: Option<Uuid>,
     has_reports: bool,
+    viewed: &[(Uuid, Report)],
 ) -> Value {
     let show_ranks = report.show_ranks && has_reports;
     let hidden = crate::domain::scoring::publish::suppress_scores(assignments, &person.id, live);
@@ -1378,7 +1380,7 @@ fn detail_json(
         "roles": roles_json(prepared, catalog),
         "role": selected.map(|id| role_json(id, catalog)),
         "main_role": main_role_json(assignments, &person.id, catalog, live),
-        "additional_roles": additional_json(assignments, &person.id, catalog, live),
+        "additional_roles": additional_json(assignments, &person.id, catalog, live, viewed),
         "is_additional": is_additional(assignments, &person.id, selected),
         "person": body,
     })
@@ -1505,6 +1507,7 @@ fn additional_json(
     person: &str,
     catalog: &[crate::store::scoring_catalog::RoleRecord],
     live: &HashSet<Uuid>,
+    viewed: &[(Uuid, Report)],
 ) -> Vec<Value> {
     let mut roles: Vec<Uuid> = assignments
         .iter()
@@ -1519,7 +1522,18 @@ fn additional_json(
     roles.sort_by_key(|role| role_name(*role, catalog).to_lowercase());
     roles
         .into_iter()
-        .map(|role| role_json(role, catalog))
+        .map(|role| {
+            let scored = viewed
+                .iter()
+                .find(|(id, _)| *id == role)
+                .and_then(|(_, report)| report.people.iter().find(|item| item.id == person));
+            json!({
+                "id": role,
+                "name": role_name(role, catalog),
+                "score": scored.and_then(|item| item.score),
+                "band": scored.and_then(|item| item.band.clone()),
+            })
+        })
         .collect()
 }
 

@@ -1406,7 +1406,12 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().create_role(&role.name, None).await {
+        match self
+            .state
+            .scoring()
+            .create_role(&role.name, role.formula_id)
+            .await
+        {
             Ok(created) => CallToolResult::structured(json!({
                 "id": created.id,
                 "name": created.name,
@@ -1633,6 +1638,9 @@ struct VersionRequest {
 struct RoleName {
     /// The role name. It is unique, ignoring case.
     name: String,
+    /// A formula id. Omit it and the role has no formula and no score.
+    #[serde(default)]
+    formula_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

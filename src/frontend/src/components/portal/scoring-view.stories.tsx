@@ -92,7 +92,9 @@ const DETAIL: ScoreDetail = {
   roles: [],
   role: null,
   main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
-  additional_roles: [{ id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" }],
+  additional_roles: [
+    { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager", score: 70, band: "Strong" },
+  ],
   is_additional: false,
   person: {
     person_id: REPORT,
@@ -188,5 +190,44 @@ export const ManagerList: ListStory = {};
 export const PersonScore: ListStory = {
   render: () => (
     <ScoreDetailView detail={DETAIL} pending={false} error={false} onBack={() => undefined} />
+  ),
+};
+
+export const AdditionalRole: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        is_additional: true,
+        role: { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
+  ),
+};
+
+export const NotScored: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        main_role: null,
+        additional_roles: [],
+        person: {
+          ...DETAIL.person,
+          scored: false,
+          score: null,
+          band: null,
+          rank: null,
+          change: null,
+          pillars: [],
+        },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
   ),
 };

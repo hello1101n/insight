@@ -59,6 +59,8 @@ export function ScoringScreen({ person }: { person: string }) {
         detail={detail.data}
         pending={detail.isPending}
         error={detail.error}
+        hideRank={ownProfile || detail.data?.has_reports === false}
+        onOpenRole={selectRole}
         onBack={() => {
           void navigate({
             to: "/people/$person/team/$view",
@@ -184,11 +186,15 @@ export function ScoreDetailView({
   pending,
   error,
   onBack,
+  onOpenRole,
+  hideRank = false,
 }: {
   detail: ScoreDetail | undefined;
   pending: boolean;
   error: unknown;
   onBack: () => void;
+  onOpenRole?: (role: string | undefined) => void;
+  hideRank?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -223,16 +229,34 @@ export function ScoreDetailView({
         ← {t("scoring.all_scores")}
       </button>
       <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
-      {detail.main_role ? (
-        <p>
-          <span className="rounded-full border px-2 py-0.5 text-xs">{detail.main_role.name}</span>
-          <span className="ml-2 text-xs text-muted-foreground">{t("scoring.main_role")}</span>
+      {detail.is_additional && detail.role ? (
+        <p className="text-sm">
+          {t("scoring.additional_named", { name: detail.role.name })}
+          {detail.main_role ? (
+            <button
+              type="button"
+              className="ml-3 text-muted-foreground underline"
+              onClick={() => onOpenRole?.(undefined)}
+            >
+              {t("scoring.main_named", { name: detail.main_role.name })}
+            </button>
+          ) : null}
         </p>
+      ) : detail.main_role ? (
+        <p className="text-sm">{t("scoring.main_named", { name: detail.main_role.name })}</p>
       ) : null}
-      {detail.additional_roles.length > 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {detail.additional_roles.map((role) => role.name).join(", ")}
-        </p>
+      {!detail.is_additional && detail.additional_roles.length > 0 ? (
+        <ul className="flex flex-col gap-1 text-sm">
+          {detail.additional_roles.map((role) => (
+            <li key={role.id}>
+              <button type="button" className="underline" onClick={() => onOpenRole?.(role.id)}>
+                {t("scoring.additional_named", { name: role.name })}
+              </button>
+              <span className="ml-2 tabular-nums">{role.score ?? "—"}</span>
+              <span className="ml-2">{role.band ?? t("scoring.not_scored")}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
@@ -258,7 +282,7 @@ export function ScoreDetailView({
           </div>
         </div>
         <BandBar score={subject.score} bands={detail.bands} />
-        {detail.show_ranks && subject.rank != null ? (
+        {detail.show_ranks && !hideRank && subject.rank != null ? (
           <p className="mt-2 text-right text-sm text-muted-foreground">
             {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
           </p>
@@ -361,12 +385,9 @@ function MetricValue({
   onOpen: (target: ScoringRecordsTarget) => void;
 }) {
   const { t } = useTranslation();
-  const text = formatValue(metric.raw, metric.unit);
-  const className = cn(
-    "tabular-nums",
-    metric.raw == null && "rounded bg-amber-100 px-1",
-    versusMedian(metric),
-  );
+  const missing = metric.raw == null;
+  const text = missing ? "0" : formatValue(metric.raw, metric.unit);
+  const className = cn("tabular-nums", missing && "rounded bg-amber-100 px-1", versusMedian(metric));
 
   return (
     <button

@@ -139,6 +139,13 @@ describe("Metrics view links", () => {
     expect(validateMetricsViewSearch(raw)).toMatchObject(expected);
   });
 
+  it("keeps a role id and drops a role that is not one", () => {
+    const role = "00000000-0000-4000-8000-0000000000a1";
+    expect(validateMetricsViewSearch({ role }).role).toBe(role);
+    expect(validateMetricsViewSearch({ role: role.toUpperCase() }).role).toBe(role);
+    expect(validateMetricsViewSearch({ role: "ic" }).role).toBeUndefined();
+  });
+
   it.each([
     ["a UUID", "ai.accepted_lines,personal.01a20f0f-6804-7378-a097-828d2908237a"],
     ["capitals, underscores and hyphens", "personal.Focus_Hours-2"],

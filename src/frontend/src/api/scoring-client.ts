@@ -4,6 +4,8 @@ import { fetchWithAuth } from "@/api/fetch-with-auth";
 export interface ScoreRole {
   id: string;
   name: string;
+  score?: number | null;
+  band?: string | null;
 }
 
 export interface ScorePillarHead {
