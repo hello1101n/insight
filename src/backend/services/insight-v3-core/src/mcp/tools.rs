@@ -1268,8 +1268,18 @@ impl CustomSurfaces {
             return refusal;
         }
         let stored = match request.version {
-            Some(version) => self.state.scoring().config(version).await,
-            None => self.state.scoring().latest_config().await,
+            Some(version) => {
+                self.state
+                    .scoring()
+                    .config(crate::domain::scoring::IC_ROLE_ID, version)
+                    .await
+            }
+            None => {
+                self.state
+                    .scoring()
+                    .latest_config(crate::domain::scoring::IC_ROLE_ID)
+                    .await
+            }
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({
@@ -1284,7 +1294,7 @@ impl CustomSurfaces {
             Ok(None) => CallToolResult::structured(json!({
                 "version": null,
                 "saved": false,
-                "config": crate::domain::scoring::default_config(),
+                "config": crate::domain::scoring::default_formula(),
             })),
             Err(error) => {
                 tracing::error!(%error, "the scoring config could not be read");
@@ -1320,6 +1330,29 @@ impl CustomSurfaces {
     }
 
     #[tool(
+        name = "delete_role",
+        description = "Deletes one role. A person who had it as the main role then has no main role, so the rule does not assign a role at the next calculation. A person who had it as an additional role loses that role. The rule drops every case and the default that named the role. Only an administrator can call this."
+    )]
+    async fn delete_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(role): Parameters<RoleId>,
+    ) -> CallToolResult {
+        let _caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let on = chrono::Utc::now().date_naive();
+        match self.state.scoring().delete_role(role.role_id, on).await {
+            Ok(()) => CallToolResult::structured(json!({ "deleted": true })),
+            Err(error) => {
+                tracing::error!(%error, "the role could not be deleted");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
         name = "list_scoring_configs",
         description = "Lists saved scoring config versions, newest first. Each version stays as it was saved. A run records the version it used."
     )]
@@ -1327,7 +1360,12 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().list_configs().await {
+        match self
+            .state
+            .scoring()
+            .list_configs(crate::domain::scoring::IC_ROLE_ID)
+            .await
+        {
             Ok(configs) => CallToolResult::structured(json!({
                 "versions": configs.iter().map(|config| json!({
                     "version": config.version,
@@ -1375,7 +1413,7 @@ struct SaveScoringConfig {
     /// The version you last read. Omit it to append the next version.
     expected_version: Option<u64>,
     #[schemars(flatten)]
-    config: crate::domain::scoring::ScoringConfig,
+    config: crate::domain::scoring::Formula,
 }
 
 impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
@@ -1393,13 +1431,18 @@ impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
         if let Some(object) = value.as_object_mut() {
             object.remove("expected_version");
         }
-        let config = crate::domain::scoring::ScoringConfig::deserialize(value)
+        let config = crate::domain::scoring::Formula::deserialize(value)
             .map_err(serde::de::Error::custom)?;
         Ok(Self {
             expected_version,
             config,
         })
     }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RoleId {
+    role_id: uuid::Uuid,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

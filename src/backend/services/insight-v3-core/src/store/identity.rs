@@ -66,6 +66,18 @@ impl NamedPerson {
 }
 
 #[derive(Debug, Deserialize)]
+struct BatchProfiles {
+    profiles: Vec<BatchProfile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BatchProfile {
+    person_id: Uuid,
+    #[serde(default)]
+    attributes: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct PersonList {
     items: Vec<PersonSummary>,
 }
@@ -477,6 +489,54 @@ impl IdentityClient {
             }
             cursor = Some(next);
         }
+    }
+
+    pub(crate) async fn profile_attribute(
+        &self,
+        bearer: &Bearer,
+        people: &[PersonId],
+        field: &str,
+        source: Option<&str>,
+    ) -> Result<HashMap<PersonId, String>, IdentityError> {
+        if people.is_empty() || field.trim().is_empty() {
+            return Ok(HashMap::new());
+        }
+        let (http, base_url) = match &self.mode {
+            Mode::Live { http, base_url } => (http, base_url.as_str()),
+            #[cfg(test)]
+            Mode::Fixed(_) => return Ok(HashMap::new()),
+        };
+
+        let mut values = HashMap::new();
+        for batch in people.chunks(VISIBLE_PERSONS_BATCH) {
+            let mut body = serde_json::json!({
+                "person_ids": batch.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            });
+            if let Some(source) = source.map(str::trim).filter(|value| !value.is_empty()) {
+                body["source"] = serde_json::Value::String(source.to_owned());
+            }
+            let url = format!("{base_url}/v1/profiles/batch");
+            let response = http
+                .post(&url)
+                .header(AUTHORIZATION, bearer.header_value())
+                .json(&body)
+                .send()
+                .await?;
+            if !response.status().is_success() {
+                return Err(IdentityError::Refused(response.status().as_u16()));
+            }
+            let page: BatchProfiles = response.json().await?;
+            for profile in page.profiles {
+                let Some(value) = profile.attributes.get(field).cloned() else {
+                    continue;
+                };
+                if value.trim().is_empty() {
+                    continue;
+                }
+                values.insert(PersonId::new(profile.person_id), value);
+            }
+        }
+        Ok(values)
     }
 
     pub(crate) async fn holds_admin(

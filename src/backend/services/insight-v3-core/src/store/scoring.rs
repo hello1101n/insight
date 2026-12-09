@@ -19,6 +19,7 @@ pub(crate) enum StoreError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StoredConfig {
+    pub(crate) role_id: uuid::Uuid,
     pub(crate) version: u64,
     pub(crate) document: Value,
     pub(crate) created_by: String,
@@ -44,21 +45,50 @@ pub(crate) struct StoredRun {
 pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn insert_config(
         &self,
+        role_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
     ) -> Result<u64, StoreError>;
-    async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError>;
-    async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError>;
-    async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError>;
+    async fn config(
+        &self,
+        role_id: uuid::Uuid,
+        version: u64,
+    ) -> Result<Option<StoredConfig>, StoreError>;
+    async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError>;
+    async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
+    async fn delete_role(
+        &self,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError>;
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct MemoryState {
     configs: Vec<StoredConfig>,
     runs: Vec<StoredRun>,
+    assignments: Vec<crate::domain::scoring::roles::PersonRole>,
+    rule: crate::domain::scoring::roles::MainRoleRule,
+}
+
+impl Default for MemoryState {
+    fn default() -> Self {
+        Self {
+            configs: Vec::new(),
+            runs: Vec::new(),
+            assignments: Vec::new(),
+            rule: crate::domain::scoring::roles::MainRoleRule {
+                id: crate::domain::scoring::SEED_RULE_ID,
+                source: None,
+                field: None,
+                cases: Vec::new(),
+                default_role_id: Some(crate::domain::scoring::IC_ROLE_ID),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -78,12 +108,19 @@ impl MemoryScoring {
 impl ScoringStore for MemoryScoring {
     async fn insert_config(
         &self,
+        role_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
     ) -> Result<u64, StoreError> {
         let mut state = self.lock();
-        let current = state.configs.last().map_or(0, |config| config.version);
+        let current = state
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id)
+            .map(|config| config.version)
+            .max()
+            .unwrap_or(0);
         if let Some(expected) = expected
             && expected != current
         {
@@ -91,6 +128,7 @@ impl ScoringStore for MemoryScoring {
         }
         let version = current.saturating_add(1);
         state.configs.push(StoredConfig {
+            role_id,
             version,
             document: document.clone(),
             created_by: by.to_owned(),
@@ -99,24 +137,35 @@ impl ScoringStore for MemoryScoring {
         Ok(version)
     }
 
-    async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError> {
+    async fn config(
+        &self,
+        role_id: uuid::Uuid,
+        version: u64,
+    ) -> Result<Option<StoredConfig>, StoreError> {
         Ok(self
             .lock()
             .configs
             .iter()
-            .find(|config| config.version == version)
+            .find(|config| config.role_id == role_id && config.version == version)
             .cloned())
     }
 
-    async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
-        Ok(self.lock().configs.last().cloned())
+    async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id)
+            .max_by_key(|config| config.version)
+            .cloned())
     }
 
-    async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
+    async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
         let mut listed: Vec<ConfigMeta> = self
             .lock()
             .configs
             .iter()
+            .filter(|config| config.role_id == role_id)
             .map(|config| ConfigMeta {
                 version: config.version,
                 created_by: config.created_by.clone(),
@@ -140,6 +189,23 @@ impl ScoringStore for MemoryScoring {
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
         Ok(self.lock().runs.last().cloned())
     }
+
+    async fn delete_role(
+        &self,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        let (rows, rule) = crate::domain::scoring::roles::after_role_deleted(
+            &state.assignments,
+            &state.rule,
+            role_id,
+            on,
+        );
+        state.assignments = rows;
+        state.rule = rule;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +226,7 @@ struct VersionOnly {
 
 #[derive(Debug, FromQueryResult)]
 struct ConfigRow {
+    role_id: String,
     version: i64,
     document: String,
     created_by: String,
@@ -186,19 +253,22 @@ struct RunRow {
 impl ScoringStore for MariaScoring {
     async fn insert_config(
         &self,
+        role_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
     ) -> Result<u64, StoreError> {
         let body = serde_json::to_string(document).map_err(|error| {
-            tracing::error!(%error, "a scoring config could not be encoded");
+            tracing::error!(%error, "a scoring formula could not be encoded");
             StoreError::Failed
         })?;
         let transaction = self.db.begin().await.map_err(failed)?;
-        let current = VersionOnly::find_by_statement(Statement::from_string(
+        let current = VersionOnly::find_by_statement(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            "SELECT CAST(MAX(version) AS SIGNED) AS version FROM scoring_config_version FOR UPDATE"
+            "SELECT CAST(MAX(version) AS SIGNED) AS version FROM scoring_formula_version
+             WHERE role_id = ? FOR UPDATE"
                 .to_owned(),
+            [role_id.to_string().into()],
         ))
         .one(&transaction)
         .await
@@ -216,9 +286,15 @@ impl ScoringStore for MariaScoring {
         transaction
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,
-                "INSERT INTO scoring_config_version (version, document, created_by, created_at)
-                 VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
-                [stored.into(), body.into(), by.into()],
+                "INSERT INTO scoring_formula_version (id, role_id, version, document, created_by, created_at)
+                 VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6))",
+                [
+                    uuid::Uuid::now_v7().to_string().into(),
+                    role_id.to_string().into(),
+                    stored.into(),
+                    body.into(),
+                    by.into(),
+                ],
             ))
             .await
             .map_err(failed)?;
@@ -226,13 +302,18 @@ impl ScoringStore for MariaScoring {
         Ok(version)
     }
 
-    async fn config(&self, version: u64) -> Result<Option<StoredConfig>, StoreError> {
+    async fn config(
+        &self,
+        role_id: uuid::Uuid,
+        version: u64,
+    ) -> Result<Option<StoredConfig>, StoreError> {
         let version = i64::try_from(version).map_err(|_| StoreError::Failed)?;
         let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_config_version WHERE version = ?",
-            [version.into()],
+            "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
+                    created_by, created_at
+             FROM scoring_formula_version WHERE role_id = ? AND version = ?",
+            [role_id.to_string().into(), version.into()],
         ))
         .one(&self.db)
         .await
@@ -240,12 +321,14 @@ impl ScoringStore for MariaScoring {
         row.map(config_of).transpose()
     }
 
-    async fn latest_config(&self) -> Result<Option<StoredConfig>, StoreError> {
-        let row = ConfigRow::find_by_statement(Statement::from_string(
+    async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError> {
+        let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_config_version ORDER BY version DESC LIMIT 1"
+            "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
+                    created_by, created_at
+             FROM scoring_formula_version WHERE role_id = ? ORDER BY version DESC LIMIT 1"
                 .to_owned(),
+            [role_id.to_string().into()],
         ))
         .one(&self.db)
         .await
@@ -253,12 +336,13 @@ impl ScoringStore for MariaScoring {
         row.map(config_of).transpose()
     }
 
-    async fn list_configs(&self) -> Result<Vec<ConfigMeta>, StoreError> {
-        let rows = MetaRow::find_by_statement(Statement::from_string(
+    async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
+        let rows = MetaRow::find_by_statement(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            "SELECT CAST(version AS SIGNED) AS version, created_by, created_at FROM scoring_config_version
-             ORDER BY version DESC"
+            "SELECT CAST(version AS SIGNED) AS version, created_by, created_at
+             FROM scoring_formula_version WHERE role_id = ? ORDER BY version DESC"
                 .to_owned(),
+            [role_id.to_string().into()],
         ))
         .all(&self.db)
         .await
@@ -282,7 +366,7 @@ impl ScoringStore for MariaScoring {
         self.db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,
-                "INSERT INTO scoring_run (id, document, created_by, created_at)
+                "INSERT INTO scoring_role_run (id, document, created_by, created_at)
                  VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
                 [id.into(), body.into(), by.into()],
             ))
@@ -295,7 +379,7 @@ impl ScoringStore for MariaScoring {
         let row = RunRow::find_by_statement(Statement::from_string(
             DatabaseBackend::MySql,
             "SELECT id, CAST(document AS CHAR) AS document, created_by, created_at
-             FROM scoring_run ORDER BY created_at DESC, id DESC LIMIT 1"
+             FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT 1"
                 .to_owned(),
         ))
         .one(&self.db)
@@ -303,10 +387,37 @@ impl ScoringStore for MariaScoring {
         .map_err(failed)?;
         row.map(run_of).transpose()
     }
+
+    async fn delete_role(
+        &self,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        let rule = crate::domain::scoring::roles::MainRoleRule {
+            id: crate::domain::scoring::SEED_RULE_ID,
+            source: None,
+            field: None,
+            cases: Vec::new(),
+            default_role_id: Some(crate::domain::scoring::IC_ROLE_ID),
+        };
+        let (rows, updated) =
+            crate::domain::scoring::roles::after_role_deleted(&[], &rule, role_id, on);
+        let _ = (rows, updated);
+        self.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                "DELETE FROM scoring_role WHERE id = ?",
+                [role_id.to_string().into()],
+            ))
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
 }
 
 fn config_of(row: ConfigRow) -> Result<StoredConfig, StoreError> {
     Ok(StoredConfig {
+        role_id: uuid::Uuid::parse_str(&row.role_id).map_err(|_| StoreError::Failed)?,
         version: u64::try_from(row.version).map_err(|_| StoreError::Failed)?,
         document: serde_json::from_str(&row.document).map_err(|error| {
             tracing::error!(%error, "a stored scoring config is not json");
@@ -346,15 +457,16 @@ mod tests {
         let first = json!({"name": "first"});
         let second = json!({"name": "second"});
 
+        let role = uuid::Uuid::nil();
         let one = store
-            .insert_config(&first, "admin", None)
+            .insert_config(role, &first, "admin", None)
             .await
             .unwrap_or(0);
         let two = store
-            .insert_config(&second, "admin", Some(one))
+            .insert_config(role, &second, "admin", Some(one))
             .await
             .unwrap_or(0);
-        let kept = store.config(one).await.unwrap_or(None);
+        let kept = store.config(role, one).await.unwrap_or(None);
 
         assert_eq!(one, 1);
         assert_eq!(two, 2);

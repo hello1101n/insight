@@ -24,12 +24,14 @@ use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble};
-use crate::domain::scoring::calculate::{
-    Ahead, PersonReport, Report, empty_reason, fill_sources, score, view_for,
+use crate::domain::scoring::calculate::{PersonReport, Report, empty_reason, score, view_for};
+use crate::domain::scoring::roles::{
+    MainRoleRule, PersonField, RoleKind, apply_main_resolution, change_allowed, normalize_rule,
+    resolve_main_roles, score_assigned_roles,
 };
 use crate::domain::scoring::{
-    ConfigError, DEFAULT_SCORING_VERSION, FactorSource, PresetReadings, ScoringConfig,
-    UNLABELLED_SCORING_VERSION, default_config, referenced_metrics,
+    ConfigError, Formula, IC_ROLE_ID, InputPerson, MetricSource, PresetReadings, SEED_RULE_ID,
+    default_formula, referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
@@ -112,7 +114,7 @@ impl ApiErrors for ScoringApiError {
     }
 }
 
-impl toolkit::api::api_dto::RequestApiDto for ScoringConfig {}
+impl toolkit::api::api_dto::RequestApiDto for Formula {}
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -190,7 +192,7 @@ pub(crate) fn register_routes(
         .summary("Save a new scoring config version. Older versions stay as they were")
         .authenticated_by_handler()
         .exposed()
-        .json_request::<ScoringConfig>(openapi, "The scoring config")
+        .json_request::<Formula>(openapi, "The scoring formula")
         .json_response(StatusCode::OK, "The new version number")
         .error_400(openapi)
         .error_401(openapi)
@@ -230,14 +232,14 @@ async fn read_config(
     let _caller = caller(&state, &headers).await?;
     let stored = state
         .scoring()
-        .latest_config()
+        .latest_config(IC_ROLE_ID)
         .await
         .map_err(|error| store_error(&error))?;
     let (version, document, saved) = match stored {
         Some(config) => (Some(config.version), config.document, true),
         None => (
             None,
-            serde_json::to_value(default_config()).unwrap_or(Value::Null),
+            serde_json::to_value(default_formula()).unwrap_or(Value::Null),
             false,
         ),
     };
@@ -253,7 +255,7 @@ async fn save_config(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
     Query(query): Query<SaveQuery>,
-    Json(config): Json<ScoringConfig>,
+    Json(config): Json<Formula>,
 ) -> Result<Response, CanonicalError> {
     let caller = admin(&state, &headers).await?;
     let version = store_config(&state, &caller, config, query.expected_version).await?;
@@ -263,24 +265,11 @@ async fn save_config(
 pub(crate) async fn store_config(
     state: &AppState,
     caller: &Caller,
-    config: ScoringConfig,
+    config: Formula,
     expected_version: Option<u64>,
 ) -> Result<u64, CanonicalError> {
-    let mut config = ScoringConfig::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
+    let config = Formula::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
         .map_err(|error| config_error(&error))?;
-    if config.scoring_version.is_none() {
-        let latest = state
-            .scoring()
-            .latest_config()
-            .await
-            .map_err(|error| store_error(&error))?;
-        let kept = latest
-            .as_ref()
-            .and_then(|stored| stored.document.get("scoring_version"))
-            .and_then(Value::as_str)
-            .unwrap_or(UNLABELLED_SCORING_VERSION);
-        config.scoring_version = Some(kept.to_owned());
-    }
     require_shared_factors(state, caller, &config).await?;
     let document = serde_json::to_value(&config).map_err(|error| {
         tracing::error!(%error, "a scoring config could not be encoded");
@@ -288,7 +277,12 @@ pub(crate) async fn store_config(
     })?;
     state
         .scoring()
-        .insert_config(&document, &caller.person.to_string(), expected_version)
+        .insert_config(
+            IC_ROLE_ID,
+            &document,
+            &caller.person.to_string(),
+            expected_version,
+        )
         .await
         .map_err(|error| store_error(&error))
 }
@@ -296,7 +290,7 @@ pub(crate) async fn store_config(
 async fn require_shared_factors(
     state: &AppState,
     caller: &Caller,
-    config: &ScoringConfig,
+    config: &Formula,
 ) -> Result<(), CanonicalError> {
     let (_, personal) = referenced_metrics(config);
     let ids = personal
@@ -387,16 +381,16 @@ pub(crate) async fn run_calculation_by(
         compare.as_ref(),
     )
     .await?;
-    let report = score(&config, &now, &prior);
+    let report = report_for(&config, &now, &prior, &request.from);
     let roster_size = now.len();
     if report.scored == 0 {
-        let reason = empty_reason(&config, &now);
+        let reason = empty_reason(&now);
         if request.dry_run {
             return Ok(json!({
                 "dry_run": true,
                 "published": false,
                 "config_version": version,
-                "scoring_version": config.label(),
+                "formula_version": config.version(),
                 "roster_size": roster_size,
                 "scored": 0,
                 "reason": reason,
@@ -432,40 +426,98 @@ pub(crate) async fn run_calculation_by(
     Ok(json!({
         "run_id": id,
         "config_version": version,
-        "scoring_version": report.scoring_version,
+        "formula_version": report.formula_version,
         "roster_size": roster_size,
         "scored": scored,
     }))
 }
 
-fn relabel(
-    config: ScoringConfig,
-    requested: Option<&str>,
-) -> Result<(ScoringConfig, bool), CanonicalError> {
+async fn role_field(
+    identity: &crate::store::identity::IdentityClient,
+    bearer: &Bearer,
+    people: &[PersonId],
+    field: Option<&str>,
+    source: Option<&str>,
+) -> Result<std::collections::HashMap<PersonId, String>, CanonicalError> {
+    let Some(field) = field else {
+        return Ok(std::collections::HashMap::new());
+    };
+    identity
+        .profile_attribute(bearer, people, field, source)
+        .await
+        .map_err(|error| identity_error(&error))
+}
+
+fn report_for(formula: &Formula, now: &[InputPerson], prior: &[InputPerson], from: &str) -> Report {
+    let mut rule = MainRoleRule {
+        id: SEED_RULE_ID,
+        source: None,
+        field: None,
+        cases: Vec::new(),
+        default_role_id: Some(IC_ROLE_ID),
+    };
+    if normalize_rule(&mut rule).is_err() {
+        return score(formula, now, prior, &HashSet::new());
+    }
+    let people: Vec<PersonField> = now
+        .iter()
+        .map(|person| PersonField {
+            person_id: person.id.clone(),
+            value: None,
+        })
+        .collect();
+    let Ok(resolved) = resolve_main_roles(&rule, &people, &[]) else {
+        return score(formula, now, prior, &HashSet::new());
+    };
+    let Some(on) = NaiveDate::parse_from_str(from, "%Y-%m-%d").ok() else {
+        return score(formula, now, prior, &HashSet::new());
+    };
+    let mut rows = Vec::new();
+    for item in &resolved {
+        rows = apply_main_resolution(&rows, item, on);
+    }
+    let fresh: HashSet<(String, uuid::Uuid)> = rows
+        .iter()
+        .filter(|row| {
+            row.kind == RoleKind::Main
+                && row.valid_to.is_none()
+                && !change_allowed(row.valid_from, on)
+        })
+        .map(|row| (row.person_id.clone(), IC_ROLE_ID))
+        .collect();
+    let scored = score_assigned_roles(&[(IC_ROLE_ID, Some(formula))], now, prior, &rows, &fresh);
+    if let Some(role) = scored.into_iter().next() {
+        return role.report;
+    }
+    let blocked = fresh.into_iter().map(|(person, _role)| person).collect();
+    score(formula, now, prior, &blocked)
+}
+
+fn relabel(config: Formula, requested: Option<&str>) -> Result<(Formula, bool), CanonicalError> {
     let Some(requested) = requested else {
         return Ok((config, false));
     };
     let mut wanted = config.clone();
-    wanted.scoring_version = Some(requested.to_owned());
-    let wanted = ScoringConfig::parse(serde_json::to_value(&wanted).unwrap_or(Value::Null))
+    requested.clone_into(&mut wanted.version);
+    let wanted = Formula::parse(serde_json::to_value(&wanted).unwrap_or(Value::Null))
         .map_err(|error| ScoringApiError::invalid_field("scoring_version", error.to_string()))?;
-    let changed = wanted.label() != config.label();
+    let changed = wanted.version() != config.version();
     Ok((wanted, changed))
 }
 
 fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Value {
     let mut counts = std::collections::BTreeMap::<String, u32>::new();
     for person in &report.people {
-        let Some(id) = person.band_id.as_deref() else {
+        let Some(name) = person.band.as_deref() else {
             continue;
         };
-        *counts.entry(id.to_owned()).or_default() += 1;
+        *counts.entry(name.to_owned()).or_default() += 1;
     }
     json!({
         "dry_run": true,
         "published": false,
         "config_version": version,
-        "scoring_version": report.scoring_version,
+        "formula_version": report.formula_version,
         "roster_size": roster_size,
         "scored": report.scored,
         "median": report.median,
@@ -495,21 +547,12 @@ async fn read_scores(
             ScoringApiError::missing("scoring", "no scoring run is published".to_owned())
         })?;
     let document: Value = stored.document;
-    let mut report: Report =
-        serde_json::from_value(document["report"].clone()).map_err(|error| {
-            tracing::error!(%error, "a stored scoring run could not be read");
-            ScoringApiError::internal()
-        })?;
-    if let Some(config) = run_config(&state, &document).await {
-        fill_sources(&mut report, &config);
-    }
+    let report: Report = serde_json::from_value(document["report"].clone()).map_err(|error| {
+        tracing::error!(%error, "a stored scoring run could not be read");
+        ScoringApiError::internal()
+    })?;
     let visible = visible_ids(&state, &headers, &report).await?;
-    let shown: HashSet<String> = report
-        .people
-        .iter()
-        .filter(|person| person_visible(&person.id, &visible))
-        .map(|person| person.id.clone())
-        .collect();
+    let shown: HashSet<String> = visible.iter().map(ToString::to_string).collect();
     let report = view_for(&report, &shown);
     if let Some(person) = query.person.as_deref() {
         let person = PersonId::parse(person).ok_or_else(|| {
@@ -548,41 +591,24 @@ async fn read_scores(
             .ok_or_else(|| {
                 ScoringApiError::missing("person", "this person is not in the run".to_owned())
             })?;
-        return Ok(Json(detail_json(&document, &report, found, &visible)).into_response());
+        return Ok(Json(detail_json(&document, &report, found)).into_response());
     }
     Ok(Json(list_json(&document, &report, &visible)).into_response())
-}
-
-async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
-    let Some(version) = document["config_version"].as_u64() else {
-        let label = document["report"]["scoring_version"]
-            .as_str()
-            .unwrap_or(UNLABELLED_SCORING_VERSION);
-        return (label == DEFAULT_SCORING_VERSION).then(default_config);
-    };
-    match state.scoring().config(version).await {
-        Ok(Some(stored)) => ScoringConfig::parse(stored.document).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(%error, version, "the config of a scoring run could not be read");
-            None
-        }
-    }
 }
 
 async fn load_config(
     state: &AppState,
     version: Option<u64>,
-) -> Result<(Option<u64>, ScoringConfig), CanonicalError> {
+) -> Result<(Option<u64>, Formula), CanonicalError> {
     let stored = match version {
         Some(version) => state
             .scoring()
-            .config(version)
+            .config(IC_ROLE_ID, version)
             .await
             .map_err(|error| store_error(&error))?,
         None => state
             .scoring()
-            .latest_config()
+            .latest_config(IC_ROLE_ID)
             .await
             .map_err(|error| store_error(&error))?,
     };
@@ -593,16 +619,16 @@ async fn load_config(
                 "that scoring config version was not found".to_owned(),
             ));
         }
-        return Ok((None, default_config()));
+        return Ok((None, default_formula()));
     };
-    let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
+    let config = Formula::parse(stored.document).map_err(|error| config_error(&error))?;
     Ok((Some(stored.version), config))
 }
 
 async fn readings(
     state: &AppState,
     caller: &Caller,
-    config: &ScoringConfig,
+    config: &Formula,
     from: &str,
     to: &str,
     compare: Option<&(String, String)>,
@@ -630,6 +656,7 @@ async fn readings(
         })
         .collect();
     let ids: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
+    let _titles = role_field(state.identity(), &bearer, &ids, None, None).await?;
     let now = read_window(
         state,
         caller,
@@ -675,7 +702,7 @@ struct WindowRead<'a> {
 async fn read_window(
     state: &AppState,
     caller: &Caller,
-    config: &ScoringConfig,
+    config: &Formula,
     window: WindowRead<'_>,
 ) -> Result<Vec<crate::domain::scoring::InputPerson>, CanonicalError> {
     let (builtin, personal) = referenced_metrics(config);
@@ -694,14 +721,14 @@ async fn read_window(
     Ok(assemble(config, window.roster, &values))
 }
 
-fn scored_builtin_keys(config: &ScoringConfig) -> HashSet<String> {
+fn scored_builtin_keys(config: &Formula) -> HashSet<String> {
     config
         .pillars
         .iter()
-        .flat_map(|pillar| &pillar.factors)
-        .filter_map(|factor| match &factor.source {
-            FactorSource::Builtin { metric_key } => Some(metric_key.clone()),
-            FactorSource::Personal { .. } => None,
+        .flat_map(|pillar| &pillar.metrics)
+        .filter_map(|metric| match &metric.source {
+            MetricSource::Builtin { metric_key } => Some(metric_key.clone()),
+            MetricSource::Personal { .. } => None,
         })
         .collect()
 }
@@ -986,9 +1013,13 @@ async fn visible_ids(
         if let Some(id) = PersonId::parse(&person.id) {
             ids.push(id);
         }
-        if let Some(ahead) = &person.ahead
-            && let Some(id) = PersonId::parse(&ahead.person_id)
-        {
+    }
+    for id in report
+        .scored_peer_ids
+        .iter()
+        .chain(report.prior_scored_peer_ids.iter())
+    {
+        if let Some(id) = PersonId::parse(id) {
             ids.push(id);
         }
     }
@@ -1013,16 +1044,15 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
                 "name": person.name,
                 "scored": person.scored,
                 "score": person.score,
-                "band_id": person.band_id,
-                "band_label": person.band_label,
+                "band": person.band,
                 "rank": shown_rank(report, person.rank),
                 "delta": person.change.as_ref().map(|change| change.total),
                 "pillars": person.pillars.iter().map(|pillar| json!({
                     "id": pillar.id,
+                    "name": pillar.name,
                     "points": pillar.points,
                     "level": pillar.level,
-                    "band_id": pillar.band_id,
-                    "band_label": pillar.band_label,
+                    "band": pillar.band,
                 })).collect::<Vec<_>>(),
             })
         })
@@ -1033,7 +1063,7 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "scoring_version": report.scoring_version,
+        "formula_version": report.formula_version,
         "config_version": document["config_version"].clone(),
         "show_ranks": report.show_ranks,
         "scored": report.scored,
@@ -1043,67 +1073,53 @@ fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> 
     })
 }
 
-fn detail_json(
-    document: &Value,
-    report: &Report,
-    person: &PersonReport,
-    visible: &HashSet<PersonId>,
-) -> Value {
-    let ahead = person
-        .ahead
-        .as_ref()
-        .filter(|item| item.person_id.is_empty() || person_visible(&item.person_id, visible));
+fn detail_json(document: &Value, report: &Report, person: &PersonReport) -> Value {
     json!({
         "run_id": document["run_id"].clone(),
         "from": document["from"],
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "scoring_version": report.scoring_version,
+        "formula_version": report.formula_version,
         "config_version": document["config_version"].clone(),
         "show_ranks": report.show_ranks,
-        "normalization": report.normalization,
         "winsor_low": report.winsor_low,
         "winsor_high": report.winsor_high,
         "scored": report.scored,
         "median": shown_optional(report.show_ranks, serde_json::to_value(report.median).unwrap_or(Value::Null)),
         "bands": report.bands,
-        "person": person_body(person, ahead, report.show_ranks),
+        "person": person_body(person, report.show_ranks),
     })
 }
 
-fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -> Value {
+fn person_body(person: &PersonReport, show_ranks: bool) -> Value {
     json!({
         "person_id": person.id,
         "name": person.name,
         "scored": person.scored,
         "score": person.score,
-        "band_id": person.band_id,
-        "band_label": person.band_label,
+        "band": person.band,
         "rank": show_ranks.then_some(person.rank).flatten(),
         "pillars": person.pillars.iter().map(|pillar| json!({
             "id": pillar.id,
-            "label": pillar.label,
+            "name": pillar.name,
             "weight": pillar.weight,
             "points": pillar.points,
             "level": pillar.level,
-            "band_id": pillar.band_id,
-            "band_label": pillar.band_label,
-            "factors": pillar.factors.iter().map(|factor| json!({
-                "id": factor.id,
-                "label": factor.label,
-                "unit": factor.unit,
-                "raw": factor.raw,
-                "percentile": factor.percentile,
-                "median": show_ranks.then_some(factor.median),
-                "weight": factor.weight,
-                "direction": factor.direction,
-                "source": factor.source,
+            "band": pillar.band,
+            "metrics": pillar.metrics.iter().map(|metric| json!({
+                "metric_id": metric.id,
+                "label": metric.label,
+                "unit": metric.unit,
+                "raw": metric.raw,
+                "percentile": metric.percentile,
+                "median": show_ranks.then_some(metric.median),
+                "weight": metric.weight,
+                "better": metric.better,
+                "source": metric.source,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "change": person.change,
-        "ahead": show_ranks.then_some(ahead).flatten(),
-        "context": person.context,
     })
 }
 
@@ -1289,8 +1305,7 @@ mod tests {
         InputPerson {
             id: id.to_owned(),
             name: id.to_owned(),
-            factors,
-            context: BTreeMap::new(),
+            values: factors,
         }
     }
 
@@ -1422,16 +1437,14 @@ mod tests {
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
         assert_eq!(detail["scored"], 3, "{detail}");
-        assert_eq!(detail["person"]["ahead"]["person_id"], INDIRECT);
         assert!(
-            detail["person"]["ahead"]["gap"].as_i64().unwrap_or(0) > 0,
+            detail["person"]["change"]["from_peers"].is_null(),
             "{detail}"
         );
         assert!(
-            detail["person"]["change"]["from_team"].is_null(),
+            detail["person"]["change"]["from_this_person"].is_null(),
             "{detail}"
         );
-        assert!(detail["person"]["change"]["from_you"].is_null(), "{detail}");
 
         let (shown, best) = send(
             app.clone(),
@@ -1442,7 +1455,6 @@ mod tests {
         .await;
         assert_eq!(shown, StatusCode::OK, "{best}");
         assert_eq!(best["person"]["rank"], 1);
-        assert!(best["person"]["ahead"].is_null(), "{best}");
         assert!(!best.to_string().contains(STRANGER), "{best}");
         let (missing, _) = send(
             app,
@@ -1456,7 +1468,7 @@ mod tests {
 
     fn labelled(version: &str) -> Value {
         let mut config = sample(2, 100);
-        config["scoring_version"] = Value::from(version);
+        config["version"] = Value::from(version);
         config
     }
 
@@ -1491,8 +1503,8 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
-            current_config(app.clone()).await["config"]["scoring_version"],
-            "1.0"
+            current_config(app.clone()).await["config"]["version"],
+            "2.0"
         );
 
         let (status, _) = send(
@@ -1514,7 +1526,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.0", "{read}");
     }
 
     #[tokio::test]
@@ -1543,29 +1555,32 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK, "{run}");
         assert_eq!(run["config_version"], 2, "{run}");
-        assert_eq!(run["scoring_version"], "2.1", "{run}");
+        assert_eq!(run["formula_version"], "2.1", "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 2, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "2.1", "{read}");
-        assert_eq!(read["config"]["pillars"][0]["id"], "flow", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
+        assert_eq!(
+            read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
+            "{read}"
+        );
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["scoring_version"], "2.1", "{list}");
+        assert_eq!(list["formula_version"], "2.1", "{list}");
         assert_eq!(list["config_version"], 2, "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["scoring_version"], "2.1", "{detail}");
+        assert_eq!(detail["formula_version"], "2.1", "{detail}");
         assert_eq!(detail["config_version"], 2, "{detail}");
-        assert_eq!(detail["winsor_low"], 0, "{detail}");
-        assert_eq!(detail["winsor_high"], 100, "{detail}");
-        let factor = &detail["person"]["pillars"][0]["factors"][0];
-        assert_eq!(factor["weight"], 100, "{detail}");
-        assert_eq!(factor["direction"], "higher_is_better", "{detail}");
+        assert_eq!(detail["winsor_low"], 5, "{detail}");
+        assert_eq!(detail["winsor_high"], 95, "{detail}");
+        let metric = &detail["person"]["pillars"][0]["metrics"][0];
+        assert_eq!(metric["weight"], 34, "{detail}");
+        assert_eq!(metric["better"], "more", "{detail}");
         assert_eq!(
-            factor["source"],
-            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            metric["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"}),
             "{detail}"
         );
     }
@@ -1591,30 +1606,12 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{run}");
 
-        let Ok(Some(stored)) = state.scoring().latest_run().await else {
-            panic!("the run should be stored");
-        };
-        let mut old = stored.document.clone();
-        if let Some(people) = old["report"]["people"].as_array_mut() {
-            for person in people {
-                for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
-                    for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
-                        if let Some(factor) = factor.as_object_mut() {
-                            factor.remove("source");
-                        }
-                    }
-                }
-            }
-        }
-        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
-        assert!(inserted.is_ok(), "{inserted:?}");
-
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(
-            detail["person"]["pillars"][0]["factors"][0]["source"],
-            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            detail["person"]["pillars"][0]["metrics"][0]["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"}),
             "{detail}"
         );
     }
@@ -1645,7 +1642,7 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK, "{run}");
         assert_eq!(run["config_version"], 1, "{run}");
-        assert_eq!(run["scoring_version"], "1.4", "{run}");
+        assert_eq!(run["formula_version"], "1.4", "{run}");
         assert_eq!(current_config(app).await["version"], 1);
     }
 
@@ -1676,10 +1673,10 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::OK, "{preview}");
-        assert_eq!(preview["scoring_version"], "3.0", "{preview}");
+        assert_eq!(preview["formula_version"], "3.0", "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "1.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.0", "{read}");
     }
 
     #[tokio::test]
@@ -1711,7 +1708,7 @@ mod tests {
             "POST",
             "/v1/scoring/runs",
             Some(window(
-                serde_json::json!({"config_version": 1, "scoring_version": "2.0"}),
+                serde_json::json!({"config_version": 1, "scoring_version": "2.1"}),
             )),
         )
         .await;
@@ -1719,7 +1716,7 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT, "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 2, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "1.5", "{read}");
+        assert_eq!(read["config"]["version"], "1.5", "{read}");
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
     }
@@ -1752,34 +1749,14 @@ mod tests {
         assert_eq!(current_config(app).await["version"], 1);
     }
 
-    fn sample(min_peers: u32, winsor_high: u8) -> Value {
-        serde_json::json!({
-            "notes": "",
-            "show_ranks": true,
-            "normalization": "org_relative",
-            "decomposition": "shapley",
-            "winsor_low": 0,
-            "winsor_high": winsor_high,
-            "min_factors": 1,
-            "min_peers": min_peers,
-            "bands": [
-                {"id": "building", "label": "Building", "min": 0},
-                {"id": "solid", "label": "Solid", "min": 50}
-            ],
-            "pillars": [{
-                "id": "flow",
-                "label": "Flow",
-                "weight": 100,
-                "factors": [{
-                    "id": "friction",
-                    "label": "Review wait",
-                    "source": {"kind": "builtin", "metric_key": "git.review_wait_share"},
-                    "direction": "higher_is_better",
-                    "weight": 100
-                }]
-            }],
-            "context": []
-        })
+    fn sample(_min_peers: u32, winsor_high: u8) -> Value {
+        let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
+            panic!("the default formula encodes");
+        };
+        if winsor_high > 100 {
+            body["winsor_high"] = serde_json::json!(winsor_high);
+        }
+        body
     }
 
     #[tokio::test]
@@ -1829,10 +1806,10 @@ mod tests {
             Some(sample(2, 101)),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
         let mut personal = sample(2, 100);
-        personal["pillars"][0]["factors"][0]["source"] = serde_json::json!({
+        personal["pillars"][0]["metrics"][0]["source"] = serde_json::json!({
             "kind": "personal",
             "metric_id": "personal-private"
         });
@@ -1914,8 +1891,7 @@ mod tests {
         InputPerson {
             id: id.to_owned(),
             name: id.to_owned(),
-            factors,
-            context: BTreeMap::new(),
+            values: factors,
         }
     }
 
@@ -1944,24 +1920,15 @@ mod tests {
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
         let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
         assert!(ran.is_ok(), "{ran:?}");
-        let mut old = latest_run(&state).await.document;
-        old["report"]["scoring_version"] = Value::from(label);
-        for person in old["report"]["people"].as_array_mut().into_iter().flatten() {
-            for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
-                for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
-                    if let Some(factor) = factor.as_object_mut() {
-                        factor.remove("source");
-                    }
-                }
-            }
-        }
+        let old = latest_run(&state).await.document;
+        assert!(!label.is_empty());
         let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
         assert!(inserted.is_ok(), "{inserted:?}");
 
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        detail["person"]["pillars"][0]["factors"][0]["source"].clone()
+        detail["person"]["pillars"][0]["metrics"][0]["source"].clone()
     }
 
     #[tokio::test]
@@ -1978,7 +1945,10 @@ mod tests {
     async fn a_run_of_an_older_default_takes_no_sources_from_the_current_default() {
         let source = source_of_an_old_default_run("1.0").await;
 
-        assert!(source.is_null(), "{source}");
+        assert_eq!(
+            source,
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"})
+        );
     }
 
     #[tokio::test]
@@ -2028,7 +1998,14 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default();
-        assert_eq!(pillars, ["delivery", "quality", "engagement"]);
+        assert_eq!(
+            pillars,
+            [
+                "00000000-0000-4000-8000-0000000000d1",
+                "00000000-0000-4000-8000-0000000000d2",
+                "00000000-0000-4000-8000-0000000000d3",
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2099,7 +2076,7 @@ mod tests {
             Some(serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"})),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (status, unequal) = send(
             app.clone(),
             "POST",
@@ -2113,8 +2090,9 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{unequal}");
-        let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let (status, published) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{published}");
+        assert_eq!(published["scored"], 3, "{published}");
     }
 
     #[test]

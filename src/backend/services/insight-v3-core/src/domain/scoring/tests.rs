@@ -1,887 +1,881 @@
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
+use chrono::NaiveDate;
 use serde_json::json;
+use uuid::Uuid;
 
-use super::assemble::{RawValue, RosterPerson, assemble};
 use super::calculate::{score, view_for};
+use super::formula::{
+    DELIVERY_PILLAR_ID, ENGAGEMENT_PILLAR_ID, IC_FORMULA_ID, MANAGER_FORMULA_ID, QUALITY_PILLAR_ID,
+};
+use super::roles::{
+    AdminMain, MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleCase, RoleKind, RoleSource,
+    after_role_deleted, apply_main_resolution, change_allowed, normalize_rule, peers_of,
+    resolve_main_roles, score_assigned_roles,
+};
+use super::scale::Scale;
 use super::{
-    Band, ContextMetric, ContextSource, Decomposition, Direction, Factor, FactorSource,
-    InputPerson, Normalization, Pillar, ScoringConfig, ValueFormat,
+    Band, Better, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricEntry, MetricSource,
+    Pillar, default_formula, manager_formula,
 };
 
-fn person(id: &str, factors: &[(&str, f64)]) -> InputPerson {
+const METRIC_A: &str = "00000000-0000-4000-8000-000000000101";
+const METRIC_B: &str = "00000000-0000-4000-8000-000000000102";
+const PILLAR_A: &str = "00000000-0000-4000-8000-0000000000d1";
+const PILLAR_B: &str = "00000000-0000-4000-8000-0000000000d2";
+const FORMULA_ID: &str = "00000000-0000-4000-8000-0000000000b1";
+
+fn day(year: i32, month: u32, day_of_month: u32) -> NaiveDate {
+    let Some(date) = NaiveDate::from_ymd_opt(year, month, day_of_month) else {
+        panic!("date {year}-{month}-{day_of_month}");
+    };
+    date
+}
+
+fn person(id: &str, values: &[(&str, f64)]) -> InputPerson {
     InputPerson {
         id: id.to_owned(),
         name: id.to_owned(),
-        factors: factors
+        values: values
             .iter()
             .map(|(key, value)| ((*key).to_owned(), *value))
             .collect(),
-        context: BTreeMap::new(),
     }
 }
 
-fn one_factor(min_peers: u32, winsor_high: u8) -> ScoringConfig {
-    ScoringConfig {
-        notes: String::new(),
-        scoring_version: None,
-        show_ranks: true,
-        normalization: Normalization::OrgRelative,
-        decomposition: Decomposition::Shapley,
-        winsor_low: 0,
-        winsor_high,
-        min_factors: 1,
-        min_peers,
-        bands: vec![
-            Band {
-                id: "building".to_owned(),
-                label: "Building".to_owned(),
-                min: 0,
-            },
-            Band {
-                id: "developing".to_owned(),
-                label: "Developing".to_owned(),
-                min: 30,
-            },
-            Band {
-                id: "solid".to_owned(),
-                label: "Solid".to_owned(),
-                min: 50,
-            },
-            Band {
-                id: "strong".to_owned(),
-                label: "Strong".to_owned(),
-                min: 70,
-            },
-        ],
-        pillars: vec![Pillar {
-            id: "only".to_owned(),
-            label: "Only".to_owned(),
-            weight: 100,
-            factors: vec![Factor {
-                id: "value".to_owned(),
-                label: "Value".to_owned(),
-                source: FactorSource::Builtin {
-                    metric_key: "git.commits".to_owned(),
-                },
-                direction: Direction::HigherIsBetter,
-                weight: 100,
-                unit: None,
-            }],
-        }],
-        context: Vec::new(),
-    }
-}
-
-#[test]
-fn the_default_config_is_saved_as_written() {
-    let config = super::default_config();
-    let weights: u32 = config
-        .pillars
-        .iter()
-        .map(|pillar| u32::from(pillar.weight))
-        .sum();
-
-    assert_eq!(weights, 100, "pillar weights sum to 100");
-    assert_eq!(
-        config
-            .pillars
-            .iter()
-            .map(|pillar| pillar.id.as_str())
-            .collect::<Vec<_>>(),
-        ["delivery", "quality", "engagement"]
-    );
-    assert!(super::ScoringConfig::parse(serde_json::to_value(&config).unwrap_or_default()).is_ok());
-}
-
-#[test]
-fn the_default_config_weighs_its_pillars_equally() {
-    let config = super::default_config();
-    let weights: Vec<u16> = config.pillars.iter().map(|pillar| pillar.weight).collect();
-
-    assert_eq!(weights, [34, 33, 33]);
-}
-
-#[test]
-fn the_default_config_scores_the_engineer_metrics() {
-    let config = super::default_config();
-    let factors: Vec<(&str, &str, Direction, u16)> = config
-        .pillars
-        .iter()
-        .flat_map(|pillar| {
-            pillar.factors.iter().map(move |factor| {
-                let FactorSource::Builtin { metric_key } = &factor.source else {
-                    panic!("{} is a built-in metric", factor.id);
-                };
-                (
-                    pillar.id.as_str(),
-                    metric_key.as_str(),
-                    factor.direction,
-                    factor.weight,
-                )
-            })
-        })
-        .collect();
-
-    assert_eq!(
-        factors,
-        [
-            (
-                "delivery",
-                "tasks.closed_task",
-                Direction::HigherIsBetter,
-                34
-            ),
-            (
-                "delivery",
-                "tasks.bugs_fixed",
-                Direction::HigherIsBetter,
-                33
-            ),
-            (
-                "delivery",
-                "git.default_branch_prs_merged",
-                Direction::HigherIsBetter,
-                33
-            ),
-            (
-                "quality",
-                "git.default_branch_merge_rate",
-                Direction::HigherIsBetter,
-                25
-            ),
-            (
-                "quality",
-                "tasks.stale_in_progress",
-                Direction::LowerIsBetter,
-                25
-            ),
-            ("quality", "tasks.reopen_rate", Direction::LowerIsBetter, 50),
-            (
-                "engagement",
-                "git.reviews_performed",
-                Direction::HigherIsBetter,
-                40
-            ),
-            (
-                "engagement",
-                "git.pr_comments_on_others",
-                Direction::HigherIsBetter,
-                50
-            ),
-            (
-                "engagement",
-                "tasks.logged_hours",
-                Direction::HigherIsBetter,
-                5
-            ),
-            ("engagement", "ai.active_days", Direction::HigherIsBetter, 5),
-        ]
-    );
-}
-
-#[test]
-fn a_config_rejects_weights_that_do_not_sum_to_100() {
-    let mut config = one_factor(2, 100);
-    config.pillars[0].weight = 40;
-    let value = serde_json::to_value(config).unwrap_or_default();
-
-    let Err(error) = ScoringConfig::parse(value) else {
-        panic!("the config should be refused");
-    };
-
-    assert!(
-        error.to_string().contains("pillar weights"),
-        "should name the weights: {error}"
-    );
-}
-
-#[test]
-fn a_missing_factor_is_not_stored_as_zero() {
-    let config = one_factor(2, 100);
-    let roster = vec![
-        RosterPerson {
-            id: "a".to_owned(),
-            name: "Ada".to_owned(),
+fn metric(id: &str, key: &str, better: Better, weight: u16) -> MetricEntry {
+    MetricEntry {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        unit: None,
+        weight,
+        better,
+        source: MetricSource::Builtin {
+            metric_key: key.to_owned(),
         },
-        RosterPerson {
-            id: "b".to_owned(),
-            name: "  ".to_owned(),
-        },
-    ];
-    let values = vec![RawValue {
-        person: "a".to_owned(),
-        key: "builtin:git.commits".to_owned(),
-        value: 4.0,
-    }];
-
-    let people = assemble(&config, &roster, &values);
-
-    assert_eq!(people[0].factors.get("value"), Some(&4.0));
-    assert!(
-        !people[1].factors.contains_key("value"),
-        "a gap stays a gap"
-    );
-    assert_eq!(people[1].name, "b");
-}
-
-#[test]
-fn a_personal_metric_is_a_factor() {
-    let mut config = one_factor(2, 100);
-    config.pillars[0].factors[0].source = FactorSource::Personal {
-        metric_id: "lines".to_owned(),
-    };
-    let roster = vec![RosterPerson {
-        id: "a".to_owned(),
-        name: "Ada".to_owned(),
-    }];
-    let values = vec![RawValue {
-        person: "a".to_owned(),
-        key: "personal:lines".to_owned(),
-        value: 12.0,
-    }];
-
-    let people = assemble(&config, &roster, &values);
-
-    assert_eq!(people[0].factors.get("value"), Some(&12.0));
-}
-
-#[test]
-fn the_default_config_shows_no_context_metric() {
-    assert!(super::default_config().context.is_empty());
-}
-
-#[test]
-fn the_default_config_labels_percent_factors_with_a_percent_sign() {
-    let config = super::default_config();
-    let units: BTreeMap<&str, Option<&str>> = config
-        .pillars
-        .iter()
-        .flat_map(|pillar| &pillar.factors)
-        .map(|factor| (factor.id.as_str(), factor.unit.as_deref()))
-        .collect();
-
-    for id in ["merge_rate", "reopened"] {
-        assert_eq!(units.get(id), Some(&Some("%")), "{id}");
     }
 }
 
-#[test]
-fn the_default_config_is_scoring_version_2_0() {
-    let config = super::default_config();
-
-    assert_eq!(config.scoring_version.as_deref(), Some("2.0"));
-    assert_eq!(config.label(), "2.0");
-}
-
-#[test]
-fn a_scoring_version_is_trimmed() {
-    let mut config = one_factor(2, 100);
-    config.scoring_version = Some("  2.1 ".to_owned());
-
-    let Ok(parsed) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
-        panic!("the config should be accepted");
-    };
-
-    assert_eq!(parsed.scoring_version.as_deref(), Some("2.1"));
-}
-
-#[test]
-fn a_blank_scoring_version_is_refused() {
-    let mut config = one_factor(2, 100);
-    config.scoring_version = Some("   ".to_owned());
-
-    let Err(error) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
-        panic!("the config should be refused");
-    };
-
-    assert!(error.to_string().contains("scoring_version"), "{error}");
-}
-
-#[test]
-fn a_scoring_version_over_24_characters_is_refused() {
-    let mut config = one_factor(2, 100);
-    config.scoring_version = Some("v".repeat(25));
-
-    let Err(error) = ScoringConfig::parse(serde_json::to_value(config).unwrap_or_default()) else {
-        panic!("the config should be refused");
-    };
-
-    assert!(error.to_string().contains("scoring_version"), "{error}");
-}
-
-#[test]
-fn a_config_without_a_scoring_version_still_parses() {
-    let mut value = serde_json::to_value(one_factor(2, 100)).unwrap_or_default();
-    if let Some(object) = value.as_object_mut() {
-        object.remove("scoring_version");
+fn pillar(id: &str, weight: u16, metrics: Vec<MetricEntry>) -> Pillar {
+    Pillar {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        weight,
+        metrics,
     }
-
-    let Ok(parsed) = ScoringConfig::parse(value) else {
-        panic!("an older config should still parse");
-    };
-
-    assert_eq!(parsed.scoring_version, None);
-    assert_eq!(parsed.label(), "1.0");
 }
 
-fn two_people() -> Vec<InputPerson> {
+fn two_bands() -> Vec<Band> {
     vec![
-        person("a", &[("value", 1.0)]),
-        person("b", &[("value", 2.0)]),
+        Band {
+            name: "Building".to_owned(),
+            from: 0,
+            to: 49,
+        },
+        Band {
+            name: "Strong".to_owned(),
+            from: 50,
+            to: 100,
+        },
     ]
 }
 
-#[test]
-fn a_report_carries_the_scoring_version_and_the_clip_limits() {
-    let mut config = one_factor(2, 90);
-    config.scoring_version = Some("2.0".to_owned());
-
-    let report = score(&config, &two_people(), &[]);
-
-    assert_eq!(report.scoring_version, "2.0");
-    assert_eq!(report.winsor_low, Some(0));
-    assert_eq!(report.winsor_high, Some(90));
-}
-
-#[test]
-fn a_factor_score_carries_its_weight_and_direction() {
-    let config = one_factor(2, 100);
-
-    let report = score(&config, &two_people(), &[]);
-
-    let factor = &report.people[0].pillars[0].factors[0];
-    assert_eq!(factor.weight, Some(100));
-    assert_eq!(factor.direction, Some(Direction::HigherIsBetter));
-}
-
-#[test]
-fn a_stored_report_without_the_new_fields_still_reads() {
-    let report = score(&one_factor(2, 100), &two_people(), &[]);
-    let mut value = serde_json::to_value(&report).unwrap_or_default();
-    if let Some(object) = value.as_object_mut() {
-        object.remove("scoring_version");
-        object.remove("winsor_low");
-        object.remove("winsor_high");
+fn formula_of(pillars: Vec<Pillar>) -> Formula {
+    Formula {
+        id: FORMULA_ID.to_owned(),
+        version: "2.0".to_owned(),
+        show_ranks: true,
+        bands: two_bands(),
+        pillars,
     }
-    if let Some(factor) = value["people"][0]["pillars"][0]["factors"][0].as_object_mut() {
-        factor.remove("weight");
-        factor.remove("direction");
-    }
-
-    let Ok(read) = serde_json::from_value::<super::calculate::Report>(value) else {
-        panic!("an older run should still read");
-    };
-
-    assert_eq!(read.scoring_version, "1.0");
-    assert_eq!(read.winsor_low, None);
-    assert_eq!(read.people[0].pillars[0].factors[0].weight, None);
-    assert_eq!(read.people[0].pillars[0].factors[0].direction, None);
 }
 
-#[test]
-fn a_context_ratio_stays_out_of_the_factors() {
-    let mut config = one_factor(2, 100);
-    config.context.push(ContextMetric {
-        id: "ai_leverage".to_owned(),
-        label: "AI leverage".to_owned(),
-        description: "Share of assisted pull requests.".to_owned(),
-        format: ValueFormat::Percent,
-        source: ContextSource::Ratio {
-            numerator: FactorSource::Builtin {
-                metric_key: "ai.prs_with_assistant".to_owned(),
-            },
-            denominator: FactorSource::Builtin {
-                metric_key: "ai.prs_total".to_owned(),
-            },
-        },
-    });
-    let roster = vec![RosterPerson {
-        id: "a".to_owned(),
-        name: "Ada".to_owned(),
-    }];
-    let values = vec![
-        RawValue {
-            person: "a".to_owned(),
-            key: "builtin:git.commits".to_owned(),
-            value: 3.0,
-        },
-        RawValue {
-            person: "a".to_owned(),
-            key: "builtin:ai.prs_with_assistant".to_owned(),
-            value: 1.0,
-        },
-        RawValue {
-            person: "a".to_owned(),
-            key: "builtin:ai.prs_total".to_owned(),
-            value: 4.0,
-        },
-    ];
-
-    let people = assemble(&config, &roster, &values);
-
-    assert_eq!(people[0].context.get("ai_leverage"), Some(&25.0));
-    assert!(!people[0].factors.contains_key("ai_leverage"));
+fn one_metric(better: Better) -> Formula {
+    formula_of(vec![pillar(
+        PILLAR_A,
+        100,
+        vec![metric(METRIC_A, "git.merged", better, 100)],
+    )])
 }
 
-#[test]
-fn someone_below_the_sample_floor_is_not_ranked() {
-    let config = one_factor(2, 100);
-    let now = vec![
-        person("a", &[("value", 10.0)]),
-        person("b", &[("value", 30.0)]),
-        person("thin", &[]),
-    ];
+fn two_metrics() -> Formula {
+    formula_of(vec![pillar(
+        PILLAR_A,
+        100,
+        vec![
+            metric(METRIC_A, "git.merged", Better::More, 50),
+            metric(METRIC_B, "git.reviews", Better::More, 50),
+        ],
+    )])
+}
 
-    let report = score(&config, &now, &[]);
-    let thin = report
+fn score_of(report: &super::calculate::Report, id: &str) -> i32 {
+    report
         .people
         .iter()
-        .find(|item| item.id == "thin")
-        .unwrap_or_else(|| panic!("thin is listed"));
+        .find(|person| person.id == id)
+        .and_then(|person| person.score)
+        .unwrap_or_else(|| panic!("{id} has a score: {report:?}"))
+}
 
-    assert!(!thin.scored, "a person with no factor is not scored");
-    assert!(thin.rank.is_none());
-    assert_eq!(report.scored, 2);
-    assert!(report.median.is_some());
+fn rule(field: Option<&str>, cases: Vec<RoleCase>, default_role: Option<Uuid>) -> MainRoleRule {
+    MainRoleRule {
+        id: Uuid::nil(),
+        source: Some("bamboohr".to_owned()),
+        field: field.map(str::to_owned),
+        cases,
+        default_role_id: default_role,
+    }
+}
+
+fn case(pattern: &str, role: Uuid) -> RoleCase {
+    RoleCase {
+        regex: pattern.to_owned(),
+        role_id: role,
+    }
+}
+
+fn field(person: &str, value: Option<&str>) -> PersonField {
+    PersonField {
+        person_id: person.to_owned(),
+        value: value.map(str::to_owned),
+    }
+}
+
+fn admin(person: &str, role: Option<Uuid>) -> AdminMain {
+    AdminMain {
+        person_id: person.to_owned(),
+        role_id: role,
+    }
+}
+
+fn resolved_of(
+    people: &[PersonField],
+    rule: &MainRoleRule,
+    admin: &[AdminMain],
+) -> Vec<ResolvedMain> {
+    let Ok(resolved) = resolve_main_roles(rule, people, admin) else {
+        panic!("the rule is valid");
+    };
+    resolved
+}
+
+fn role_of(resolved: &[ResolvedMain], person: &str) -> Option<Uuid> {
+    resolved
+        .iter()
+        .find(|item| item.person_id == person)
+        .and_then(|item| item.role_id)
+}
+
+fn open_main<'a>(rows: &'a [PersonRole], person: &str) -> Vec<&'a PersonRole> {
+    rows.iter()
+        .filter(|row| {
+            row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none()
+        })
+        .collect()
 }
 
 #[test]
-fn an_outlier_does_not_outrank_the_next_person_once_winsorized() {
-    let config = one_factor(2, 50);
-    let now = vec![
-        person("a", &[("value", 1.0)]),
-        person("b", &[("value", 2.0)]),
-        person("c", &[("value", 3.0)]),
-        person("d", &[("value", 4.0)]),
-        person("outlier", &[("value", 1000.0)]),
-    ];
+fn an_admin_assignment_wins_over_a_regex_case() {
+    let cases = vec![case("lead", MANAGER_ROLE_ID)];
+    let people = vec![field("ada", Some("Team Lead"))];
+    let resolved = resolved_of(
+        &people,
+        &rule(Some("job_title"), cases, None),
+        &[admin("ada", Some(IC_ROLE_ID))],
+    );
 
-    let report = score(&config, &now, &[]);
-    let score_of = |id: &str| {
-        report
-            .people
-            .iter()
-            .find(|item| item.id == id)
-            .and_then(|item| item.score)
-            .unwrap_or_else(|| panic!("{id} is scored"))
+    assert_eq!(role_of(&resolved, "ada"), Some(IC_ROLE_ID));
+    assert_eq!(resolved[0].source, Some(RoleSource::Admin));
+}
+
+#[test]
+fn the_first_matching_case_wins() {
+    let cases = vec![case("lead", MANAGER_ROLE_ID), case(".*", IC_ROLE_ID)];
+    let people = vec![field("ada", Some("Team Lead"))];
+    let resolved = resolved_of(&people, &rule(Some("job_title"), cases, None), &[]);
+
+    assert_eq!(role_of(&resolved, "ada"), Some(MANAGER_ROLE_ID));
+}
+
+#[test]
+fn a_role_match_ignores_letter_case() {
+    let cases = vec![case("lead", MANAGER_ROLE_ID)];
+    let people = vec![
+        field("ada", Some("Team Lead")),
+        field("bea", Some("LEAD")),
+        field("cam", Some("lead")),
+    ];
+    let resolved = resolved_of(&people, &rule(Some("job_title"), cases, None), &[]);
+
+    for person in ["ada", "bea", "cam"] {
+        assert_eq!(
+            role_of(&resolved, person),
+            Some(MANAGER_ROLE_ID),
+            "{person}"
+        );
+    }
+}
+
+#[test]
+fn no_match_and_no_default_gives_no_main_role() {
+    let cases = vec![case("lead", MANAGER_ROLE_ID)];
+    let people = vec![field("ada", Some("Engineer"))];
+    let resolved = resolved_of(&people, &rule(Some("job_title"), cases, None), &[]);
+
+    assert_eq!(role_of(&resolved, "ada"), None);
+    assert_eq!(resolved[0].source, None);
+}
+
+#[test]
+fn no_field_and_a_default_gives_that_role_to_each_person() {
+    let people = vec![field("ada", Some("Team Lead")), field("bea", None)];
+    let resolved = resolved_of(
+        &people,
+        &rule(None, vec![case("lead", MANAGER_ROLE_ID)], Some(IC_ROLE_ID)),
+        &[],
+    );
+
+    assert_eq!(role_of(&resolved, "ada"), Some(IC_ROLE_ID));
+    assert_eq!(resolved[0].source, Some(RoleSource::Default));
+    assert_eq!(role_of(&resolved, "bea"), Some(IC_ROLE_ID));
+}
+
+#[test]
+fn an_invalid_regex_is_refused() {
+    let mut broken = rule(Some("job_title"), vec![case("(", MANAGER_ROLE_ID)], None);
+    let error = normalize_rule(&mut broken);
+    let Err(super::roles::RuleError::InvalidRegex { case: index }) = error else {
+        panic!("an open group is refused: {error:?}");
+    };
+    assert_eq!(index, 1);
+
+    let mut empty = rule(Some("job_title"), vec![case("  ", IC_ROLE_ID)], None);
+    assert!(matches!(
+        normalize_rule(&mut empty),
+        Err(super::roles::RuleError::EmptyRegex { case: 1 })
+    ));
+}
+
+#[test]
+fn an_admin_no_main_role_wins_over_the_rule_and_the_default() {
+    let cases = vec![case("lead", MANAGER_ROLE_ID)];
+    let people = vec![field("ada", Some("Lead"))];
+    let resolved = resolved_of(
+        &people,
+        &rule(Some("job_title"), cases, Some(IC_ROLE_ID)),
+        &[admin("ada", None)],
+    );
+
+    assert_eq!(role_of(&resolved, "ada"), None);
+    assert_eq!(resolved[0].source, Some(RoleSource::Admin));
+}
+
+#[test]
+fn a_formula_with_uuid_ids_parses_and_the_default_ids_stay_stable() {
+    let formula = default_formula();
+    let Ok(value) = serde_json::to_value(&formula) else {
+        panic!("the default formula encodes");
+    };
+    let Ok(parsed) = Formula::parse(value.clone()) else {
+        panic!("the default formula parses");
     };
 
+    assert_eq!(parsed, formula);
+    assert_eq!(parsed.id, IC_FORMULA_ID.to_string());
+    assert_eq!(manager_formula().id, MANAGER_FORMULA_ID.to_string());
+    assert_eq!(parsed.version, "2.0");
+    assert_eq!(parsed.pillars[0].id, DELIVERY_PILLAR_ID.to_string());
+    assert_eq!(parsed.pillars[1].id, QUALITY_PILLAR_ID.to_string());
+    assert_eq!(parsed.pillars[2].id, ENGAGEMENT_PILLAR_ID.to_string());
+    assert!(parsed.show_ranks);
+    assert_eq!(parsed.bands[0].name, "Building");
+    assert_eq!(parsed.bands[0].from, 0);
+    assert_eq!(parsed.bands[0].to, 29);
+    assert_eq!(parsed.pillars[0].metrics[0].better, Better::More);
+    assert_eq!(parsed.pillars[1].metrics[1].better, Better::Less);
+
+    let mut again = value.clone();
+    again["min_peers"] = json!(4);
+    let Err(error) = Formula::parse(again) else {
+        panic!("min_peers is refused");
+    };
+    assert!(error.to_string().contains("min_peers"), "{error}");
+
+    let mut factors = value;
+    factors["min_factors"] = json!(3);
+    let Err(error) = Formula::parse(factors) else {
+        panic!("min_factors is refused");
+    };
+    assert!(error.to_string().contains("min_factors"), "{error}");
+}
+
+#[test]
+fn a_slug_id_is_refused() {
+    let mut formula = one_metric(Better::More);
+    formula.pillars[0].id = "delivery".to_owned();
+    let Ok(value) = serde_json::to_value(&formula) else {
+        panic!("the formula encodes");
+    };
+    let Err(error) = Formula::parse(value) else {
+        panic!("a slug is not a UUID");
+    };
+    assert!(error.to_string().contains("UUID"), "{error}");
+}
+
+#[test]
+fn the_v1_percentile_keeps_ties_and_the_winsor_clip() {
+    let tied = percentile_of(&[1.0, 1.0, 2.0], 0, 100, 1.0, true);
+    assert!((tied - 100.0 / 3.0).abs() < 1e-9, "{tied}");
+
+    let alone = percentile_of(&[5.0], 5, 95, 5.0, true);
+    assert_eq!(alone.to_bits(), 50.0_f64.to_bits());
+
+    let values = [1.0, 2.0, 3.0, 4.0, 1000.0];
+    let top = percentile_of(&values, 0, 50, 1000.0, true);
+    let next = percentile_of(&values, 0, 50, 4.0, true);
+    assert_eq!(top.to_bits(), next.to_bits());
+}
+
+fn percentile_of(values: &[f64], low: u8, high: u8, raw: f64, higher_is_better: bool) -> f64 {
+    let Some(scale) = Scale::new(values, low, high) else {
+        panic!("a sample has a scale");
+    };
+    scale.percentile(raw, higher_is_better)
+}
+
+#[test]
+fn one_person_in_a_role_scores_100_on_a_value_and_0_with_none() {
+    let formula = one_metric(Better::More);
+    let valued = score(
+        &formula,
+        &[person("ada", &[(METRIC_A, 4.0)])],
+        &[],
+        &HashSet::new(),
+    );
+    assert_eq!(score_of(&valued, "ada"), 100);
     assert_eq!(
-        score_of("outlier"),
-        score_of("d"),
-        "winsor ties the extreme with the next value"
+        valued.people[0].pillars[0].metrics[0].percentile.to_bits(),
+        100.0_f64.to_bits()
+    );
+
+    let empty = score(&formula, &[person("ada", &[])], &[], &HashSet::new());
+    assert_eq!(score_of(&empty, "ada"), 0);
+    assert!(empty.people[0].scored);
+    assert!(empty.people[0].pillars[0].metrics[0].raw.is_none());
+}
+
+#[test]
+fn each_role_uses_only_its_own_people() {
+    let formula = one_metric(Better::More);
+    let people = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 2.0)]),
+        person("cam", &[(METRIC_A, 3.0)]),
+    ];
+    let rows = vec![
+        main_row("ada", Some(IC_ROLE_ID)),
+        main_row("bea", Some(IC_ROLE_ID)),
+        main_row("cam", Some(MANAGER_ROLE_ID)),
+        additional_row("ada", MANAGER_ROLE_ID),
+    ];
+    let reports = score_assigned_roles(
+        &[
+            (IC_ROLE_ID, Some(&formula)),
+            (MANAGER_ROLE_ID, Some(&formula)),
+        ],
+        &people,
+        &[],
+        &rows,
+        &HashSet::new(),
+    );
+
+    let ic = reports.iter().find(|item| item.role_id == IC_ROLE_ID);
+    let manager = reports.iter().find(|item| item.role_id == MANAGER_ROLE_ID);
+    let (Some(ic), Some(manager)) = (ic, manager) else {
+        panic!("both roles have a report");
+    };
+    assert_eq!(score_of(&ic.report, "ada"), 25, "two IC peers");
+    assert_eq!(score_of(&ic.report, "bea"), 75);
+    assert!(ic.report.people.iter().all(|person| person.id != "cam"));
+    assert_eq!(score_of(&manager.report, "ada"), 25, "ada and cam");
+    assert_eq!(score_of(&manager.report, "cam"), 75);
+    assert_ne!(
+        score_of(&ic.report, "ada"),
+        score_of(&manager.report, "cam")
     );
 }
 
 #[test]
-fn shapley_parts_sum_to_the_total_when_only_the_team_moves() {
-    let config = one_factor(2, 100);
+fn a_role_with_no_formula_has_no_report() {
+    let formula = one_metric(Better::More);
+    let people = vec![person("ada", &[(METRIC_A, 1.0)])];
+    let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+    let reports = score_assigned_roles(
+        &[(IC_ROLE_ID, Some(&formula)), (MANAGER_ROLE_ID, None)],
+        &people,
+        &[],
+        &rows,
+        &HashSet::new(),
+    );
+
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].role_id, IC_ROLE_ID);
+}
+
+#[test]
+fn a_person_with_no_main_role_is_not_a_peer() {
+    let formula = one_metric(Better::More);
+    let people = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 1000.0)]),
+    ];
+    let rows = vec![
+        main_row("ada", Some(IC_ROLE_ID)),
+        main_row("bea", None),
+        additional_row("bea", IC_ROLE_ID),
+    ];
+    let reports = score_assigned_roles(
+        &[(IC_ROLE_ID, Some(&formula))],
+        &people,
+        &[],
+        &rows,
+        &HashSet::new(),
+    );
+
+    let report = &reports[0].report;
+    assert_eq!(report.people.len(), 1);
+    assert_eq!(score_of(report, "ada"), 100, "bea is not in the scale");
+    assert!(!peers_of(&rows, IC_ROLE_ID).contains("bea"));
+}
+
+#[test]
+fn a_missing_metric_counts_as_percentile_0_at_full_weight() {
     let now = vec![
-        person("a", &[("value", 15.0)]),
-        person("b", &[("value", 10.0)]),
-        person("c", &[("value", 20.0)]),
-        person("d", &[("value", 100.0)]),
+        person("ada", &[(METRIC_A, 10.0)]),
+        person("bea", &[(METRIC_A, 20.0), (METRIC_B, 30.0)]),
     ];
-    let prior = vec![
-        person("a", &[("value", 15.0)]),
-        person("b", &[("value", 12.0)]),
-        person("c", &[("value", 14.0)]),
-        person("d", &[("value", 16.0)]),
+    let report = score(&two_metrics(), &now, &[], &HashSet::new());
+
+    assert_eq!(score_of(&report, "ada"), 13, "{:?}", report.people[0]);
+    assert_eq!(score_of(&report, "bea"), 63);
+    let ada = &report.people[0].pillars[0].metrics;
+    assert!(ada[1].raw.is_none(), "{ada:?}");
+    assert_eq!(ada[1].percentile.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(ada[1].weight, 50);
+    assert_eq!(report.people[0].pillars[0].points, 13);
+}
+
+#[test]
+fn a_metric_nobody_has_stays_at_0_and_keeps_its_weight() {
+    let now = vec![
+        person("ada", &[(METRIC_A, 10.0)]),
+        person("bea", &[(METRIC_A, 20.0)]),
     ];
+    let report = score(&two_metrics(), &now, &[], &HashSet::new());
 
-    let report = score(&config, &now, &prior);
-    let change = report
-        .people
-        .iter()
-        .find(|item| item.id == "a")
-        .and_then(|item| item.change.as_ref())
-        .unwrap_or_else(|| panic!("a has a change"));
+    assert_eq!(score_of(&report, "ada"), 13);
+    assert_eq!(score_of(&report, "bea"), 38);
+    for person in &report.people {
+        let missing = &person.pillars[0].metrics[1];
+        assert!(missing.raw.is_none(), "{person:?}");
+        assert!(missing.median.is_none(), "{person:?}");
+        assert_eq!(missing.weight, 50);
+    }
+}
 
-    assert_eq!(change.from_you, Some(0), "a did not move: {change:?}");
+#[test]
+fn an_empty_pillar_scores_0_and_keeps_its_weight() {
+    let formula = formula_of(vec![
+        pillar(
+            PILLAR_A,
+            50,
+            vec![metric(METRIC_A, "git.merged", Better::More, 100)],
+        ),
+        pillar(
+            PILLAR_B,
+            50,
+            vec![metric(METRIC_B, "git.reviews", Better::More, 100)],
+        ),
+    ]);
+    let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 2.0)]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+
+    assert_eq!(score_of(&report, "ada"), 13);
+    let ada = report.people.iter().find(|person| person.id == "ada");
+    let Some(ada) = ada else {
+        panic!("ada is scored");
+    };
+    assert_eq!(ada.pillars.len(), 2);
+    assert_eq!(ada.pillars[0].weight, 50);
+    assert_eq!(ada.pillars[1].weight, 50);
+    assert_eq!(ada.pillars[1].points, 0);
     assert_eq!(
-        change.from_you.unwrap_or(0) + change.from_team.unwrap_or(0),
-        change.total,
-        "{change:?}"
+        ada.pillars[0].points + ada.pillars[1].points,
+        ada.score.unwrap_or(0)
     );
 }
 
 #[test]
-fn shapley_parts_sum_to_the_total_when_one_person_moves() {
-    let config = one_factor(2, 100);
+fn a_person_with_no_values_scores_0_under_the_default_formula() {
+    let formula = default_formula();
+    let first = formula.pillars[0].metrics[0].id.clone();
+    let second = formula.pillars[0].metrics[1].id.clone();
     let now = vec![
-        person("a", &[("value", 30.0)]),
-        person("b", &[("value", 10.0)]),
-        person("c", &[("value", 20.0)]),
-        person("d", &[("value", 40.0)]),
+        person("none", &[]),
+        person("one", &[(&first, 5.0)]),
+        person("two", &[(&first, 5.0), (&second, 5.0)]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+
+    assert_eq!(report.scored, 3);
+    assert_eq!(score_of(&report, "none"), 0);
+    assert!(score_of(&report, "one") > 0);
+    assert!(score_of(&report, "two") > 0);
+    assert!(report.people.iter().all(|person| person.scored));
+}
+
+#[test]
+fn a_missing_value_is_not_a_real_zero() {
+    for better in [Better::More, Better::Less] {
+        let now = vec![
+            person("zero", &[(METRIC_A, 0.0)]),
+            person("gap", &[]),
+            person("high", &[(METRIC_A, 10.0)]),
+        ];
+        let report = score(&one_metric(better), &now, &[], &HashSet::new());
+        let row = |id: &str| {
+            report
+                .people
+                .iter()
+                .find(|person| person.id == id)
+                .unwrap_or_else(|| panic!("{id} for {better:?}"))
+        };
+        let zero = row("zero");
+        let gap = row("gap");
+        assert_eq!(zero.pillars[0].metrics[0].raw, Some(0.0), "{better:?}");
+        assert!(gap.pillars[0].metrics[0].raw.is_none(), "{better:?}");
+        assert_ne!(
+            zero.pillars[0].metrics[0].percentile.to_bits(),
+            gap.pillars[0].metrics[0].percentile.to_bits(),
+            "{better:?}"
+        );
+        assert_ne!(zero.score, gap.score, "{better:?}");
+    }
+}
+
+#[test]
+fn the_median_ignores_people_with_no_value() {
+    let now = vec![
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("gap", &[]),
+        person("cam", &[(METRIC_A, 5.0)]),
+    ];
+    let report = score(&one_metric(Better::More), &now, &[], &HashSet::new());
+    let gap = report.people.iter().find(|person| person.id == "gap");
+    let Some(gap) = gap else {
+        panic!("gap is scored");
+    };
+    let median = gap.pillars[0].metrics[0].median;
+    let Some(median) = median else {
+        panic!("the two real values have a median: {gap:?}");
+    };
+    assert_eq!(median.to_bits(), 3.0_f64.to_bits());
+}
+
+#[test]
+fn pillar_points_sum_to_the_score() {
+    let formula = formula_of(vec![
+        pillar(
+            PILLAR_A,
+            34,
+            vec![metric(METRIC_A, "git.merged", Better::More, 100)],
+        ),
+        pillar(
+            PILLAR_B,
+            66,
+            vec![metric(METRIC_B, "git.reviews", Better::More, 100)],
+        ),
+    ]);
+    let now = vec![
+        person("ada", &[(METRIC_A, 1.0), (METRIC_B, 4.0)]),
+        person("bea", &[(METRIC_A, 3.0), (METRIC_B, 2.0)]),
+        person("cam", &[(METRIC_A, 8.0)]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+
+    for person in &report.people {
+        let points: i32 = person.pillars.iter().map(|pillar| pillar.points).sum();
+        assert_eq!(Some(points), person.score, "{}", person.id);
+    }
+}
+
+#[test]
+fn the_same_role_keeps_valid_from_and_a_return_opens_a_third_row() {
+    let ic = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(IC_ROLE_ID),
+        source: Some(RoleSource::Rule),
+    };
+    let manager = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(MANAGER_ROLE_ID),
+        source: Some(RoleSource::Rule),
+    };
+    let first = day(2026, 1, 1);
+    let later = day(2026, 3, 1);
+    let rows = apply_main_resolution(&[], &ic, first);
+    let kept = apply_main_resolution(&rows, &ic, later);
+    assert_eq!(open_main(&kept, "ada").len(), 1);
+    assert_eq!(open_main(&kept, "ada")[0].valid_from, None);
+
+    let changed = apply_main_resolution(&kept, &manager, day(2026, 4, 1));
+    assert_eq!(changed.len(), 2);
+    assert_eq!(open_main(&changed, "ada")[0].role_id, Some(MANAGER_ROLE_ID));
+    assert_eq!(
+        open_main(&changed, "ada")[0].valid_from,
+        Some(day(2026, 4, 1))
+    );
+
+    let returned = apply_main_resolution(&changed, &ic, day(2026, 5, 1));
+    let mains: Vec<_> = returned
+        .iter()
+        .filter(|row| row.kind == RoleKind::Main)
+        .collect();
+    assert_eq!(mains.len(), 3, "A to B to A");
+    assert_eq!(
+        open_main(&returned, "ada")[0].valid_from,
+        Some(day(2026, 5, 1))
+    );
+}
+
+#[test]
+fn a_removal_and_a_re_entry_use_the_calculation_date() {
+    let ic = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(IC_ROLE_ID),
+        source: Some(RoleSource::Rule),
+    };
+    let gone = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: None,
+        source: None,
+    };
+    let rows = apply_main_resolution(&[], &ic, day(2026, 1, 1));
+    let removed = apply_main_resolution(&rows, &gone, day(2026, 6, 1));
+    assert!(open_main(&removed, "ada").is_empty());
+    assert_eq!(removed[0].valid_to, Some(day(2026, 6, 1)));
+
+    let back = apply_main_resolution(&removed, &ic, day(2026, 7, 2));
+    assert_eq!(open_main(&back, "ada")[0].valid_from, Some(day(2026, 7, 2)));
+
+    let window = day(2026, 6, 1);
+    assert!(!change_allowed(Some(day(2026, 6, 2)), window));
+    assert!(change_allowed(Some(window), window));
+    assert!(change_allowed(None, window));
+}
+
+#[test]
+fn a_new_role_inside_the_window_has_no_previous_score() {
+    let formula = one_metric(Better::More);
+    let now = vec![
+        person("ada", &[(METRIC_A, 3.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
     ];
     let prior = vec![
-        person("a", &[("value", 10.0)]),
-        person("b", &[("value", 10.0)]),
-        person("c", &[("value", 20.0)]),
-        person("d", &[("value", 40.0)]),
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
     ];
+    let mut fresh = HashSet::new();
+    fresh.insert("ada".to_owned());
+    let report = score(&formula, &now, &prior, &fresh);
+    let ada = report.people.iter().find(|person| person.id == "ada");
+    let bea = report.people.iter().find(|person| person.id == "bea");
+    let (Some(ada), Some(bea)) = (ada, bea) else {
+        panic!("both people are scored");
+    };
+    assert!(ada.change.is_none(), "{ada:?}");
+    assert!(bea.change.is_some(), "{bea:?}");
+}
 
-    let report = score(&config, &now, &prior);
-    for item in &report.people {
-        let Some(change) = &item.change else {
-            continue;
+#[test]
+fn the_change_parts_sum_to_the_total() {
+    let formula = one_metric(Better::More);
+    let now = vec![
+        person("ada", &[(METRIC_A, 15.0)]),
+        person("bea", &[(METRIC_A, 10.0)]),
+        person("cam", &[(METRIC_A, 20.0)]),
+        person("dee", &[(METRIC_A, 100.0)]),
+    ];
+    let prior = vec![
+        person("ada", &[(METRIC_A, 15.0)]),
+        person("bea", &[(METRIC_A, 12.0)]),
+        person("cam", &[(METRIC_A, 14.0)]),
+        person("dee", &[(METRIC_A, 16.0)]),
+    ];
+    let steady = score(&formula, &now, &prior, &HashSet::new());
+    let ada = steady
+        .people
+        .iter()
+        .find(|person| person.id == "ada")
+        .and_then(|person| person.change.as_ref());
+    let Some(ada) = ada else {
+        panic!("ada has a change");
+    };
+    assert_eq!(
+        ada.from_this_person.unwrap_or(0) + ada.from_peers.unwrap_or(0),
+        ada.total,
+        "{ada:?}"
+    );
+
+    let moved_now = vec![
+        person("ada", &[(METRIC_A, 30.0)]),
+        person("bea", &[(METRIC_A, 10.0)]),
+        person("cam", &[(METRIC_A, 20.0)]),
+        person("dee", &[(METRIC_A, 40.0)]),
+    ];
+    let still = vec![
+        person("ada", &[(METRIC_A, 10.0)]),
+        person("bea", &[(METRIC_A, 10.0)]),
+        person("cam", &[(METRIC_A, 20.0)]),
+        person("dee", &[(METRIC_A, 40.0)]),
+    ];
+    let moved = score(&formula, &moved_now, &still, &HashSet::new());
+    for person in &moved.people {
+        let Some(change) = &person.change else {
+            panic!("{} has a change", person.id);
         };
         assert_eq!(
-            change.from_you.unwrap_or(0) + change.from_team.unwrap_or(0),
+            change.from_this_person.unwrap_or(0) + change.from_peers.unwrap_or(0),
             change.total,
             "{} {change:?}",
-            item.id
-        );
-    }
-    let ada = report
-        .people
-        .iter()
-        .find(|item| item.id == "a")
-        .and_then(|item| item.change.as_ref())
-        .unwrap_or_else(|| panic!("a changed"));
-    assert_ne!(ada.from_you, Some(0), "a moved: {ada:?}");
-}
-
-#[test]
-fn a_lower_is_better_factor_ranks_the_smaller_value_higher() {
-    let mut config = one_factor(2, 100);
-    config.pillars[0].factors[0].direction = Direction::LowerIsBetter;
-    let now = vec![
-        person("low", &[("value", 1.0)]),
-        person("high", &[("value", 9.0)]),
-    ];
-
-    let report = score(&config, &now, &[]);
-    let rank = |id: &str| {
-        report
-            .people
-            .iter()
-            .find(|item| item.id == id)
-            .and_then(|item| item.rank)
-    };
-
-    assert!(rank("low") < rank("high"), "{:?}", report.people);
-}
-
-#[test]
-fn the_person_ahead_names_the_pillar_gap() {
-    let config = one_factor(2, 100);
-    let now = vec![
-        person("low", &[("value", 1.0)]),
-        person("high", &[("value", 9.0)]),
-    ];
-
-    let report = score(&config, &now, &[]);
-    let behind = report
-        .people
-        .iter()
-        .find(|item| item.id == "low")
-        .and_then(|item| item.ahead.as_ref())
-        .unwrap_or_else(|| panic!("low has someone ahead"));
-
-    assert_eq!(behind.person_id, "high");
-    assert!(behind.gap > 0);
-    assert_eq!(behind.pillar_id, "only");
-}
-
-#[test]
-fn unknown_config_fields_are_refused() {
-    let Err(error) = ScoringConfig::parse(json!({"extra": true})) else {
-        panic!("the config should be refused");
-    };
-
-    assert!(error.to_string().contains("not valid"), "{error}");
-}
-
-#[test]
-fn a_band_starts_below_100() {
-    for start in [100, 101, 255] {
-        let mut config = one_factor(2, 100);
-        config.bands[3].min = start;
-        let Ok(encoded) = serde_json::to_value(&config) else {
-            panic!("config encodes");
-        };
-
-        let Err(error) = ScoringConfig::parse(encoded) else {
-            panic!("a band that starts at {start} should be refused");
-        };
-
-        assert!(
-            error.to_string().contains("below 100"),
-            "should name the bound: {error}"
+            person.id
         );
     }
 }
 
 #[test]
-fn winsor_bounds_stay_inside_0_to_100_and_keep_a_span() {
-    for (low, high) in [(0, 100), (5, 95), (0, 50)] {
-        let mut config = one_factor(2, high);
-        config.winsor_low = low;
-        let Ok(encoded) = serde_json::to_value(&config) else {
-            panic!("config encodes");
-        };
-        assert!(
-            ScoringConfig::parse(encoded).is_ok(),
-            "should accept: {low} {high}"
-        );
-    }
-    for (low, high) in [(5, 101), (0, 255), (60, 100), (100, 100)] {
-        let mut config = one_factor(2, high);
-        config.winsor_low = low;
-        let Ok(encoded) = serde_json::to_value(&config) else {
-            panic!("config encodes");
-        };
-        assert!(
-            ScoringConfig::parse(encoded).is_err(),
-            "should reject: {low} {high}"
-        );
-    }
-}
-
-#[test]
-fn tied_scores_share_a_rank_and_nobody_is_behind_by_zero() {
-    let config = one_factor(2, 100);
-    let now = vec![
-        person("low", &[("value", 1.0)]),
-        person("tie_a", &[("value", 5.0)]),
-        person("tie_b", &[("value", 5.0)]),
-    ];
-    let report = score(&config, &now, &[]);
-    let of = |id: &str| {
-        report
-            .people
-            .iter()
-            .find(|item| item.id == id)
-            .unwrap_or_else(|| panic!("{id} is present"))
-    };
-    assert_eq!(of("tie_a").rank, of("tie_b").rank);
-    assert_eq!(of("tie_a").rank, Some(1));
-    assert!(of("tie_a").ahead.is_none());
-    assert!(of("tie_b").ahead.is_none());
-    let Some(behind) = of("low").ahead.as_ref() else {
-        panic!("low has someone ahead");
-    };
-    assert!(behind.gap > 0, "{behind:?}");
-}
-
-#[test]
-fn the_score_is_one_rounding_of_the_unrounded_pillars() {
-    let config = ScoringConfig {
-        pillars: (0..4)
-            .map(|index| Pillar {
-                id: format!("p{index}"),
-                label: format!("P{index}"),
-                weight: 25,
-                factors: vec![Factor {
-                    id: format!("f{index}"),
-                    label: format!("F{index}"),
-                    source: FactorSource::Builtin {
-                        metric_key: format!("git.factor_{index}"),
-                    },
-                    direction: Direction::HigherIsBetter,
-                    weight: 100,
-                    unit: None,
-                }],
-            })
-            .collect(),
-        ..one_factor(2, 100)
-    };
-    let now = vec![
-        person("low", &[("f0", 1.0), ("f1", 1.0), ("f2", 1.0), ("f3", 1.0)]),
-        person(
-            "high",
-            &[("f0", 2.0), ("f1", 2.0), ("f2", 2.0), ("f3", 2.0)],
-        ),
-    ];
-    let report = score(&config, &now, &[]);
-    let Some(high) = report.people.iter().find(|item| item.id == "high") else {
-        panic!("high is scored");
-    };
-    let points: i32 = high.pillars.iter().map(|pillar| pillar.points).sum();
-    assert_eq!(high.score, Some(75), "{high:?}");
-    assert_eq!(points, 75, "{high:?}");
-    assert_eq!(high.band_id.as_deref(), Some("strong"));
-}
-
-#[test]
-fn a_caller_who_cannot_see_everyone_does_not_get_the_org_split() {
-    let config = one_factor(2, 100);
-    let now = vec![
-        person("a", &[("value", 1.0)]),
-        person("b", &[("value", 2.0)]),
-        person("c", &[("value", 3.0)]),
-    ];
-    let prior = vec![
-        person("a", &[("value", 1.0)]),
-        person("b", &[("value", 1.0)]),
-        person("c", &[("value", 1.0)]),
-    ];
-    let report = score(&config, &now, &prior);
-    let visible = ["a".to_owned(), "b".to_owned()].into_iter().collect();
-    let viewed = view_for(&report, &visible);
-    assert_eq!(viewed.scored, 2);
-    assert_eq!(viewed.people.len(), 2);
-    let Some(bee) = viewed.people.iter().find(|item| item.id == "b") else {
-        panic!("b is visible");
-    };
-    let Some(change) = bee.change.as_ref() else {
-        panic!("b has a change");
-    };
-    assert!(change.from_team.is_none(), "{change:?}");
-    assert!(change.from_you.is_none(), "{change:?}");
-    assert!(viewed.people.iter().all(|person| {
-        person
-            .ahead
-            .as_ref()
-            .is_none_or(|ahead| ahead.person_id != "c")
-    }));
-}
-
-#[test]
-fn an_unscored_hidden_person_does_not_hide_the_change_split() {
-    let config = one_factor(2, 100);
+fn a_hidden_peer_hides_both_change_parts() {
+    let formula = one_metric(Better::More);
     let mut now = Vec::new();
     let mut prior = Vec::new();
-    for index in 0..23 {
-        let id = format!("s{index:02}");
-        now.push(person(&id, &[("value", f64::from(index + 1))]));
-        prior.push(person(&id, &[("value", 1.0)]));
-    }
     for index in 0..3 {
-        let id = format!("u{index}");
-        now.push(person(&id, &[]));
-        prior.push(person(&id, &[]));
+        let id = format!("s{index}");
+        now.push(person(&id, &[(METRIC_A, f64::from(index + 1))]));
+        prior.push(person(&id, &[(METRIC_A, 1.0)]));
     }
-    let report = score(&config, &now, &prior);
-    assert_eq!(report.people.len(), 26);
-    assert_eq!(report.scored, 23);
-
-    let mut visible: std::collections::HashSet<String> =
-        (0..23).map(|index| format!("s{index:02}")).collect();
-    visible.insert("u0".to_owned());
-    visible.insert("u1".to_owned());
+    let report = score(&formula, &now, &prior, &HashSet::new());
+    let visible = ["s0".to_owned(), "s1".to_owned()].into_iter().collect();
     let viewed = view_for(&report, &visible);
-    assert_eq!(viewed.people.len(), 25);
-    assert_eq!(viewed.scored, 23);
-    let Some(person) = viewed.people.iter().find(|item| item.id == "s01") else {
-        panic!("s01 is visible");
+    let bee = viewed.people.iter().find(|person| person.id == "s1");
+    let Some(change) = bee.and_then(|person| person.change.as_ref()) else {
+        panic!("s1 has a change");
     };
-    let Some(change) = person.change.as_ref() else {
-        panic!("s01 has a change");
-    };
-    assert!(change.from_you.is_some(), "{change:?}");
-    assert!(change.from_team.is_some(), "{change:?}");
+    assert!(change.from_peers.is_none(), "{change:?}");
+    assert!(change.from_this_person.is_none(), "{change:?}");
+    assert_eq!(change.total, change.now - change.was);
 
-    visible.remove("s00");
-    let hidden_scored = view_for(&report, &visible);
-    let Some(person) = hidden_scored.people.iter().find(|item| item.id == "s01") else {
-        panic!("s01 is still visible");
-    };
-    let Some(change) = person.change.as_ref() else {
-        panic!("s01 still has a change");
-    };
-    assert!(change.from_you.is_none(), "{change:?}");
-    assert!(change.from_team.is_none(), "{change:?}");
-}
-
-#[test]
-fn a_hidden_person_scored_only_in_the_prior_window_hides_the_change_split() {
-    let config = one_factor(2, 100);
-    let mut now = Vec::new();
-    let mut prior = Vec::new();
-    for index in 0..23 {
-        let id = format!("s{index:02}");
-        now.push(person(&id, &[("value", f64::from(index + 1))]));
-        prior.push(person(&id, &[("value", 1.0)]));
-    }
-    now.push(person("gone", &[]));
-    prior.push(person("gone", &[("value", 50.0)]));
-    let report = score(&config, &now, &prior);
-    assert_eq!(report.scored, 23);
-
-    let visible: std::collections::HashSet<String> =
-        (0..23).map(|index| format!("s{index:02}")).collect();
-    let hidden_scored = view_for(&report, &visible);
-    let Some(person) = hidden_scored.people.iter().find(|item| item.id == "s01") else {
-        panic!("s01 is still visible");
-    };
-    let Some(change) = person.change.as_ref() else {
-        panic!("s01 still has a change");
-    };
-    assert!(change.from_you.is_none(), "{change:?}");
-    assert!(change.from_team.is_none(), "{change:?}");
-}
-
-fn work_and_review() -> ScoringConfig {
-    let pillar = |id: &str, factor: &str| Pillar {
-        id: id.to_owned(),
-        label: id.to_owned(),
-        weight: 50,
-        factors: vec![Factor {
-            id: factor.to_owned(),
-            label: factor.to_owned(),
-            source: FactorSource::Builtin {
-                metric_key: format!("git.{factor}"),
-            },
-            direction: Direction::HigherIsBetter,
-            weight: 100,
-            unit: None,
-        }],
-    };
-    ScoringConfig {
-        pillars: vec![pillar("work", "merged"), pillar("review", "reviews")],
-        ..one_factor(2, 100)
-    }
-}
-
-#[test]
-fn a_person_with_no_value_in_one_pillar_is_scored_on_the_other_pillars() {
-    let now = vec![
-        person("a", &[("merged", 1.0), ("reviews", 1.0)]),
-        person("b", &[("merged", 2.0), ("reviews", 2.0)]),
-        person("no-reviews", &[("merged", 3.0)]),
-        person("d", &[("merged", 4.0), ("reviews", 4.0)]),
-    ];
-
-    let report = score(&work_and_review(), &now, &[]);
-
-    let Some(scored) = report.people.iter().find(|item| item.id == "no-reviews") else {
-        panic!("the person is in the report");
-    };
-    assert!(scored.scored, "{scored:?}");
-    let pillars: Vec<&str> = scored
-        .pillars
+    let mut prior_only = prior.clone();
+    prior_only.push(person("gone", &[(METRIC_A, 50.0)]));
+    let with_prior = score(&formula, &now, &prior_only, &HashSet::new());
+    let all_current: HashSet<String> = now.iter().map(|person| person.id.clone()).collect();
+    let hidden_prior = view_for(&with_prior, &all_current);
+    let hidden = hidden_prior
+        .people
         .iter()
-        .map(|pillar| pillar.id.as_str())
-        .collect();
-    assert_eq!(pillars, ["work"]);
-    assert_eq!(scored.pillars[0].weight, 100);
-    assert_eq!(Some(scored.pillars[0].points), scored.score);
-    assert_eq!(Some(scored.pillars[0].level), scored.score);
-}
-
-#[test]
-fn a_pillar_without_values_for_anyone_does_not_stop_the_run() {
-    let now = vec![
-        person("a", &[("merged", 1.0)]),
-        person("b", &[("merged", 2.0)]),
-        person("c", &[("merged", 3.0)]),
-        person("d", &[("merged", 4.0)]),
-    ];
-
-    let report = score(&work_and_review(), &now, &[]);
-
-    assert_eq!(report.scored, 4);
-}
-
-#[test]
-fn a_config_without_a_label_still_reads_1_0() {
-    let config = ScoringConfig {
-        scoring_version: None,
-        ..one_factor(2, 100)
+        .find(|person| person.id == "s1")
+        .and_then(|person| person.change.as_ref());
+    let Some(hidden) = hidden else {
+        panic!("s1 still has a change");
     };
+    assert!(hidden.from_peers.is_none(), "{hidden:?}");
+    assert!(hidden.from_this_person.is_none(), "{hidden:?}");
+}
 
-    assert_eq!(config.label(), "1.0");
+#[test]
+fn a_hidden_value_does_not_set_the_visible_median() {
+    let formula = one_metric(Better::More);
+    let now = vec![
+        person("hidden", &[(METRIC_A, 10.0)]),
+        person("ada", &[]),
+        person("bea", &[]),
+    ];
+    let report = score(&formula, &now, &[], &HashSet::new());
+    let stored = report
+        .people
+        .iter()
+        .find(|person| person.id == "ada")
+        .and_then(|person| person.pillars[0].metrics[0].median);
+    assert_eq!(stored.map(f64::to_bits), Some(10.0_f64.to_bits()));
+
+    let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
+    let viewed = view_for(&report, &visible);
+    let median = viewed
+        .people
+        .iter()
+        .find(|person| person.id == "ada")
+        .and_then(|person| person.pillars[0].metrics[0].median);
+    assert!(median.is_none(), "{median:?}");
+}
+
+#[test]
+fn deleting_a_role_closes_it_and_blocks_the_rule() {
+    let on = day(2026, 8, 1);
+    let rows = vec![
+        main_row("ada", Some(IC_ROLE_ID)),
+        additional_row("bea", IC_ROLE_ID),
+        main_row("bea", Some(MANAGER_ROLE_ID)),
+    ];
+    let rule = rule(
+        Some("job_title"),
+        vec![case("eng", IC_ROLE_ID), case("lead", MANAGER_ROLE_ID)],
+        Some(IC_ROLE_ID),
+    );
+    let (next, kept) = after_role_deleted(&rows, &rule, IC_ROLE_ID, on);
+
+    assert!(kept.cases.iter().all(|case| case.role_id != IC_ROLE_ID));
+    assert_eq!(kept.default_role_id, None);
+    assert_eq!(open_main(&next, "ada")[0].role_id, None);
+    assert_eq!(open_main(&next, "ada")[0].source, RoleSource::Admin);
+    assert_eq!(open_main(&next, "ada")[0].valid_from, Some(on));
+    assert!(next.iter().any(|row| {
+        row.person_id == "bea" && row.kind == RoleKind::Additional && row.valid_to == Some(on)
+    }));
+    assert_eq!(open_main(&next, "bea")[0].role_id, Some(MANAGER_ROLE_ID));
+
+    let people = vec![field("ada", Some("Engineer"))];
+    let resolved = resolved_of(&people, &kept, &[admin("ada", None)]);
+    assert_eq!(role_of(&resolved, "ada"), None);
+    assert_eq!(resolved[0].source, Some(RoleSource::Admin));
+}
+
+fn main_row(person: &str, role: Option<Uuid>) -> PersonRole {
+    PersonRole {
+        id: Uuid::now_v7(),
+        person_id: person.to_owned(),
+        role_id: role,
+        kind: RoleKind::Main,
+        source: if role.is_some() {
+            RoleSource::Rule
+        } else {
+            RoleSource::Admin
+        },
+        valid_from: None,
+        valid_to: None,
+    }
+}
+
+fn additional_row(person: &str, role: Uuid) -> PersonRole {
+    PersonRole {
+        id: Uuid::now_v7(),
+        person_id: person.to_owned(),
+        role_id: Some(role),
+        kind: RoleKind::Additional,
+        source: RoleSource::Admin,
+        valid_from: None,
+        valid_to: None,
+    }
 }

@@ -1,30 +1,33 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::domain::definition::DefinitionId;
 
 pub(crate) mod assemble;
 pub(crate) mod calculate;
+pub(crate) mod formula;
+pub(crate) mod roles;
+mod scale;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use formula::{
+    IC_FORMULA_ID, IC_ROLE_ID, MANAGER_FORMULA_ID, MANAGER_ROLE_ID, SEED_RULE_ID, default_formula,
+    manager_formula,
+};
+
 const MAX_PILLARS: usize = 8;
-const MAX_FACTORS: usize = 12;
-const MAX_CONTEXT: usize = 8;
+const MAX_METRICS: usize = 12;
 const MAX_BANDS: usize = 8;
 const MAX_LABEL: usize = 80;
-const MAX_NOTES: usize = 500;
 const MAX_UNIT: usize = 24;
-const MAX_SCORING_VERSION: usize = 24;
-const MIN_WINSOR_SPAN: u8 = 50;
-
-pub(crate) const DEFAULT_SCORING_VERSION: &str = "2.0";
-pub(crate) const UNLABELLED_SCORING_VERSION: &str = "1.0";
+const MAX_VERSION: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub(crate) enum ConfigError {
@@ -32,110 +35,58 @@ pub(crate) enum ConfigError {
     Invalid(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ScoringConfig {
-    #[serde(default)]
-    pub(crate) notes: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) scoring_version: Option<String>,
+pub(crate) struct Formula {
+    pub(crate) id: String,
+    pub(crate) version: String,
     pub(crate) show_ranks: bool,
-    pub(crate) normalization: Normalization,
-    pub(crate) decomposition: Decomposition,
-    pub(crate) winsor_low: u8,
-    pub(crate) winsor_high: u8,
-    pub(crate) min_factors: u32,
-    pub(crate) min_peers: u32,
     pub(crate) bands: Vec<Band>,
     pub(crate) pillars: Vec<Pillar>,
-    pub(crate) context: Vec<ContextMetric>,
-}
-
-// INVARIANT: org_relative is the only scale. A score is a winsorised percentile of the tenant.
-// A second scale needs its own variant, its own test, and a stored-config migration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Normalization {
-    OrgRelative,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Decomposition {
-    Shapley,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Band {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) min: u8,
+    pub(crate) name: String,
+    pub(crate) from: u8,
+    pub(crate) to: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pillar {
     pub(crate) id: String,
-    pub(crate) label: String,
+    pub(crate) name: String,
     pub(crate) weight: u16,
-    pub(crate) factors: Vec<Factor>,
+    pub(crate) metrics: Vec<MetricEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Factor {
+pub(crate) struct MetricEntry {
+    #[serde(rename = "metric_id")]
     pub(crate) id: String,
     pub(crate) label: String,
-    pub(crate) source: FactorSource,
-    pub(crate) direction: Direction,
-    pub(crate) weight: u16,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) unit: Option<String>,
+    pub(crate) weight: u16,
+    pub(crate) better: Better,
+    pub(crate) source: MetricSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Better {
+    More,
+    Less,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum FactorSource {
+pub(crate) enum MetricSource {
     Builtin { metric_key: String },
     Personal { metric_id: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(as = ScoringDirection)]
-pub(crate) enum Direction {
-    HigherIsBetter,
-    LowerIsBetter,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ContextMetric {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) description: String,
-    pub(crate) format: ValueFormat,
-    pub(crate) source: ContextSource,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ValueFormat {
-    Number,
-    Percent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum ContextSource {
-    Value {
-        source: FactorSource,
-    },
-    Ratio {
-        numerator: FactorSource,
-        denominator: FactorSource,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,160 +99,93 @@ pub(crate) struct PresetReadings {
 pub(crate) struct InputPerson {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) factors: std::collections::BTreeMap<String, f64>,
-    pub(crate) context: std::collections::BTreeMap<String, f64>,
+    pub(crate) values: BTreeMap<String, f64>,
 }
 
-impl ScoringConfig {
+impl Formula {
     pub(crate) fn parse(value: serde_json::Value) -> Result<Self, ConfigError> {
-        let mut config: Self = serde_json::from_value(value)
-            .map_err(|error| ConfigError::Invalid(format!("the config is not valid: {error}")))?;
-        config.normalize()?;
-        Ok(config)
+        let mut formula: Self = serde_json::from_value(value)
+            .map_err(|error| ConfigError::Invalid(format!("the formula is not valid: {error}")))?;
+        formula.normalize()?;
+        Ok(formula)
     }
 
-    pub(crate) fn label(&self) -> &str {
-        self.scoring_version
-            .as_deref()
-            .unwrap_or(UNLABELLED_SCORING_VERSION)
+    pub(crate) fn version(&self) -> &str {
+        &self.version
     }
 
     fn normalize(&mut self) -> Result<(), ConfigError> {
-        self.notes = trimmed(&self.notes, "notes", MAX_NOTES)?;
-        if let Some(version) = self.scoring_version.take() {
-            let version = trimmed(&version, "scoring_version", MAX_SCORING_VERSION)?;
-            if version.is_empty() {
-                return Err(invalid("scoring_version is empty; omit it instead"));
-            }
-            self.scoring_version = Some(version);
-        }
-        if self.winsor_low > 100
-            || self.winsor_high > 100
-            || self.winsor_low >= self.winsor_high
-            || self.winsor_high.saturating_sub(self.winsor_low) < MIN_WINSOR_SPAN
-        {
-            return Err(invalid(
-                "winsor_low and winsor_high are from 0 to 100, low is below high, and they span at least 50 points",
-            ));
-        }
-        if self.min_peers < 2 {
-            return Err(invalid("min_peers must be at least 2"));
-        }
+        self.id = uuid_id(&self.id, "formula id")?;
+        self.version = version_label(&self.version)?;
+        check_bands(&mut self.bands)?;
+
         if self.pillars.is_empty() || self.pillars.len() > MAX_PILLARS {
             return Err(invalid("name between 1 and 8 pillars"));
         }
-        if self.context.len() > MAX_CONTEXT {
-            return Err(invalid("name at most 8 context metrics"));
-        }
-        check_bands(&mut self.bands)?;
 
         let mut ids = HashSet::new();
         let mut sources = HashSet::new();
-        let mut factor_count: u32 = 0;
         let mut pillar_weight: u32 = 0;
         for pillar in &mut self.pillars {
-            pillar.id = slug(&pillar.id, "pillar id")?;
-            pillar.label = label(&pillar.label)?;
+            pillar.id = uuid_id(&pillar.id, "pillar id")?;
+            pillar.name = required_name(&pillar.name, "pillar name")?;
             claim(&mut ids, &pillar.id)?;
-            if pillar.factors.is_empty() || pillar.factors.len() > MAX_FACTORS {
-                return Err(invalid("each pillar names between 1 and 12 factors"));
+            if pillar.metrics.is_empty() || pillar.metrics.len() > MAX_METRICS {
+                return Err(invalid("each pillar names between 1 and 12 metrics"));
             }
             if pillar.weight == 0 {
                 return Err(invalid("a pillar weight is at least 1"));
             }
             pillar_weight += u32::from(pillar.weight);
-            let mut factor_weight: u32 = 0;
-            for factor in &mut pillar.factors {
-                factor.id = slug(&factor.id, "factor id")?;
-                factor.label = label(&factor.label)?;
-                claim(&mut ids, &factor.id)?;
-                check_source(&factor.source, &mut sources)?;
-                factor.unit = match factor.unit.take() {
+            let mut metric_weight: u32 = 0;
+            for metric in &mut pillar.metrics {
+                metric.id = uuid_id(&metric.id, "metric id")?;
+                metric.label = required_name(&metric.label, "metric label")?;
+                claim(&mut ids, &metric.id)?;
+                check_source(&metric.source, &mut sources)?;
+                metric.unit = match metric.unit.take() {
                     Some(unit) => Some(unit_label(&unit)?),
                     None => None,
                 };
-                if factor.weight == 0 {
-                    return Err(invalid("a factor weight is at least 1"));
+                if metric.weight == 0 {
+                    return Err(invalid("a metric weight is at least 1"));
                 }
-                factor_weight += u32::from(factor.weight);
-                factor_count += 1;
+                metric_weight += u32::from(metric.weight);
             }
-            if factor_weight != 100 {
-                return Err(invalid("factor weights in a pillar must sum to 100"));
+            if metric_weight != 100 {
+                return Err(invalid("metric weights in a pillar must sum to 100"));
             }
         }
         if pillar_weight != 100 {
             return Err(invalid("pillar weights must sum to 100"));
         }
-        if self.min_factors == 0 || self.min_factors > factor_count {
-            return Err(invalid(
-                "min_factors must be at least 1 and at most the number of factors",
-            ));
-        }
-        for context in &mut self.context {
-            context.id = slug(&context.id, "context id")?;
-            context.label = label(&context.label)?;
-            context.description = trimmed(&context.description, "description", MAX_NOTES)?;
-            if context.description.is_empty() {
-                return Err(invalid("a context metric needs a description"));
-            }
-            claim(&mut ids, &context.id)?;
-            match &context.source {
-                ContextSource::Value { source } => check_source(source, &mut sources)?,
-                ContextSource::Ratio {
-                    numerator,
-                    denominator,
-                } => {
-                    if numerator == denominator {
-                        return Err(invalid("a context ratio uses two different metrics"));
-                    }
-                    check_source(numerator, &mut sources)?;
-                    check_source(denominator, &mut sources)?;
-                }
-            }
-        }
         Ok(())
     }
 }
 
-pub(crate) fn referenced_metrics(config: &ScoringConfig) -> (Vec<String>, Vec<String>) {
+pub(crate) fn referenced_metrics(formula: &Formula) -> (Vec<String>, Vec<String>) {
     let mut builtin = Vec::new();
     let mut personal = Vec::new();
     let mut seen = HashSet::new();
-    let mut push = |source: &FactorSource| {
-        let key = source_key(source);
-        if !seen.insert(key) {
-            return;
-        }
-        match source {
-            FactorSource::Builtin { metric_key } => builtin.push(metric_key.clone()),
-            FactorSource::Personal { metric_id } => personal.push(metric_id.clone()),
-        }
-    };
-    for pillar in &config.pillars {
-        for factor in &pillar.factors {
-            push(&factor.source);
-        }
-    }
-    for metric in &config.context {
-        match &metric.source {
-            ContextSource::Value { source } => push(source),
-            ContextSource::Ratio {
-                numerator,
-                denominator,
-            } => {
-                push(numerator);
-                push(denominator);
+    for pillar in &formula.pillars {
+        for metric in &pillar.metrics {
+            let key = source_key(&metric.source);
+            if !seen.insert(key) {
+                continue;
+            }
+            match &metric.source {
+                MetricSource::Builtin { metric_key } => builtin.push(metric_key.clone()),
+                MetricSource::Personal { metric_id } => personal.push(metric_id.clone()),
             }
         }
     }
     (builtin, personal)
 }
 
-pub(crate) fn source_key(source: &FactorSource) -> String {
+pub(crate) fn source_key(source: &MetricSource) -> String {
     match source {
-        FactorSource::Builtin { metric_key } => format!("builtin:{metric_key}"),
-        FactorSource::Personal { metric_id } => format!("personal:{metric_id}"),
+        MetricSource::Builtin { metric_key } => format!("builtin:{metric_key}"),
+        MetricSource::Personal { metric_id } => format!("personal:{metric_id}"),
     }
 }
 
@@ -309,39 +193,44 @@ fn check_bands(bands: &mut [Band]) -> Result<(), ConfigError> {
     if bands.len() < 2 || bands.len() > MAX_BANDS {
         return Err(invalid("name between 2 and 8 bands"));
     }
-    let mut ids = HashSet::new();
-    let mut previous: Option<u8> = None;
+    let mut names = HashSet::new();
+    let mut previous_to: Option<u8> = None;
     for (index, band) in bands.iter_mut().enumerate() {
-        band.id = slug(&band.id, "band id")?;
-        band.label = label(&band.label)?;
-        claim(&mut ids, &band.id)?;
-        if index == 0 && band.min != 0 {
+        band.name = required_name(&band.name, "band name")?;
+        if !names.insert(band.name.to_ascii_lowercase()) {
+            return Err(invalid("each band name is used once"));
+        }
+        if band.from > band.to {
+            return Err(invalid("a band starts at or below its end"));
+        }
+        if index == 0 && band.from != 0 {
             return Err(invalid("the first band starts at 0"));
         }
-        if let Some(earlier) = previous
-            && band.min <= earlier
-        {
-            return Err(invalid("band thresholds increase"));
+        if let Some(earlier) = previous_to {
+            let next = earlier.saturating_add(1);
+            if band.from != next {
+                return Err(invalid("band ranges meet and do not overlap"));
+            }
         }
-        if band.min >= 100 {
-            return Err(invalid("a band starts below 100"));
-        }
-        previous = Some(band.min);
+        previous_to = Some(band.to);
+    }
+    if previous_to != Some(100) {
+        return Err(invalid("the last band ends at 100"));
     }
     Ok(())
 }
 
-fn check_source(source: &FactorSource, seen: &mut HashSet<String>) -> Result<(), ConfigError> {
+fn check_source(source: &MetricSource, seen: &mut HashSet<String>) -> Result<(), ConfigError> {
     let key = match source {
-        FactorSource::Builtin { metric_key } => {
+        MetricSource::Builtin { metric_key } => {
             if !metric_key_ok(metric_key) {
-                return Err(invalid("a built-in factor names a metric key"));
+                return Err(invalid("a built-in metric names a metric key"));
             }
             source_key(source)
         }
-        FactorSource::Personal { metric_id } => {
+        MetricSource::Personal { metric_id } => {
             if DefinitionId::parse(metric_id).is_err() {
-                return Err(invalid("a personal factor names a metric id"));
+                return Err(invalid("a personal metric names a metric id"));
             }
             source_key(source)
         }
@@ -360,12 +249,19 @@ fn claim(ids: &mut HashSet<String>, id: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn slug(value: &str, field: &str) -> Result<String, ConfigError> {
-    let trimmed = value.trim();
-    if trimmed.len() > 32 || !slug_ok(trimmed) {
-        return Err(invalid(&format!("{field} is a short lowercase id")));
-    }
-    Ok(trimmed.to_owned())
+fn uuid_id(value: &str, field: &str) -> Result<String, ConfigError> {
+    let Ok(id) = Uuid::parse_str(value.trim()) else {
+        return Err(invalid(&format!("{field} is a UUID")));
+    };
+    Ok(id.hyphenated().to_string())
+}
+
+fn metric_key_ok(value: &str) -> bool {
+    let mut parts = value.split('.');
+    let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    slug_ok(first) && slug_ok(second) && parts.all(slug_ok)
 }
 
 fn slug_ok(value: &str) -> bool {
@@ -377,222 +273,43 @@ fn slug_ok(value: &str) -> bool {
         && chars.all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_')
 }
 
-fn metric_key_ok(value: &str) -> bool {
-    let mut parts = value.split('.');
-    let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    slug_ok(first) && slug_ok(second) && parts.all(slug_ok)
-}
-
-fn label(value: &str) -> Result<String, ConfigError> {
-    let trimmed = trimmed(value, "label", MAX_LABEL)?;
+fn required_name(value: &str, field: &str) -> Result<String, ConfigError> {
+    let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(invalid("a label is required"));
+        return Err(invalid(&format!("a {field} is required")));
     }
-    Ok(trimmed)
+    if trimmed.chars().count() > MAX_LABEL {
+        return Err(invalid(&format!(
+            "a {field} is at most {MAX_LABEL} characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn unit_label(value: &str) -> Result<String, ConfigError> {
-    let trimmed = trimmed(value, "unit", MAX_UNIT)?;
+    let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(invalid("a unit is empty; omit it instead"));
     }
-    Ok(trimmed)
+    if trimmed.chars().count() > MAX_UNIT {
+        return Err(invalid(&format!("a unit is at most {MAX_UNIT} characters")));
+    }
+    Ok(trimmed.to_owned())
 }
 
-fn trimmed(value: &str, field: &str, max: usize) -> Result<String, ConfigError> {
+fn version_label(value: &str) -> Result<String, ConfigError> {
     let trimmed = value.trim();
-    if trimmed.chars().count() > max {
-        return Err(invalid(&format!("{field} is at most {max} characters")));
+    if trimmed.is_empty() {
+        return Err(invalid("version is empty"));
+    }
+    if trimmed.chars().count() > MAX_VERSION {
+        return Err(invalid(&format!(
+            "version is at most {MAX_VERSION} characters"
+        )));
     }
     Ok(trimmed.to_owned())
 }
 
 fn invalid(message: &str) -> ConfigError {
     ConfigError::Invalid(message.to_owned())
-}
-
-pub(crate) fn default_config() -> ScoringConfig {
-    ScoringConfig::parse(
-        serde_json::to_value(default_document()).unwrap_or(serde_json::Value::Null),
-    )
-    .unwrap_or_else(|_| fallback_default())
-}
-
-fn fallback_default() -> ScoringConfig {
-    default_document()
-}
-
-fn default_document() -> ScoringConfig {
-    ScoringConfig {
-        notes: "Coaching context for one person. Not a performance rating.".to_owned(),
-        scoring_version: Some(DEFAULT_SCORING_VERSION.to_owned()),
-        show_ranks: true,
-        normalization: Normalization::OrgRelative,
-        decomposition: Decomposition::Shapley,
-        winsor_low: 5,
-        winsor_high: 95,
-        min_factors: 3,
-        min_peers: 4,
-        bands: vec![
-            band("building", "Building", 0),
-            band("developing", "Developing", 30),
-            band("solid", "Solid", 50),
-            band("strong", "Strong", 70),
-        ],
-        pillars: vec![delivery_pillar(), quality_pillar(), engagement_pillar()],
-        context: Vec::new(),
-    }
-}
-
-fn delivery_pillar() -> Pillar {
-    pillar(
-        "delivery",
-        "Delivery",
-        34,
-        vec![
-            factor(
-                "closed",
-                "Tasks closed",
-                builtin("tasks.closed_task"),
-                Direction::HigherIsBetter,
-                34,
-                Some("tasks"),
-            ),
-            factor(
-                "bugs",
-                "Bugs closed",
-                builtin("tasks.bugs_fixed"),
-                Direction::HigherIsBetter,
-                33,
-                Some("bugs"),
-            ),
-            factor(
-                "merged",
-                "PRs merged",
-                builtin("git.default_branch_prs_merged"),
-                Direction::HigherIsBetter,
-                33,
-                Some("PRs"),
-            ),
-        ],
-    )
-}
-
-fn quality_pillar() -> Pillar {
-    pillar(
-        "quality",
-        "Quality",
-        33,
-        vec![
-            factor(
-                "merge_rate",
-                "PR merge rate",
-                builtin("git.default_branch_merge_rate"),
-                Direction::HigherIsBetter,
-                25,
-                Some("%"),
-            ),
-            factor(
-                "stale",
-                "Stale in progress",
-                builtin("tasks.stale_in_progress"),
-                Direction::LowerIsBetter,
-                25,
-                Some("tasks"),
-            ),
-            factor(
-                "reopened",
-                "Tasks reopened",
-                builtin("tasks.reopen_rate"),
-                Direction::LowerIsBetter,
-                50,
-                Some("%"),
-            ),
-        ],
-    )
-}
-
-fn engagement_pillar() -> Pillar {
-    pillar(
-        "engagement",
-        "Engagement",
-        33,
-        vec![
-            factor(
-                "reviews",
-                "Reviews performed",
-                builtin("git.reviews_performed"),
-                Direction::HigherIsBetter,
-                40,
-                Some("reviews"),
-            ),
-            factor(
-                "comments",
-                "Comments on others",
-                builtin("git.pr_comments_on_others"),
-                Direction::HigherIsBetter,
-                50,
-                Some("comments"),
-            ),
-            factor(
-                "logged_time",
-                "Logged time",
-                builtin("tasks.logged_hours"),
-                Direction::HigherIsBetter,
-                5,
-                Some("h"),
-            ),
-            factor(
-                "ai_days",
-                "AI active days",
-                builtin("ai.active_days"),
-                Direction::HigherIsBetter,
-                5,
-                Some("days"),
-            ),
-        ],
-    )
-}
-
-fn band(id: &str, label: &str, min: u8) -> Band {
-    Band {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        min,
-    }
-}
-
-fn pillar(id: &str, label: &str, weight: u16, factors: Vec<Factor>) -> Pillar {
-    Pillar {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        weight,
-        factors,
-    }
-}
-
-fn factor(
-    id: &str,
-    label: &str,
-    source: FactorSource,
-    direction: Direction,
-    weight: u16,
-    unit: Option<&str>,
-) -> Factor {
-    Factor {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        source,
-        direction,
-        weight,
-        unit: unit.map(str::to_owned),
-    }
-}
-
-fn builtin(metric_key: &str) -> FactorSource {
-    FactorSource::Builtin {
-        metric_key: metric_key.to_owned(),
-    }
 }

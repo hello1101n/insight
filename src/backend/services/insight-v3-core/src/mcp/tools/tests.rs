@@ -2694,7 +2694,7 @@ async fn every_personal_tool_refuses_a_call_without_a_caller() {
 
 #[test]
 fn a_config_save_keeps_expected_version_beside_the_config() {
-    let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+    let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
     body["expected_version"] = json!(2);
@@ -2703,7 +2703,7 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     };
     assert_eq!(saved.expected_version, Some(2));
 
-    let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+    let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
     extra["not_a_field"] = json!(true);
