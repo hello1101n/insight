@@ -78,10 +78,19 @@ spec:
                 optional: true
             - secretRef:
                 name: {{ required "existingSecret is required (umbrella provides `insight-authenticator-config`; standalone installs supply their own)" .Values.existingSecret | quote }}
-          {{- if .Values.idp.extraCaCertSecret }}
+            {{- with .Values.hostsConfigMap }}
+            - configMapRef:
+                name: {{ . | quote }}
+            {{- end }}
+          {{- if or .Values.idp.extraCaCertSecret .Values.extraEnv }}
           env:
+            {{- if .Values.idp.extraCaCertSecret }}
             - name: APP__gears__authenticator__config__idp__extra_ca_cert_path
               value: {{ .Values.idp.extraCaCertPath | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           securityContext:
             allowPrivilegeEscalation: false

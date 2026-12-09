@@ -1,0 +1,206 @@
+"""One host per tenant in the authenticator and the routes (#4456).
+
+The authenticator signs in on the host of a tenant against the realm of that
+tenant, and refuses a token of another tenant. The chart derives the host map
+from keycloakConfig.tenants, so it must agree with the rendered realms.
+
+Run: pytest charts/insight/tests
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+CHART = Path(__file__).resolve().parents[1]
+TWO_TENANTS = CHART.parents[1] / "deploy/compose/keycloak/tests/two-tenants.values.yaml"
+SECRETS = "templates/secrets.yaml"
+PLATFORM_CONFIG = "templates/platform-config.yaml"
+HOSTS_CONFIG_MAP = "templates/authenticator-hosts.yaml"
+AUTHENTICATOR_DEPLOYMENT = "charts/authenticator/templates/deployment.yaml"
+REALMS = "templates/keycloak-tenant-realms.yaml"
+GATEWAY_ROUTE = "charts/gateway/templates/httproute.yaml"
+KEYCLOAK_ROUTE = "charts/keycloak/templates/httproute.yaml"
+ENV = "APP__gears__authenticator__config__"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def chart_dependencies() -> None:
+    result = subprocess.run(
+        ["helm", "dependency", "update", str(CHART)], capture_output=True, text=True, timeout=300, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def _helm(template: str, *overrides: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "helm", "template", "contract-test", str(CHART),
+            "--values", str(CHART / "tests" / "values.yaml"),
+            *overrides,
+            "--show-only", template,
+        ],
+        capture_output=True, text=True, timeout=300, check=False,
+    )  # fmt: skip
+
+
+def _render_all(template: str, *overrides: str) -> list[dict]:
+    result = _helm(template, *overrides)
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def _authenticator_env(*overrides: str) -> dict[str, str]:
+    docs = _render_all(SECRETS, *overrides)
+    secret = next(doc for doc in docs if doc["metadata"]["name"] == "insight-authenticator-config")
+    return secret["stringData"]
+
+
+def _hosts_env(*overrides: str) -> dict[str, str]:
+    (config_map,) = _render_all(HOSTS_CONFIG_MAP, *overrides)
+    return config_map.get("data") or {}
+
+
+def _hosts(*overrides: str) -> dict[str, dict]:
+    return json.loads(_hosts_env("--values", str(TWO_TENANTS), *overrides)[f"{ENV}idp__hosts"])
+
+
+def _realms() -> list[dict]:
+    (config_map,) = _render_all(REALMS, "--values", str(TWO_TENANTS))
+    return [yaml.safe_load(body) for body in config_map["data"].values()]
+
+
+def test_each_tenant_host_signs_in_against_its_own_realm() -> None:
+    hosts = _hosts()
+    realms = _realms()
+
+    assert len(hosts) == len(realms) == 2
+    for realm in realms:
+        frontend = realm["attributes"]["frontendUrl"]
+        host = frontend.removeprefix("https://").split("/", 1)[0]
+        (client,) = realm["clients"]
+        entry = hosts[host]
+        assert entry["issuer_url"] == f"{frontend}/realms/{realm['realm']}", host
+        assert entry["client_id"] == client["clientId"], host
+        assert [entry["redirect_uri"]] == client["redirectUris"], host
+        assert entry["tenant_id"] == realm["attributes"]["insightTenantId"], host
+
+
+def test_no_two_hosts_share_a_tenant_or_an_issuer() -> None:
+    hosts = _hosts().values()
+
+    assert len({entry["tenant_id"] for entry in hosts}) == len(hosts)
+    assert len({entry["issuer_url"] for entry in hosts}) == len(hosts)
+
+
+def test_a_tenant_with_its_own_client_secret_names_its_env_var_and_holds_no_secret() -> None:
+    hosts = _hosts()
+
+    assert hosts["tenant-b.insight.example"]["client_secret_env"] == "TENANT_B_AUTHENTICATOR_CLIENT_SECRET"
+    assert "client_secret_env" not in hosts["tenant-a.insight.example"], "tenant A uses authenticator.oidc.clientSecret"
+    assert all("client_secret" not in entry for entry in hosts.values())
+
+
+@pytest.mark.parametrize(
+    "extra_env",
+    [
+        [],
+        ["--set", "authenticator.extraEnv[0].name=TENANT_B_AUTHENTICATOR_CLIENT_SECRET"],
+        ["--set", "authenticator.extraEnv[0].name=TENANT_B_AUTHENTICATOR_CLIENT_SECRET",
+         "--set", "authenticator.extraEnv[0].value=plain"],
+    ],
+)  # fmt: skip
+def test_a_tenant_client_secret_env_must_come_from_a_secret(extra_env: list[str]) -> None:
+    result = _helm(
+        HOSTS_CONFIG_MAP, "--values", str(TWO_TENANTS), "--set-json", "authenticator.extraEnv=[]", *extra_env
+    )
+
+    assert result.returncode != 0, f"should refuse: {extra_env}"
+    assert "add it to authenticator.extraEnv with valueFrom.secretKeyRef" in result.stderr
+
+
+def test_the_authenticator_reads_the_host_map_and_the_tenant_client_secret() -> None:
+    (deployment,) = _render_all(AUTHENTICATOR_DEPLOYMENT, "--values", str(TWO_TENANTS))
+    containers = deployment["spec"]["template"]["spec"]["containers"]
+    container = next(c for c in containers if c["name"] == "authenticator")
+
+    assert {"configMapRef": {"name": "insight-authenticator-hosts"}} in container["envFrom"]
+    env = {entry["name"]: entry for entry in container["env"]}
+    assert env["TENANT_B_AUTHENTICATOR_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == {
+        "name": "insight-keycloak-config",
+        "key": "TENANT_B_AUTHENTICATOR_CLIENT_SECRET",
+    }
+
+
+def test_the_host_map_is_not_in_the_authenticator_secret() -> None:
+    env = _authenticator_env("--values", str(TWO_TENANTS))
+
+    assert f"{ENV}idp__hosts" not in env
+    assert f"{ENV}csrf_origins" not in env
+
+
+def test_csrf_origins_are_the_exact_tenant_origins() -> None:
+    env = _hosts_env("--values", str(TWO_TENANTS), "--set", "authenticator.csrfOrigins[0]=https://app.example.test")
+
+    assert env[f"{ENV}csrf_origins"].split() == [
+        "https://app.example.test",
+        "https://tenant-a.insight.example",
+        "https://tenant-b.insight.example",
+    ]
+
+
+def test_an_install_with_tenants_needs_no_single_issuer() -> None:
+    unset = ["--set", "authenticator.oidc.issuerUrl=", "--set", "authenticator.oidc.redirectUri="]
+
+    with_tenants = _helm(PLATFORM_CONFIG, "--values", str(TWO_TENANTS), *unset)
+    without_tenants = _helm(PLATFORM_CONFIG, *unset)
+
+    assert with_tenants.returncode == 0, with_tenants.stderr
+    assert without_tenants.returncode != 0
+    assert "issuerUrl" in without_tenants.stderr
+
+
+def test_an_install_without_tenants_keeps_its_one_issuer() -> None:
+    assert _hosts_env() == {}
+    env = _authenticator_env()
+    assert env[f"{ENV}idp__issuer_url"] == "https://app.example.test/kc/realms/insight-broker"
+    assert env[f"{ENV}redirect_uri"] == "https://app.example.test/callback"
+
+
+@pytest.mark.parametrize(
+    ("route_hosts", "served"),
+    [
+        (["*.insight.example"], True),
+        (["tenant-a.insight.example", "tenant-b.insight.example"], True),
+        (["tenant-a.insight.example"], False),
+        (["*.other.example"], False),
+        (["*.tenant-a.insight.example"], False),
+    ],
+)
+def test_every_tenant_host_must_be_a_route_hostname(route_hosts: list[str], served: bool) -> None:
+    sets = [f"gateway.route.hosts[{i}]={host}" for i, host in enumerate(route_hosts)]
+    args = ["--values", str(TWO_TENANTS)]
+    for item in sets:
+        args += ["--set", item]
+
+    result = _helm(SECRETS, *args)
+
+    assert (result.returncode == 0) is served, f"route hosts {route_hosts}: {result.stderr}"
+    if not served:
+        assert "is not a hostname of gateway.route" in result.stderr
+
+
+@pytest.mark.parametrize(("template", "prefix"), [(GATEWAY_ROUTE, "gateway"), (KEYCLOAK_ROUTE, "keycloak")])
+def test_a_route_serves_the_wildcard_tenant_host(template: str, prefix: str) -> None:
+    (route,) = _render_all(
+        template,
+        "--set", f"{prefix}.route.enabled=true",
+        "--set", f"{prefix}.route.host=app.example.test",
+        "--set", f"{prefix}.route.hosts[0]=*.insight.example",
+    )  # fmt: skip
+
+    assert route["spec"]["hostnames"] == ["app.example.test", "*.insight.example"]
