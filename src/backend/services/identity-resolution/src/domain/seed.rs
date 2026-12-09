@@ -723,7 +723,7 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         {
             acc.emails.push(email);
         }
-        if row.value_type == "email" && !row.value.trim().is_empty() {
+        if row.value_type == "email" {
             let slot = if row.is_delete {
                 &mut acc.deleted_email
             } else {
@@ -750,13 +750,23 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
 
     by_account
         .into_iter()
-        .map(|(account, acc)| SeedProfile {
-            account,
-            latest_email: acc.latest_email.or(acc.deleted_email),
-            emails: acc.emails,
-            is_closed: acc.id_is_closed.unwrap_or(acc.latest_event_is_delete),
-            roster_membership: acc.roster_membership,
-            observations: acc.upserts,
+        .map(|(account, acc)| {
+            let is_closed = acc.id_is_closed.unwrap_or(acc.latest_event_is_delete);
+            // INVARIANT: an open account's address is the one the review queue's fold reads.
+            // Only a closed account, which the queue never shows, keeps a deleted address.
+            let current = if is_closed {
+                acc.latest_email.or(acc.deleted_email)
+            } else {
+                acc.latest_email
+            };
+            SeedProfile {
+                account,
+                latest_email: current.filter(|value| !value.trim().is_empty()),
+                emails: acc.emails,
+                is_closed,
+                roster_membership: acc.roster_membership,
+                observations: acc.upserts,
+            }
         })
         .collect()
 }
@@ -1389,20 +1399,50 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_row_does_not_hide_the_address_upserted_in_the_same_sync() -> anyhow::Result<()> {
-        let t: DateTime = "2026-01-01T00:00:00".parse()?;
-        let profiles = build_profiles(vec![
-            input("slack", "U1", "email", "a.old@example.com", true, t),
-            input("slack", "U1", "email", "b.new@example.com", false, t),
-            input("slack", "U1", BINDING_VALUE_TYPE, "U1", false, t),
-        ]);
+    fn an_open_account_takes_the_address_the_queue_fold_reads() -> anyhow::Result<()> {
+        let newer: DateTime = "2026-02-01T00:00:00".parse()?;
+        let older: DateTime = "2026-01-01T00:00:00".parse()?;
+        let cases = [
+            (
+                "a delete row beside an upsert in one sync",
+                vec![
+                    input("slack", "U1", "email", "a.old@example.com", true, newer),
+                    input("slack", "U1", "email", "b.new@example.com", false, newer),
+                ],
+                Some("b.new@example.com"),
+            ),
+            (
+                "only a deleted address",
+                vec![input(
+                    "slack",
+                    "U1",
+                    "email",
+                    "gone@example.com",
+                    true,
+                    newer,
+                )],
+                None,
+            ),
+            (
+                "a blank newest address",
+                vec![
+                    input("slack", "U1", "email", "  ", false, newer),
+                    input("slack", "U1", "email", "ann@example.com", false, older),
+                ],
+                None,
+            ),
+        ];
 
-        assert!(!profiles[0].is_closed, "the account is open");
-        assert_eq!(
-            profiles[0].latest_email.as_deref(),
-            Some("b.new@example.com"),
-            "the current address is the upserted one, as the review queue reads it"
-        );
+        for (case, mut rows, expected) in cases {
+            rows.push(input("slack", "U1", BINDING_VALUE_TYPE, "U1", false, older));
+            let profiles = build_profiles(rows);
+            assert!(!profiles[0].is_closed, "the account is open: {case}");
+            assert_eq!(
+                profiles[0].latest_email.as_deref(),
+                expected,
+                "wrong address for: {case}"
+            );
+        }
         Ok(())
     }
 
