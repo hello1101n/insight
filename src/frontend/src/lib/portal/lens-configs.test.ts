@@ -162,6 +162,9 @@ describe("DIRECTION_LENSES registry", () => {
     }
     expect(notes.join(" ")).not.toMatch(/Linguist/);
     expect(notes.find((note) => note.startsWith("Documentation"))).toMatch(/\.mdx/);
+    expect(notes.find((note) => note.startsWith("Tests"))).toMatch(
+      /other than \.md, \.mdx, \.rst and \.adoc/,
+    );
     expect(notes.find((note) => note.startsWith("Other"))).toMatch(/\.ipynb/);
   });
 

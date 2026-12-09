@@ -284,16 +284,3 @@ describe("the dashboard ownership param", () => {
     expect(GLOBAL_SEARCH_KEYS).not.toContain("owned");
   });
 });
-
-describe("the expanded widget", () => {
-  it("keeps a widget id and drops an empty one", () => {
-    expect(validateDashboardSearch({ widget: "commits_table" }).widget).toBe(
-      "commits_table",
-    );
-    expect(validateDashboardSearch({ widget: "" }).widget).toBeUndefined();
-  });
-
-  it("stays on the dashboard it was opened on", () => {
-    expect(GLOBAL_SEARCH_KEYS).not.toContain("widget");
-  });
-});

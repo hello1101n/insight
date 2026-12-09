@@ -3,11 +3,13 @@
    baked at staging time would only apply to newly synced rows; computed in
    a gold view it applies retroactively on every read.
 
-   Precedence: vendored -> test -> docs -> config -> code -> other. `vendored` wins
+   Precedence: vendored -> test -> docs -> config -> code -> other.
+   A documentation extension wins over the test rule. `vendored` wins
    over everything so machine-produced content (vendored deps, build output,
    generated code, minified assets) never inflates authored line counts, no
    matter its extension or folder — a `.js` under `node_modules/` is vendored,
-   not code. A `.yaml` under `tests/` is test; a `.md` under `docs/` is docs.
+   not code. A `.yaml` file under `tests/` is test.
+   A `.md`, `.mdx`, `.rst` or `.adoc` file is docs.
    Labels are static product vocabulary, not source data. #}
 
 {# Single source of truth for the vendored/generated path patterns, shared by
@@ -20,6 +22,10 @@
 
 {% macro git_code_path_regex() -%}
 {{ return(git_path_patterns_regex(var('git_code_path_patterns'))) }}
+{%- endmacro %}
+
+{% macro git_docs_extension_regex() -%}
+{{ return("'(?i)\\\\.(md|mdx|rst|adoc)$'") }}
 {%- endmacro %}
 
 {% macro git_path_patterns_regex(patterns) -%}
@@ -35,8 +41,14 @@
 {% macro git_file_category(path_expr) %}
 multiIf(
     match({{ path_expr }}, {{ git_vendored_path_regex() }}), 'vendored',
-    match({{ path_expr }}, '(?i)(\\.spec\\.|\\.test\\.|__tests__/|(^|/)tests?/)'), 'test',
-    match({{ path_expr }}, '(?i)(\\.(md|mdx|rst|adoc)$|(^|/)docs/)'), 'docs',
+    (
+        match({{ path_expr }}, '(?i)(\\.spec\\.|\\.test\\.|__tests__/|(^|/)tests?/)')
+        AND NOT match({{ path_expr }}, {{ git_docs_extension_regex() }})
+    ), 'test',
+    (
+        match({{ path_expr }}, {{ git_docs_extension_regex() }})
+        OR match({{ path_expr }}, '(?i)(^|/)docs/')
+    ), 'docs',
     match({{ path_expr }}, '(?i)(\\.lock$|package-lock\\.json|yarn\\.lock|poetry\\.lock|\\.ya?ml$|\\.toml$|\\.cfg$|\\.ini$)'), 'config',
     match({{ path_expr }}, {{ git_code_path_regex() }}), 'code',
     'other'
