@@ -9,6 +9,16 @@ date: 2026-08-04
 
 **Status history**:
 
+- 2026-12-08: AMENDED -- the source type of the login lookup is per brokered IdP, not per
+  install (#4457). The client scope emits `idp_alias`: a session-note mapper on Keycloak's
+  `identity_provider` note, which holds the alias of the IdP that brokered the login.
+  `authenticator.oidc.brokeredIdps` maps each tenant and alias to a source type and an
+  external-id claim. The key holds the tenant because each tenant realm names its own aliases.
+  The authenticator refuses a login with no alias or with an alias the map does not name. The
+  lookup stays scoped to the tenant of the token. An install with no map keeps one source type.
+  The upstream ID is a user attribute, and an account linked to two IdPs shares it. Each IdP
+  therefore also stamps its alias as `idp_sub_alias` on each login. The authenticator refuses a
+  token whose `idp_sub_alias` is not its `idp_alias`. A `github` IdP stamps the profile `id`.
 - 2026-08-07: NOTE -- fakeidp retirement COMPLETED (issue #2198): the fakeidp crate, subchart
   and compose service are deleted; the functional-CI environment and the gateway e2e rigs run
   the in-stack Keycloak with the seed-generated roster realm (imported via keycloak-config-cli /

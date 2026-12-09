@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Area, AreaChart } from 'recharts';
 import { Badge, ChartContainer, ChartTooltip, Text, VisuallyHidden, type ChartConfig } from '@gears-frontx/ui-kit';
 import { MinusIcon, TrendingDownIcon, TrendingUpIcon } from 'lucide-react';
@@ -15,21 +15,6 @@ import styles from '../widgets.module.css';
 const FILL = { '--chart-aspect-ratio': 'auto', blockSize: '100%', inlineSize: '100%' } as CSSProperties;
 
 const SPARK_CONFIG: ChartConfig = { y: { color: 'var(--chart-5)' } };
-
-/**
- * Whether a card has room for its sparkline. The sparkline row keeps a floor height, so a card too low for it would
- * scroll: the card then leaves the sparkline out. A new box size or a new payload draws it again. A head still taller
- * than the card scrolls.
- */
-function useSparklineRoom(element: HTMLElement | null, box: { width: number; height: number }, payload: unknown): boolean {
-  const [room, setRoom] = useState({ box, payload, fits: true });
-  if (room.box.width !== box.width || room.box.height !== box.height || room.payload !== payload) setRoom({ box, payload, fits: true });
-  useLayoutEffect(() => {
-    if (!element || !room.fits) return;
-    if (element.scrollHeight > element.clientHeight + 1) setRoom((current) => ({ ...current, fits: false }));
-  });
-  return room.fits;
-}
 
 /** How the headline sits against `previous_value`: the direction, and the relative change when there is one. */
 interface Trend {
@@ -239,9 +224,8 @@ export function MetricCard({
   container?: HTMLElement | ShadowRoot | null;
 }) {
   const { render, data, value_format } = payload;
-  // The sparkline is drawn only while the card is laid out (`isLaidOut`) and has room for it.
-  const [measure, box, element] = useElementSize();
-  const sparklineFits = useSparklineRoom(element, box, payload);
+  // The sparkline is drawn only while the card is laid out (`isLaidOut`).
+  const [measure, box] = useElementSize();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="metric_card: no data" />;
   const nonFinite = nonFiniteProblemOf('metric_card', payload);
   if (nonFinite) return <WidgetCannotBeShown texts={texts} problem={nonFinite} />;
@@ -256,7 +240,7 @@ export function MetricCard({
   const reference = value !== null && typeof data.reference_value === 'number' ? data.reference_value : null;
   // One point per step; a single point draws no line.
   const labels = data.sparkline_labels;
-  const steps = sparklineFits ? (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] })) : [];
+  const steps = (data.sparkline ?? []).map((y, index) => ({ step: index, y, label: labels?.[index] }));
   const headline = (
     // The unit word is its own piece after an ordinary space: in a narrow card it wraps under the number, which stays whole.
     <Text typography="kpi" render={<strong />}>
@@ -285,7 +269,7 @@ export function MetricCard({
   const metaComparison = headlineChange ? null : comparison;
   const truncatedCaption = render.value_label_overflow === 'truncate';
   return (
-    <div ref={measure} className={steps.length > 1 ? `${styles.metric} ${styles.metricSpark}` : styles.metric}>
+    <div ref={measure} className={styles.metric}>
       <div className={styles.metricHead}>
         {onHeadline && (trendBadge || headlineChange) ? (
           <div className={styles.metricHeadline}>

@@ -4,6 +4,8 @@ A realm belongs to exactly one tenant: `attributes.insightTenantId` holds its
 UUID, and every identity provider of the realm pins that UUID as the
 `tenant_id` user attribute. No mapper takes the tenant from upstream claims,
 no group carries one, and no flow redirects the login page to one provider.
+Each provider stamps its upstream ID as `idp_sub` and its own alias as
+`idp_sub_alias` on every login, so a token pairs the ID with its provider.
 """
 
 import re
@@ -25,6 +27,21 @@ def _is_pin(mapper: dict) -> bool:
     )
 
 
+def _stamped_attribute(mapper: dict) -> str | None:
+    config = mapper.get("config") or {}
+    return config.get("user.attribute") or config.get("userAttribute")
+
+
+def _stamps_own_alias(mapper: dict, alias: str) -> bool:
+    config = mapper.get("config") or {}
+    return (
+        mapper.get("identityProviderMapper") == PIN_MAPPER
+        and config.get("attribute") == "idp_sub_alias"
+        and config.get("attribute.value") == alias
+        and config.get("syncMode") == "FORCE"
+    )
+
+
 def _idp_violations(alias: str, mappers: list[dict], tenant: str | None) -> list[str]:
     problems = []
     pins = [m for m in mappers if _is_pin(m)]
@@ -37,8 +54,10 @@ def _idp_violations(alias: str, mappers: list[dict], tenant: str | None) -> list
     for mapper in mappers:
         if _writes_tenant(mapper) and not _is_pin(mapper):
             problems.append(f"idp '{alias}': mapper '{mapper.get('name')}' takes the tenant from the upstream")
-    if not any((m.get("config") or {}).get("user.attribute") == "idp_sub" for m in mappers):
+    if not any(_stamped_attribute(m) == "idp_sub" for m in mappers):
         problems.append(f"idp '{alias}': no mapper stamps the idp_sub attribute")
+    if not any(_stamps_own_alias(m, alias) for m in mappers):
+        problems.append(f"idp '{alias}': no mapper stamps its alias as the idp_sub_alias attribute")
     return problems
 
 

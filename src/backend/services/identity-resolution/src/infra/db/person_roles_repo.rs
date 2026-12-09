@@ -105,6 +105,12 @@ pub async fn list(
     rows.iter().map(row_to_person_role).collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grant {
+    Granted,
+    UnknownRole,
+}
+
 #[expect(clippy::too_many_arguments)] // mirrors the columns of one assignment row
 pub async fn insert(
     db: &DatabaseConnection,
@@ -115,13 +121,15 @@ pub async fn insert(
     valid_from: Option<DateTime>,
     author_person_id: Uuid,
     reason: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Grant> {
     const SQL: &str = r"
         INSERT INTO person_roles
             (person_role_id, insight_tenant_id, person_id, role_id,
              valid_from, valid_to, author_person_id, reason)
-        VALUES
-            (?, ?, ?, ?, IFNULL(?, UTC_TIMESTAMP(6)), NULL, ?, ?)
+        SELECT ?, ?, ?, r.role_id, IFNULL(?, UTC_TIMESTAMP(6)), NULL, ?, ?
+        FROM roles r
+        WHERE r.role_id = ?
+          AND (r.insight_tenant_id IS NULL OR r.insight_tenant_id = ?)
     ";
 
     let tenant_id = tenant_of(ctx)?;
@@ -132,14 +140,19 @@ pub async fn insert(
             person_role_id.as_bytes().to_vec().into(),
             tenant_id.as_bytes().to_vec().into(),
             person_id.as_bytes().to_vec().into(),
-            role_id.as_bytes().to_vec().into(),
             valid_from.into(),
             author_person_id.as_bytes().to_vec().into(),
             reason.into(),
+            role_id.as_bytes().to_vec().into(),
+            tenant_id.into(),
         ],
     );
-    db.execute_raw(stmt).await?;
-    Ok(())
+    let inserted = db.execute_raw(stmt).await?.rows_affected();
+    Ok(if inserted == 0 {
+        Grant::UnknownRole
+    } else {
+        Grant::Granted
+    })
 }
 
 pub async fn soft_delete(

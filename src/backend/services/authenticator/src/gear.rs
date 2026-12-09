@@ -67,7 +67,6 @@ impl Gear for AuthenticatorGear {
             keystore.clone(),
             cfg.gateway_issuer.clone(),
             cfg.jwt_audience.clone(),
-            cfg.idp.source_type.clone(),
         )?);
 
         let service_registry = ServiceRegistry::build(&cfg.service_tokens)?;

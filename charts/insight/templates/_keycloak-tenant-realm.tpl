@@ -48,8 +48,8 @@ tenants becomes two Keycloak users, each with its own tenant.
       {{- fail (printf "%s.alias %q is used twice in realm %q." $idpAt $idp.alias $t.realm) -}}
     {{- end -}}
     {{- $_ := set $aliases $idp.alias true -}}
-    {{- if not $idp.providerId -}}
-      {{- fail (printf "%s.providerId is required, for example oidc." $idpAt) -}}
+    {{- if not (has $idp.providerId (list "oidc" "keycloak-oidc" "github")) -}}
+      {{- fail (printf "%s.providerId must be oidc, keycloak-oidc or github, got %q: the chart stamps idp_sub only for these providers." $idpAt ($idp.providerId | default "")) -}}
     {{- end -}}
     {{- if not $idp.config -}}
       {{- fail (printf "%s.config is required: the Keycloak settings of the provider." $idpAt) -}}
@@ -120,6 +120,28 @@ clientScopes:
           id.token.claim: "true"
           access.token.claim: "true"
           userinfo.token.claim: "true"
+      - name: idp_sub_alias
+        protocol: openid-connect
+        protocolMapper: oidc-usermodel-attribute-mapper
+        consentRequired: false
+        config:
+          user.attribute: idp_sub_alias
+          claim.name: idp_sub_alias
+          jsonType.label: String
+          id.token.claim: "true"
+          access.token.claim: "true"
+          userinfo.token.claim: "true"
+      - name: idp_alias
+        protocol: openid-connect
+        protocolMapper: oidc-usersessionmodel-note-mapper
+        consentRequired: false
+        config:
+          user.session.note: identity_provider
+          claim.name: idp_alias
+          jsonType.label: String
+          id.token.claim: "true"
+          access.token.claim: "true"
+          userinfo.token.claim: "true"
 clients:
   - clientId: insight-authenticator
     protocol: openid-connect
@@ -160,10 +182,25 @@ identityProviderMappers:
       attribute.value: {{ $t.tenantId | quote }}
   - name: idp-sub
     identityProviderAlias: {{ $idp.alias | quote }}
+    {{- if eq $idp.providerId "github" }}
+    identityProviderMapper: github-user-attribute-mapper
+    config:
+      syncMode: FORCE
+      jsonField: {{ $idp.idpSubClaim | default "id" | quote }}
+      userAttribute: idp_sub
+    {{- else }}
     identityProviderMapper: oidc-user-attribute-idp-mapper
     config:
       syncMode: FORCE
       claim: {{ $idp.idpSubClaim | default "sub" | quote }}
       user.attribute: idp_sub
+    {{- end }}
+  - name: idp-sub-alias
+    identityProviderAlias: {{ $idp.alias | quote }}
+    identityProviderMapper: hardcoded-attribute-idp-mapper
+    config:
+      syncMode: FORCE
+      attribute: idp_sub_alias
+      attribute.value: {{ $idp.alias | quote }}
 {{- end }}
 {{- end -}}

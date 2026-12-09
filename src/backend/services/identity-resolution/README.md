@@ -66,3 +66,26 @@ open http://localhost:8082/docs   # OpenAPI docs page
   (double underscore between path segments).
 - If the service fails at init with `gear 'identity-resolution' not found`, the
   `gears.identity-resolution.config` section is missing from the config YAML.
+
+## Upgrade note: roles get a tenant
+
+Migration `022_roles_tenant` adds `insight_tenant_id` to `roles`.
+A NULL tenant marks a built-in role (`admin`).
+The migration gives each custom role a tenant:
+
+1. The tenant of the role's assignments.
+2. Else, the one tenant of the install, if `person_roles` holds exactly one tenant.
+3. Else, the nil tenant `00000000-0000-0000-0000-000000000000`.
+
+The migration deletes no role.
+No tenant can read or change a role under the nil tenant.
+To find these roles after the upgrade, run:
+
+```sql
+SELECT HEX(role_id) AS role_id, name
+FROM roles
+WHERE insight_tenant_id = UNHEX('00000000000000000000000000000000');
+```
+
+To give such a role to a tenant, set its `insight_tenant_id` to the tenant UUID.
+Delete the role if no tenant needs it.

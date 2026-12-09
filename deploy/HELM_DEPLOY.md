@@ -270,6 +270,13 @@ authenticator:
                                       # Scopes the login-bootstrap resolve (constructorfabric/insight#1960).
     externalIdClaim: "idp_sub"        # the broker copies the upstream stable user id into idp_sub
                                       # (idpSubClaim below). Entra: map `oid`, not `sub`.
+    # brokeredIdps:                   # a tenant with more than one IdP: one source type per IdP alias.
+    #   "<TENANT_ID>":                # keyed by tenant: each tenant realm names its own aliases
+    #     entra:  { sourceType: ms-entra, externalIdClaim: idp_sub }
+    #     github: { sourceType: github,   externalIdClaim: idp_sub }
+                                      # Set it in place of sourceType (leave sourceType empty). The
+                                      # realm's idp_alias mapper names the IdP of each login; a login
+                                      # through an IdP that is not in the map is refused.
     # provisionOnLogin: true         # let a roster member enter on first login instead of waiting
                                       # for the nightly persons-seed — which links by e-mail, so a
                                       # member whose directory publishes none never gets a person.
@@ -310,8 +317,9 @@ keycloakConfig:                      # applies the tenant realms on every instal
       identityProviders:             # the login page lists every provider here
         - alias: "<IDP_ALIAS>"
           displayName: "<IDP_DISPLAY_NAME>"
-          providerId: oidc           # the Keycloak provider type: oidc, github, google, ...
-          idpSubClaim: "<IDP_SUB_CLAIM>"   # the upstream stable user id, e.g. oid for Entra
+          providerId: oidc           # the Keycloak provider type: oidc, keycloak-oidc or github
+          idpSubClaim: "<IDP_SUB_CLAIM>"   # the upstream stable user id, e.g. oid for Entra.
+                                     # Default: sub; for github, the profile field id
           config:                    # the Keycloak settings of the provider, as is
             issuer: "<UPSTREAM_ISSUER>"
             authorizationUrl: "<UPSTREAM_AUTHORIZATION_URL>"   # authorization_endpoint
@@ -467,10 +475,12 @@ Do not put a tenant UUID in this Secret. Each tenant realm takes its UUID from `
 The chart renders the realm of each tenant from `keycloakConfig.tenants` (Step 1). You write no realm file. The realm holds:
 
 - the `insight` claim scope and the `insight-authenticator` client, with the redirect URI `https://<host>/auth/callback`;
-- the identity providers of the tenant, each with two mappers: the tenant pin and the `idp_sub` stamp;
+- the identity providers of the tenant, each with three mappers: the tenant pin, the `idp_sub` stamp and the `idp_sub_alias` stamp;
 - the attribute `frontendUrl`, so the issuer of the realm is `https://<host>/kc/realms/<realm>`.
 
 The login page of the realm lists every identity provider of the tenant. It does not redirect to one provider. Each tenant has its own Keycloak users, so one e-mail in the providers of two tenants gives two users.
+
+A `github` provider has no ID token. Its `idp_sub` mapper reads the field `id` of the GitHub user profile. This number does not change when the user renames the account. Do not set `idpSubClaim: login` for GitHub: a user can change the login. A GitHub provider entry needs only `clientId` and `clientSecret` in `config`.
 
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 

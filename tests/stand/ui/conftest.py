@@ -170,7 +170,7 @@ def browser_page_with_planned_off_for(
     browser_state_for: Callable[[str], StorageState],
     new_context: CreateContextCallback,
 ) -> Callable[[str], Page]:
-    """A signed-in page where a person must turn "Show planned sections" on."""
+    """A signed-in page with "Show planned sections" at its default, off."""
 
     def page_for(name: str) -> Page:
         state = _without_planned_sections(browser_state_for(name))

@@ -15,7 +15,10 @@ The rig needs the same realm plus what only the e2e suites care about:
   tenant claim (`e2e_login_loop`);
 - a second, user-less realm (`--second-realm`) as the second issuer of the
   host-keyed map (`e2e_hostmap`). User-less because Keycloak's user ids are
-  globally unique across realms, so importing the roster twice collides.
+  globally unique across realms, so importing the roster twice collides;
+- a user-less brokered realm (`--brokered-realm`) whose users sign in through
+  IdPs that broker an upstream realm (`--upstream-realm`), so each token
+  carries the `idp_alias` of its IdP (`e2e_brokered_login`).
 
 Passwords and tenant ids are read off the input realm rather than restated,
 so this script cannot drift from the generator.
@@ -24,7 +27,10 @@ Usage:
     python3 kc-realm-overlay.py --realm realm-insight.generated.json \
         --out-dir .artifacts/keycloak-import --second-realm insight-b \
         --backchannel-url http://host.docker.internal:8083/auth/oidc/back-channel-logout \
-        --access-token-lifespan 15
+        --access-token-lifespan 15 \
+        --brokered-realm insight-brokered --upstream-realm upstream \
+        --brokered-redirect http://localhost:8089/auth/callback \
+        --kc-base http://localhost:8084
 """
 
 from __future__ import annotations
@@ -50,6 +56,18 @@ TEST_USERS = {
 
 NO_TENANT_USER = "no-tenant@example.com"
 
+# Brokered IdP alias -> its upstream user. Each IdP gets its own user: a second
+# IdP login with the address of an existing user stops at Keycloak's account
+# linking page.
+BROKERED_IDPS = {
+    "corp": "corp-user@example.com",
+    "social": "social-user@example.org",
+    "stray": "stray-user@example.net",
+}
+UPSTREAM_CLIENT = "insight-upstream"
+UPSTREAM_CLIENT_SECRET = "insight-upstream-dev-secret"
+KC_INTERNAL_BASE = "http://localhost:8080"
+
 
 def _test_user(email: str, password: str, tenant_id: str | None) -> dict:
     local = email.split("@", 1)[0]
@@ -68,6 +86,117 @@ def _test_user(email: str, password: str, tenant_id: str | None) -> dict:
     }
 
 
+def _upstream_realm(name: str, brokered_realm: str, kc_base: str, password: str) -> dict:
+    return {
+        "realm": name,
+        "enabled": True,
+        "sslRequired": "none",
+        "clients": [
+            {
+                "clientId": UPSTREAM_CLIENT,
+                "secret": UPSTREAM_CLIENT_SECRET,
+                "publicClient": False,
+                "standardFlowEnabled": True,
+                "directAccessGrantsEnabled": False,
+                "redirectUris": [f"{kc_base}/realms/{brokered_realm}/broker/*"],
+            }
+        ],
+        "users": [
+            {
+                "username": email,
+                "email": email,
+                "firstName": email.split("@", 1)[0],
+                "lastName": "upstream",
+                "enabled": True,
+                "emailVerified": True,
+                "credentials": [{"type": "password", "value": password, "temporary": False}],
+            }
+            for email in BROKERED_IDPS.values()
+        ],
+    }
+
+
+def _brokered_idp(alias: str, upstream_realm: str, kc_base: str) -> dict:
+    endpoints = "protocol/openid-connect"
+    return {
+        "alias": alias,
+        "providerId": "keycloak-oidc",
+        "enabled": True,
+        "trustEmail": True,
+        "config": {
+            "authorizationUrl": f"{kc_base}/realms/{upstream_realm}/{endpoints}/auth",
+            "tokenUrl": f"{KC_INTERNAL_BASE}/realms/{upstream_realm}/{endpoints}/token",
+            "clientId": UPSTREAM_CLIENT,
+            "clientSecret": UPSTREAM_CLIENT_SECRET,
+            "clientAuthMethod": "client_secret_post",
+            "defaultScope": "openid email profile",
+            "syncMode": "FORCE",
+            "validateSignature": "false",
+        },
+    }
+
+
+def _brokered_idp_mappers(alias: str, tenant_id: str) -> list[dict]:
+    return [
+        {
+            "name": f"{alias}-tenant",
+            "identityProviderAlias": alias,
+            "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+            "config": {"syncMode": "FORCE", "attribute": "tenant_id", "attribute.value": tenant_id},
+        },
+        {
+            "name": f"{alias}-idp-sub",
+            "identityProviderAlias": alias,
+            "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+            "config": {"syncMode": "FORCE", "claim": "sub", "user.attribute": "idp_sub"},
+        },
+        {
+            "name": f"{alias}-idp-sub-alias",
+            "identityProviderAlias": alias,
+            "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+            "config": {"syncMode": "FORCE", "attribute": "idp_sub_alias", "attribute.value": alias},
+        },
+    ]
+
+
+CLAIM_CONFIG = {
+    "jsonType.label": "String",
+    "id.token.claim": "true",
+    "access.token.claim": "true",
+    "userinfo.token.claim": "true",
+}
+IDP_CLAIM_MAPPERS = [
+    {
+        "name": "idp_alias",
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-usersessionmodel-note-mapper",
+        "consentRequired": False,
+        "config": {"user.session.note": "identity_provider", "claim.name": "idp_alias", **CLAIM_CONFIG},
+    },
+    {
+        "name": "idp_sub_alias",
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-usermodel-attribute-mapper",
+        "consentRequired": False,
+        "config": {"user.attribute": "idp_sub_alias", "claim.name": "idp_sub_alias", **CLAIM_CONFIG},
+    },
+]
+
+
+def _brokered_realm(realm: dict, args: argparse.Namespace, tenant_id: str) -> dict:
+    brokered = copy.deepcopy(realm)
+    brokered["realm"] = args.brokered_realm
+    brokered["users"] = []
+    (client,) = [c for c in brokered["clients"] if c["clientId"] == "insight-authenticator"]
+    client["redirectUris"] = [args.brokered_redirect]
+    client["protocolMappers"] += IDP_CLAIM_MAPPERS
+    brokered["identityProviders"] = [_brokered_idp(alias, args.upstream_realm, args.kc_base) for alias in BROKERED_IDPS]
+    brokered["identityProviderMappers"] = []
+    for alias in BROKERED_IDPS:
+        brokered["identityProviderMappers"] += _brokered_idp_mappers(alias, tenant_id)
+    return brokered
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--realm", required=True, help="insight-seed-realm output JSON")
@@ -75,6 +204,12 @@ def main() -> None:
     parser.add_argument("--second-realm", required=True, help="Name of the user-less second realm")
     parser.add_argument("--backchannel-url", required=True, help="insight-authenticator back-channel logout URL")
     parser.add_argument("--access-token-lifespan", type=int, required=True, help="Realm access-token lifespan, seconds")
+    parser.add_argument("--brokered-realm", required=True, help="Name of the realm that brokers the upstream realm")
+    parser.add_argument("--upstream-realm", required=True, help="Name of the realm the brokered IdPs point at")
+    parser.add_argument(
+        "--brokered-redirect", required=True, help="Callback of the authenticator on the brokered realm"
+    )
+    parser.add_argument("--kc-base", required=True, help="Keycloak origin as the browser reaches it")
     args = parser.parse_args()
 
     realm = json.loads(Path(args.realm).read_text())
@@ -96,10 +231,15 @@ def main() -> None:
     second["realm"] = args.second_realm
     second["users"] = []
 
+    brokered = _brokered_realm(realm, args, tenant_id)
+    upstream = _upstream_realm(args.upstream_realm, args.brokered_realm, args.kc_base, password)
+
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "realm-insight.json").write_text(json.dumps(realm, indent=2, sort_keys=True) + "\n")
     (out_dir / f"realm-{args.second_realm}.json").write_text(json.dumps(second, indent=2, sort_keys=True) + "\n")
+    for extra in (brokered, upstream):
+        (out_dir / f"realm-{extra['realm']}.json").write_text(json.dumps(extra, indent=2, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":
