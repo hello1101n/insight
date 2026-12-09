@@ -193,9 +193,16 @@ AUTH_SOURCE_TYPE=$(yq -r '.authenticator.oidc.sourceType // ""' "$VALUES")
 # id_token claim carrying the IdP's stable external user id for source_type
 # (Entra: "oid"; the generic OIDC "sub" is not the same directory-stable id).
 AUTH_EXTERNAL_ID_CLAIM=$(yq -r '.authenticator.oidc.externalIdClaim // "sub"' "$VALUES")
-# One source type per tenant and brokered IdP alias, as the gear's JSON map.
-# Empty ("{}") keeps the install-wide sourceType.
-AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.authenticator.oidc.brokeredIdps // {}) | with_entries(.value |= ((. // {}) | with_entries(.value = {"source_type": (.value.sourceType // ""), "external_id_claim": (.value.externalIdClaim // "")})))' "$VALUES")
+for removed in .keycloakConfig.tenants .authenticator.oidc.brokeredIdps; do
+  if [ "$(yq -r "$removed | type" "$VALUES")" != "!!null" ]; then
+    echo "ERROR: ${removed#.} is removed in $VALUES: declare the tenants, with sourceType and externalIdClaim on each identity provider, in the top-level tenants value (#4384)" >&2
+    exit 1
+  fi
+done
+# One source type per tenant and brokered IdP alias, as the gear's JSON map,
+# from the identity providers in `tenants`. Empty ("{}") when no provider sets
+# sourceType or externalIdClaim: the install keeps the install-wide sourceType.
+AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | if ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) == 0 then {} else ($tenants | map({"key": .tenantId, "value": ((.identityProviders // []) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries)}) | from_entries) end' "$VALUES")
 # The Secret holds it as a single-quoted YAML scalar, where a quote is doubled.
 AUTH_BROKERED_IDPS_YAML=${AUTH_BROKERED_IDPS//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
@@ -221,7 +228,7 @@ esac
 # chart renders the host map (ConfigMap insight-authenticator-hosts) instead of
 # one issuer.
 REQUIRED_AUTH_VARS=""
-if [ "$(yq -r '.keycloakConfig.tenants // [] | length' "$VALUES")" = "0" ]; then
+if [ "$(yq -r '.tenants // [] | length' "$VALUES")" = "0" ]; then
   REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
 fi
 if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_BROKERED_IDPS" = "{}" ]; then
@@ -234,33 +241,20 @@ for v in $REQUIRED_AUTH_VARS; do
   }
 done
 
-# The chart refuses the same brokeredIdps shapes at render; the gear refuses
-# them at boot, where they show only as a crash.
+# The chart refuses the same shapes at render; the gear refuses them at boot,
+# where they show only as a crash.
 if [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
   [ "$AUTH_RESOLVE_BY" = "external_id" ] || {
-    echo "ERROR: authenticator.oidc.brokeredIdps cannot be used with resolveBy=email in $VALUES — an email login reads no source type" >&2
+    echo "ERROR: an identity provider in tenants sets sourceType, which cannot be used with resolveBy=email in $VALUES — an email login reads no source type" >&2
     exit 1
   }
   [ -z "$AUTH_SOURCE_TYPE" ] || [ "$AUTH_SOURCE_TYPE" = "null" ] || {
-    echo "ERROR: authenticator.oidc.sourceType must be empty when authenticator.oidc.brokeredIdps is set in $VALUES — each brokered IdP names its own source type" >&2
+    echo "ERROR: authenticator.oidc.sourceType must be empty when an identity provider in tenants sets sourceType in $VALUES — each brokered IdP names its own source type" >&2
     exit 1
   }
-  NOT_TENANT_KEYS=$(yq -r '(.authenticator.oidc.brokeredIdps // {}) | keys | .[] | select(test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$") | not)' "$VALUES")
-  [ -z "$NOT_TENANT_KEYS" ] || {
-    echo "ERROR: authenticator.oidc.brokeredIdps keys must be lowercase tenant UUIDs in $VALUES: $NOT_TENANT_KEYS" >&2
-    exit 1
-  }
-  INCOMPLETE_IDPS=$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | select((.value | length) == 0) | .key')
-  INCOMPLETE_IDPS="$INCOMPLETE_IDPS$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | $tenant + "." + .key')"
+  INCOMPLETE_IDPS=$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | $tenant + "/" + .key')
   [ -z "$INCOMPLETE_IDPS" ] || {
-    echo "ERROR: authenticator.oidc.brokeredIdps needs at least one alias per tenant, each with sourceType and externalIdClaim, in $VALUES: $INCOMPLETE_IDPS" >&2
-    exit 1
-  }
-  MAPPED_IDPS=$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | keys | .[] | $tenant + "/" + .')
-  TENANT_IDPS=$(yq -r '(.keycloakConfig.tenants // [])[] | .tenantId as $tenant | (.identityProviders // [])[] | $tenant + "/" + .alias' "$VALUES")
-  UNMAPPED_IDPS=$(printf '%s\n' "$TENANT_IDPS" | grep -Fxv -f <(printf '%s\n' "$MAPPED_IDPS") | grep -v '^$' || true)
-  [ -z "$UNMAPPED_IDPS" ] || {
-    echo "ERROR: keycloakConfig.tenants brokers identity providers that authenticator.oidc.brokeredIdps does not map for their tenant in $VALUES: $UNMAPPED_IDPS" >&2
+    echo "ERROR: every identity provider in tenants needs sourceType and externalIdClaim when one sets them, in $VALUES: $INCOMPLETE_IDPS" >&2
     exit 1
   }
 fi

@@ -1,4 +1,4 @@
-"""One Keycloak realm per tenant, rendered from keycloakConfig.tenants (#4455).
+"""One Keycloak realm per tenant, rendered from the top-level tenants value (#4455, #4384).
 
 Each realm pins its own tenant, serves its issuer on the tenant host and holds
 only the identity providers of that tenant. The render refuses an entry that
@@ -53,7 +53,7 @@ def _realms() -> dict[str, dict]:
 
 
 def _tenants() -> list[dict]:
-    return yaml.safe_load(TWO_TENANTS.read_text())["keycloakConfig"]["tenants"]
+    return yaml.safe_load(TWO_TENANTS.read_text())["tenants"]
 
 
 def _container(job: dict) -> dict:
@@ -156,9 +156,9 @@ def test_a_provider_links_no_account_by_e_mail_unless_asked(chart_dependencies: 
     for realm in _realms().values():
         assert all(idp["trustEmail"] is False for idp in realm["identityProviders"]), realm["realm"]
 
-    realm = _render(
-        REALMS, "--values", str(TWO_TENANTS), "--set", "keycloakConfig.tenants[0].identityProviders[0].trustEmail=true"
-    )["data"]["tenant-a.yaml"]
+    realm = _render(REALMS, "--values", str(TWO_TENANTS), "--set", "tenants[0].identityProviders[0].trustEmail=true")[
+        "data"
+    ]["tenant-a.yaml"]
     assert yaml.safe_load(realm)["identityProviders"][0]["trustEmail"] is True
 
 
@@ -185,16 +185,16 @@ def test_an_install_without_tenants_keeps_its_one_realm_pin(chart_dependencies: 
     assert _helm(REALMS).stdout.strip() == ""
 
 
-TENANT_A = "keycloakConfig.tenants[0]"
-TENANT_B = "keycloakConfig.tenants[1]"
+TENANT_A = "tenants[0]"
+TENANT_B = "tenants[1]"
 
 
 @pytest.mark.parametrize(
     ("override", "message"),
     [
-        (f"{TENANT_B}.realm=tenant-a", 'keycloakConfig.tenants[1].realm "tenant-a" is also in'),
-        (f"{TENANT_B}.tenantId=aaaaaaaa-0000-4000-8000-00000000000a", "keycloakConfig.tenants[1].tenantId"),
-        (f"{TENANT_B}.host=tenant-a.insight.example", "keycloakConfig.tenants[1].host"),
+        (f"{TENANT_B}.realm=tenant-a", 'tenants[1].realm "tenant-a" is also in'),
+        (f"{TENANT_B}.tenantId=aaaaaaaa-0000-4000-8000-00000000000a", "tenants[1].tenantId"),
+        (f"{TENANT_B}.host=tenant-a.insight.example", "tenants[1].host"),
         (f"{TENANT_A}.tenantId=AAAAAAAA-0000-4000-8000-00000000000A", "must be a lowercase UUID"),
         (f"{TENANT_A}.realm=master", "must not be master"),
         (f"{TENANT_A}.host=https://tenant-a.insight.example", "without a scheme or a path"),
@@ -208,6 +208,19 @@ TENANT_B = "keycloakConfig.tenants[1]"
             f"{TENANT_A}.identityProviders[0].config.clientSecret=$(env:OK) tail",
             "config.clientSecret must be a $(env:VAR)",
         ),
+        (f"{TENANT_A}.identityProviders[0].sourceType=", "identityProviders[0].sourceType must be a non-empty name"),
+        (
+            f"{TENANT_A}.admins[0].idp=partner",
+            'admins[0].idp "partner" is not an identity provider alias of realm "tenant-a"',
+        ),
+        (f"{TENANT_A}.admins[0].idp=", "is not an identity provider alias"),
+        (f"{TENANT_A}.admins[0].externalId=", "admins[0].externalId must be the value of the idpSubClaim"),
+        (f"{TENANT_A}.admins[0].externalId=12345", "a quoted string without spaces"),
+        (f"{TENANT_A}.admins[0].externalId=two words", "a quoted string without spaces"),
+        (
+            f"{TENANT_A}.admins[1].idp=upstream,{TENANT_A}.admins[1].externalId=tenant-a-admin",
+            'admins[1] repeats admin "upstream/tenant-a-admin"',
+        ),
     ],
 )
 def test_the_render_refuses_a_tenant_that_breaks_the_realm_contract(
@@ -217,3 +230,27 @@ def test_the_render_refuses_a_tenant_that_breaks_the_realm_contract(
 
     assert result.returncode != 0, f"should reject: {override}"
     assert message in result.stderr, f"{override}: {result.stderr}"
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("keycloakConfig.tenants=[]", "keycloakConfig.tenants is removed"),
+        ("authenticator.oidc.brokeredIdps={}", "authenticator.oidc.brokeredIdps is removed"),
+    ],
+)
+def test_the_render_refuses_the_removed_tenant_keys(chart_dependencies: None, override: str, message: str) -> None:
+    for template in (REALMS, "templates/secrets.yaml"):
+        result = _helm(template, "--values", str(TWO_TENANTS), "--set-json", override)
+
+        assert result.returncode != 0, f"should reject {override} in {template}"
+        assert message in result.stderr, f"{override}: {result.stderr}"
+
+
+def test_an_admin_of_one_tenant_names_a_provider_of_that_tenant_only(chart_dependencies: None) -> None:
+    admins_b = "tenants[1].admins[0].idp=github,tenants[1].admins[0].externalId=4242"
+
+    assert _helm(REALMS, "--values", str(TWO_TENANTS), "--set-string", admins_b).returncode == 0
+    result = _helm(REALMS, "--values", str(TWO_TENANTS), "--set-string", admins_b.replace("tenants[1]", "tenants[0]"))
+    assert result.returncode != 0, "tenant A has no github provider"
+    assert 'idp "github" is not an identity provider alias of realm "tenant-a"' in result.stderr, result.stderr

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 from pathlib import Path
@@ -12,21 +13,24 @@ TWO_TENANTS = CHART.parents[1] / "deploy/compose/keycloak/tests/two-tenants.valu
 SECRET = "insight-authenticator-config"
 BROKERED_IDPS_KEY = "APP__gears__authenticator__config__idp__brokered_idps"
 
-TENANT = "00000000-0000-4000-8000-000000000001"
 TENANT_A = "aaaaaaaa-0000-4000-8000-00000000000a"
 TENANT_B = "bbbbbbbb-0000-4000-8000-00000000000b"
-ENTRA_AND_GITHUB = {
-    TENANT: {
-        "entra": {"sourceType": "ms-entra", "externalIdClaim": "idp_sub"},
-        "github": {"sourceType": "github", "externalIdClaim": "idp_sub"},
-    }
-}
+SOURCE_TYPES = {"upstream": "corp-directory", "partner": "partner-directory", "github": "github"}
 
 
-def helm_template(oidc: dict, *values_files: Path) -> subprocess.CompletedProcess[str]:
-    overrides: list[str] = []
-    for values_file in values_files:
-        overrides += ["-f", str(values_file)]
+def brokered_tenants() -> list[dict]:
+    tenants = copy.deepcopy(yaml.safe_load(TWO_TENANTS.read_text())["tenants"])
+    for tenant in tenants:
+        for idp in tenant["identityProviders"]:
+            idp["sourceType"] = SOURCE_TYPES[idp["alias"]]
+            idp["externalIdClaim"] = "idp_sub"
+    return tenants
+
+
+def helm_template(oidc: dict, tenants: list[dict] | None = None) -> subprocess.CompletedProcess[str]:
+    overrides = ["-f", str(TWO_TENANTS)]
+    if tenants is not None:
+        overrides += ["--set-json", f"tenants={json.dumps(tenants)}"]
     for key, value in oidc.items():
         overrides += ["--set-json", f"authenticator.oidc.{key}={json.dumps(value)}"]
     return subprocess.run(
@@ -48,87 +52,75 @@ def helm_template(oidc: dict, *values_files: Path) -> subprocess.CompletedProces
     )
 
 
-def authenticator_config(oidc: dict) -> dict[str, str]:
-    result = helm_template(oidc)
+def authenticator_config(oidc: dict, tenants: list[dict] | None = None) -> dict[str, str]:
+    result = helm_template(oidc, tenants)
     assert result.returncode == 0, result.stderr
     documents = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     secret = next(doc for doc in documents if doc["kind"] == "Secret" and doc["metadata"]["name"] == SECRET)
     return secret["stringData"]
 
 
-def test_each_brokered_idp_reaches_the_gear_with_its_source_type_and_claim() -> None:
-    config = authenticator_config({"sourceType": "", "brokeredIdps": ENTRA_AND_GITHUB})
+def test_each_tenant_identity_provider_reaches_the_gear_under_its_own_tenant() -> None:
+    config = authenticator_config({"sourceType": ""}, brokered_tenants())
 
     assert json.loads(config[BROKERED_IDPS_KEY]) == {
-        TENANT: {
-            "entra": {"source_type": "ms-entra", "external_id_claim": "idp_sub"},
+        TENANT_A: {"upstream": {"source_type": "corp-directory", "external_id_claim": "idp_sub"}},
+        TENANT_B: {
+            "upstream": {"source_type": "corp-directory", "external_id_claim": "idp_sub"},
+            "partner": {"source_type": "partner-directory", "external_id_claim": "idp_sub"},
             "github": {"source_type": "github", "external_id_claim": "idp_sub"},
-        }
+        },
     }
     assert config["APP__gears__authenticator__config__idp__source_type"] == ""
 
 
-def test_an_install_without_brokered_idps_keeps_one_source_type() -> None:
+def test_an_install_without_provider_source_types_keeps_one_source_type() -> None:
     config = authenticator_config({})
 
     assert BROKERED_IDPS_KEY not in config
     assert config["APP__gears__authenticator__config__idp__source_type"] == "ms-entra"
 
 
+def _without(field: str, tenant: int, idp: int) -> list[dict]:
+    tenants = brokered_tenants()
+    del tenants[tenant]["identityProviders"][idp][field]
+    return tenants
+
+
 @pytest.mark.parametrize(
-    ("case", "oidc", "message"),
+    ("case", "oidc", "tenants", "message"),
     [
         (
-            "install-wide source type beside the map",
-            {"sourceType": "ms-entra", "brokeredIdps": ENTRA_AND_GITHUB},
+            "install-wide source type beside provider source types",
+            {"sourceType": "ms-entra"},
+            brokered_tenants(),
             "sourceType must be empty",
         ),
         (
-            "entry without a claim",
-            {"sourceType": "", "brokeredIdps": {TENANT: {"entra": {"sourceType": "ms-entra"}}}},
-            f"brokeredIdps.{TENANT}.entra needs sourceType and externalIdClaim",
+            "a provider without a claim",
+            {"sourceType": ""},
+            _without("externalIdClaim", 1, 1),
+            'tenants[1].identityProviders[1] (alias "partner") needs sourceType and externalIdClaim',
         ),
         (
-            "aliases not keyed by tenant",
-            {"sourceType": "", "brokeredIdps": ENTRA_AND_GITHUB[TENANT]},
-            'key "entra" must be a lowercase tenant UUID',
+            "a provider of another tenant without a source type",
+            {"sourceType": ""},
+            _without("sourceType", 0, 0),
+            'tenants[0].identityProviders[0] (alias "upstream") needs sourceType and externalIdClaim',
         ),
+        ("email mode", {"sourceType": "", "resolveBy": "email"}, brokered_tenants(), "cannot be used with"),
         (
-            "tenant without aliases",
-            {"sourceType": "", "brokeredIdps": {TENANT: {}}},
-            f"brokeredIdps.{TENANT} must map at least one IdP alias",
+            "neither a source type nor provider source types",
+            {"sourceType": ""},
+            None,
+            "authenticator.oidc.sourceType is required",
         ),
-        (
-            "email mode",
-            {"sourceType": "", "resolveBy": "email", "brokeredIdps": ENTRA_AND_GITHUB},
-            "cannot be used with resolveBy=email",
-        ),
-        ("neither a source type nor a map", {"sourceType": ""}, "authenticator.oidc.sourceType is required"),
     ],
 )
-def test_the_chart_refuses_an_ambiguous_login_source(case: str, oidc: dict, message: str) -> None:
-    result = helm_template(oidc)
+def test_the_chart_refuses_an_ambiguous_login_source(
+    case: str, oidc: dict, tenants: list[dict] | None, message: str
+) -> None:
+    result = helm_template(oidc, tenants)
 
     assert result.returncode != 0, f"should refuse: {case}"
     assert message in result.stderr, f"wrong refusal for {case}: {result.stderr}"
-
-
-def test_every_tenant_identity_provider_has_a_source_type_of_its_own_tenant() -> None:
-    upstream = {"sourceType": "corp-directory", "externalIdClaim": "idp_sub"}
-    partner = {"sourceType": "partner-directory", "externalIdClaim": "idp_sub"}
-    github = {"sourceType": "github", "externalIdClaim": "idp_sub"}
-    tenant_b = {"upstream": upstream, "partner": partner, "github": github}
-    complete = {TENANT_A: {"upstream": upstream}, TENANT_B: tenant_b}
-    assert helm_template({"sourceType": "", "brokeredIdps": complete}, TWO_TENANTS).returncode == 0
-
-    for case, by_tenant, missing in [
-        (
-            "an alias left out",
-            {TENANT_A: {"upstream": upstream}, TENANT_B: {"upstream": upstream, "github": github}},
-            "partner",
-        ),
-        ("an alias mapped only in another tenant", {TENANT_B: tenant_b}, "upstream"),
-    ]:
-        result = helm_template({"sourceType": "", "brokeredIdps": by_tenant}, TWO_TENANTS)
-        assert result.returncode != 0, f"should refuse: {case}"
-        assert f'brokers the identity provider "{missing}"' in result.stderr, f"{case}: {result.stderr}"

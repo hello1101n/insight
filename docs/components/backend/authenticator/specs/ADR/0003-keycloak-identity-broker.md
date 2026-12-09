@@ -9,6 +9,10 @@ date: 2026-08-04
 
 **Status history**:
 
+- 2026-12-09: AMENDED -- the tenant list moves to the top-level chart value `tenants` (#4384).
+  Each identity provider of a tenant takes its own `sourceType` and `externalIdClaim`, so the
+  chart derives the brokered-IdP map from `tenants`. The chart refuses
+  `keycloakConfig.tenants` and `authenticator.oidc.brokeredIdps`.
 - 2026-12-08: AMENDED -- the source type of the login lookup is per brokered IdP, not per
   install (#4457). The client scope emits `idp_alias`: a session-note mapper on Keycloak's
   `identity_provider` note, which holds the alias of the IdP that brokered the login.
@@ -158,7 +162,7 @@ for multi-customer (cloud) installations (see realm selection below).
   Amended 2026-12-08 (#4455): one realm per tenant. In one realm, one e-mail in the IdPs of two
   tenants becomes one Keycloak user (`trustEmail`, default first broker login), and the
   `tenant_id` mapper (`syncMode: FORCE`) changes its tenant at each sign-in. The chart renders
-  each realm from `keycloakConfig.tenants`, and each IdP pins the tenant of its realm.
+  each realm from `tenants` (before #4384: `keycloakConfig.tenants`), and each IdP pins the tenant of its realm.
   The realm attribute `frontendUrl` serves the realm on the tenant host.
 - **IdP selection is the realm's login page; realm selection is host-based.** Within one
   customer, no Insight code chooses a provider: an unauthenticated request lands on the broker
@@ -169,7 +173,7 @@ for multi-customer (cloud) installations (see realm selection below).
   host-keyed issuer map, with a single-entry map preserving today's behaviour for dedicated
   installs. Amended 2026-12-08 (#4456): each host entry names the tenant of its realm. A sign-in
   gets no session when its callback arrives on another host or its token names another tenant.
-  The chart renders the map from `keycloakConfig.tenants`. Keycloak **Organizations** (one shared realm, email-domain discovery) is rejected
+  The chart renders the map from `tenants`. Keycloak **Organizations** (one shared realm, email-domain discovery) is rejected
   for now: it weakens the per-customer realm isolation this decision builds on, and ADR-0002
   already scoped it out; revisit only if per-customer hostnames are unavailable.
 - **Unknown users are refused by the existing boundary.** Brokering does not change person
