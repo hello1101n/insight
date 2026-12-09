@@ -303,33 +303,38 @@ placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
 Each tenant has its own Keycloak realm (#4455). Declare the tenants in
-`keycloakConfig.tenants` of the env values: realm name, tenant UUID,
-host and identity providers. The chart renders each realm into the
+the top-level `tenants` value of the env values (#4384): realm name,
+tenant UUID, host, identity providers and first admins. The chart
+renders each realm into the
 `<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
 it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
 when the env has no realm files of its own.
 
 ```yaml
-keycloakConfig:
-  tenants:
-    - realm: acme
-      tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
-      host: acme.insight.example
-      identityProviders:
-        - alias: entra
-          providerId: oidc
-          idpSubClaim: oid
-          config:
-            # from the discovery document of the provider; Keycloak does not resolve them
-            issuer: https://login.microsoftonline.com/<tid>/v2.0
-            authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
-            tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
-            jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
-            useJwksUrl: "true"
-            validateSignature: "true"
-            clientId: $(env:ACME_ENTRA_CLIENT_ID)
-            clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
-            defaultScope: openid email profile
+tenants:
+  - realm: acme
+    tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+    host: acme.insight.example
+    identityProviders:
+      - alias: entra
+        providerId: oidc
+        idpSubClaim: oid
+        sourceType: ms-entra          # optional: see "Source type of each provider"
+        externalIdClaim: idp_sub
+        config:
+          # from the discovery document of the provider; Keycloak does not resolve them
+          issuer: https://login.microsoftonline.com/<tid>/v2.0
+          authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+          jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+          useJwksUrl: "true"
+          validateSignature: "true"
+          clientId: $(env:ACME_ENTRA_CLIENT_ID)
+          clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+          defaultScope: openid email profile
+    admins:
+      - idp: entra
+        externalId: 3f2a1b4c-0000-4000-8000-000000000000   # the oid of the admin: the idpSubClaim above
 ```
 
 The rendered realm of a tenant:
@@ -357,7 +362,32 @@ The rendered realm of a tenant:
   provider entry sets it. With `true`, one e-mail in two providers of the
   tenant becomes one user, and `idp_sub` changes at each sign-in.
 
-An install without `keycloakConfig.tenants` keeps one realm from the env
+The chart refuses `keycloakConfig.tenants` and
+`authenticator.oidc.brokeredIdps`. Move them to `tenants`.
+
+`admins` names the first admins of the tenant. `idp` is the alias of a
+provider of the same tenant. `externalId` is the value of the
+`idpSubClaim` of that provider for the person, because the login is
+looked up by that value. In Entra ID, `sub` and the object ID (`oid`) are
+different values. Quote a numeric value, for example a GitHub user ID.
+The list is not active yet: the chart checks it, and no component reads it.
+
+### Source type of each provider
+
+A tenant with more than one identity provider sets `sourceType` and
+`externalIdClaim` on each provider. The authenticator looks up a login by
+the source type of its tenant and provider alias. The realm stamps the
+alias as the `idp_alias` claim. Then:
+
+- set the two fields on every provider of every tenant, or on none;
+- leave `authenticator.oidc.sourceType` empty;
+- use `resolveBy: external_id`.
+
+A login without an alias, for example a user of the realm itself, is
+refused. Without the fields, every login uses
+`authenticator.oidc.sourceType` and `externalIdClaim`.
+
+An install without `tenants` keeps one realm from the env
 realm files. The Job then sets `INSIGHT_TENANT_ID` from
 `authenticator.oidc.defaultTenantId` for those files. With tenants, the
 Job does not set it.
@@ -365,7 +395,7 @@ Job does not set it.
 ### One host per tenant
 
 Each tenant signs in on its own host (#4456). With
-`keycloakConfig.tenants`, the chart gives the authenticator one entry in
+`tenants`, the chart gives the authenticator one entry in
 `idp.hosts` for each tenant:
 
 - the issuer `https://<host><path of keycloak.hostname>/realms/<realm>`;
@@ -430,7 +460,7 @@ Gateway.
 Do these steps in one change. If you skip one, the upgrade hook fails or
 the users lose their accounts.
 
-1. Add the tenant to `keycloakConfig.tenants` with `realm: insight-broker`.
+1. Add the tenant to `tenants` with `realm: insight-broker`.
    The realm name keeps the Keycloak users, the issuer and the redirect
    URI that the upstream provider has registered.
 2. Set `host` to the host of the install. The upstream redirect URI

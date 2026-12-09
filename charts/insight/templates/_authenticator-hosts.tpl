@@ -3,18 +3,18 @@
  AUTHENTICATOR HOST PER TENANT (#4456)
 ==============================================================================
 insight.authenticatorHosts returns the authenticator idp.hosts map as JSON:
-one entry per keycloakConfig.tenants entry, keyed by the tenant host without
+one entry per `tenants` entry, keyed by the tenant host without
 its port. Each entry names the issuer of the tenant realm, the callback on the
 tenant host and the tenant UUID. The authenticator refuses a sign-in whose
 token tenant is not the tenant of the host. Empty map: no tenants.
 */}}
 {{- define "insight.authenticatorHosts" -}}
-{{- $tenants := include "insight.keycloakTenants" . | fromYamlArray -}}
+{{- $tenants := include "insight.tenants" . | fromYamlArray -}}
 {{- $hosts := dict -}}
 {{- if $tenants -}}
 {{- $kcPath := (urlParse (tpl (required "keycloak.hostname is required: each tenant realm serves its issuer on the tenant host under its path" .Values.keycloak.hostname) .)).path -}}
 {{- range $i, $t := $tenants -}}
-  {{- $at := printf "keycloakConfig.tenants[%d]" $i -}}
+  {{- $at := printf "tenants[%d]" $i -}}
   {{- $key := regexReplaceAll ":[0-9]+$" $t.host "" -}}
   {{- if hasKey $hosts $key -}}
     {{- fail (printf "%s.host %q has the host name of another tenant: the authenticator selects the tenant by host name, without the port." $at $t.host) -}}
@@ -50,7 +50,7 @@ origin of a tenant host on that host only.
 */}}
 {{- define "insight.authenticatorCsrfOrigins" -}}
 {{- $origins := .Values.authenticator.csrfOrigins | default list -}}
-{{- range $t := include "insight.keycloakTenants" . | fromYamlArray -}}
+{{- range $t := include "insight.tenants" . | fromYamlArray -}}
   {{- $origins = append $origins (printf "https://%s" $t.host) -}}
 {{- end -}}
 {{- $origins | uniq | join " " -}}
@@ -62,7 +62,7 @@ hostname of the gateway or Keycloak route (exact, or under a "*." wildcard).
 A route without hostnames serves every host.
 */}}
 {{- define "insight.validateTenantRoutes" -}}
-{{- $tenants := include "insight.keycloakTenants" . | fromYamlArray -}}
+{{- $tenants := include "insight.tenants" . | fromYamlArray -}}
 {{- range $chart := list "gateway" "keycloak" -}}
   {{- $route := (get $.Values $chart | default dict).route | default dict -}}
   {{- $routeHosts := concat (compact (list $route.host)) ($route.hosts | default list) -}}
@@ -76,9 +76,41 @@ A route without hostnames serves every host.
         {{- end -}}
       {{- end -}}
       {{- if not $served -}}
-        {{- fail (printf "keycloakConfig.tenants[%d].host %q is not a hostname of %s.route (host, hosts): add it or a \"*.\" wildcard that covers it." $i $t.host $chart) -}}
+        {{- fail (printf "tenants[%d].host %q is not a hostname of %s.route (host, hosts): add it or a \"*.\" wildcard that covers it." $i $t.host $chart) -}}
       {{- end -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+insight.brokeredIdps returns the authenticator brokered_idps map as JSON:
+tenant UUID -> IdP alias -> source_type and external_id_claim, from each
+identity provider in `tenants`. Empty map: no provider sets sourceType or
+externalIdClaim, and the install keeps authenticator.oidc.sourceType.
+*/}}
+{{- define "insight.brokeredIdps" -}}
+{{- $tenants := include "insight.tenants" . | fromYamlArray -}}
+{{- $brokered := false -}}
+{{- range $t := $tenants -}}
+  {{- range $idp := $t.identityProviders -}}
+    {{- if or (hasKey $idp "sourceType") (hasKey $idp "externalIdClaim") -}}
+      {{- $brokered = true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $byTenant := dict -}}
+{{- if $brokered -}}
+{{- range $i, $t := $tenants -}}
+  {{- $byAlias := dict -}}
+  {{- range $j, $idp := $t.identityProviders -}}
+    {{- if not (and $idp.sourceType $idp.externalIdClaim) -}}
+      {{- fail (printf "tenants[%d].identityProviders[%d] (alias %q) needs sourceType and externalIdClaim: another identity provider sets them, so every login is looked up by the source type of its provider." $i $j $idp.alias) -}}
+    {{- end -}}
+    {{- $_ := set $byAlias $idp.alias (dict "source_type" $idp.sourceType "external_id_claim" $idp.externalIdClaim) -}}
+  {{- end -}}
+  {{- $_ := set $byTenant $t.tenantId $byAlias -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $byTenant -}}
 {{- end -}}

@@ -13,7 +13,7 @@ fails the helm upgrade. Gated on keycloakConfig.enabled.
 {{- if and (not (hasPrefix "https://" $kcUrl)) (not .Values.keycloakConfig.allowInsecureUrl) }}
 {{- fail (printf "keycloakConfig.url %q must be https:// — the Job sends the config-cli admin credentials to it. For an in-cluster dev/CI Keycloak reached over plain HTTP on the cluster network, set keycloakConfig.allowInsecureUrl=true explicitly." $kcUrl) }}
 {{- end }}
-{{- $tenants := include "insight.keycloakTenants" . | fromYamlArray }}
+{{- $tenants := include "insight.tenants" . | fromYamlArray }}
 {{- $locations := list }}
 {{- with .Values.keycloakConfig.filesLocations }}
 {{- $locations = append $locations . }}

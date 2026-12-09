@@ -2,7 +2,7 @@
 
 The authenticator signs in on the host of a tenant against the realm of that
 tenant, and refuses a token of another tenant. The chart derives the host map
-from keycloakConfig.tenants, so it must agree with the rendered realms.
+from the tenants value, so it must agree with the rendered realms.
 
 Run: pytest charts/insight/tests
 """
