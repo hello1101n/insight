@@ -47,6 +47,9 @@ route:
     # Target listener on the Gateway (e.g. https). Empty = all listeners.
     sectionName: ""
   host: ""
+  # More hostnames, e.g. "*.insight.example": each tenant realm serves its
+  # issuer on the tenant host.
+  hosts: []
   annotations: {}
 
 # The `insight` login theme, mounted at /opt/keycloak/themes/insight. It

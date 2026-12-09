@@ -26,7 +26,10 @@ pub struct HostIdpConfig {
     #[serde(deserialize_with = "empty_as_none")]
     pub client_secret: Option<SecretString>,
     #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret_env: Option<String>,
+    #[serde(deserialize_with = "empty_as_none")]
     pub redirect_uri: Option<String>,
+    pub tenant_id: Option<uuid::Uuid>,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "default_tenant_id")]
     pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
@@ -257,6 +260,7 @@ pub struct AuthenticatorConfig {
     pub default_return_to: SiteRelativePath,
     pub return_to_prefix: String,
 
+    #[serde(deserialize_with = "de_list")]
     pub csrf_origins: Vec<String>,
     pub janitor_interval_seconds: u64,
     pub rate_limit: RateLimitConfig,
@@ -429,6 +433,7 @@ impl AuthenticatorConfig {
             for (name, value) in [
                 ("idp.issuer_url", &self.idp.issuer_url),
                 ("idp.client_id", &self.idp.client_id),
+                ("redirect_uri", &self.redirect_uri),
             ] {
                 anyhow::ensure!(!value.trim().is_empty(), "{name} is required (empty)");
             }
@@ -450,6 +455,18 @@ impl AuthenticatorConfig {
                     "idp.hosts.{host}.{name} is required (empty)"
                 );
             }
+            anyhow::ensure!(
+                entry.redirect_uri.is_some() || !self.redirect_uri.trim().is_empty(),
+                "idp.hosts.{host}.redirect_uri is required when redirect_uri is empty"
+            );
+            anyhow::ensure!(
+                entry.tenant_id.is_some(),
+                "idp.hosts.{host}.tenant_id is required: the tenant UUID whose users sign in on this host"
+            );
+            anyhow::ensure!(
+                entry.client_secret.is_none() || entry.client_secret_env.is_none(),
+                "idp.hosts.{host}: set client_secret or client_secret_env, not both"
+            );
         }
 
         let prefix = &self.return_to_prefix;
@@ -589,7 +606,6 @@ fn validate_tenant_idps(
 fn validate_required_fields(config: &AuthenticatorConfig) -> anyhow::Result<()> {
     for (name, value) in [
         ("gateway_issuer", &config.gateway_issuer),
-        ("redirect_uri", &config.redirect_uri),
         ("signing_keys_path", &config.signing_keys_path),
         ("identity_url", &config.identity_url),
     ] {
@@ -1094,6 +1110,23 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
     }
 
     #[test]
+    fn csrf_origins_parse_from_a_list_or_one_env_string() {
+        let expected = vec![
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned(),
+        ];
+        for raw in [
+            serde_json::json!(["https://a.example", "https://b.example"]),
+            serde_json::json!("https://a.example https://b.example"),
+        ] {
+            let cfg: AuthenticatorConfig =
+                serde_json::from_value(serde_json::json!({ "csrf_origins": raw }))
+                    .expect("csrf_origins parses");
+            assert_eq!(cfg.csrf_origins, expected, "for {raw}");
+        }
+    }
+
+    #[test]
     fn idp_hosts_parses_native_map_and_json_string_shapes() {
         let yaml = r#"
 issuer_url: ""
@@ -1114,10 +1147,14 @@ hosts:
 
         let yaml = r#"
 source_type: faketest
-hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id": "client-b"}}'
+hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id": "client-b", "tenant_id": "00000000-0000-4000-8000-00000000000b"}}'
 "#;
         let idp: IdpConfig = serde_yaml::from_str(yaml).expect("JSON-string shape parses");
         assert_eq!(idp.hosts["b.example"].client_id, "client-b");
+        assert_eq!(
+            idp.hosts["b.example"].tenant_id,
+            "00000000-0000-4000-8000-00000000000b".parse().ok()
+        );
 
         let idp: IdpConfig = serde_yaml::from_str("hosts: \"\"").expect("empty string parses");
         assert!(idp.hosts.is_empty());
@@ -1169,6 +1206,7 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
         let entry = HostIdpConfig {
             issuer_url: "https://kc.example/realms/a".to_owned(),
             client_id: "client-a".to_owned(),
+            tenant_id: Some(uuid::Uuid::from_u128(0xa)),
             ..HostIdpConfig::default()
         };
         let mut cfg = valid_config();
@@ -1180,6 +1218,18 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
             "map replaces the flat client fields"
         );
 
+        cfg.redirect_uri = String::new();
+        assert!(
+            cfg.validate().is_err(),
+            "a host needs a callback of its own or the flat one"
+        );
+        cfg.idp.hosts.get_mut("a.example").unwrap().redirect_uri =
+            Some("https://a.example/auth/callback".to_owned());
+        assert!(
+            cfg.validate().is_ok(),
+            "a host callback replaces the flat redirect_uri"
+        );
+
         let mut cfg = valid_config();
         cfg.idp.hosts = HashMap::from([(
             "a.example".to_owned(),
@@ -1189,6 +1239,33 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
             },
         )]);
         assert!(cfg.validate().is_err(), "entry issuer_url required");
+
+        let mut cfg = valid_config();
+        cfg.idp.hosts = HashMap::from([(
+            "a.example".to_owned(),
+            HostIdpConfig {
+                tenant_id: None,
+                ..entry.clone()
+            },
+        )]);
+        assert!(
+            cfg.validate().is_err(),
+            "a host without a tenant would accept a token of any tenant"
+        );
+
+        let mut cfg = valid_config();
+        cfg.idp.hosts = HashMap::from([(
+            "a.example".to_owned(),
+            HostIdpConfig {
+                client_secret: Some(SecretString::from("inline".to_owned())),
+                client_secret_env: Some("TENANT_A_SECRET".to_owned()),
+                ..entry.clone()
+            },
+        )]);
+        assert!(
+            cfg.validate().is_err(),
+            "a host takes its client secret from one source"
+        );
 
         for bad in ["https://a.example", "a.example:8443", "a.example/x", "a b"] {
             let mut cfg = valid_config();

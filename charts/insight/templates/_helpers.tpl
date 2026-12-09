@@ -365,6 +365,7 @@ Invoked from NOTES.txt so they fire on every install.
 ==============================================================================
 */}}
 {{- define "insight.validate" -}}
+  {{- include "insight.validateTenantRoutes" . -}}
   {{- /* GitOps + autoGenerate guard.
          Under ArgoCD/Flux, charts are rendered with `helm template` where
          Helm's `lookup` always returns nil. Combined with `autoGenerate=true`,
@@ -393,7 +394,7 @@ Invoked from NOTES.txt so they fire on every install.
          is the earlier, friendlier message. */ -}}
   {{- $auth := default dict .Values.authenticator -}}
   {{- $aoidc := default dict $auth.oidc -}}
-  {{- if or (not $aoidc.issuerUrl) (not $aoidc.redirectUri) -}}
+  {{- if and (not (include "insight.keycloakTenants" . | fromYamlArray)) (or (not $aoidc.issuerUrl) (not $aoidc.redirectUri)) -}}
     {{- fail "authenticator.oidc: issuerUrl (the IdP) and redirectUri (the browser callback) are REQUIRED — auth is always on (no auth_disabled). Point issuerUrl at the broker realm of the bundled Keycloak, for example https://<host>/kc/realms/<realm of the tenant>." -}}
   {{- end -}}
 

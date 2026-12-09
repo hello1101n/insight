@@ -33,6 +33,7 @@ KC_ADMIN_PASSWORD=admin
 E2E_USER=dev@company.nonpresent
 SEED_DIR="$ROOT_DIR/src/ingestion/tools/seed"
 KC_TENANT_ID=00000000-df51-5b42-9538-d2b56b7ee953
+KC_TENANT_B_ID=00000000-0000-4000-8000-00000000000b
 pids=()
 
 cleanup() {
@@ -93,7 +94,8 @@ python3 "$HERE/kc-realm-overlay.py" \
   --brokered-realm "$KC_REALM_BROKERED" \
   --upstream-realm "$KC_REALM_UPSTREAM" \
   --brokered-redirect "http://localhost:$AUTH4_PORT/auth/callback" \
-  --kc-base "http://localhost:$KC_PORT"
+  --kc-base "http://localhost:$KC_PORT" \
+  --other-tenant-id "$KC_TENANT_B_ID"
 rm -f "$KC_IMPORT_DIR/realm-insight.generated.json"
 
 echo "==> Keycloak :$KC_PORT (realms $KC_REALM, $KC_REALM_B, $KC_REALM_BROKERED, $KC_REALM_UPSTREAM; --import-realm)"
@@ -224,7 +226,7 @@ APP__gears__authenticator__config__identity_url="http://localhost:$IDENTITY_PORT
 APP__gears__authenticator__config__gateway_issuer=http://localhost:8080 \
 APP__gears__authenticator__config__idp__source_type=faketest \
 APP__gears__authenticator__config__idp__external_id_claim=email \
-APP__gears__authenticator__config__idp__hosts="{\"tenant-a.example\": {\"issuer_url\": \"$ISSUER\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\"}, \"tenant-b.example\": {\"issuer_url\": \"$ISSUER_B\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\"}}" \
+APP__gears__authenticator__config__idp__hosts="{\"tenant-a.example\": {\"issuer_url\": \"$ISSUER\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_ID\"}, \"tenant-b.example\": {\"issuer_url\": \"$ISSUER_B\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_B_ID\"}}" \
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH3_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
   ./target/release/authenticator -c "$AUTH3_CONFIG" run \

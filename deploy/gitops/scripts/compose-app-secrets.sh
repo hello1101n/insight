@@ -217,8 +217,13 @@ case "$AUTH_RESOLVE_BY" in
 esac
 
 # sourceType scopes the external-id resolve, so it is required only there. The
-# email mode resolves against the roster and never reads it.
-REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
+# email mode resolves against the roster and never reads it. With tenants, the
+# chart renders the host map (ConfigMap insight-authenticator-hosts) instead of
+# one issuer.
+REQUIRED_AUTH_VARS=""
+if [ "$(yq -r '.keycloakConfig.tenants // [] | length' "$VALUES")" = "0" ]; then
+  REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
+fi
 if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_BROKERED_IDPS" = "{}" ]; then
   REQUIRED_AUTH_VARS="$REQUIRED_AUTH_VARS AUTH_SOURCE_TYPE"
 fi

@@ -378,7 +378,7 @@ For infrastructure in the same cluster, use `<service>.<namespace>.svc.cluster.l
 Check these before installing:
 
 - `identityResolution.deploy: true` is the chart default — leave it alone unless you have a specific reason to disable it. This is what the authenticator's login-bootstrap resolve actually depends on; `insight.validate` refuses to render without it.
-- Set real values for `authenticator.oidc.issuerUrl`, `redirectUri`, and `sourceType`. The chart wraps all three in Helm's `required`, and there is no auth-off switch.
+- Set real values for `authenticator.oidc.issuerUrl`, `redirectUri`, and `sourceType`. The chart wraps all three in Helm's `required`, and there is no auth-off switch. With `keycloakConfig.tenants`, the chart takes the issuer and the callback of each tenant host from the tenant entry instead (see "One host per tenant" in `deploy/gitops/README.md`).
 - Keep `keycloak.deploy: true` and `keycloakConfig.enabled: true`. The chart refuses to render without the broker.
 - Create the Secret named in `authenticator.signingKeysSecret` before installing (Step 2). The chart does not generate it.
 - Point `authenticator.oidc.issuerUrl` at the tenant realm. Do not point it at the upstream provider: its tokens carry no `tenant_id`, and the authenticator refuses them.
@@ -614,7 +614,7 @@ Other notable (non-placeholder) settings in this file:
   the source-native id alone until the next seed run attaches the roster's name
   and org placement to it.
 - `authenticator.tlsDiscovery.issuerRef.name` — the cert-manager `ClusterIssuer` the JWKS-discovery Certificate is issued from. Always set this: the chart ships `local-ca`, which is the self-signed root that `make bootstrap-cert-manager ENV=local` creates for the local k3s sandbox, not anything a real cluster has.
-- There is no auth-off toggle anywhere in this chart. `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields.
+- There is no auth-off toggle anywhere in this chart. Without `keycloakConfig.tenants`, `authenticator.oidc.issuerUrl` and `authenticator.oidc.redirectUri` are hard `required` fields.
 - The Keycloak broker is required. The chart refuses to render unless `keycloak.deploy` and `keycloakConfig.enabled` are both `true`. A direct connection from the authenticator to an upstream provider is not supported: its tokens carry no `tenant_id` claim, and the authenticator refuses them.
 
 ### secrets/insight-db-creds.yaml keys
