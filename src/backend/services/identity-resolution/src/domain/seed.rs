@@ -667,6 +667,7 @@ pub fn route_value(
 pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
     struct Acc {
         latest_email: Option<String>,
+        deleted_email: Option<String>,
         emails: Vec<NormalizedEmail>,
         latest_event_is_delete: bool,
         id_is_closed: Option<bool>,
@@ -685,6 +686,7 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         };
         let acc = by_account.entry(key).or_insert_with(|| Acc {
             latest_email: None,
+            deleted_email: None,
             emails: Vec::new(),
             latest_event_is_delete: false,
             id_is_closed: None,
@@ -702,14 +704,19 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         {
             acc.emails.push(email);
         }
+        if row.value_type == "email" && !row.value.trim().is_empty() {
+            let slot = if row.is_delete {
+                &mut acc.deleted_email
+            } else {
+                &mut acc.latest_email
+            };
+            slot.get_or_insert_with(|| row.value.clone());
+        }
         if !acc.seen_value_types.insert(row.value_type.clone()) {
             continue;
         }
         if row.value_type == BINDING_VALUE_TYPE {
             acc.id_is_closed = Some(row.is_delete);
-        }
-        if row.value_type == "email" && acc.latest_email.is_none() && !row.value.trim().is_empty() {
-            acc.latest_email = Some(row.value.clone());
         }
         if row.value_type == "roster_membership" && acc.roster_membership.is_none() {
             acc.roster_membership = Some(RosterMembership {
@@ -726,7 +733,7 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         .into_iter()
         .map(|(account, acc)| SeedProfile {
             account,
-            latest_email: acc.latest_email,
+            latest_email: acc.latest_email.or(acc.deleted_email),
             emails: acc.emails,
             is_closed: acc.id_is_closed.unwrap_or(acc.latest_event_is_delete),
             roster_membership: acc.roster_membership,
@@ -1242,6 +1249,24 @@ mod tests {
             p.observations.len(),
             2,
             "only the latest current value per type is persisted"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_delete_row_does_not_hide_the_address_upserted_in_the_same_sync() -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let profiles = build_profiles(vec![
+            input("slack", "U1", "email", "a.old@example.com", true, t),
+            input("slack", "U1", "email", "b.new@example.com", false, t),
+            input("slack", "U1", BINDING_VALUE_TYPE, "U1", false, t),
+        ]);
+
+        assert!(!profiles[0].is_closed, "the account is open");
+        assert_eq!(
+            profiles[0].latest_email.as_deref(),
+            Some("b.new@example.com"),
+            "the current address is the upserted one, as the review queue reads it"
         );
         Ok(())
     }

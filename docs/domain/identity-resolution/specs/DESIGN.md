@@ -806,7 +806,7 @@ transactional apply is the tenant-scoped rebuild of the derived
      - The account links only by the roster employee ID that it states itself (`LinkedByEmployeeId`). The ID of another account in the group does not apply to it.
      - The seed skips an account without such an ID. It creates no binding and mints no person. The run counts the account in `skipped_contested_email`.
      - The review queue shows each active skipped account as a `contested` item, with the claimant persons as candidates. The queue builds its claims with the same function, from the evidence of all accounts and the current bindings.
-     - The queue reads the current e-mail of an account as the seed does: the smallest value among the e-mail rows of the newest `_synced_at`.
+     - The queue reads the current e-mail of an account as the seed does. The current e-mail is the value of the newest UPSERT e-mail row. When the newest sync has more than one such row, the smallest value applies. A DELETE row does not change the current e-mail. The seed uses the value of a DELETE row only when the account has no UPSERT e-mail row.
      - The account search builds the claims of its page with the same function. It shows an address holder only when the claims of the e-mail name one person.
    - **Unbound group, new e-mail, at least one active profile**: mint a new `person_id` (random UUIDv7); accounts sharing the new e-mail within the run share the person.
    - **No e-mail, or all profiles closed**: skip — no binding is created. Skipped active accounts are not hidden: the review queue surfaces them from `identity_inputs` as no-evidence items awaiting an operator bind. E-mail remains the sole automatic identity anchor for this seed.
