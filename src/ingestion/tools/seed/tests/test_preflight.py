@@ -680,26 +680,18 @@ class WriterNamespaceParityTests(unittest.TestCase):
         runner = _find_upwards(
             "src", "backend", "services", "identity-resolution", "src", "seed_runner.rs"
         )
-        if runner is None:
-            self.skipTest("the identity-resolution tree is not in this tree")
-
         author = _find_upwards(
-            "src",
-            "backend",
-            "services",
-            "identity-resolution",
-            "src",
-            "domain",
-            "seed.rs",
+            "src", "backend", "services", "identity-resolution", "src", "domain", "seed.rs"
         )
-        if author is None:
+        if runner is None or author is None:
             self.skipTest("the identity-resolution tree is not in this tree")
 
         self.assertRegex(author.read_text(), r"Self::System\s*=>\s*Uuid::nil\(\)")
         self.assertEqual(uuid_mod.UUID(config.SYSTEM_AUTHOR_ID), uuid_mod.UUID(int=0))
 
-        source = runner.read_text()
-        seeded = re.search(r"seed_from_rows\((?P<args>[^;]*?)\)\s*\.await", source, re.S)
+        seeded = re.search(
+            r"seed_from_rows\((?P<args>[^;]*?)\)\s*\.await", runner.read_text(), re.S
+        )
         self.assertIsNotNone(seeded, "the projection no longer runs through seed_from_rows")
         self.assertIn(
             "Author::System.wire_id()",

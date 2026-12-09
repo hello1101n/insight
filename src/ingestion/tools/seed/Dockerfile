@@ -14,8 +14,8 @@
 # seed-sample), and CI publishes it as `insight-seed` for `seed-stand.sh` to
 # run as a Job.
 
-# 3.12 matches the package floor and the rest of the ingestion tree.
-# dbt-core 1.11.14 does not import on 3.14. mashumaro rejects Optional[str].
+# 3.12 to match the package's floor and the rest of the ingestion tree; dbt's
+# dependency chain does not import on 3.14 yet.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

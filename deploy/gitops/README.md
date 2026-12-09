@@ -349,7 +349,10 @@ The rendered realm of a tenant:
   two Keycloak users, and the tenant of each user does not change.
 - reads the secret of its `insight-authenticator` client from
   `clientSecretEnv` (default `INSIGHT_AUTHENTICATOR_CLIENT_SECRET`), so
-  each tenant host can have its own client secret.
+  each tenant host can have its own client secret. The authenticator
+  reads the same variable. Add it to `authenticator.extraEnv` with
+  `valueFrom.secretKeyRef`, else the render fails. Other tenants use
+  `authenticator.oidc.clientSecret`.
 - does not link accounts by e-mail. `trustEmail` is `false` unless the
   provider entry sets it. With `true`, one e-mail in two providers of the
   tenant becomes one user, and `idp_sub` changes at each sign-in.
@@ -358,6 +361,69 @@ An install without `keycloakConfig.tenants` keeps one realm from the env
 realm files. The Job then sets `INSIGHT_TENANT_ID` from
 `authenticator.oidc.defaultTenantId` for those files. With tenants, the
 Job does not set it.
+
+### One host per tenant
+
+Each tenant signs in on its own host (#4456). With
+`keycloakConfig.tenants`, the chart gives the authenticator one entry in
+`idp.hosts` for each tenant:
+
+- the issuer `https://<host><path of keycloak.hostname>/realms/<realm>`;
+- the client `insight-authenticator` and the callback
+  `https://<host>/auth/callback`;
+- the tenant UUID.
+
+The authenticator then applies these rules:
+
+1. The Host of `/auth/login` selects the realm. A host that is not in the
+   map gets `403`.
+2. The callback must arrive on the host of the sign-in. Else the sign-in
+   gets no session.
+3. The `tenant_id` of the token must be the tenant of the host. Else the
+   sign-in gets no session, and the audit log records
+   `login_denied_host_binding` with the reason `tenant_mismatch`.
+
+The chart puts the host map and the CSRF origins in the ConfigMap
+`insight-authenticator-hosts`. It renders this ConfigMap in GitOps mode
+too, so `compose-app-secrets.sh` does not write these keys. The map holds
+no secret. A tenant with its own `clientSecretEnv` gets
+`client_secret_env` in its entry. The authenticator reads the client
+secret from that variable:
+
+```yaml
+authenticator:
+  extraEnv:
+    - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+```
+
+The authenticator reads the discovery document of each issuer, so each
+tenant host must resolve inside the cluster too.
+`authenticator.oidc.issuerUrl` and `redirectUri` are not used with
+tenants, and they can be empty. The chart adds `https://<host>` of each tenant
+to the CSRF origins of the authenticator. The authenticator accepts the
+origin of a tenant host only on that host. Tenant hosts share one site, so
+`SameSite` does not stop a page of one tenant that posts to another.
+
+Serve all tenant hosts on the routes and on the TLS listener:
+
+```yaml
+gateway:
+  route:
+    hosts: ["*.insight.example"]
+keycloak:
+  route:
+    hosts: ["*.insight.example"]
+```
+
+The render fails when a tenant host is not a hostname of
+`gateway.route` or `keycloak.route`. A route without hostnames serves all
+hosts. The shared Gateway is not part of the chart. Give its `https`
+listener a certificate for `*.insight.example`, for example a cert-manager
+`Certificate` with that DNS name. A wildcard certificate needs a DNS-01
+issuer. Add a DNS record for `*.insight.example` that points to the
+Gateway.
 
 ### Move a one-realm install to tenants
 
@@ -376,6 +442,9 @@ the users lose their accounts.
    file that names it fails the import.
 5. Put each provider secret in `insight-keycloak-config` under the name
    that its `$(env:...)` placeholder in `config` uses.
+6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
+   authenticator now selects the realm by host and ignores
+   `authenticator.oidc.issuerUrl`.
 
 The rendered realm sets `browserFlow: browser`. A custom browser flow of
 the old realm, for example one that redirects to a default provider, stays
