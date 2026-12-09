@@ -277,6 +277,7 @@ mod tests {
     use sea_orm::prelude::DateTime;
 
     use super::*;
+    use crate::domain::employee_id::EMPLOYEE_ID_VALUE_TYPE;
     use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
     use crate::domain::resolution::BINDING_VALUE_TYPE;
@@ -740,6 +741,113 @@ mod tests {
             .collect();
         assert_eq!(new_keys, Vec::new(), "the second run wrote new rows");
         assert_eq!(second.bindings()?, first.bindings()?, "an account moved");
+        Ok(())
+    }
+
+    fn stating(
+        src: &str,
+        acct: &str,
+        email: &str,
+        employee_id: Option<&str>,
+        t: DateTime,
+    ) -> Vec<IdentityInputRow> {
+        let mut rows = carrying(src, acct, &[email], t);
+        rows.extend(employee_id.map(|id| input(src, acct, EMPLOYEE_ID_VALUE_TYPE, id, t)));
+        rows
+    }
+
+    #[tokio::test]
+    async fn on_a_contested_address_each_unbound_account_links_only_by_its_own_employee_id()
+    -> anyhow::Result<()> {
+        type Outcome = (Vec<(&'static str, Option<Uuid>)>, usize);
+
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let claimants = [
+            carrying(
+                "directory",
+                "U1",
+                &["ann@example.com", "team@example.com"],
+                t,
+            ),
+            carrying(
+                "directory",
+                "U2",
+                &["bob@example.com", "team@example.com"],
+                t,
+            ),
+        ]
+        .concat();
+        let roster = RosterSource::parse("bamboohr");
+        let cases: [(&str, Vec<IdentityInputRow>, Outcome); 4] = [
+            (
+                "no ID, beside a bound account whose ID names a claimant",
+                [
+                    stating("chat", "C1", "team@example.com", Some("E-1"), t),
+                    stating("github", "G1", "team@example.com", None, t),
+                ]
+                .concat(),
+                (vec![("G1", None)], 1),
+            ),
+            (
+                "its own ID names the other claimant",
+                [
+                    stating("chat", "C1", "team@example.com", Some("E-1"), t),
+                    stating("github", "G1", "team@example.com", Some("E-2"), t),
+                ]
+                .concat(),
+                (vec![("G1", Some(BOB))], 0),
+            ),
+            (
+                "no ID, beside an unbound account whose ID names a claimant",
+                [
+                    stating("github", "G1", "team@example.com", None, t),
+                    stating("jira", "J1", "team@example.com", Some("E-1"), t),
+                ]
+                .concat(),
+                (vec![("G1", None), ("J1", Some(ANN))], 1),
+            ),
+            (
+                "an uncontested address still shares the ID of its group",
+                [
+                    stating("github", "G1", "new@example.com", None, t),
+                    stating("jira", "J1", "new@example.com", Some("E-1"), t),
+                ]
+                .concat(),
+                (vec![("G1", Some(ANN)), ("J1", Some(ANN))], 0),
+            ),
+        ];
+
+        let mut got: Vec<(&str, Outcome)> = Vec::new();
+        let mut want: Vec<(&str, Outcome)> = Vec::new();
+        for (case, newcomers, expected) in cases {
+            let store = FakeStore {
+                known: HashMap::from([
+                    (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+                    (key("directory", "U2"), bound(BOB, Provenance::Resolved)),
+                    (key("chat", "C1"), bound(ANN, Provenance::Resolved)),
+                ]),
+                employee_ids: vec![("E-1".to_owned(), ANN), ("E-2".to_owned(), BOB)],
+                ..FakeStore::default()
+            };
+
+            let summary = seed(
+                [claimants.clone(), newcomers].concat(),
+                &store,
+                roster.as_ref(),
+            )
+            .await?;
+
+            let mut persons = Vec::new();
+            for (account, _) in &expected.0 {
+                persons.push((*account, store.person_of(account)?));
+            }
+            got.push((case, (persons, summary.skipped_contested_email)));
+            want.push((case, expected));
+        }
+        assert_eq!(
+            got, want,
+            "(accounts and their persons, skipped as contested)"
+        );
         Ok(())
     }
 

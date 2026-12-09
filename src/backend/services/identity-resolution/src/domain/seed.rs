@@ -335,6 +335,33 @@ fn employee_id_claim(
     employee_ids.claim(profiles)
 }
 
+fn link_by_own_employee_ids(
+    profiles: Vec<SeedProfile>,
+    known: &HashMap<SourceAccountKey, KnownBinding>,
+    employee_ids: &RosterEmployeeIds,
+    roster: Option<&RosterSource>,
+    out: &mut ResolveOutcome,
+) -> Vec<SeedProfile> {
+    let mut rest = Vec::new();
+    for profile in profiles {
+        let binding = known.get(&profile.account);
+        let own = employee_id_claim(std::slice::from_ref(&profile), employee_ids, roster)
+            .filter(|person| binding.is_none_or(|b| yields_to_address(b, Some(*person))));
+        let Some(person_id) = own else {
+            rest.push(profile);
+            continue;
+        };
+
+        out.linked_by_employee_id += 1;
+        out.assignments.push(PersonAssignment {
+            person_id,
+            kind: AssignmentKind::LinkedByEmployeeId,
+            profiles: vec![profile],
+        });
+    }
+    rest
+}
+
 fn resolve_group(
     group: ProfileGroup,
     known: &HashMap<SourceAccountKey, KnownBinding>,
@@ -375,14 +402,21 @@ fn resolve_group(
     // human's activity would reach no metric at all.
     let address = email.as_ref().and_then(|e| claims.get(e));
     let contested = matches!(address, Some(AddressClaim::Contested(_)));
-    let address_person = match address {
-        Some(AddressClaim::Person(person)) => Some(*person),
-        Some(AddressClaim::Contested(_)) | None => None,
+    let claim = match address {
+        Some(AddressClaim::Person(person)) => Some(Claim::Address(*person)),
+        Some(AddressClaim::Contested(_)) => None,
+        None => employee_id_claim(&remaining, employee_ids, roster).map(Claim::EmployeeId),
     };
-    let claim = address_person
-        .map(Claim::Address)
-        .or_else(|| employee_id_claim(&remaining, employee_ids, roster).map(Claim::EmployeeId));
     let claimed_by = claim.map(Claim::person);
+
+    let remaining = if contested {
+        link_by_own_employee_ids(remaining, known, employee_ids, roster, out)
+    } else {
+        remaining
+    };
+    if remaining.is_empty() {
+        return;
+    }
 
     // 1. Known bindings win — and each bound account keeps its own person.
     //    A group whose accounts are bound to different persons is an
