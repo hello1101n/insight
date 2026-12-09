@@ -166,7 +166,8 @@ def test_byte_budgets_render_as_integers():
 def test_token_never_reaches_the_configmap():
     docs = render()
     config = one(docs, "ConfigMap")["data"]["insight.yaml"]
-    assert yaml.safe_load(config)["gears"]["git-cli-proxy"]["config"]["proxy_token"] == ""
+    parsed = yaml.safe_load(config)["gears"]["git-cli-proxy"]["config"]
+    assert "proxy_token" not in parsed, "the HMAC key stays in the Secret"
 
     container = one(docs, "Deployment")["spec"]["template"]["spec"]["containers"][0]
     secrets = [

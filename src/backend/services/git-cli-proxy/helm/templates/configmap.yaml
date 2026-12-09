@@ -51,4 +51,3 @@ data:
           allow_file_repos: false
           # `toJson` renders an empty list as `[]` rather than a bare key.
           allowed_repo_hosts: {{ .Values.cache.allowedRepoHosts | default list | toJson }}
-          proxy_token: ""
