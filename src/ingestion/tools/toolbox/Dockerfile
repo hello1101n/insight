@@ -14,12 +14,21 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && \
     rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx && \
     rm -rf /var/lib/apt/lists/*
 
-# yq (YAML processor)
-RUN curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_$(dpkg --print-architecture)" \
-    -o /usr/local/bin/yq && chmod +x /usr/local/bin/yq
+# INVARIANT: change the version and both sha256 values together.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    ver="v4.54.3"; \
+    case "${arch}" in \
+      amd64) YQ_SHA256=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973 ;; \
+      arm64) YQ_SHA256=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67 ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/yq "https://github.com/mikefarah/yq/releases/download/${ver}/yq_linux_${arch}"; \
+    echo "${YQ_SHA256}  /tmp/yq" | sha256sum -c -; \
+    install -m 0755 /tmp/yq /usr/local/bin/yq; \
+    rm /tmp/yq
 
-# INVARIANT: Docker caches this layer by the text of the RUN instruction.
-# A stable.txt URL keeps the kubectl binary from the first build.
+# INVARIANT: change the version and both sha256 values together.
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     ver="v1.37.4"; \
