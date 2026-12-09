@@ -96,7 +96,13 @@ class DbtRunner:
         if not res.success:
             raise DbtError(self._failure_message("closure build failed", res.exception))
 
-    def build(self, selector: str, *, exclude: str | None = None) -> None:
+    def build(
+        self,
+        selector: str,
+        *,
+        exclude: str | None = None,
+        dbt_vars: dict[str, str] | None = None,
+    ) -> None:
         """Build the selected models via the in-process runner.
 
         Reuses the session runner (no interpreter cold-start), and dbt's
@@ -114,6 +120,7 @@ class DbtRunner:
                 "--select",
                 selector,
                 *(["--exclude", exclude] if exclude else []),
+                *(["--vars", json.dumps(dbt_vars)] if dbt_vars else []),
                 *self._base_flags(),
                 *self._warm_parse_flags(),
                 "--defer",
