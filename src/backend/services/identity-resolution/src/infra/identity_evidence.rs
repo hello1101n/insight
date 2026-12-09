@@ -28,14 +28,16 @@ pub struct EvidenceSnapshot {
 /// Aggregates break ties on `(_synced_at, _version)`: a `ReplacingMergeTree(_version)` holds
 /// duplicate rows until a merge, and `_synced_at` alone would pick between them arbitrarily;
 /// the replacing version picks the row `FINAL` would keep.
+// INVARIANT: `email` is the smallest value among the newest email rows, the row that the
+// seed's `_synced_at DESC, value_type, value` order reads first. Both must name one address.
 const FOLD_SQL_TEMPLATE: &str = r"
     SELECT
         ifNull(insight_source_type, '')                 AS source_type,
         ifNull(toString(insight_source_id), '')         AS source_id,
         ifNull(source_account_id, '')                   AS account_id,
         argMax(ifNull(operation_type, ''), (_synced_at, _version)) AS latest_op,
-        argMaxIf(
-            ifNull(value, ''), (_synced_at, _version),
+        argMinIf(
+            ifNull(value, ''), (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')),
             value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
         )                                               AS email,
         groupUniqArrayIf(
@@ -559,6 +561,25 @@ mod tests {
             "an account no connector states an id for is not bindable"
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_fold_takes_the_address_the_seed_takes_from_one_sync() {
+        let fold = fold_sql().split_whitespace().collect::<Vec<_>>().join(" ");
+        let email = fold
+            .split_once("AS latest_op, ")
+            .and_then(|(_, rest)| rest.split_once(" AS email,"))
+            .map(|(aggregate, _)| aggregate);
+
+        assert_eq!(
+            email,
+            Some(
+                "argMinIf( ifNull(value, ''), \
+                 (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')), \
+                 value_type = 'email' AND operation_type = 'UPSERT' AND value != '' )"
+            ),
+            "the newest sync first, then the smallest value, as the seed reads its rows"
+        );
     }
 
     #[test]
