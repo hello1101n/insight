@@ -3,13 +3,13 @@
    baked at staging time would only apply to newly synced rows; computed in
    a gold view it applies retroactively on every read.
 
-   Precedence: vendored -> test -> docs -> config -> code -> other. `vendored` wins
+   Precedence: vendored -> test -> docs -> config -> code -> other.
+   A documentation extension wins over the test rule. `vendored` wins
    over everything so machine-produced content (vendored deps, build output,
    generated code, minified assets) never inflates authored line counts, no
    matter its extension or folder — a `.js` under `node_modules/` is vendored,
    not code. A `.yaml` file under `tests/` is test.
    A `.md`, `.mdx`, `.rst` or `.adoc` file is docs.
-   The file keeps docs when a test rule also matches.
    Labels are static product vocabulary, not source data. #}
 
 {# Single source of truth for the vendored/generated path patterns, shared by
@@ -24,8 +24,6 @@
 {{ return(git_path_patterns_regex(var('git_code_path_patterns'))) }}
 {%- endmacro %}
 
-{# These extensions are documentation.
-   The test rule reads this same list. #}
 {% macro git_docs_extension_regex() -%}
 {{ return("'(?i)\\\\.(md|mdx|rst|adoc)$'") }}
 {%- endmacro %}
