@@ -88,17 +88,14 @@ fn fold_sql() -> String {
     FOLD_SQL_TEMPLATE.replace("{MAX_ID_CHARS}", &MAX_VALUE_ID_CHARS.to_string())
 }
 
-const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, {EMAILS}, username, \
+const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, username, \
      display_name, first_name, last_name, job_title, department, status, manager_email, \
      binding_id";
 
-const LISTED_EMAILS_SQL: &str = "CAST([] AS Array(String)) AS emails";
-
 fn evidence_sql() -> String {
     format!(
-        "SELECT {}, '' AS order_label FROM ({}) \
+        "SELECT {FOLD_COLUMNS}, emails, '' AS order_label FROM ({}) \
          ORDER BY source_type, source_id, account_id LIMIT {MAX_EVIDENCE_ACCOUNTS}",
-        FOLD_COLUMNS.replace("{EMAILS}", "emails"),
         fold_sql(),
     )
 }
@@ -112,7 +109,7 @@ const ORDER_LABEL_SQL: &str = "lowerUTF8(if(email != '', email, \
      if({COMPOSED} != '', {COMPOSED}, account_id)))))";
 
 const LIST_SQL: &str = r"
-    SELECT {COLUMNS}, {LABEL} AS order_label
+    SELECT {COLUMNS}, CAST([] AS Array(String)) AS emails, {LABEL} AS order_label
     FROM ({FOLD})
     WHERE latest_op != 'DELETE'{SOURCES}{FILTER}{RESUME}
     ORDER BY order_label, source_type, source_id, account_id
@@ -146,7 +143,6 @@ struct FoldedRow {
     account_id: String,
     latest_op: String,
     email: String,
-    emails: Vec<String>,
     username: String,
     display_name: String,
     first_name: String,
@@ -156,6 +152,7 @@ struct FoldedRow {
     status: String,
     manager_email: String,
     binding_id: String,
+    emails: Vec<String>,
     order_label: String,
 }
 
@@ -275,9 +272,9 @@ impl ClickHouseEvidenceReader {
     pub async fn address_carriers(
         &self,
         addresses: &[NormalizedEmail],
-    ) -> anyhow::Result<Option<Vec<AddressCarrier>>> {
+    ) -> anyhow::Result<Vec<AddressCarrier>> {
         if addresses.is_empty() {
-            return Ok(Some(Vec::new()));
+            return Ok(Vec::new());
         }
 
         let wanted: Vec<&str> = addresses.iter().map(NormalizedEmail::as_str).collect();
@@ -291,7 +288,7 @@ impl ClickHouseEvidenceReader {
             .await;
         let rows: Vec<CarrierRow> = match read {
             Ok(rows) => rows,
-            Err(e) if MissingRelation::from_error(&e).is_some() => return Ok(Some(Vec::new())),
+            Err(e) if MissingRelation::from_error(&e).is_some() => return Ok(Vec::new()),
             Err(e) => return Err(e.into()),
         };
 
@@ -301,15 +298,24 @@ impl ClickHouseEvidenceReader {
                 "account search: the accounts that carry the page addresses exceed the read \
                  cap. The page shows no address holder."
             );
-            return Ok(None);
+            return Ok(Vec::new());
         }
 
-        Ok(Some(
-            rows.into_iter()
-                .filter_map(|row| map_carrier(row).ok())
-                .collect(),
-        ))
+        Ok(map_carriers(rows))
     }
+}
+
+fn map_carriers(rows: Vec<CarrierRow>) -> Vec<AddressCarrier> {
+    let count = rows.len();
+    let carriers: anyhow::Result<Vec<AddressCarrier>> = rows.into_iter().map(map_carrier).collect();
+    carriers.unwrap_or_else(|_| {
+        tracing::warn!(
+            rows = count,
+            "account search: a carrier row has an unreadable source id. The page shows no \
+             address holder."
+        );
+        Vec::new()
+    })
 }
 
 fn map_carrier(row: CarrierRow) -> anyhow::Result<AddressCarrier> {
@@ -419,7 +425,6 @@ fn carried_addresses(values: &[String]) -> Vec<NormalizedEmail> {
 fn list_sql(filtered: bool, by_source: bool, resuming: bool) -> String {
     LIST_SQL
         .replace("{COLUMNS}", FOLD_COLUMNS)
-        .replace("{EMAILS}", LISTED_EMAILS_SQL)
         .replace("{FOLD}", &fold_sql())
         .replace(
             "{SOURCES}",
@@ -679,11 +684,12 @@ mod tests {
         };
 
         assert!(
-            selected(evidence_sql()).contains("email, emails, username"),
+            selected(evidence_sql()).ends_with("binding_id, emails, '' AS order_label"),
             "the queue builds its address claims from the carried addresses"
         );
         assert!(
-            selected(list_sql(true, true, true)).contains(LISTED_EMAILS_SQL),
+            selected(list_sql(true, true, true))
+                .contains("binding_id, CAST([] AS Array(String)) AS emails, lowerUTF8("),
             "the listing never reads the carried addresses, so it must not fold them"
         );
     }
@@ -703,7 +709,6 @@ mod tests {
             account_id: "gh-1".to_owned(),
             latest_op: latest_op.to_owned(),
             email: email.to_owned(),
-            emails: Vec::new(),
             username: username.to_owned(),
             display_name: String::new(),
             first_name: String::new(),
@@ -713,6 +718,7 @@ mod tests {
             status: String::new(),
             manager_email: String::new(),
             binding_id: "gh-1".to_owned(),
+            emails: Vec::new(),
             order_label: String::new(),
         }
     }
@@ -752,6 +758,26 @@ mod tests {
 
         assert_eq!(carrier.emails, vec![casefold_email("ann@example.com")]);
         Ok(())
+    }
+
+    #[test]
+    fn one_unreadable_carrier_row_leaves_the_page_with_no_carrier() {
+        let carrier = |source_id: String| CarrierRow {
+            source_type: "github".to_owned(),
+            source_id,
+            account_id: "gh-1".to_owned(),
+            emails: vec!["ann@example.com".to_owned()],
+        };
+
+        let carriers = map_carriers(vec![
+            carrier(Uuid::from_u128(1).to_string()),
+            carrier("not-a-uuid".to_owned()),
+        ]);
+
+        assert!(
+            carriers.is_empty(),
+            "a dropped carrier can turn a contested address into one person"
+        );
     }
 
     #[test]

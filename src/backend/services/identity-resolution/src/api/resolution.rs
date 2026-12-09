@@ -1017,8 +1017,7 @@ async fn address_holders(
     let carriers = reader
         .address_carriers(&addresses)
         .await
-        .map_err(|e| internal(&e, "failed to read the accounts that carry the addresses"))?
-        .unwrap_or_default();
+        .map_err(|e| internal(&e, "failed to read the accounts that carry the addresses"))?;
 
     let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
     let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
