@@ -16,6 +16,9 @@ values) and asserts:
    tenants               token and user keeps the tenant of its realm
 4. no pin             -> token carries NO tenant_id (fail closed)
 5. tenant group       -> does not change the token; the realm scan flags it
+6. linked providers   -> an account linked to GitHub and to an OIDC provider
+                         gets, on each login, the upstream ID of that provider
+                         and its alias; GitHub gives its numeric profile `id`
 
 Requires docker, helm and PyYAML. Exit 0 = contract holds.
 """
@@ -37,6 +40,7 @@ from pathlib import Path
 
 import yaml
 from broker_browser import BrokerLoginError, Browser, Page
+from fake_github import PROFILE as GITHUB_PROFILE
 from realm_contract import realm_violations
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -47,12 +51,18 @@ KC_IMAGE = "quay.io/keycloak/keycloak:26.7"
 KC_PORT = 18086
 BASE = f"http://127.0.0.1:{KC_PORT}/kc"
 CONTAINER = "tenant-guard-kc"
+NETWORK = "tenant-guard-net"
+GITHUB_CONTAINER = "tenant-guard-github"
+GITHUB_IMAGE = "python:3.13-alpine"
+GITHUB_HOST = "github.guard.example"
+GITHUB_PORT = 18087
 
 PLACEHOLDER = re.compile(r"\$\(env:([A-Za-z_][A-Za-z0-9_]*)\)")
 SYNTHETIC = {
     "INSIGHT_AUTHENTICATOR_CLIENT_SECRET": "guard-secret",
     "TENANT_B_AUTHENTICATOR_CLIENT_SECRET": "guard-secret-b",
     "GUARD_UPSTREAM_CLIENT_SECRET": "guard-upstream-secret",
+    "GUARD_GITHUB_CLIENT_SECRET": "guard-github-secret",
 }
 UPSTREAM_USER = {"username": "alice", "email": "alice@example.com", "password": "guard-password"}
 TENANT_GROUP = "cccccccc-0000-4000-8000-00000000000c"
@@ -98,8 +108,16 @@ def broken_realms(realm: dict) -> dict[str, dict]:
     def pins(r: dict) -> list[dict]:
         return [
             m for m in r["identityProviderMappers"]
-            if m["identityProviderAlias"] == alias and m["identityProviderMapper"] == "hardcoded-attribute-idp-mapper"
+            if m["identityProviderAlias"] == alias
+            and m["identityProviderMapper"] == "hardcoded-attribute-idp-mapper"
+            and m["config"]["attribute"] == "tenant_id"
         ]  # fmt: skip
+
+    def alias_stamp(r: dict) -> dict:
+        return next(
+            m for m in r["identityProviderMappers"]
+            if m["identityProviderAlias"] == alias and m["config"].get("attribute") == "idp_sub_alias"
+        )  # fmt: skip
 
     def drop_pin(r: dict) -> None:
         r["identityProviderMappers"] = [m for m in r["identityProviderMappers"] if m not in pins(r)]
@@ -111,6 +129,8 @@ def broken_realms(realm: dict) -> dict[str, dict]:
             lambda r: pins(r)[0]["config"].update({"attribute.value": "$(env:INSIGHT_TENANT_ID)"})
         ),
         "realm declares no tenant": mutate(lambda r: r["attributes"].pop("insightTenantId")),
+        "idp stamps another alias": mutate(lambda r: alias_stamp(r)["config"].update({"attribute.value": "other"})),
+        "idp stamps its alias once": mutate(lambda r: alias_stamp(r)["config"].update({"syncMode": "IMPORT"})),
         "tenant from an upstream claim": mutate(
             lambda r: r["identityProviderMappers"].append(
                 {
@@ -171,10 +191,27 @@ class Admin:
         return self.call(f"/admin/realms/{realm}{path}", method, body)
 
 
-def start_keycloak() -> None:
-    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
+def remove_containers() -> None:
+    subprocess.run(["docker", "rm", "-f", CONTAINER, GITHUB_CONTAINER], capture_output=True, check=False)
+    subprocess.run(["docker", "network", "rm", NETWORK], capture_output=True, check=False)
+
+
+def start_fake_github() -> None:
     sh(
-        "docker", "run", "-d", "--name", CONTAINER,
+        "docker", "run", "-d", "--name", GITHUB_CONTAINER,
+        "--network", NETWORK, "--network-alias", GITHUB_HOST,
+        "-p", f"127.0.0.1:{GITHUB_PORT}:8080",
+        "-v", f"{Path(__file__).with_name('fake_github.py')}:/srv/fake_github.py:ro",
+        GITHUB_IMAGE, "python", "/srv/fake_github.py", "8080",
+    )  # fmt: skip
+
+
+def start_keycloak() -> None:
+    remove_containers()
+    sh("docker", "network", "create", NETWORK)
+    start_fake_github()
+    sh(
+        "docker", "run", "-d", "--name", CONTAINER, "--network", NETWORK,
         "-p", f"127.0.0.1:{KC_PORT}:{KC_PORT}",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
         "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=admin",
@@ -301,16 +338,21 @@ def users_by_email(admin: Admin, realm: dict) -> list[dict]:
     return admin.realm(realm["realm"], f"/users?email={UPSTREAM_USER['email']}&exact=true")
 
 
+def browser_for(tenant_realms: list[dict]) -> Browser:
+    routes = {urllib.parse.urlsplit(frontend(r)).netloc: BASE for r in tenant_realms}
+    routes[f"{GITHUB_HOST}:8080"] = f"http://127.0.0.1:{GITHUB_PORT}"
+    return Browser(routes)
+
+
 def live_tenant_checks(check: Check, admin: Admin, tenant_realms: list[dict]) -> None:
-    hosts = {urllib.parse.urlsplit(frontend(r)).netloc for r in tenant_realms}
-    browser = Browser(BASE, hosts)
+    browser = browser_for(tenant_realms)
 
     for realm in tenant_realms:
         name = realm["realm"]
         issuer = admin.call(f"/realms/{name}/.well-known/openid-configuration")["issuer"]
         check(f"issuer({name})", issuer == f"{frontend(realm)}/realms/{name}", issuer)
 
-        page = login_page(Browser(BASE, hosts), realm)
+        page = login_page(browser_for(tenant_realms), realm)
         expected = {idp["alias"] for idp in realm["identityProviders"]}
         shown = set(page.social_links()) if isinstance(page, Page) else set()
         check(f"login-page({name})", shown == expected, f"shows {sorted(shown)}, the tenant has {sorted(expected)}")
@@ -318,12 +360,18 @@ def live_tenant_checks(check: Check, admin: Admin, tenant_realms: list[dict]) ->
     first, second = tenant_realms
     sign_ins = [first, second, first]
     for realm in sign_ins:
-        claims = broker_sign_in(browser, realm, realm["identityProviders"][0]["alias"])
+        alias = realm["identityProviders"][0]["alias"]
+        claims = broker_sign_in(browser, realm, alias)
         tenant = realm["attributes"]["insightTenantId"]
         check(
             f"sign-in({realm['realm']})",
             claims.get("tenant_id") == tenant and claims.get("email") == UPSTREAM_USER["email"],
             f"tenant_id {claims.get('tenant_id')!r}, email {claims.get('email')!r}",
+        )
+        check(
+            f"idp-alias({realm['realm']})",
+            claims.get("idp_alias") == alias,
+            f"idp_alias {claims.get('idp_alias')!r}, the login came through {alias!r}",
         )
 
     for realm in tenant_realms:
@@ -331,6 +379,29 @@ def live_tenant_checks(check: Check, admin: Admin, tenant_realms: list[dict]) ->
         tenants = [(u.get("attributes") or {}).get("tenant_id") for u in users]
         expected = [[realm["attributes"]["insightTenantId"]]]
         check(f"one-user-per-realm({realm['realm']})", tenants == expected, f"user tenants {tenants}")
+
+
+def live_linked_provider_checks(check: Check, admin: Admin, realm: dict) -> None:
+    name = realm["realm"]
+    browser = browser_for([realm])
+    (user,) = users_by_email(admin, realm)
+    github_id = str(GITHUB_PROFILE["id"])
+    admin.realm(
+        name,
+        f"/users/{user['id']}/federated-identity/github",
+        "POST",
+        {"identityProvider": "github", "userId": github_id, "userName": GITHUB_PROFILE["login"]},
+    )
+    upstream_id = admin.realm("upstream", f"/users?username={UPSTREAM_USER['username']}&exact=true")[0]["id"]
+
+    for alias, upstream_sub in [("github", github_id), ("upstream", upstream_id), ("github", github_id)]:
+        claims = broker_sign_in(browser, realm, alias)
+        pair = (claims.get("idp_alias"), claims.get("idp_sub_alias"), claims.get("idp_sub"))
+        check(
+            f"linked-provider({name}, {alias})",
+            pair == (alias, alias, upstream_sub) and claims.get("sub") == user["id"],
+            f"idp_alias, idp_sub_alias, idp_sub = {pair}, sub {claims.get('sub')!r}",
+        )
 
 
 def tenant_claim(admin: Admin, realm: str, client_id: str, user_id: str):
@@ -399,9 +470,10 @@ def main() -> int:
             check("realm-import", False, f"HTTP {e.code} {e.read()[:300]!r}")
             return 1
         live_tenant_checks(check, admin, tenant_realms)
+        live_linked_provider_checks(check, admin, tenant_realms[1])
         live_claim_checks(check, admin, tenant_realms[0])
     finally:
-        subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
+        remove_containers()
 
     if failures:
         print(f"\ntenant-contract guard FAILED: {failures}")

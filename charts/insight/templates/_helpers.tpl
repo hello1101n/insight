@@ -421,8 +421,38 @@ Invoked from NOTES.txt so they fire on every install.
   {{- if not (has $resolveBy (list "external_id" "email")) -}}
     {{- fail (printf "authenticator.oidc.resolveBy must be \"external_id\" or \"email\", got %q" $resolveBy) -}}
   {{- end -}}
-  {{- if and (eq $resolveBy "external_id") (not $aoidc.sourceType) -}}
-    {{- fail "authenticator.oidc.sourceType is required — the identity-resolution source_type (e.g. \"ms-entra\") the login-bootstrap resolve is scoped to. Set authenticator.oidc.resolveBy=email instead if this IdP has no connector of its own and logins should resolve against the roster's addresses." -}}
+  {{- $brokeredIdps := $aoidc.brokeredIdps | default dict -}}
+  {{- if and (eq $resolveBy "external_id") (not $aoidc.sourceType) (not $brokeredIdps) -}}
+    {{- fail "authenticator.oidc.sourceType is required — the identity-resolution source_type (e.g. \"ms-entra\") the login-bootstrap resolve is scoped to. Set authenticator.oidc.brokeredIdps instead for one source type per brokered IdP, or authenticator.oidc.resolveBy=email if this IdP has no connector of its own and logins should resolve against the roster's addresses." -}}
+  {{- end -}}
+  {{- if $brokeredIdps -}}
+    {{- if ne $resolveBy "external_id" -}}
+      {{- fail "authenticator.oidc.brokeredIdps cannot be used with resolveBy=email — an email login reads no source type." -}}
+    {{- end -}}
+    {{- if $aoidc.sourceType -}}
+      {{- fail "authenticator.oidc.sourceType must be empty when authenticator.oidc.brokeredIdps is set — each brokered IdP names its own source type." -}}
+    {{- end -}}
+    {{- range $tenant, $byAlias := $brokeredIdps -}}
+      {{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $tenant) -}}
+        {{- fail (printf "authenticator.oidc.brokeredIdps key %q must be a lowercase tenant UUID: each tenant realm names its own IdP aliases." $tenant) -}}
+      {{- end -}}
+      {{- if not (and (kindIs "map" $byAlias) $byAlias) -}}
+        {{- fail (printf "authenticator.oidc.brokeredIdps.%s must map at least one IdP alias." $tenant) -}}
+      {{- end -}}
+      {{- range $alias, $idp := $byAlias -}}
+        {{- if not (and (kindIs "map" $idp) $idp.sourceType $idp.externalIdClaim) -}}
+          {{- fail (printf "authenticator.oidc.brokeredIdps.%s.%s needs sourceType and externalIdClaim." $tenant $alias) -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- range $i, $t := (default dict .Values.keycloakConfig).tenants | default list -}}
+      {{- $byAlias := get $brokeredIdps ($t.tenantId | default "") | default dict -}}
+      {{- range $idp := $t.identityProviders | default list -}}
+        {{- if not (hasKey $byAlias $idp.alias) -}}
+          {{- fail (printf "keycloakConfig.tenants[%d] (realm %q) brokers the identity provider %q, which authenticator.oidc.brokeredIdps.%s does not map. Every login through it would be refused." $i $t.realm $idp.alias $t.tenantId) -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
   {{- end -}}
   {{- if eq $resolveBy "email" -}}
     {{- if not (default dict .Values.identityResolution).rosterSourceType -}}

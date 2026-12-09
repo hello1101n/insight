@@ -336,7 +336,10 @@ The rendered realm of a tenant:
 
 - pins `tenantId` as the `tenant_id` claim on each identity provider,
   with a `hardcoded-attribute-idp-mapper`, and stamps `idp_sub` from
-  `idpSubClaim`. The tenant never comes from upstream claims.
+  `idpSubClaim`. The tenant never comes from upstream claims. A `github`
+  provider stamps the field `id` of the GitHub profile by default.
+- stamps the alias of the provider as `idp_sub_alias` on each sign-in,
+  so a token pairs `idp_sub` with the provider that wrote it.
 - serves its issuer on the tenant host: the realm attribute
   `frontendUrl` is `https://<host>` plus the path of `keycloak.hostname`.
   Keycloak 26 uses it for that realm instead of `KC_HOSTNAME`.

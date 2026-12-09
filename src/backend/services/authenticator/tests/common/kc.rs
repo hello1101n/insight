@@ -16,7 +16,7 @@ pub fn user_password() -> String {
     env("E2E_USER_PASSWORD", "insight-dev")
 }
 
-fn http() -> reqwest::Client {
+pub(crate) fn http() -> reqwest::Client {
     insight_http_client::client_builder()
         .expect("TLS config must build")
         .redirect(reqwest::redirect::Policy::none())
@@ -114,7 +114,7 @@ pub fn session_cookie(resp: &reqwest::Response) -> Option<String> {
     None
 }
 
-fn login_form_action(page: &str) -> String {
+pub(crate) fn login_form_action(page: &str) -> String {
     let from = page.find("id=\"kc-form-login\"").unwrap_or(0);
     let action_at = page[from..]
         .find("action=\"")
@@ -158,10 +158,11 @@ async fn admin_token(http: &reqwest::Client) -> String {
 async fn user_representation(
     http: &reqwest::Client,
     token: &str,
+    realm: &str,
     email: &str,
 ) -> serde_json::Value {
     let resp = http
-        .get(format!("{}/admin/realms/{}/users", base(), realm()))
+        .get(format!("{}/admin/realms/{realm}/users", base()))
         .query(&[("email", email), ("exact", "true")])
         .bearer_auth(token)
         .send()
@@ -178,16 +179,20 @@ async fn user_representation(
 }
 
 pub async fn user_id(email: &str) -> String {
+    user_id_in(&realm(), email).await
+}
+
+pub async fn user_id_in(realm: &str, email: &str) -> String {
     let http = http();
     let token = admin_token(&http).await;
-    let user = user_representation(&http, &token, email).await;
+    let user = user_representation(&http, &token, realm, email).await;
     user["id"].as_str().unwrap().to_owned()
 }
 
 pub async fn logout_user(email: &str) {
     let http = http();
     let token = admin_token(&http).await;
-    let user = user_representation(&http, &token, email).await;
+    let user = user_representation(&http, &token, &realm(), email).await;
     let id = user["id"].as_str().unwrap();
     let resp = http
         .post(format!(
@@ -209,7 +214,7 @@ pub async fn logout_user(email: &str) {
 pub async fn set_user_enabled(email: &str, enabled: bool) {
     let http = http();
     let token = admin_token(&http).await;
-    let mut user = user_representation(&http, &token, email).await;
+    let mut user = user_representation(&http, &token, &realm(), email).await;
     let id = user["id"].as_str().unwrap().to_owned();
     user["enabled"] = serde_json::Value::Bool(enabled);
     let resp = http

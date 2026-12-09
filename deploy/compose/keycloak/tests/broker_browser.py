@@ -1,9 +1,9 @@
 """A cookie-keeping HTTP client that walks a Keycloak broker login.
 
 Each tenant realm advertises `https://<tenant host>/kc`. The client sends
-requests for those hosts to the local Keycloak, so a login runs with the URLs
-the realm really emits. It keeps cookies by path, and it sends `Secure`
-cookies over the local plain HTTP hop.
+requests for those hosts, and for the other hosts of a login, to local ports,
+so a login runs with the URLs the realm really emits. It keeps cookies by
+path, and it sends `Secure` cookies over the local plain HTTP hop.
 """
 
 import html
@@ -42,16 +42,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Browser:
-    def __init__(self, local_base: str, tenant_hosts: set[str]) -> None:
-        self.local = urllib.parse.urlsplit(local_base)
-        self.tenant_hosts = tenant_hosts
+    def __init__(self, routes: dict[str, str]) -> None:
+        self.routes = {host: urllib.parse.urlsplit(base) for host, base in routes.items()}
         self.cookies: dict[tuple[str, str], str] = {}
         self.opener = urllib.request.build_opener(_NoRedirect)
 
     def _route(self, url: str) -> str:
         parts = urllib.parse.urlsplit(url)
-        if parts.netloc in self.tenant_hosts:
-            parts = parts._replace(scheme=self.local.scheme, netloc=self.local.netloc)
+        local = self.routes.get(parts.netloc)
+        if local is not None:
+            parts = parts._replace(scheme=local.scheme, netloc=local.netloc)
         return urllib.parse.urlunsplit(parts)
 
     def _cookie_header(self, path: str) -> str:
@@ -74,7 +74,7 @@ class Browser:
             headers={"Cookie": self._cookie_header(urllib.parse.urlsplit(routed).path)},
         )
         try:
-            # The guard only reaches the throwaway Keycloak on 127.0.0.1.
+            # The guard only reaches its throwaway containers on 127.0.0.1.
             # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             with self.opener.open(request, timeout=30) as resp:
                 self._keep_cookies(resp.headers)

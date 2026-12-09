@@ -1,7 +1,8 @@
 # Two tenants on one install. Both register the same upstream identity
 # provider, so one e-mail signs in to both. tenant_contract_guard.py renders
 # the chart with these values and serves the upstream realm from the same
-# throwaway Keycloak on 127.0.0.1:18086.
+# throwaway Keycloak on 127.0.0.1:18086. Tenant B also has a GitHub provider,
+# which the guard serves from fake_github.py on the Keycloak network.
 keycloakConfig:
   tenants:
     - realm: tenant-a
@@ -38,3 +39,12 @@ keycloakConfig:
           displayName: Tenant B partner SSO
           providerId: oidc
           config: *upstream
+        - alias: github
+          displayName: Tenant B GitHub
+          providerId: github
+          config:
+            baseUrl: http://github.guard.example:8080
+            apiUrl: http://github.guard.example:8080/api
+            clientId: guard-github
+            clientSecret: $(env:GUARD_GITHUB_CLIENT_SECRET)
+            syncMode: FORCE
