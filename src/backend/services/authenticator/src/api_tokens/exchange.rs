@@ -20,6 +20,23 @@ use crate::jwt::{GatewayClaims, KeyStore};
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const SQL_API_ROLE: &str = "sql_api";
 const SUB_TYPE: &str = "api_token";
+const MCP_V3_PATH: &str = "/mcp/v3";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    Gateway,
+    McpV3,
+}
+
+impl Audience {
+    pub(crate) fn parse(resource: Option<&str>) -> Option<Self> {
+        match resource {
+            None => Some(Self::Gateway),
+            Some(MCP_V3_PATH) => Some(Self::McpV3),
+            Some(_) => None,
+        }
+    }
+}
 
 pub(crate) struct ExchangeEnv<'a> {
     pub(crate) db: &'a DatabaseConnection,
@@ -42,9 +59,10 @@ struct Exchanged {
 pub(crate) async fn respond(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
+    audience: Audience,
     now: DateTime<Utc>,
 ) -> Response {
-    match exchange(env, authorization, now).await {
+    match exchange(env, authorization, audience, now).await {
         Ok(exchanged) => build_response(
             StatusCode::OK,
             vec![
@@ -76,6 +94,7 @@ fn refusal(status: StatusCode) -> Response {
 async fn exchange(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
+    audience: Audience,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
     let token = authorization
@@ -116,21 +135,8 @@ async fn exchange(
 
     require_admin_owner(env, &holder, deadline).await?;
 
-    let iat = seconds(now);
-    let exp = (iat + env.cfg.jwt_ttl_seconds).min(seconds(holder.expires_at));
-    let claims = GatewayClaims {
-        sub: holder.person_id.to_string(),
-        tenant_id: holder.tenant_id,
-        roles: vec![SQL_API_ROLE.to_owned()],
-        sub_type: SUB_TYPE.to_owned(),
-        sid: holder.token_id.to_string(),
-        iss: env.cfg.gateway_issuer.clone(),
-        aud: env.cfg.jwt_audience.clone(),
-        scope: None,
-        iat,
-        exp,
-        jti: Uuid::now_v7().to_string(),
-    };
+    let claims = claims_for(env.cfg, &holder, audience, seconds(now))?;
+    let exp = claims.exp;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
         Refusal::Unavailable
@@ -138,9 +144,58 @@ async fn exchange(
 
     tracing::debug!(
         person_id = %holder.person_id,
+        ?audience,
         "personal API token exchanged"
     );
     Ok(Exchanged { jwt, exp })
+}
+
+fn claims_for(
+    cfg: &AuthenticatorConfig,
+    holder: &TokenHolder,
+    audience: Audience,
+    iat: u64,
+) -> Result<GatewayClaims, Refusal> {
+    let expires_at = seconds(holder.expires_at);
+    let (roles, iss, aud, scope, exp) = match audience {
+        Audience::Gateway => (
+            vec![SQL_API_ROLE.to_owned()],
+            cfg.gateway_issuer.clone(),
+            cfg.jwt_audience.clone(),
+            None,
+            (iat + cfg.jwt_ttl_seconds).min(expires_at),
+        ),
+        Audience::McpV3 => {
+            if !cfg.mcp_oauth.enabled {
+                tracing::warn!(
+                    "API token exchange refused: MCP is not enabled, so /mcp/v3 has no audience"
+                );
+                return Err(Refusal::Unavailable);
+            }
+            let origin = cfg.mcp_oauth.public_url.trim_end_matches('/');
+            (
+                vec![crate::identity::ADMIN_ROLE.to_owned()],
+                origin.to_owned(),
+                format!("{origin}{MCP_V3_PATH}"),
+                Some(crate::mcp_oauth::MCP_AUTHOR_SCOPE.to_owned()),
+                (iat + cfg.mcp_oauth.access_token_ttl_seconds).min(expires_at),
+            )
+        }
+    };
+
+    Ok(GatewayClaims {
+        sub: holder.person_id.to_string(),
+        tenant_id: holder.tenant_id,
+        roles,
+        sub_type: SUB_TYPE.to_owned(),
+        sid: holder.token_id.to_string(),
+        iss,
+        aud,
+        scope,
+        iat,
+        exp,
+        jti: Uuid::now_v7().to_string(),
+    })
 }
 
 async fn secret_matches(

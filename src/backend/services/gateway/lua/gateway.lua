@@ -178,16 +178,16 @@ end
 
 local function api_token_unavailable(reason)
     ngx.log(ngx.ERR, "API token exchange failed: ", reason)
-    return errors.sql_api_unavailable
+    return "unavailable"
 end
 
-local function exchange_api_token(token)
+local function exchange_api_token(token, resource)
     local key_id = string.match(token, "^iapi_v1_(%x+)%.")
     if not key_id then
-        return nil, errors.sql_api_unauthorized
+        return nil, "unauthenticated"
     end
     local cache = ngx.shared[API_TOKEN_CACHE]
-    local key = "api_token:" .. key_id .. ":" .. sha256_hex(token)
+    local key = "api_token:" .. (resource or "") .. ":" .. key_id .. ":" .. sha256_hex(token)
     local jwt = cache:get(key)
     if jwt then
         return jwt
@@ -196,7 +196,7 @@ local function exchange_api_token(token)
     local delay, limit_err = api_token_miss_limiter():incoming(ngx.var.remote_addr, true)
     if not delay then
         if limit_err == "rejected" then
-            return nil, errors.too_many_requests
+            return nil, "rate_limited"
         end
         return nil, api_token_unavailable("limiter: " .. tostring(limit_err))
     end
@@ -209,13 +209,14 @@ local function exchange_api_token(token)
     )
     local res, err = httpc:request_uri(cfg.api_token_authz_url, {
         method = "GET",
+        query = resource and { resource = resource } or nil,
         headers = { ["Authorization"] = "Bearer " .. token },
     })
     if not res then
         return nil, api_token_unavailable(err)
     end
     if res.status == 401 then
-        return nil, errors.sql_api_unauthorized
+        return nil, "unauthenticated"
     end
     if res.status ~= 200 then
         return nil, api_token_unavailable("authz status " .. tostring(res.status))
@@ -232,23 +233,77 @@ local function exchange_api_token(token)
     return jwt
 end
 
-function _M.api_token()
+local function presented_api_token()
     local scheme, token = string.match(ngx.var.http_authorization or "", "^(%S+) (%S+)$")
     if not scheme or string.lower(scheme) ~= "bearer" then
-        token = nil
+        return nil
     end
     if not token or string.sub(token, 1, #API_TOKEN_PREFIX) ~= API_TOKEN_PREFIX then
-        return _M.pass_instance_token()
+        return nil
     end
+    return token
+end
 
-    local jwt, deny = exchange_api_token(token)
-    if not jwt then
-        return deny()
-    end
-
+local function forward_exchanged(jwt)
     ngx.req.set_header("Authorization", jwt)
     ngx.req.clear_header("Cookie")
     set_request_context()
+end
+
+local function refuse_api_token(failure, unauthenticated)
+    if failure == "unauthenticated" then
+        ngx.header["Cache-Control"] = "no-store"
+        return unauthenticated()
+    end
+    if failure == "rate_limited" then
+        return errors.too_many_requests()
+    end
+    return errors.sql_api_unavailable()
+end
+
+function _M.api_token()
+    local token = presented_api_token()
+    if not token then
+        return _M.pass_instance_token()
+    end
+
+    local jwt, failure = exchange_api_token(token, nil)
+    if not jwt then
+        return refuse_api_token(failure, errors.sql_api_unauthorized)
+    end
+    forward_exchanged(jwt)
+end
+
+function _M.session_or_api_token()
+    local token = presented_api_token()
+    if not token then
+        return _M.exchange()
+    end
+
+    local jwt, failure = exchange_api_token(token, nil)
+    if not jwt then
+        return refuse_api_token(failure, errors.api_token_unauthorized)
+    end
+    forward_exchanged(jwt)
+end
+
+function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
+    local token = presented_api_token()
+    if not token then
+        return _M.pass_bearer(resource_metadata_url, scope)
+    end
+
+    local jwt, failure = exchange_api_token(token, resource)
+    if not jwt then
+        local metadata = resource_metadata_url
+        if metadata == nil or metadata == "" then
+            metadata = cfg.mcp_resource_metadata_url
+        end
+        return refuse_api_token(failure, function()
+            return errors.bearer_unauthorized(metadata, scope)
+        end)
+    end
+    forward_exchanged(jwt)
 end
 
 return _M

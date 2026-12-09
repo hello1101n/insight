@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
-use super::exchange::{ExchangeEnv, respond};
+use super::exchange::{Audience, ExchangeEnv, respond};
 use super::{TokenHash, mint};
 use crate::config::AuthenticatorConfig;
 use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
@@ -120,6 +120,27 @@ async fn answer_as(
     keystore: &KeyStore,
     authorization: Option<&str>,
 ) -> Response {
+    answer_for(
+        Audience::Gateway,
+        resolver,
+        db,
+        slots,
+        cfg,
+        keystore,
+        authorization,
+    )
+    .await
+}
+
+async fn answer_for(
+    audience: Audience,
+    resolver: &Roles,
+    db: &sea_orm::DatabaseConnection,
+    slots: &Semaphore,
+    cfg: &AuthenticatorConfig,
+    keystore: &KeyStore,
+    authorization: Option<&str>,
+) -> Response {
     respond(
         &ExchangeEnv {
             db,
@@ -129,9 +150,147 @@ async fn answer_as(
             resolver,
         },
         authorization,
+        audience,
         now(),
     )
     .await
+}
+
+const MCP_ORIGIN: &str = "https://insight.example";
+
+fn mcp_config() -> AuthenticatorConfig {
+    let mut cfg = config();
+    cfg.mcp_oauth.enabled = true;
+    cfg.mcp_oauth.public_url = format!("{MCP_ORIGIN}/");
+    cfg
+}
+
+fn one_row(expires_at: DateTime<Utc>) -> sea_orm::DatabaseConnection {
+    MockDatabase::new(DatabaseBackend::MySql)
+        .append_query_results([[row(expires_at)]])
+        .into_connection()
+}
+
+#[test]
+fn only_the_v3_mcp_resource_takes_a_personal_token() {
+    let cases = [
+        (None, Some(Audience::Gateway)),
+        (Some("/mcp/v3"), Some(Audience::McpV3)),
+        (Some("/mcp"), None),
+        (Some("/mcp/v3/"), None),
+        (Some("/api/v3"), None),
+        (Some(""), None),
+    ];
+    for (resource, expected) in cases {
+        assert_eq!(
+            Audience::parse(resource),
+            expected,
+            "resource: {resource:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_token_exchanged_for_the_v3_mcp_resource_carries_that_resource_s_audience_and_scope() -> R
+{
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+
+    let response = answer_for(
+        Audience::McpV3,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &cfg,
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let jwt = jwt_of(&response)?;
+    keystore.verify(&jwt, &format!("{MCP_ORIGIN}/mcp/v3"))?;
+    let claims = payload(&jwt)?;
+    let iat = u64::try_from(now().timestamp())?;
+    assert_eq!(claims["sub"], PERSON.to_string());
+    assert_eq!(claims["sub_type"], "api_token");
+    assert_eq!(claims["sid"], TOKEN_ID.to_string());
+    assert_eq!(claims["roles"], "admin");
+    assert_eq!(claims["scope"], "mcp:author");
+    assert_eq!(claims["iss"], MCP_ORIGIN);
+    assert_eq!(claims["aud"], format!("{MCP_ORIGIN}/mcp/v3"));
+    assert_eq!(claims["exp"], iat + cfg.mcp_oauth.access_token_ttl_seconds);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v3_mcp_token_lives_no_longer_than_the_personal_token() -> R {
+    let expires_at = now() + Duration::seconds(30);
+    let db = one_row(expires_at);
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+
+    let response = answer_for(
+        Audience::McpV3,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &cfg,
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let claims = payload(&jwt_of(&response)?)?;
+    assert_eq!(claims["exp"], expires_at.timestamp());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_v3_mcp_resource_is_unavailable_while_mcp_is_off() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+
+    let response = answer_for(
+        Audience::McpV3,
+        &Roles::Admin,
+        &db,
+        &slots,
+        &config(),
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().get("x-gateway-jwt").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_gets_no_v3_mcp_token() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+
+    let response = answer_for(
+        Audience::McpV3,
+        &Roles::Member,
+        &db,
+        &slots,
+        &mcp_config(),
+        &keystore,
+        Some(&bearer(&minted_token())),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
 }
 
 fn cache_control(response: &Response) -> &str {

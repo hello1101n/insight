@@ -692,13 +692,13 @@
   },
   "api_tokens": {
     "title": "API tokens",
-    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you. Today a token opens the SQL API only.",
+    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you. A token opens the SQL API, the v3 API and the v3 MCP server.",
     "create_token": "Create token",
     "list": {
       "load_failed": "Tokens could not be loaded",
       "load_more": "Load more",
       "empty_title": "No tokens to show",
-      "empty_description": "Create a token to call the SQL API from a script or an agent. You can create as many tokens as you need, each with its own name.",
+      "empty_description": "Create a token to call the SQL API, the v3 API or the v3 MCP server from a script or an agent. You can create as many tokens as you need, each with its own name.",
       "name": "Name",
       "token": "Token",
       "status": "Status",
@@ -746,7 +746,7 @@
       "custom_date": "Expiry date",
       "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
       "scope_title": "What the token can do",
-      "scope_body": "The token calls <code>POST /api/sql/query</code> as you, with the same SQL access as the instance token. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
+      "scope_body": "The token calls <code>POST /api/sql/query</code> with the same SQL access as the instance token. It also calls <code>/api/v3</code> and the MCP server at <code>/mcp/v3</code> as you, with your rights. It cannot sign in to the portal or manage tokens. Whoever holds the token acts as you.",
       "failed": "The token could not be created",
       "cancel": "Cancel",
       "submit": "Create token"

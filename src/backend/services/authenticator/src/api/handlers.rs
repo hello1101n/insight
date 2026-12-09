@@ -688,10 +688,28 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ApiTokenAuthzParams {
+    resource: Option<String>,
+}
+
 pub async fn api_token_authz(
     Extension(state): Extension<Arc<AppState>>,
+    Query(params): Query<ApiTokenAuthzParams>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let Some(audience) = crate::api_tokens::exchange::Audience::parse(params.resource.as_deref())
+    else {
+        tracing::warn!(
+            resource = ?params.resource,
+            "API token exchange refused: the gateway named a resource that takes no personal token"
+        );
+        return build_response(
+            StatusCode::BAD_REQUEST,
+            vec![(CACHE_CONTROL.clone(), "no-store".to_owned())],
+            Body::empty(),
+        );
+    };
     let authorization = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
@@ -705,6 +723,7 @@ pub async fn api_token_authz(
             resolver: state.resolver.as_ref(),
         },
         authorization,
+        audience,
         chrono::Utc::now(),
     )
     .await
