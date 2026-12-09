@@ -17,7 +17,7 @@ use super::canonical_json::CanonicalJson;
 use super::error::PersonRoleError;
 use super::gate::Operator;
 use super::listing::PageLimit;
-use crate::infra::db::person_roles_repo::{self, PersonRole};
+use crate::infra::db::person_roles_repo::{self, Grant, PersonRole};
 use crate::infra::db::roles_repo::ADMIN_ROLE_ID;
 
 const LIST_DEFAULT_LIMIT: u64 = 50;
@@ -120,7 +120,7 @@ pub async fn create_person_role(
     }
 
     let person_role_id = Uuid::now_v7();
-    person_roles_repo::insert(
+    let grant = person_roles_repo::insert(
         &state.db,
         person_role_id,
         &ctx,
@@ -135,6 +135,16 @@ pub async fn create_person_role(
         tracing::error!(error = %e, "insert person_role failed");
         CanonicalError::internal("failed to create assignment").create()
     })?;
+    match grant {
+        Grant::Granted => {}
+        Grant::UnknownRole => {
+            return Err(invalid_field(
+                "role_id",
+                "role_id names no role of this tenant",
+                "unknown_role",
+            ));
+        }
+    }
     tracing::info!(%person_role_id, person_id = %req.person_id, role_id = %req.role_id, author_person_id = %author.person_id(), "person_roles.create");
 
     let created = person_roles_repo::get_by_id(&state.db, &ctx, person_role_id)
