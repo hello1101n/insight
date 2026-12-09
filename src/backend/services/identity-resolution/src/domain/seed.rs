@@ -33,6 +33,7 @@ pub struct IdentityInputRow {
 pub struct SeedProfile {
     pub account: SourceAccountKey,
     pub latest_email: Option<String>,
+    pub emails: Vec<NormalizedEmail>,
     pub is_closed: bool,
     pub roster_membership: Option<RosterMembership>,
     pub observations: Vec<IdentityInputRow>,
@@ -164,6 +165,68 @@ pub fn claimant(email: &NormalizedEmail, claimed: &HashMap<NormalizedEmail, Uuid
         .filter(|person| *person != EXCLUDED_PERSON)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AddressClaim {
+    Person(Uuid),
+    Contested,
+}
+
+#[derive(Debug, Default)]
+struct Carriers {
+    confirmed: HashSet<Uuid>,
+    unconfirmed: HashSet<Uuid>,
+}
+
+impl Carriers {
+    fn add(&mut self, binding: &KnownBinding) {
+        let persons = if binding.is_unconfirmed_mint() {
+            &mut self.unconfirmed
+        } else {
+            &mut self.confirmed
+        };
+        persons.insert(binding.person_id);
+    }
+
+    fn claim(self) -> Option<AddressClaim> {
+        let persons = if self.confirmed.is_empty() {
+            self.unconfirmed
+        } else {
+            self.confirmed
+        };
+
+        let mut persons = persons.into_iter();
+        match (persons.next(), persons.next()) {
+            (None, _) => None,
+            (Some(person), None) => Some(AddressClaim::Person(person)),
+            (Some(_), Some(_)) => Some(AddressClaim::Contested),
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn address_claims(
+    profiles: &[SeedProfile],
+    known: &HashMap<SourceAccountKey, KnownBinding>,
+) -> HashMap<NormalizedEmail, AddressClaim> {
+    let mut carriers: HashMap<&NormalizedEmail, Carriers> = HashMap::new();
+    for profile in profiles {
+        let Some(binding) = known
+            .get(&profile.account)
+            .filter(|binding| binding.person_id != EXCLUDED_PERSON)
+        else {
+            continue;
+        };
+        for email in &profile.emails {
+            carriers.entry(email).or_default().add(binding);
+        }
+    }
+
+    carriers
+        .into_iter()
+        .filter_map(|(email, carriers)| Some((email.clone(), carriers.claim()?)))
+        .collect()
+}
+
 #[must_use]
 pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
     let mut by_email: HashMap<NormalizedEmail, Vec<SeedProfile>> = HashMap::new();
@@ -195,7 +258,7 @@ pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
 pub fn resolve_assignments(
     groups: Vec<ProfileGroup>,
     known: &HashMap<SourceAccountKey, KnownBinding>,
-    email_to_person: &HashMap<NormalizedEmail, Uuid>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
     mut employee_ids: RosterEmployeeIds,
     roster: Option<&RosterSource>,
     mut mint: impl FnMut() -> Uuid,
@@ -207,7 +270,7 @@ pub fn resolve_assignments(
         resolve_group(
             group,
             known,
-            email_to_person,
+            claims,
             &employee_ids,
             roster,
             &mut mint,
@@ -274,7 +337,7 @@ fn employee_id_claim(
 fn resolve_group(
     group: ProfileGroup,
     known: &HashMap<SourceAccountKey, KnownBinding>,
-    email_to_person: &HashMap<NormalizedEmail, Uuid>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
     employee_ids: &RosterEmployeeIds,
     roster: Option<&RosterSource>,
     mint: &mut impl FnMut() -> Uuid,
@@ -309,8 +372,12 @@ fn resolve_group(
     // its minted person would hand one human two persons AND give the
     // address two claimants, which resolves to NOBODY downstream — so the
     // human's activity would reach no metric at all.
-    let email_claim = email.as_ref().and_then(|e| claimant(e, email_to_person));
-    let claim = email_claim
+    let address = email.as_ref().and_then(|e| claims.get(e)).copied();
+    let address_person = match address {
+        Some(AddressClaim::Person(person)) => Some(person),
+        Some(AddressClaim::Contested) | None => None,
+    };
+    let claim = address_person
         .map(Claim::Address)
         .or_else(|| employee_id_claim(&remaining, employee_ids, roster).map(Claim::EmployeeId));
     let claimed_by = claim.map(Claim::person);
@@ -348,8 +415,6 @@ fn resolve_group(
     let group = ProfileGroup { profiles: unbound };
 
     // 2. An address or a roster employee ID names an existing person → link.
-    //    A map entry naming the excluded sentinel (legacy rows from before
-    //    exclusions stopped re-emitting) is no person and links nobody.
     if let Some(claim) = claim {
         let kind = match claim {
             Claim::Address(_) => {
@@ -381,6 +446,11 @@ fn resolve_group(
     //      work that never appears there.
     if !group.profiles.iter().any(|p| !p.is_closed) {
         out.skipped_closed += group.profiles.len();
+        return;
+    }
+
+    if address == Some(AddressClaim::Contested) {
+        record_contested_newcomers(group.profiles.len(), out);
         return;
     }
 
@@ -462,13 +532,17 @@ fn record_divergent_group(
     }
 
     if !unbound.is_empty() {
-        out.skipped_contested_email += unbound.len();
-        tracing::warn!(
-            accounts = unbound.len(),
-            "persons-seed: e-mail contested between persons; not auto-linking \
-             new accounts"
-        );
+        record_contested_newcomers(unbound.len(), out);
     }
+}
+
+fn record_contested_newcomers(accounts: usize, out: &mut ResolveOutcome) {
+    out.skipped_contested_email += accounts;
+    tracing::warn!(
+        accounts,
+        "persons-seed: e-mail contested between persons; not auto-linking \
+         new accounts"
+    );
 }
 
 fn yields_to_address(binding: &KnownBinding, claimed_by: Option<Uuid>) -> bool {
@@ -565,6 +639,7 @@ pub fn route_value(
 pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
     struct Acc {
         latest_email: Option<String>,
+        emails: Vec<NormalizedEmail>,
         latest_event_is_delete: bool,
         id_is_closed: Option<bool>,
         roster_membership: Option<RosterMembership>,
@@ -582,6 +657,7 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         };
         let acc = by_account.entry(key).or_insert_with(|| Acc {
             latest_email: None,
+            emails: Vec::new(),
             latest_event_is_delete: false,
             id_is_closed: None,
             roster_membership: None,
@@ -592,6 +668,11 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         if !acc.saw_any {
             acc.latest_event_is_delete = row.is_delete;
             acc.saw_any = true;
+        }
+        if let Some(email) = carried_email(&row)
+            && !acc.emails.contains(&email)
+        {
+            acc.emails.push(email);
         }
         if !acc.seen_value_types.insert(row.value_type.clone()) {
             continue;
@@ -618,11 +699,17 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
         .map(|(account, acc)| SeedProfile {
             account,
             latest_email: acc.latest_email,
+            emails: acc.emails,
             is_closed: acc.id_is_closed.unwrap_or(acc.latest_event_is_delete),
             roster_membership: acc.roster_membership,
             observations: acc.upserts,
         })
         .collect()
+}
+
+fn carried_email(row: &IdentityInputRow) -> Option<NormalizedEmail> {
+    let carries = row.value_type == "email" && !row.is_delete && !row.value.trim().is_empty();
+    carries.then(|| casefold_email(&row.value))
 }
 
 #[must_use]
@@ -678,13 +765,13 @@ mod tests {
     fn resolve_without_roster(
         groups: Vec<ProfileGroup>,
         known: &HashMap<SourceAccountKey, KnownBinding>,
-        email_to_person: &HashMap<NormalizedEmail, Uuid>,
+        claims: &HashMap<NormalizedEmail, AddressClaim>,
         mint: impl FnMut() -> Uuid,
     ) -> ResolveOutcome {
         resolve_assignments(
             groups,
             known,
-            email_to_person,
+            claims,
             RosterEmployeeIds::default(),
             None,
             mint,
@@ -699,6 +786,7 @@ mod tests {
                 account_id: account_id.to_owned(),
             },
             latest_email: email.map(str::to_owned),
+            emails: email.map(casefold_email).into_iter().collect(),
             is_closed: closed,
             roster_membership: None,
             observations: vec![input(
@@ -814,7 +902,10 @@ mod tests {
         let mut known = HashMap::new();
         known.insert(p.account.clone(), seed_bound(42));
         let mut email_map = HashMap::new();
-        email_map.insert(casefold_email("anna@corp.com"), Uuid::from_u128(99));
+        email_map.insert(
+            casefold_email("anna@corp.com"),
+            AddressClaim::Person(Uuid::from_u128(99)),
+        );
 
         let out = resolve_without_roster(group_by_email(vec![p]), &known, &email_map, counter());
         assert_eq!(out.reused_known, 1);
@@ -827,7 +918,10 @@ mod tests {
     fn links_new_account_to_existing_person_by_email() {
         let groups = group_by_email(vec![prof("github", "gh1", Some("Anna@corp.com"), false)]);
         let mut email_map = HashMap::new();
-        email_map.insert(casefold_email("anna@corp.com"), Uuid::from_u128(7));
+        email_map.insert(
+            casefold_email("anna@corp.com"),
+            AddressClaim::Person(Uuid::from_u128(7)),
+        );
         let out = resolve_without_roster(groups, &HashMap::new(), &email_map, counter());
         assert_eq!(out.linked_by_email, 1);
         assert_eq!(out.assignments[0].kind, AssignmentKind::LinkedByEmail);
@@ -982,17 +1076,15 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_email_map_entry_naming_the_sentinel_links_nobody() {
+    fn an_excluded_account_carrying_an_address_links_nobody_to_it() {
+        let bot = prof("github", "gh-bot", Some("ci@corp.com"), false);
         let newcomer = prof("jira", "jr-1", Some("ci@corp.com"), false);
-        let mut email_map = HashMap::new();
-        email_map.insert(casefold_email("ci@corp.com"), EXCLUDED_PERSON);
+        let mut known = HashMap::new();
+        known.insert(bot.account.clone(), excluded_bound());
+        let claims = address_claims(&[bot], &known);
 
-        let out = resolve_without_roster(
-            group_by_email(vec![newcomer]),
-            &HashMap::new(),
-            &email_map,
-            counter(),
-        );
+        let out =
+            resolve_without_roster(group_by_email(vec![newcomer]), &known, &claims, counter());
 
         assert_eq!(out.linked_by_email, 0, "the sentinel links nobody");
         assert_eq!(out.minted, 1);
@@ -1195,6 +1287,7 @@ mod tests {
                 account_id: "5001".to_owned(),
             },
             latest_email: Some("a@b.com".to_owned()),
+            emails: vec![casefold_email("a@b.com")],
             is_closed: false,
             roster_membership: None,
             observations: vec![
@@ -1490,7 +1583,10 @@ mod tests {
     fn a_roster_account_with_an_address_takes_the_address_path() {
         let addressed = prof("bamboohr", "e-1", Some("sam@example.com"), false);
         let mut known_person = HashMap::new();
-        known_person.insert(casefold_email("sam@example.com"), Uuid::from_u128(0x5A_11));
+        known_person.insert(
+            casefold_email("sam@example.com"),
+            AddressClaim::Person(Uuid::from_u128(0x5A_11)),
+        );
 
         let out = resolve_assignments(
             group_by_email(vec![addressed]),
@@ -1674,7 +1770,10 @@ mod tests {
             roster_bound(0x5A_11),
         );
         let mut email_map = HashMap::new();
-        email_map.insert(casefold_email("sam@example.com"), real);
+        email_map.insert(
+            casefold_email("sam@example.com"),
+            AddressClaim::Person(real),
+        );
 
         let mut addressed = rostered("bamboohr", "e-1", false);
         addressed.latest_email = Some("sam@example.com".to_owned());
@@ -1713,7 +1812,10 @@ mod tests {
             operator_bound(0x5A_11),
         );
         let mut email_map = HashMap::new();
-        email_map.insert(casefold_email("sam@example.com"), Uuid::from_u128(0x0B_11));
+        email_map.insert(
+            casefold_email("sam@example.com"),
+            AddressClaim::Person(Uuid::from_u128(0x0B_11)),
+        );
 
         let mut addressed = rostered("bamboohr", "e-1", false);
         addressed.latest_email = Some("sam@example.com".to_owned());

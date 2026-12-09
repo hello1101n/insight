@@ -49,16 +49,6 @@ impl SeedStore for MariaDbSeedStore<'_> {
         result
     }
 
-    async fn latest_email_to_person(
-        &self,
-        ctx: &SecurityContext,
-    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
-        let started = std::time::Instant::now();
-        let result = latest_email_to_person(self.db, ctx).await;
-        metrics::record_db_query(DbQuery::LatestEmailToPerson, started.elapsed());
-        result
-    }
-
     async fn roster_employee_ids(
         &self,
         ctx: &SecurityContext,

@@ -10,8 +10,8 @@ use super::people::{self, PersonChange};
 use super::resolution::EXCLUDED_PERSON;
 use super::roster::RosterSource;
 use super::seed::{
-    IdentityInputRow, KnownBinding, NormalizedEmail, PersonAssignment, ResolveOutcome,
-    SeedObservationRow, SeedProfile, SourceAccountKey, assignments_to_rows, build_profiles,
+    IdentityInputRow, KnownBinding, PersonAssignment, ResolveOutcome, SeedObservationRow,
+    SeedProfile, SourceAccountKey, address_claims, assignments_to_rows, build_profiles,
     group_by_email, resolve_assignments,
 };
 
@@ -26,11 +26,6 @@ pub trait SeedStore {
         &self,
         ctx: &SecurityContext,
     ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>>;
-
-    async fn latest_email_to_person(
-        &self,
-        ctx: &SecurityContext,
-    ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>>;
 
     /// The latest employee ID that the roster source states for each person,
     /// as `(employee_id, person_id)` pairs.
@@ -129,16 +124,16 @@ where
     let accounts_read = profiles.len();
     warn_if_roster_spans_instances(&profiles, roster);
 
-    let groups = group_by_email(profiles);
     let known = store.known_account_bindings(ctx).await?;
-    let email_to_person = store.latest_email_to_person(ctx).await?;
+    let claims = address_claims(&profiles, &known);
+    let groups = group_by_email(profiles);
     let employee_ids = match roster {
         Some(roster) => {
             RosterEmployeeIds::from_pairs(store.roster_employee_ids(ctx, roster).await?)
         }
         None => RosterEmployeeIds::default(),
     };
-    let outcome = resolve_assignments(groups, &known, &email_to_person, employee_ids, roster, mint);
+    let outcome = resolve_assignments(groups, &known, &claims, employee_ids, roster, mint);
     tracing::info!(
         accounts = accounts_read,
         minted = outcome.minted,
@@ -281,12 +276,11 @@ mod tests {
     use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
     use crate::domain::resolution::BINDING_VALUE_TYPE;
-    use crate::domain::seed::{Author, casefold_email};
+    use crate::domain::seed::Author;
 
     #[derive(Default)]
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
-        emails: HashMap<NormalizedEmail, Uuid>,
         employee_ids: Vec<(String, Uuid)>,
         applied: Mutex<Vec<SeedObservationRow>>,
     }
@@ -313,12 +307,6 @@ mod tests {
             _ctx: &SecurityContext,
         ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
             Ok(self.known.clone())
-        }
-        async fn latest_email_to_person(
-            &self,
-            _ctx: &SecurityContext,
-        ) -> anyhow::Result<HashMap<NormalizedEmail, Uuid>> {
-            Ok(self.emails.clone())
         }
         async fn roster_employee_ids(
             &self,
@@ -547,8 +535,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_address_names_the_person_whose_account_carries_it_not_its_stored_owner()
-    -> anyhow::Result<()> {
+    async fn an_address_names_the_person_whose_account_carries_it() -> anyhow::Result<()> {
         let t: DateTime = "2026-01-01T00:00:00".parse()?;
         let rows = [
             carrying(
@@ -562,7 +549,6 @@ mod tests {
         .concat();
         let store = FakeStore {
             known: HashMap::from([(key("directory", "U1"), bound(ANN, Provenance::Resolved))]),
-            emails: HashMap::from([(casefold_email("ann@example.com"), BOB)]),
             ..FakeStore::default()
         };
 
@@ -597,7 +583,6 @@ mod tests {
                 (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
                 (key("directory", "U2"), bound(BOB, Provenance::Resolved)),
             ]),
-            emails: HashMap::from([(casefold_email("team@example.com"), ANN)]),
             ..FakeStore::default()
         };
 
@@ -661,7 +646,6 @@ mod tests {
                 ),
                 (key("directory", "U1"), bound(SAM, Provenance::Resolved)),
             ]),
-            emails: HashMap::from([(casefold_email("sam@example.com"), ROSTER_MINTED)]),
             ..FakeStore::default()
         };
         let roster = RosterSource::parse("bamboohr");
