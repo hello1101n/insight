@@ -80,9 +80,11 @@ impl Catalog {
         };
         if let Some(name) = name {
             let name = role_name(name)?;
-            if self.roles.iter().any(|role| {
-                role.id != id && role.name.eq_ignore_ascii_case(&name)
-            }) {
+            if self
+                .roles
+                .iter()
+                .any(|role| role.id != id && role.name.eq_ignore_ascii_case(&name))
+            {
                 return Err(StoreError::NameTaken);
             }
             self.roles[index].name = name;
@@ -184,7 +186,6 @@ impl Catalog {
     pub(crate) fn save_assignments(&mut self, rows: Vec<PersonRole>) {
         self.assignments = rows;
     }
-
 }
 
 fn role_name(name: &str) -> Result<String, StoreError> {

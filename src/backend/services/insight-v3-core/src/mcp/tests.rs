@@ -207,7 +207,10 @@ fn a_bearer_header_yields_its_token_and_anything_else_yields_none() {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "the list is the whole tool catalogue")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the list is the whole tool catalogue"
+)]
 async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
     let issuer = Issuer::start().await;
     let config = McpConfig {

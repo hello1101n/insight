@@ -299,8 +299,16 @@ async fn a_profile_read_error_is_returned() {
         .unwrap_or_else(|error| panic!("the client builds: {error}"));
 
     let result = client
-        .profile_attribute(&Bearer::synthetic("Bearer synthetic-token"), &[person(1)], "job_title", None)
+        .profile_attribute(
+            &Bearer::synthetic("Bearer synthetic-token"),
+            &[person(1)],
+            "job_title",
+            None,
+        )
         .await;
 
-    assert!(matches!(result, Err(IdentityError::Refused(503))), "{result:?}");
+    assert!(
+        matches!(result, Err(IdentityError::Refused(503))),
+        "{result:?}"
+    );
 }

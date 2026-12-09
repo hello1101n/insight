@@ -70,7 +70,7 @@ struct BatchProfiles {
     profiles: Vec<BatchProfile>,
 }
 
-    #[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct BatchProfile {
     person_id: Uuid,
     #[serde(default)]

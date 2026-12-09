@@ -1340,8 +1340,7 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().list_configs(role.role_id).await
-        {
+        match self.state.scoring().list_configs(role.role_id).await {
             Ok(configs) => CallToolResult::structured(json!({
                 "versions": configs.iter().map(|config| json!({
                     "version": config.version,

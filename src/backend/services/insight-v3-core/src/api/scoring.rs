@@ -401,23 +401,32 @@ pub(crate) async fn run_calculation_on(
         roles = builtin_roles();
     }
     let role_inputs = formulas_for(state, &roles).await?;
-    let formulas: Vec<&Formula> = role_inputs.iter().filter_map(|role| role.formula.as_ref()).collect();
+    let formulas: Vec<&Formula> = role_inputs
+        .iter()
+        .filter_map(|role| role.formula.as_ref())
+        .collect();
     let (now, prior) = cohort(state, &caller, &formulas, &window).await?;
-    let rule = state.scoring().rule().await.map_err(|error| store_error(&error))?;
+    let rule = state
+        .scoring()
+        .rule()
+        .await
+        .map_err(|error| store_error(&error))?;
     let existing = state
         .scoring()
         .assignments()
         .await
         .map_err(|error| store_error(&error))?;
     let fields = role_fields(state, &caller, &now, &rule).await?;
-    let prepared = crate::domain::scoring::publish::prepare_run(
-        &crate::domain::scoring::publish::RunBuild {
+    let prepared =
+        crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
             from: chrono::NaiveDate::parse_from_str(&window.from, "%Y-%m-%d")
                 .map_err(|error| ScoringApiError::invalid_field("from", error.to_string()))?,
             to: chrono::NaiveDate::parse_from_str(&window.to, "%Y-%m-%d")
                 .map_err(|error| ScoringApiError::invalid_field("to", error.to_string()))?,
             compare_from: chrono::NaiveDate::parse_from_str(&window.compare_from, "%Y-%m-%d")
-                .map_err(|error| ScoringApiError::invalid_field("compare_from", error.to_string()))?,
+                .map_err(|error| {
+                    ScoringApiError::invalid_field("compare_from", error.to_string())
+                })?,
             compare_to: chrono::NaiveDate::parse_from_str(&window.compare_to, "%Y-%m-%d")
                 .map_err(|error| ScoringApiError::invalid_field("compare_to", error.to_string()))?,
             roster: &now,
@@ -427,9 +436,8 @@ pub(crate) async fn run_calculation_on(
             roles: &role_inputs,
             existing: &existing,
             on: today,
-        },
-    )
-    .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))?;
+        })
+        .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))?;
     state
         .scoring()
         .save_assignments(prepared.assignments.clone())
@@ -489,9 +497,13 @@ async fn formulas_for(
                 .await
                 .map_err(|error| store_error(&error))?
             {
-                Some(stored) => Some(Formula::parse(stored.document).map_err(|error| config_error(&error))?),
+                Some(stored) => {
+                    Some(Formula::parse(stored.document).map_err(|error| config_error(&error))?)
+                }
                 None if role.id == IC_ROLE_ID => Some(default_formula()),
-                None if role.id == MANAGER_ROLE_ID => Some(crate::domain::scoring::manager_formula()),
+                None if role.id == MANAGER_ROLE_ID => {
+                    Some(crate::domain::scoring::manager_formula())
+                }
                 None => None,
             },
         };
@@ -527,7 +539,17 @@ async fn cohort(
         })
         .collect();
     let ids: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
-    let now = read_cohort(state, caller, formulas, &bearer, &people, &ids, &window.from, &window.to).await?;
+    let now = read_cohort(
+        state,
+        caller,
+        formulas,
+        &bearer,
+        &people,
+        &ids,
+        &window.from,
+        &window.to,
+    )
+    .await?;
     let prior = read_cohort(
         state,
         caller,
@@ -542,7 +564,10 @@ async fn cohort(
     Ok((now, prior))
 }
 
-#[expect(clippy::too_many_arguments, reason = "the cohort read names the window and the roster")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the cohort read names the window and the roster"
+)]
 async fn read_cohort(
     state: &AppState,
     caller: &Caller,
@@ -562,7 +587,16 @@ async fn read_cohort(
     }
     let builtin: Vec<String> = builtin.into_iter().collect();
     let personal: Vec<String> = personal.into_iter().collect();
-    let mut values = read_builtin(state, bearer, &builtin, &builtin.iter().cloned().collect(), ids, from, to).await?;
+    let mut values = read_builtin(
+        state,
+        bearer,
+        &builtin,
+        &builtin.iter().cloned().collect(),
+        ids,
+        from,
+        to,
+    )
+    .await?;
     values.extend(read_personal(state, caller, &personal, ids, from, to).await?);
     let mut merged: HashMap<String, InputPerson> = HashMap::new();
     for formula in formulas {
@@ -615,8 +649,10 @@ async fn role_fields(
         .collect())
 }
 
-
-#[expect(clippy::too_many_lines, reason = "the read loads the run and builds one answer")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the read loads the run and builds one answer"
+)]
 async fn read_scores(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
@@ -637,9 +673,12 @@ async fn read_scores(
             tracing::error!(%error, "a stored scoring run could not be read");
             ScoringApiError::internal()
         })?;
-    let selected = query.role.as_deref().map(Uuid::parse_str).transpose().map_err(|_| {
-        ScoringApiError::invalid_field("role", "role is a role id".to_owned())
-    })?;
+    let selected = query
+        .role
+        .as_deref()
+        .map(Uuid::parse_str)
+        .transpose()
+        .map_err(|_| ScoringApiError::invalid_field("role", "role is a role id".to_owned()))?;
     if let Some(role) = selected
         && !prepared.reports.iter().any(|item| item.role_id == role)
     {
@@ -666,7 +705,11 @@ async fn read_scores(
         .await
         .map_err(|error| store_error(&error))?;
     let live = live_role_ids(&catalog, &prepared);
-    let roster_ids: Vec<String> = prepared.roster.iter().map(|person| person.id.clone()).collect();
+    let roster_ids: Vec<String> = prepared
+        .roster
+        .iter()
+        .map(|person| person.id.clone())
+        .collect();
     let visible = visible_people(&state, &headers, &roster_ids).await?;
     let shown: HashSet<String> = visible.iter().map(ToString::to_string).collect();
     let viewed: Vec<(Uuid, Report)> = prepared
@@ -745,7 +788,9 @@ fn report_for_person<'a>(
         .find(|(id, _)| *id == role)
         .map(|(_, report)| report)
         .or_else(|| viewed.first().map(|(_, report)| report))
-        .ok_or_else(|| ScoringApiError::missing("scoring", "no scoring run is published".to_owned()))
+        .ok_or_else(|| {
+            ScoringApiError::missing("scoring", "no scoring run is published".to_owned())
+        })
 }
 
 async fn read_metric_records(
@@ -788,7 +833,10 @@ async fn read_metric_records(
     }
     let visible = visible_people(&state, &headers, &[person.to_string()]).await?;
     if !visible.contains(&person) {
-        let in_roster = prepared.roster.iter().any(|item| item.id == person.to_string());
+        let in_roster = prepared
+            .roster
+            .iter()
+            .any(|item| item.id == person.to_string());
         if in_roster {
             return Err(ScoringApiError::forbidden(
                 "the caller cannot see this person",
@@ -862,7 +910,6 @@ async fn caller_reports(
         .await
         .map_err(|error| identity_error(&error))
 }
-
 
 async fn read_builtin(
     state: &AppState,
@@ -1107,7 +1154,6 @@ fn number_f64(number: &serde_json::Number) -> Option<f64> {
     })
 }
 
-
 /// Analytics treats `period.to` as the last day. Personal metrics treat `to` as the day after it.
 fn inclusive_end(exclusive: &str) -> Result<String, CanonicalError> {
     let date = canonical_date(exclusive).ok_or_else(|| {
@@ -1174,7 +1220,12 @@ fn roles_json(
     let mut roles: Vec<(String, Uuid)> = prepared
         .reports
         .iter()
-        .map(|item| (role_name(item.role_id, catalog).to_lowercase(), item.role_id))
+        .map(|item| {
+            (
+                role_name(item.role_id, catalog).to_lowercase(),
+                item.role_id,
+            )
+        })
         .collect();
     roles.sort();
     roles
@@ -1183,7 +1234,10 @@ fn roles_json(
         .collect()
 }
 
-#[expect(clippy::too_many_arguments, reason = "the list reads the run, the roles and the caller")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the list reads the run, the roles and the caller"
+)]
 fn list_json(
     document: &Value,
     prepared: &crate::domain::scoring::publish::PreparedRun,
@@ -1252,7 +1306,10 @@ fn list_json(
             })
             .collect()
     };
-    let scored = people.iter().filter(|person| person["scored"] == true).count();
+    let scored = people
+        .iter()
+        .filter(|person| person["scored"] == true)
+        .count();
     json!({
         "run_id": document["run_id"].clone(),
         "from": document["from"],
@@ -1271,7 +1328,10 @@ fn list_json(
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "the detail reads the run, the roles and the caller")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the detail reads the run, the roles and the caller"
+)]
 fn detail_json(
     document: &Value,
     prepared: &crate::domain::scoring::publish::PreparedRun,
@@ -1324,7 +1384,10 @@ fn detail_json(
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "one row carries the role and the ranks")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row carries the role and the ranks"
+)]
 fn person_row(
     person: &PersonReport,
     report: &Report,
@@ -1418,8 +1481,7 @@ fn is_additional(
     let Some(role) = selected else {
         return false;
     };
-    crate::domain::scoring::publish::open_main(assignments, person)
-        .and_then(|row| row.role_id)
+    crate::domain::scoring::publish::open_main(assignments, person).and_then(|row| row.role_id)
         != Some(role)
 }
 
@@ -1455,7 +1517,10 @@ fn additional_json(
         .filter_map(|row| row.role_id)
         .collect();
     roles.sort_by_key(|role| role_name(*role, catalog).to_lowercase());
-    roles.into_iter().map(|role| role_json(role, catalog)).collect()
+    roles
+        .into_iter()
+        .map(|role| role_json(role, catalog))
+        .collect()
 }
 
 fn person_body(
@@ -1583,7 +1648,6 @@ fn asked_role(role: Option<&str>) -> Result<Uuid, CanonicalError> {
     Uuid::parse_str(role)
         .map_err(|_| ScoringApiError::invalid_field("role", "role is a role id".to_owned()))
 }
-
 
 fn config_error(error: &ConfigError) -> CanonicalError {
     ScoringApiError::invalid_field("config", error.to_string())
@@ -2249,9 +2313,21 @@ mod tests {
             &OpenApiRegistryImpl::new(),
             &Arc::new(state),
         );
-        let (status, _) = send(app.clone(), "PUT", "/v1/scoring/config", Some(sample(2, 100))).await;
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
-        let (status, run) = send(app.clone(), "POST", "/v1/scoring/runs", Some(serde_json::json!({}))).await;
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{run}");
 
         let (status, page) = send(

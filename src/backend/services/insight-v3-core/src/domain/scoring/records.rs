@@ -59,11 +59,16 @@ pub(crate) fn page_records(records: &[ScoreRecord], asked: &RecordQuery<'_>) -> 
             .cmp(&left.date)
             .then_with(|| left.reference.cmp(&right.reference))
     });
-    let start = cursor.and_then(|value| value.parse::<usize>().ok()).unwrap_or(0);
+    let start = cursor
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
     let start = start.min(matched.len());
     let end = start.saturating_add(limit.max(1)).min(matched.len());
     let next = (end < matched.len()).then(|| end.to_string());
-    let kept: Vec<ScoreRecord> = matched[start..end].iter().map(|record| (*record).clone()).collect();
+    let kept: Vec<ScoreRecord> = matched[start..end]
+        .iter()
+        .map(|record| (*record).clone())
+        .collect();
     let _counted = aggregate(&kept, RecordAggregate::Count);
     let _sum = aggregate(&kept, RecordAggregate::Sum);
     let _mean = aggregate(&kept, RecordAggregate::Mean);
@@ -146,7 +151,10 @@ mod tests {
         assert_eq!(page.count, 2, "should count the window: {page:?}");
         assert_eq!(page.records[0].reference, "T-2");
         assert_eq!(page.next_cursor.as_deref(), Some("1"));
-        let next = page_records(&rows, &asked("ada", "closed", "", 1, page.next_cursor.as_deref()));
+        let next = page_records(
+            &rows,
+            &asked("ada", "closed", "", 1, page.next_cursor.as_deref()),
+        );
         assert_eq!(next.records[0].reference, "T-1");
         assert!(next.next_cursor.is_none());
         let found = page_records(&rows, &asked("ada", "closed", "first", 10, None));

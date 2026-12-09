@@ -70,7 +70,9 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
-    async fn list_roles(&self) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError>;
+    async fn list_roles(
+        &self,
+    ) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError>;
     async fn create_role(
         &self,
         name: &str,
@@ -87,7 +89,9 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         &self,
         rule: &crate::domain::scoring::roles::MainRoleRule,
     ) -> Result<(), StoreError>;
-    async fn assignments(&self) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
+    async fn assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
     async fn set_main(
         &self,
         person_id: &str,
@@ -490,7 +494,8 @@ impl ScoringStore for MariaScoring {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        self.mutate(|catalog| catalog.delete_role(role_id, on)).await
+        self.mutate(|catalog| catalog.delete_role(role_id, on))
+            .await
     }
 
     async fn list_roles(
@@ -763,11 +768,7 @@ async fn save_catalog(
             catalog.rule.source.clone().into(),
             catalog.rule.field.clone().into(),
             cases.into(),
-            catalog
-                .rule
-                .default_role_id
-                .map(|id| id.to_string())
-                .into(),
+            catalog.rule.default_role_id.map(|id| id.to_string()).into(),
         ],
     ))
     .await
@@ -1002,7 +1003,10 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(renamed.name, "Individual");
-        assert_eq!(open_main(&store.assignments().await.unwrap_or_default(), "ada").len(), 1);
+        assert_eq!(
+            open_main(&store.assignments().await.unwrap_or_default(), "ada").len(),
+            1
+        );
 
         store
             .delete_role(ic.id, day(2026, 8, 2))
@@ -1014,7 +1018,10 @@ mod tests {
         let ada = open_main(&rows, "ada");
         assert_eq!(ada.len(), 1);
         assert_eq!(ada[0].role_id, None);
-        assert_eq!(ada[0].source, crate::domain::scoring::roles::RoleSource::Admin);
+        assert_eq!(
+            ada[0].source,
+            crate::domain::scoring::roles::RoleSource::Admin
+        );
         assert!(rows.iter().any(|row| {
             row.person_id == "bea"
                 && row.kind == crate::domain::scoring::roles::RoleKind::Additional

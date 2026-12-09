@@ -128,20 +128,20 @@ fn fresh_pairs(rows: &[PersonRole], window_start: NaiveDate) -> HashSet<(String,
                 && row.role_id.is_some()
                 && !change_allowed(row.valid_from, window_start)
         })
-        .filter_map(|row| {
-            row.role_id
-                .map(|role| (row.person_id.clone(), role))
-        })
+        .filter_map(|row| row.role_id.map(|role| (row.person_id.clone(), role)))
         .collect()
 }
 
 pub(crate) fn open_main<'a>(rows: &'a [PersonRole], person: &str) -> Option<&'a PersonRole> {
-    rows.iter().find(|row| {
-        row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none()
-    })
+    rows.iter()
+        .find(|row| row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none())
 }
 
-pub(crate) fn suppress_scores(rows: &[PersonRole], person: &str, live_roles: &HashSet<Uuid>) -> bool {
+pub(crate) fn suppress_scores(
+    rows: &[PersonRole],
+    person: &str,
+    live_roles: &HashSet<Uuid>,
+) -> bool {
     match open_main(rows, person) {
         Some(row) => row.role_id.is_none_or(|id| !live_roles.contains(&id)),
         None => true,
