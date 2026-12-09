@@ -273,18 +273,38 @@ fn warn_if_roster_spans_instances(profiles: &[SeedProfile], roster: Option<&Rost
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use sea_orm::prelude::DateTime;
 
     use super::*;
     use crate::domain::job_context::job_ctx;
     use crate::domain::provenance::Provenance;
-    use crate::domain::seed::Author;
+    use crate::domain::resolution::BINDING_VALUE_TYPE;
+    use crate::domain::seed::{Author, casefold_email};
 
     #[derive(Default)]
     struct FakeStore {
         known: HashMap<SourceAccountKey, KnownBinding>,
         emails: HashMap<NormalizedEmail, Uuid>,
         employee_ids: Vec<(String, Uuid)>,
+        applied: Mutex<Vec<SeedObservationRow>>,
+    }
+
+    impl FakeStore {
+        fn person_of(&self, account_id: &str) -> anyhow::Result<Option<Uuid>> {
+            let applied = self
+                .applied
+                .lock()
+                .map_err(|_| anyhow::anyhow!("applied rows poisoned"))?;
+            Ok(applied
+                .iter()
+                .find(|row| {
+                    row.value_type == BINDING_VALUE_TYPE
+                        && row.value_id.as_deref() == Some(account_id)
+                })
+                .map(|row| row.person_id))
+        }
     }
     #[async_trait]
     impl SeedStore for FakeStore {
@@ -315,6 +335,10 @@ mod tests {
             people: &[PersonChange],
             _retained_people: Option<&HashSet<Uuid>>,
         ) -> anyhow::Result<ApplyCounts> {
+            self.applied
+                .lock()
+                .map_err(|_| anyhow::anyhow!("applied rows poisoned"))?
+                .extend_from_slice(rows);
             Ok(ApplyCounts {
                 observations_inserted: rows.len() as u64,
                 org_chart: OrgChartRefresh::Rebuilt { rows: 0 },
@@ -363,11 +387,7 @@ mod tests {
             input("bamboohr", "5000", "id", "5000", t),
             input("bamboohr", "5000", "email", "boris@corp.com", t),
         ];
-        let store = FakeStore {
-            known: HashMap::new(),
-            emails: HashMap::new(),
-            employee_ids: Vec::new(),
-        };
+        let store = FakeStore::default();
 
         let summary = seed_from_rows(
             rows,
@@ -409,8 +429,7 @@ mod tests {
         );
         let store = FakeStore {
             known,
-            emails: HashMap::new(),
-            employee_ids: Vec::new(),
+            ..FakeStore::default()
         };
 
         let summary = seed_from_rows(
@@ -435,11 +454,7 @@ mod tests {
             input("bamboohr", "e-1", "id", "e-1", at),
             input("bamboohr", "e-1", "roster_membership", "active", at),
         ];
-        let store = FakeStore {
-            known: HashMap::new(),
-            emails: HashMap::new(),
-            employee_ids: Vec::new(),
-        };
+        let store = FakeStore::default();
         let Some(roster) = RosterSource::parse("bamboohr") else {
             panic!("a named source must parse");
         };
@@ -467,11 +482,7 @@ mod tests {
     async fn without_a_roster_the_same_input_resolves_to_nothing() -> anyhow::Result<()> {
         let at: DateTime = "2026-01-01T00:00:00".parse()?;
         let rows = vec![input("bamboohr", "e-1", "id", "e-1", at)];
-        let store = FakeStore {
-            known: HashMap::new(),
-            emails: HashMap::new(),
-            employee_ids: Vec::new(),
-        };
+        let store = FakeStore::default();
 
         let summary = seed_from_rows(
             rows,
@@ -486,6 +497,245 @@ mod tests {
         assert_eq!(summary.minted_from_roster, 0);
         assert_eq!(summary.skipped_no_email, 1);
         assert_eq!(summary.observations_inserted, 0, "nothing to write");
+        Ok(())
+    }
+
+    const ANN: Uuid = Uuid::from_u128(0xA11);
+    const BOB: Uuid = Uuid::from_u128(0xB0B);
+    const SAM: Uuid = Uuid::from_u128(0x5A);
+    const ROSTER_MINTED: Uuid = Uuid::from_u128(0x5A_11);
+
+    fn key(src: &str, acct: &str) -> SourceAccountKey {
+        SourceAccountKey {
+            source_type: src.to_owned(),
+            source_id: Uuid::from_u128(1),
+            account_id: acct.to_owned(),
+        }
+    }
+
+    fn bound(person: Uuid, provenance: Provenance) -> KnownBinding {
+        KnownBinding {
+            person_id: person,
+            author: Author::System,
+            provenance,
+        }
+    }
+
+    fn carrying(src: &str, acct: &str, emails: &[&str], t: DateTime) -> Vec<IdentityInputRow> {
+        let mut rows: Vec<IdentityInputRow> = emails
+            .iter()
+            .map(|email| input(src, acct, "email", email, t))
+            .collect();
+        rows.push(input(src, acct, BINDING_VALUE_TYPE, acct, t));
+        rows
+    }
+
+    async fn seed(
+        rows: Vec<IdentityInputRow>,
+        store: &FakeStore,
+        roster: Option<&RosterSource>,
+    ) -> anyhow::Result<SeedSummary> {
+        seed_from_rows(
+            rows,
+            store,
+            &job_ctx(Uuid::from_u128(9))?,
+            Uuid::from_u128(99),
+            roster,
+            counter(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn an_address_names_the_person_whose_account_carries_it_not_its_stored_owner()
+    -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying(
+                "directory",
+                "U1",
+                &["ann.guest@example.com", "ann@example.com"],
+                t,
+            ),
+            carrying("github", "G1", &["ann@example.com"], t),
+        ]
+        .concat();
+        let store = FakeStore {
+            known: HashMap::from([(key("directory", "U1"), bound(ANN, Provenance::Resolved))]),
+            emails: HashMap::from([(casefold_email("ann@example.com"), BOB)]),
+            ..FakeStore::default()
+        };
+
+        seed(rows, &store, None).await?;
+
+        assert_eq!(store.person_of("G1")?, Some(ANN));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_address_carried_by_accounts_of_two_persons_links_and_mints_nobody()
+    -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying(
+                "directory",
+                "U1",
+                &["ann@example.com", "team@example.com"],
+                t,
+            ),
+            carrying(
+                "directory",
+                "U2",
+                &["bob@example.com", "team@example.com"],
+                t,
+            ),
+            carrying("github", "G1", &["team@example.com"], t),
+        ]
+        .concat();
+        let store = FakeStore {
+            known: HashMap::from([
+                (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+                (key("directory", "U2"), bound(BOB, Provenance::Resolved)),
+            ]),
+            emails: HashMap::from([(casefold_email("team@example.com"), ANN)]),
+            ..FakeStore::default()
+        };
+
+        let summary = seed(rows, &store, None).await?;
+
+        assert_eq!(
+            (
+                summary.linked_by_email,
+                summary.minted,
+                summary.skipped_contested_email
+            ),
+            (0, 0, 1),
+            "(linked by email, minted, skipped as contested)"
+        );
+        assert_eq!(store.person_of("G1")?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_address_an_account_carried_earlier_still_claims_it() -> anyhow::Result<()> {
+        let earlier: DateTime = "2026-01-01T00:00:00".parse()?;
+        let later: DateTime = "2026-02-01T00:00:00".parse()?;
+        let mut rows = carrying("directory", "U1", &["ann.new@example.com"], later);
+        rows.push(input(
+            "directory",
+            "U1",
+            "email",
+            "ann@example.com",
+            earlier,
+        ));
+        rows.extend(carrying("github", "G1", &["ann@example.com"], later));
+        let store = FakeStore {
+            known: HashMap::from([(key("directory", "U1"), bound(ANN, Provenance::Resolved))]),
+            ..FakeStore::default()
+        };
+
+        seed(rows, &store, None).await?;
+
+        assert_eq!(store.person_of("G1")?, Some(ANN));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_roster_mint_gives_way_to_a_confirmed_binding_on_its_address() -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying("bamboohr", "e-1", &["sam@example.com"], t),
+            carrying(
+                "directory",
+                "U1",
+                &["sam.chat@example.com", "sam@example.com"],
+                t,
+            ),
+        ]
+        .concat();
+        let store = FakeStore {
+            known: HashMap::from([
+                (
+                    key("bamboohr", "e-1"),
+                    bound(ROSTER_MINTED, Provenance::RosterMint),
+                ),
+                (key("directory", "U1"), bound(SAM, Provenance::Resolved)),
+            ]),
+            emails: HashMap::from([(casefold_email("sam@example.com"), ROSTER_MINTED)]),
+            ..FakeStore::default()
+        };
+        let roster = RosterSource::parse("bamboohr");
+
+        seed(rows, &store, roster.as_ref()).await?;
+
+        assert_eq!(store.person_of("e-1")?, Some(SAM));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_roster_only_person_still_claims_its_address_for_a_new_account() -> anyhow::Result<()>
+    {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying(
+                "bamboohr",
+                "e-1",
+                &["sam.home@example.com", "sam@example.com"],
+                t,
+            ),
+            carrying("github", "G1", &["sam@example.com"], t),
+        ]
+        .concat();
+        let store = FakeStore {
+            known: HashMap::from([(
+                key("bamboohr", "e-1"),
+                bound(ROSTER_MINTED, Provenance::RosterMint),
+            )]),
+            ..FakeStore::default()
+        };
+        let roster = RosterSource::parse("bamboohr");
+
+        seed(rows, &store, roster.as_ref()).await?;
+
+        assert_eq!(store.person_of("G1")?, Some(ROSTER_MINTED));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_excluded_account_claims_no_address() -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying("github", "gh-bot", &["ops@example.com"], t),
+            carrying(
+                "directory",
+                "U1",
+                &["ann@example.com", "ops@example.com"],
+                t,
+            ),
+            carrying("jira", "J1", &["ops@example.com"], t),
+        ]
+        .concat();
+        let excluded = KnownBinding {
+            person_id: EXCLUDED_PERSON,
+            author: Author::Operator(Uuid::from_u128(0xAD)),
+            provenance: Provenance::Resolved,
+        };
+        let store = FakeStore {
+            known: HashMap::from([
+                (key("github", "gh-bot"), excluded),
+                (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+            ]),
+            ..FakeStore::default()
+        };
+
+        let summary = seed(rows, &store, None).await?;
+
+        assert_eq!(
+            store.person_of("J1")?,
+            Some(ANN),
+            "the excluded account must not contest the address"
+        );
+        assert_eq!(summary.skipped_excluded, 1);
         Ok(())
     }
 
