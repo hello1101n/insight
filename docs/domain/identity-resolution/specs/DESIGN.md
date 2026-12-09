@@ -788,19 +788,26 @@ transactional apply is the tenant-scoped rebuild of the derived
    - An account carries each non-empty UPSERT `email` value that it ever stated, not only its latest one. A closed account also carries its e-mails. The seed lowercases each e-mail and does not trim it (ADR-0011).
    - Only a bound account claims its e-mails for its person. An unbound account claims nothing. An account bound to the excluded sentinel claims nothing.
    - A confirmed binding outranks an unconfirmed mint. An unconfirmed mint is a binding with the reason `login-bootstrap` or `roster-mint` that no operator wrote. When a confirmed binding carries an e-mail, the seed ignores the unconfirmed mints that carry it.
+   - The analytics model `person_map` has no confirmed tier. When a confirmed binding and an unconfirmed mint of another person carry an e-mail, analytics resolves that e-mail to nobody.
    - An e-mail names a person when all the claims that remain name that one person.
    - An e-mail is **contested** when the claims that remain name two or more persons. A contested e-mail is no evidence for a link or a mint.
-   - On the first run no account is bound, so no e-mail has a claim. The same code path handles each run. There is no mode flag.
+   - An e-mail has no claim until a bound account carries it. Login bootstrap and operator decisions can bind accounts before the first seed run. The same code path handles each run. There is no mode flag.
 5. Group accounts by normalized current e-mail; resolve each group in priority order (`domain/seed.rs::resolve_assignments`):
-   - **Group with a bound account** (step 3 set): reuse that `person_id` for the bound accounts; no new binding decision. The unbound accounts of the group join that person only when the e-mail of the group is not contested. When the e-mail is contested, the seed applies the rules for unbound groups below to the unbound accounts. **Known gap**: if the group's accounts are bound to *different* persons, the group currently collapses onto the first binding (counted in `known_binding_conflicts`, logged) and can thereby silently re-derive a binding — the manual-resolution hardening replaces this with per-account binding respect and surfacing.
+   - **Group with a bound account** (step 3 set): reuse that `person_id` for the bound accounts; no new binding decision. The unbound accounts of the group join that person only when the e-mail of the group is not contested. When the e-mail is contested, the contested rule below applies to the unbound accounts. When the bound accounts name different persons, each bound account keeps its own person.
    - **Unbound group, the e-mail names a person in step 4**: link the group to that person (`LinkedByEmail`). The account joins an existing person automatically.
    - **Unbound group, the e-mail names no person, a roster employee ID**: link the group to the person that its `employee_id` names (`LinkedByEmployeeId`). Rules:
      - Only a configured roster source teaches IDs. Without a roster, this branch is off. An employee ID has meaning only in the system that issued it.
      - The map comes from the latest roster `employee_id` of each person in `persons`, plus the roster groups of the same run. Roster groups resolve first.
      - An ID that two persons hold links nobody. IDs of one group that name different persons link nobody.
+     - On a contested e-mail, the accounts of a group share no ID. The contested rule below applies.
      - The e-mail wins: this branch applies only when the e-mail names no person.
      - The reason on the new rows is `auto-seed-employee-id-link`.
-   - **Unbound group, contested e-mail, no employee ID link**: skip. The seed creates no binding and mints no person. The run counts these accounts in `skipped_contested_email`. The review queue shows each active account of the group as a `contested` item, with the claimant persons as candidates. The queue builds its claims with the same function, from the evidence of all accounts and the current bindings.
+   - **Unbound account, contested e-mail**: the e-mail links the account to nobody. Rules:
+     - The account links only by the roster employee ID that it states itself (`LinkedByEmployeeId`). The ID of another account in the group does not apply to it.
+     - The seed skips an account without such an ID. It creates no binding and mints no person. The run counts the account in `skipped_contested_email`.
+     - The review queue shows each active skipped account as a `contested` item, with the claimant persons as candidates. The queue builds its claims with the same function, from the evidence of all accounts and the current bindings.
+     - The queue reads the current e-mail of an account as the seed does: the smallest value among the e-mail rows of the newest `_synced_at`.
+     - The account search builds the claims of its page with the same function. It shows an address holder only when the claims of the e-mail name one person.
    - **Unbound group, new e-mail, at least one active profile**: mint a new `person_id` (random UUIDv7); accounts sharing the new e-mail within the run share the person.
    - **No e-mail, or all profiles closed**: skip — no binding is created. Skipped active accounts are not hidden: the review queue surfaces them from `identity_inputs` as no-evidence items awaiting an operator bind. E-mail remains the sole automatic identity anchor for this seed.
 
