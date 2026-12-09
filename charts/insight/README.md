@@ -137,11 +137,16 @@ The size check cannot see DaemonSet pods in namespaces outside `podNamespaces`.
 Both steps use the trigger service account to read capacity and write launch marks.
 The account has a cluster grant for `get` and `list` on nodes and a `list` grant for pods in each configured namespace.
 The steps hold the release's Lease through submission.
+The first step that needs the Lease creates it. The chart does not render it, because Argo CD excludes `Lease` objects by default.
+The step gives the Lease the release labels and the Helm ownership annotations, so a rollback to an older chart adopts it.
+`helm uninstall` keeps the Lease. Delete it after an uninstall: `kubectl delete lease <fullname>-airbyte-capacity -n <namespace>`.
 Ingestion requires the `admissionregistration.k8s.io/v1` API for `ValidatingAdmissionPolicy` and its binding.
-The chart creates the policy and its `Deny` binding whenever ingestion templates are enabled.
+The chart creates the policy and its `Deny` binding when ingestion templates are enabled and `clusterResources.create` is `true`.
 The policy permits a pod to change only the launch annotations on its own Workflow.
+A second policy permits the trigger account to create only the release's capacity Lease.
 Use Argo v2 pod names for these steps.
 Give the deploy account permission to manage the chart's cluster RBAC, admission objects, and Roles and RoleBindings in the configured namespaces.
+If the deploy account cannot manage cluster-scoped objects, install them outside the chart ([Cluster-scoped objects](#cluster-scoped-objects)).
 Give it the permissions in the roles that the chart creates so Kubernetes permits the deploy account to grant them.
 The step releases the Lease when it sees the replication pod or when Airbyte settles the launch without a job.
 The step holds the Lease for at most 120 seconds.
@@ -421,6 +426,33 @@ Before going to prod:
 - [ ] Provision the L2 infra (ClickHouse / MariaDB / Redis / Redpanda) out-of-chart and fill `<dep>.host` / `.port` / `.passwordSecret`. App-service URLs follow automatically (resolved by helpers).
 - [ ] Set `global.imagePullSecrets` if pulling from a private registry
 
+## Cluster-scoped objects
+
+When ingestion templates are enabled, the chart renders these cluster-scoped objects.
+`<fullname>` is the release fullname, and `<namespace>` is the release namespace.
+
+| Kind | Name | Purpose |
+| --- | --- | --- |
+| `ClusterRole` and `ClusterRoleBinding` | `<fullname>-connectors.<namespace>` | The connectors account reads nodes (`get`, `list`). |
+| `ClusterRole` and `ClusterRoleBinding` | `<fullname>-airbyte-capacity.<namespace>` | The Airbyte trigger account reads nodes (`get`, `list`). The capacity check must be enabled. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+
+Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
+The chart then renders none of them. All namespaced objects stay the same.
+
+Do not set `clusterResources.create` to `false` without a replacement.
+Ingestion cannot read node capacity without the cluster roles.
+Without the admission policies, the service accounts can change any Workflow in the namespace.
+
+To install the objects outside the chart:
+
+1. Render the chart with `clusterResources.create` set to `true`.
+2. Copy the objects in the table from the output.
+3. Apply them with the cluster tooling.
+4. Do these steps again after each chart upgrade, because the rules can change.
+
 ## Infra wiring
 
 L2 infra (ClickHouse, MariaDB, Redis, Redpanda) is always **external** — deployed out-of-chart as separate releases in `insight-infra` (gitops `make system-*`), or pointed at managed services. The umbrella only carries the wiring it needs to dial them:
@@ -610,6 +642,7 @@ See comments in [`values.yaml`](./values.yaml) — every block is documented inl
 Key groups:
 
 - `credentials.deploymentMode` / `credentials.autoGenerate` — who owns the generated Secrets (`helm` with lookup-based reuse, or `gitops` with out-of-band Secrets)
+- `clusterResources.create` — whether the chart renders its cluster-scoped objects, see [Cluster-scoped objects](#cluster-scoped-objects)
 - `global.*` — cluster-wide defaults (pull secrets, storage class, `observability.logs.{level,format}`, `observability.otlp.endpoint`)
 - `<dep>.host` / `<dep>.port` / `<dep>.passwordSecret` (Redpanda: `<dep>.brokers`) — external-infra wiring for ClickHouse, MariaDB, Redis, Redpanda
 - `gateway` / `authenticator` / `analytics` — **mandatory** app services (no deploy flag; the gateway is the single entrance and the product is one unit)

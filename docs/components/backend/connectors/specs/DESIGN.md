@@ -492,8 +492,8 @@ For dbt and identity seed attempts, it records the CPU and memory requests from 
 It reads the dbt query memory limit from `dbt_pod_patch`.
 Under the Lease, the trigger and poll steps list nodes and read pods from the configured namespaces.
 The steps use the trigger account for Kubernetes capacity reads and Workflow updates.
-The admission policy limits the trigger account to launch annotations on its own Workflow.
-The chart creates the policy and its `Deny` binding when it renders the ingestion templates.
+The admission policy limits the trigger account to launch annotations on its own Workflow and to the creation of the capacity Lease.
+The chart creates the policy and its `Deny` binding when it renders the ingestion templates and `clusterResources.create` is `true`.
 The cluster must serve `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`.
 The trigger or poll step records a capacity wait when no schedulable node can fit the estimated pod now.
 A young Pending Airbyte job can also hold the queue. The age limit defaults to 30 minutes.

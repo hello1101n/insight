@@ -89,6 +89,10 @@ credentials:
   # DB password on each reconcile.
   deploymentMode: helm # helm | gitops
   autoGenerate: true
+# false: the chart renders no cluster-scoped objects. Install them outside the
+# chart (README, "Cluster-scoped objects") or ingestion does not work.
+clusterResources:
+  create: true
 # ─── Global values ────────────────────────────────────────────────────────
 # Everything under `global:` is visible to all subcharts automatically.
 # IMPORTANT: bitnami charts read `global.imageRegistry` and rewrite all
