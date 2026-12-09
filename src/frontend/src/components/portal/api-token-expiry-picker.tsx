@@ -35,7 +35,6 @@ export function ApiTokenExpiryPicker({
   const selected = fromInputDate(value) ?? undefined;
   const label = t("api_tokens.create.custom_date");
   const shown = selected === undefined ? null : formatDate(value, DATE_PATTERN);
-  const outside = [{ before: range.first }, { after: range.last }];
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -68,8 +67,7 @@ export function ApiTokenExpiryPicker({
           showOutsideDays={false}
           startMonth={range.first}
           endMonth={range.last}
-          hidden={outside}
-          disabled={outside}
+          disabled={[{ before: range.first }, { after: range.last }]}
           defaultMonth={selected ?? range.first}
           selected={selected}
           onSelect={(date) => {

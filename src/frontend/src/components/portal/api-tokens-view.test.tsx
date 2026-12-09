@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { format } from "date-fns";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 
@@ -116,6 +116,10 @@ beforeEach(() => {
   list.mockReset();
   create.mockReset();
   revoke.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("ApiTokensView", () => {
@@ -237,7 +241,9 @@ describe("ApiTokensView", () => {
     expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 1 });
   });
 
-  it("offers no day before tomorrow in the expiry calendar", async () => {
+  it("shows days before tomorrow in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
 
@@ -245,13 +251,15 @@ describe("ApiTokensView", () => {
     const calendar = await openExpiryCalendar(user, dialog);
 
     expect(dayButton(calendar, inLocalDays(1))).toBeEnabled();
-    expect(queryDayButton(calendar, inLocalDays(0))).toBeNull();
+    expect(dayButton(calendar, inLocalDays(0))).toBeDisabled();
     expect(
       screen.getByRole("button", { name: /previous month/i })
     ).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("offers no day more than a year ahead in the expiry calendar", async () => {
+  it("shows days more than a year ahead in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
     const last = inLocalDays(365);
@@ -268,7 +276,7 @@ describe("ApiTokensView", () => {
 
     const grid = screen.getByRole("grid");
     expect(dayButton(grid, last)).toBeEnabled();
-    expect(queryDayButton(grid, inLocalDays(366))).toBeNull();
+    expect(dayButton(grid, inLocalDays(366))).toBeDisabled();
     expect(screen.getByRole("button", { name: /next month/i })).toHaveAttribute(
       "aria-disabled",
       "true"
@@ -377,6 +385,8 @@ describe("ApiTokensView", () => {
   });
 });
 
+const MID_MONTH = new Date(2026, 11, 9, 10, 0, 0);
+
 function inLocalDays(days: number): Date {
   const today = new Date();
   return new Date(
@@ -403,10 +413,6 @@ async function openExpiryCalendar(
 
 function dayName(date: Date): RegExp {
   return new RegExp(format(date, "MMMM do, yyyy"));
-}
-
-function queryDayButton(calendar: HTMLElement, date: Date): HTMLElement | null {
-  return within(calendar).queryByRole("button", { name: dayName(date) });
 }
 
 function dayButton(calendar: HTMLElement, date: Date): HTMLElement {
