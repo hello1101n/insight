@@ -358,6 +358,25 @@ describe("ScoringScreen", () => {
     expect(screen.queryByRole("button", { name: "About Review wait" })).not.toBeInTheDocument();
   });
 
+  it("selects a role from the chip bar and can return to all roles", async () => {
+    const user = userEvent.setup();
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("tab", { name: "IC" }));
+    expect(portalRouter.search.role).toBe("00000000-0000-4000-8000-0000000000a1");
+
+    await user.click(screen.getByRole("tab", { name: "All" }));
+    expect(portalRouter.search.role).toBeUndefined();
+  });
+
+  it("opens the caller's own profile when the caller has no reports", () => {
+    mocks.list = { data: { ...list(), has_reports: false }, isPending: false, isError: false };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+  });
+
   it("lists the people identity returned and opens one score", async () => {
     const user = userEvent.setup();
     render(<ScoringScreen person={MANAGER} />);

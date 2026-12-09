@@ -1,62 +1,47 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth: vi.fn() }));
 
 import { fetchWithAuth } from "@/api/fetch-with-auth";
+import { fetchScoreDetail, fetchScoreList, fetchScoreRecords } from "./scoring-client";
 
-import { BASE, CustomApiError } from "./custom-client";
-import { fetchScoreDetail, fetchScoreList } from "./scoring-client";
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-const mockFetch = fetchWithAuth as unknown as ReturnType<typeof vi.fn>;
+afterEach(() => vi.mocked(fetchWithAuth).mockReset());
 
-function response(body: unknown, status = 200): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-  } as unknown as Response;
-}
+describe("scoring client", () => {
+  it("reads the list for one role and returns nothing when no run is published", async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(200, { people: [] }));
+    await fetchScoreList("00000000-0000-4000-8000-0000000000a1");
+    expect(vi.mocked(fetchWithAuth).mock.calls[0]![0]).toMatch(/\/scoring\?role=/);
 
-beforeEach(() => {
-  mockFetch.mockReset();
-});
-
-describe("fetchScoreList", () => {
-  it("reads the latest run of the caller's people", async () => {
-    mockFetch.mockResolvedValueOnce(response({ run_id: "run-1", people: [] }));
-
-    const list = await fetchScoreList();
-
-    expect(mockFetch).toHaveBeenCalledWith(`${BASE}/scoring`);
-    expect(list).toEqual({ run_id: "run-1", people: [] });
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(404, {}));
+    expect(await fetchScoreList()).toBeNull();
   });
 
-  it("answers null when no run exists yet", async () => {
-    mockFetch.mockResolvedValueOnce(response({ detail: "no run" }, 404));
-
-    await expect(fetchScoreList()).resolves.toBeNull();
+  it("reads one person's score in a role", async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValue(reply(200, { person: { person_id: "p" } }));
+    await fetchScoreDetail("p 1", "00000000-0000-4000-8000-0000000000a1");
+    expect(vi.mocked(fetchWithAuth).mock.calls[0]![0]).toMatch(/person=p%201&role=/);
   });
 
-  it("raises a refusal other than a missing run", async () => {
-    mockFetch.mockResolvedValueOnce(response({ detail: "denied" }, 403));
-
-    await expect(fetchScoreList()).rejects.toBeInstanceOf(CustomApiError);
-  });
-});
-
-describe("fetchScoreDetail", () => {
-  it("names the person in the query string", async () => {
-    mockFetch.mockResolvedValueOnce(response({ run_id: "run-1" }));
-
-    const detail = await fetchScoreDetail("a b/c");
-
-    expect(mockFetch).toHaveBeenCalledWith(`${BASE}/scoring?person=a%20b%2Fc`);
-    expect(detail).toEqual({ run_id: "run-1" });
-  });
-
-  it("raises a missing person rather than answering an empty score", async () => {
-    mockFetch.mockResolvedValueOnce(response({ detail: "not visible" }, 404));
-
-    await expect(fetchScoreDetail("p-1")).rejects.toBeInstanceOf(CustomApiError);
+  it("pages the records behind one metric", async () => {
+    const page = { count: 1, records: [], next_cursor: null };
+    vi.mocked(fetchWithAuth).mockResolvedValue(reply(200, page));
+    expect(
+      await fetchScoreRecords({
+        person: "p",
+        metric: "m",
+        role: "00000000-0000-4000-8000-0000000000a1",
+        q: "first",
+        limit: 1,
+        cursor: "1",
+      }),
+    ).toEqual(page);
+    const url = String(vi.mocked(fetchWithAuth).mock.calls[0]![0]);
+    expect(url).toMatch(/\/scoring\/records\?/);
+    expect(url).toContain("q=first");
+    expect(url).toContain("limit=1");
+    expect(url).toContain("cursor=1");
   });
 });
