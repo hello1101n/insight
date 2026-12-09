@@ -238,11 +238,6 @@
   overflow: hidden auto;
 }
 
-/* A card with a sparkline keeps a floor height for it, so it never draws at 0 px; a card too low for the floor leaves the sparkline out. */
-.metricSpark {
-  grid-template-rows: auto minmax(var(--space-8), 1fr) auto;
-}
-
 .metricHead {
   display: grid;
   gap: var(--space-1);
