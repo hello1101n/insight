@@ -18,9 +18,20 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && \
 RUN curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_$(dpkg --print-architecture)" \
     -o /usr/local/bin/yq && chmod +x /usr/local/bin/yq
 
-# kubectl
-RUN curl -fsSL "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/$(dpkg --print-architecture)/kubectl" \
-    -o /usr/local/bin/kubectl && chmod +x /usr/local/bin/kubectl
+# INVARIANT: Docker caches this layer by the text of the RUN instruction.
+# A stable.txt URL keeps the kubectl binary from the first build.
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    ver="v1.37.4"; \
+    case "${arch}" in \
+      amd64) KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8 ;; \
+      arm64) KUBECTL_SHA256=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871 ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${ver}/bin/linux/${arch}/kubectl"; \
+    echo "${KUBECTL_SHA256}  /tmp/kubectl" | sha256sum -c -; \
+    install -m 0755 /tmp/kubectl /usr/local/bin/kubectl; \
+    rm /tmp/kubectl
 
 # dbt at the pin every dbt step reads (scripts/bootstrap-db/pins.env), so the
 # adapter the cluster rig proves is the one the migrate hook runs. certifi is
