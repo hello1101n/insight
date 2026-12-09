@@ -1171,6 +1171,103 @@ mod tests {
         assert_ne!(out.assignments[0].person_id, EXCLUDED_PERSON);
     }
 
+    #[test]
+    fn an_address_names_a_person_only_when_its_strongest_claims_agree() -> anyhow::Result<()> {
+        const ADDRESS: &str = "sam@example.com";
+        let older: DateTime = "2026-01-01T00:00:00".parse()?;
+        let newer: DateTime = "2026-02-01T00:00:00".parse()?;
+        let login_bound = |person: u128| KnownBinding {
+            person_id: Uuid::from_u128(person),
+            author: Author::System,
+            provenance: Provenance::LoginBootstrap,
+        };
+        let person = |id: u128| Some(AddressClaim::Person(Uuid::from_u128(id)));
+        let contested = |ids: &[u128]| {
+            Some(AddressClaim::Contested(
+                ids.iter().copied().map(Uuid::from_u128).collect(),
+            ))
+        };
+
+        let open = false;
+        let closed = true;
+        let cases = [
+            (
+                "one confirmed binding",
+                vec![(open, Some(seed_bound(5)))],
+                person(5),
+            ),
+            (
+                "a confirmed binding outranks a roster mint",
+                vec![(open, Some(roster_bound(6))), (open, Some(seed_bound(5)))],
+                person(5),
+            ),
+            (
+                "a confirmed binding outranks a login bootstrap mint",
+                vec![(open, Some(login_bound(6))), (open, Some(seed_bound(5)))],
+                person(5),
+            ),
+            (
+                "two unconfirmed mints",
+                vec![(open, Some(roster_bound(6))), (open, Some(login_bound(7)))],
+                contested(&[6, 7]),
+            ),
+            (
+                "two confirmed persons",
+                vec![(open, Some(seed_bound(5))), (open, Some(operator_bound(6)))],
+                contested(&[5, 6]),
+            ),
+            (
+                "an excluded account",
+                vec![(open, Some(excluded_bound()))],
+                None,
+            ),
+            ("an unbound account", vec![(open, None)], None),
+            (
+                "a closed account",
+                vec![(closed, Some(seed_bound(5)))],
+                person(5),
+            ),
+            (
+                "contested persons in sorted order",
+                vec![
+                    (open, Some(seed_bound(9))),
+                    (open, Some(seed_bound(3))),
+                    (open, Some(seed_bound(6))),
+                ],
+                contested(&[3, 6, 9]),
+            ),
+        ];
+
+        for (case, accounts, expected) in cases {
+            let mut known = HashMap::new();
+            let mut profiles = Vec::new();
+            for (n, (is_closed, binding)) in accounts.into_iter().enumerate() {
+                let id = format!("U{n}");
+                let mut rows = Vec::new();
+                if is_closed {
+                    rows.push(input("slack", &id, BINDING_VALUE_TYPE, &id, true, newer));
+                }
+                rows.push(input("slack", &id, "email", ADDRESS, false, older));
+                let profile = build_profiles(rows).remove(0);
+                assert_eq!(profile.is_closed, is_closed, "closure is off for: {case}");
+
+                if let Some(binding) = binding {
+                    known.insert(profile.account.clone(), binding);
+                }
+                profiles.push(profile);
+            }
+
+            let claims = claims_of(&profiles, &known);
+
+            assert_eq!(
+                claims.get(&casefold_email(ADDRESS)),
+                expected.as_ref(),
+                "wrong claim for: {case}"
+            );
+        }
+        Ok(())
+    }
+
     fn input(
         source_type: &str,
         account_id: &str,
