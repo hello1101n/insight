@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::entity::api_tokens;
 use super::exchange::{Audience, ExchangeEnv, respond};
 use super::{TokenHash, mint};
+use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
 use crate::identity::{IdpIdentity, PersonResolution, PersonResolver};
 use crate::jwt::KeyStore;
@@ -148,12 +149,19 @@ async fn answer_for(
             keystore,
             cfg,
             resolver,
+            audit: &AuditEmitter::disabled(),
+            correlation_id: "",
         },
         authorization,
         audience,
         now(),
     )
     .await
+}
+
+fn mcp_v3() -> Result<Audience, Box<dyn std::error::Error>> {
+    Audience::parse(Some("/mcp/v3"), MCP_ORIGIN)
+        .ok_or_else(|| "/mcp/v3 takes a personal token".into())
 }
 
 const MCP_ORIGIN: &str = "https://insight.example";
@@ -173,21 +181,91 @@ fn one_row(expires_at: DateTime<Utc>) -> sea_orm::DatabaseConnection {
 
 #[test]
 fn only_the_v3_mcp_resource_takes_a_personal_token() {
-    let cases = [
-        (None, Some(Audience::Gateway)),
-        (Some("/mcp/v3"), Some(Audience::McpV3)),
-        (Some("/mcp"), None),
-        (Some("/mcp/v3/"), None),
-        (Some("/api/v3"), None),
-        (Some(""), None),
-    ];
-    for (resource, expected) in cases {
+    let origin = format!("{MCP_ORIGIN}/");
+    assert_eq!(Audience::parse(None, &origin), Some(Audience::Gateway));
+
+    let v3 = Audience::parse(Some("/mcp/v3"), &origin);
+    assert!(
+        matches!(v3, Some(Audience::Mcp(resource)) if resource.path == "/mcp/v3" && resource.scope == "mcp:author"),
+        "/mcp/v3 should resolve to its MCP resource, got {v3:?}"
+    );
+
+    let full_url = format!("{MCP_ORIGIN}/mcp/v3");
+    for refused in ["/mcp", "/mcp/v3/", "/api/v3", full_url.as_str(), ""] {
         assert_eq!(
-            Audience::parse(resource),
-            expected,
-            "resource: {resource:?}"
+            Audience::parse(Some(refused), &origin),
+            None,
+            "should refuse: {refused:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn an_mcp_exchange_is_audited_as_an_issued_mcp_token() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let (audit, mut events) = AuditEmitter::recording();
+
+    let response = respond(
+        &ExchangeEnv {
+            db: &db,
+            slots: &slots,
+            keystore: &keystore,
+            cfg: &cfg,
+            resolver: &Roles::Admin,
+            audit: &audit,
+            correlation_id: "corr-1",
+        },
+        Some(&bearer(&minted_token())),
+        mcp_v3()?,
+        now(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let event = events.try_recv()?;
+    assert_eq!(event.action, AuditAction::McpTokenIssued);
+    assert_eq!(event.resource_type, "api_token");
+    assert_eq!(event.resource_id, TOKEN_ID.to_string());
+    assert_eq!(event.actor_person_id, PERSON.to_string());
+    assert_eq!(event.tenant_id, TENANT.to_string());
+    assert_eq!(event.correlation_id, "corr-1");
+    assert_eq!(event.details["resource"], format!("{MCP_ORIGIN}/mcp/v3"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_gateway_exchange_writes_no_audit_event() -> R {
+    let db = one_row(now() + Duration::days(30));
+    let slots = Semaphore::new(8);
+    let keystore = keystore()?;
+    let cfg = mcp_config();
+    let (audit, mut events) = AuditEmitter::recording();
+
+    let response = respond(
+        &ExchangeEnv {
+            db: &db,
+            slots: &slots,
+            keystore: &keystore,
+            cfg: &cfg,
+            resolver: &Roles::Admin,
+            audit: &audit,
+            correlation_id: "",
+        },
+        Some(&bearer(&minted_token())),
+        Audience::Gateway,
+        now(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        events.try_recv().is_err(),
+        "a gateway exchange is not an MCP token issue"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -199,7 +277,7 @@ async fn a_token_exchanged_for_the_v3_mcp_resource_carries_that_resource_s_audie
     let cfg = mcp_config();
 
     let response = answer_for(
-        Audience::McpV3,
+        mcp_v3()?,
         &Roles::Admin,
         &db,
         &slots,
@@ -234,7 +312,7 @@ async fn a_v3_mcp_token_lives_no_longer_than_the_personal_token() -> R {
     let cfg = mcp_config();
 
     let response = answer_for(
-        Audience::McpV3,
+        mcp_v3()?,
         &Roles::Admin,
         &db,
         &slots,
@@ -257,7 +335,7 @@ async fn the_v3_mcp_resource_is_unavailable_while_mcp_is_off() -> R {
     let keystore = keystore()?;
 
     let response = answer_for(
-        Audience::McpV3,
+        mcp_v3()?,
         &Roles::Admin,
         &db,
         &slots,
@@ -279,7 +357,7 @@ async fn a_member_gets_no_v3_mcp_token() -> R {
     let keystore = keystore()?;
 
     let response = answer_for(
-        Audience::McpV3,
+        mcp_v3()?,
         &Roles::Member,
         &db,
         &slots,

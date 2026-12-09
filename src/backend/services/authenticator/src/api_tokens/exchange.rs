@@ -13,27 +13,27 @@ use uuid::Uuid;
 use super::api::has_admin_role;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
+use crate::audit::{AuditAction, AuditEmitter, AuditEvent, AuditOutcome};
 use crate::config::AuthenticatorConfig;
 use crate::identity::PersonResolver;
 use crate::jwt::{GatewayClaims, KeyStore};
+use crate::mcp_oauth::{McpAccess, McpResource, mcp_access_claims, personal_token_resource};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const SQL_API_ROLE: &str = "sql_api";
 const SUB_TYPE: &str = "api_token";
-const MCP_V3_PATH: &str = "/mcp/v3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
     Gateway,
-    McpV3,
+    Mcp(&'static McpResource),
 }
 
 impl Audience {
-    pub(crate) fn parse(resource: Option<&str>) -> Option<Self> {
+    pub(crate) fn parse(resource: Option<&str>, mcp_origin: &str) -> Option<Self> {
         match resource {
             None => Some(Self::Gateway),
-            Some(MCP_V3_PATH) => Some(Self::McpV3),
-            Some(_) => None,
+            Some(path) => personal_token_resource(mcp_origin, path).map(Self::Mcp),
         }
     }
 }
@@ -44,6 +44,8 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) keystore: &'a KeyStore,
     pub(crate) cfg: &'a AuthenticatorConfig,
     pub(crate) resolver: &'a dyn PersonResolver,
+    pub(crate) audit: &'a AuditEmitter,
+    pub(crate) correlation_id: &'a str,
 }
 
 enum Refusal {
@@ -142,12 +144,42 @@ async fn exchange(
         Refusal::Unavailable
     })?;
 
-    tracing::debug!(
-        person_id = %holder.person_id,
-        ?audience,
-        "personal API token exchanged"
-    );
+    match audience {
+        Audience::Gateway => {
+            tracing::debug!(person_id = %holder.person_id, "personal API token exchanged");
+        }
+        Audience::Mcp(_) => env
+            .audit
+            .emit(mcp_token_audit(&holder, &claims, env.correlation_id)),
+    }
     Ok(Exchanged { jwt, exp })
+}
+
+fn mcp_token_audit(
+    holder: &TokenHolder,
+    claims: &GatewayClaims,
+    correlation_id: &str,
+) -> AuditEvent {
+    tracing::info!(
+        target: "audit",
+        event = AuditAction::McpTokenIssued.as_str(),
+        token_id = %holder.token_id,
+        person_id = %holder.person_id,
+        resource = %claims.aud,
+        "personal API token exchanged for an MCP access token"
+    );
+    AuditEvent {
+        action: AuditAction::McpTokenIssued,
+        outcome: AuditOutcome::Success,
+        tenant_id: holder.tenant_id.to_string(),
+        actor_person_id: holder.person_id.to_string(),
+        actor_ip: String::new(),
+        actor_user_agent: String::new(),
+        correlation_id: correlation_id.to_owned(),
+        resource_type: "api_token",
+        resource_id: holder.token_id.to_string(),
+        details: serde_json::json!({ "resource": claims.aud }),
+    }
 }
 
 fn claims_for(
@@ -157,45 +189,49 @@ fn claims_for(
     iat: u64,
 ) -> Result<GatewayClaims, Refusal> {
     let expires_at = seconds(holder.expires_at);
-    let (roles, iss, aud, scope, exp) = match audience {
-        Audience::Gateway => (
-            vec![SQL_API_ROLE.to_owned()],
-            cfg.gateway_issuer.clone(),
-            cfg.jwt_audience.clone(),
-            None,
-            (iat + cfg.jwt_ttl_seconds).min(expires_at),
-        ),
-        Audience::McpV3 => {
-            if !cfg.mcp_oauth.enabled {
-                tracing::warn!(
-                    "API token exchange refused: MCP is not enabled, so /mcp/v3 has no audience"
-                );
-                return Err(Refusal::Unavailable);
-            }
-            let origin = cfg.mcp_oauth.public_url.trim_end_matches('/');
-            (
-                vec![crate::identity::ADMIN_ROLE.to_owned()],
-                origin.to_owned(),
-                format!("{origin}{MCP_V3_PATH}"),
-                Some(crate::mcp_oauth::MCP_AUTHOR_SCOPE.to_owned()),
-                (iat + cfg.mcp_oauth.access_token_ttl_seconds).min(expires_at),
-            )
-        }
+    let Audience::Mcp(resource) = audience else {
+        return Ok(GatewayClaims {
+            sub: holder.person_id.to_string(),
+            tenant_id: holder.tenant_id,
+            roles: vec![SQL_API_ROLE.to_owned()],
+            sub_type: SUB_TYPE.to_owned(),
+            sid: holder.token_id.to_string(),
+            iss: cfg.gateway_issuer.clone(),
+            aud: cfg.jwt_audience.clone(),
+            scope: None,
+            iat,
+            exp: (iat + cfg.jwt_ttl_seconds).min(expires_at),
+            jti: Uuid::now_v7().to_string(),
+        });
     };
 
-    Ok(GatewayClaims {
-        sub: holder.person_id.to_string(),
+    if !cfg.mcp_oauth.enabled {
+        tracing::warn!(
+            resource = resource.path,
+            "API token exchange refused: MCP is not enabled, so the resource has no audience"
+        );
+        return Err(Refusal::Unavailable);
+    }
+    let origin = cfg.mcp_oauth.public_url.trim_end_matches('/');
+    let person_id = holder.person_id.to_string();
+    let sid = holder.token_id.to_string();
+    let url = resource.url(origin);
+    let access = McpAccess {
+        person_id: &person_id,
         tenant_id: holder.tenant_id,
-        roles,
-        sub_type: SUB_TYPE.to_owned(),
-        sid: holder.token_id.to_string(),
-        iss,
-        aud,
-        scope,
+        sub_type: SUB_TYPE,
+        sid: &sid,
+        resource: &url,
+        scope: resource.scope,
+    };
+    mcp_access_claims(
+        &access,
+        origin,
+        cfg.mcp_oauth.access_token_ttl_seconds,
         iat,
-        exp,
-        jti: Uuid::now_v7().to_string(),
-    })
+        expires_at,
+    )
+    .ok_or(Refusal::Unauthenticated)
 }
 
 async fn secret_matches(
