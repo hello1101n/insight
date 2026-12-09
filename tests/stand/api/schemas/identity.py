@@ -63,6 +63,7 @@ class BatchProfilesRequest(BaseModel):
         extra='forbid',
     )
     person_ids: list[UUID] = Field(..., max_length=1000, min_length=1)
+    source: str | None = None
 
 
 class BatchSupervisorResponse(BaseModel):
