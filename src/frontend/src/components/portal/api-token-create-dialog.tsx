@@ -19,10 +19,12 @@ import {
   SelectValue,
 } from "@gears-frontx/ui-kit";
 
+import { ApiTokenExpiryPicker } from "@/components/portal/api-token-expiry-picker";
 import { ApiTokenShown } from "@/components/portal/api-token-shown";
 import { formatDate } from "@/lib/format";
 import {
   customDateBounds,
+  customDateRange,
   expiryAfter,
   lifetimeDays,
   LIFETIME_PRESET_DAYS,
@@ -157,14 +159,11 @@ function CreateTokenForm({
             </SelectContent>
           </Select>
           {option === CUSTOM ? (
-            <Input
-              type="date"
-              aria-label={t("api_tokens.create.custom_date")}
-              min={bounds.min}
-              max={bounds.max}
+            <ApiTokenExpiryPicker
+              id="api-token-expiry-date"
+              range={customDateRange(now)}
               value={customDate}
-              aria-invalid={dateInvalid}
-              onChange={(event) => setCustomDate(event.target.value)}
+              onChange={setCustomDate}
             />
           ) : null}
           <span
