@@ -107,27 +107,33 @@ class DbtRunner:
 
         Reuses the session runner (no interpreter cold-start), and dbt's
         partial-parse cache — warmed in `setup()` — keeps this build's parse
-        cheap. Each build parses fresh so ephemeral models inject their CTEs
+        cheap, unless it sets vars. Each build parses fresh so ephemeral models inject their CTEs
         correctly. Raises DbtError on failure, with the failing model + compiled
         SQL excerpt from `run_results.json` surfaced in the message.
         """
         if self._runner is None:
             raise DbtError("dbt_runner.setup() must be called before build()")
         LOG.info("dbt build --select %s%s", selector, f" --exclude {exclude}" if exclude else "")
-        res = self._runner.invoke(
-            [
-                "build",
-                "--select",
-                selector,
-                *(["--exclude", exclude] if exclude else []),
-                *(["--vars", json.dumps(dbt_vars)] if dbt_vars else []),
-                *self._base_flags(),
-                *self._warm_parse_flags(),
-                "--defer",
-                "--state",
-                str(self.target_dir),
-            ]
-        )
+        # WORKAROUND: dbt ignores its parse cache when the vars change, and the warm
+        # flag without that cache finds zero models.
+        try:
+            res = self._runner.invoke(
+                [
+                    "build",
+                    "--select",
+                    selector,
+                    *(["--exclude", exclude] if exclude else []),
+                    *(["--vars", json.dumps(dbt_vars)] if dbt_vars else []),
+                    *self._base_flags(),
+                    *([] if dbt_vars else self._warm_parse_flags()),
+                    "--defer",
+                    "--state",
+                    str(self.target_dir),
+                ]
+            )
+        finally:
+            if dbt_vars:
+                self._partial_parse_cache().unlink(missing_ok=True)
         if not res.success:
             raise DbtError(
                 self._failure_message(f"dbt build failed for selector {selector!r}", res.exception)
@@ -282,8 +288,10 @@ class DbtRunner:
         Without the cache the flag makes dbt find zero models and report success,
         so it is only ever passed alongside one.
         """
-        cache = self.target_dir / "partial_parse.msgpack"
-        return ["--no-partial-parse-file-diff"] if cache.exists() else []
+        return ["--no-partial-parse-file-diff"] if self._partial_parse_cache().exists() else []
+
+    def _partial_parse_cache(self) -> Path:
+        return self.target_dir / "partial_parse.msgpack"
 
     def _base_flags(self) -> list[str]:
         """Flags shared by every invocation: which project, profile, target.
