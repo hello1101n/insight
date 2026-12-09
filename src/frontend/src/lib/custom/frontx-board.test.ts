@@ -489,7 +489,7 @@ describe("frontxBoard", () => {
   it.each([
     ["figure", "small", "low"],
     ["figure", "large", "low"],
-    ["stat", "small", "high"],
+    ["stat", "small", "low"],
     ["count", "small", "low"],
     ["line", "small", "high"],
     ["line", "medium", "high"],
@@ -569,7 +569,7 @@ describe("frontxBoard", () => {
     expect(drawn[6]).toEqual({ size: "medium", height: "low" });
   });
 
-  it("gives a run of stat cards a high cell when one of them draws a sparkline, and a low one otherwise", () => {
+  it("gives every stat card a low cell, also one that draws a sparkline", () => {
     const items: DashboardItem[] = [
       { widget: "figure" },
       { widget: "stat" },
@@ -586,13 +586,13 @@ describe("frontxBoard", () => {
     const heights = cells(items).map((cell) => cell.height);
 
     expect(heights).toEqual([
-      "high",
-      "high",
+      "low",
+      "low",
       "high",
       "low",
       "low",
       undefined,
-      "high",
+      "low",
       "low",
       "low",
       "high",
