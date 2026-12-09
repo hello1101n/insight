@@ -431,7 +431,10 @@ mod resolution_tests {
     #[test]
     fn a_contested_address_falls_back_to_the_employee_id() {
         let roster = RosterSource::parse("bamboohr");
-        let claims = HashMap::from([(casefold_email("team@example.com"), AddressClaim::Contested)]);
+        let claims = HashMap::from([(
+            casefold_email("team@example.com"),
+            AddressClaim::Contested(vec![ANN, BOB]),
+        )]);
 
         let out = resolve_assignments(
             group_by_email(vec![account(

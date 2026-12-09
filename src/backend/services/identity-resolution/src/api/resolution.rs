@@ -1325,6 +1325,7 @@ async fn build_review(
         .map(|e| EvidenceAccount {
             account: e.account,
             email: e.email,
+            emails: e.emails,
             username: e.username,
             description: e.description,
             is_closed: e.is_closed,
@@ -1332,12 +1333,8 @@ async fn build_review(
         })
         .collect();
 
-    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, ctx)
-        .await
-        .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
-
     Ok((
-        review_queue::build(observed, &bindings.by_account, &claimed_addresses),
+        review_queue::build(observed, &bindings.by_account),
         truncated,
     ))
 }

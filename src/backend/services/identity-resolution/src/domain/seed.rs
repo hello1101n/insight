@@ -165,10 +165,10 @@ pub fn claimant(email: &NormalizedEmail, claimed: &HashMap<NormalizedEmail, Uuid
         .filter(|person| *person != EXCLUDED_PERSON)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AddressClaim {
     Person(Uuid),
-    Contested,
+    Contested(Vec<Uuid>),
 }
 
 #[derive(Debug, Default)]
@@ -194,29 +194,30 @@ impl Carriers {
             self.confirmed
         };
 
-        let mut persons = persons.into_iter();
-        match (persons.next(), persons.next()) {
-            (None, _) => None,
-            (Some(person), None) => Some(AddressClaim::Person(person)),
-            (Some(_), Some(_)) => Some(AddressClaim::Contested),
+        let mut persons: Vec<Uuid> = persons.into_iter().collect();
+        persons.sort_unstable();
+        match persons.as_slice() {
+            [] => None,
+            [person] => Some(AddressClaim::Person(*person)),
+            [_, _, ..] => Some(AddressClaim::Contested(persons)),
         }
     }
 }
 
 #[must_use]
-pub(crate) fn address_claims(
-    profiles: &[SeedProfile],
+pub(crate) fn address_claims<'a>(
+    accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
     known: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> HashMap<NormalizedEmail, AddressClaim> {
     let mut carriers: HashMap<&NormalizedEmail, Carriers> = HashMap::new();
-    for profile in profiles {
+    for (account, emails) in accounts {
         let Some(binding) = known
-            .get(&profile.account)
+            .get(account)
             .filter(|binding| binding.person_id != EXCLUDED_PERSON)
         else {
             continue;
         };
-        for email in &profile.emails {
+        for email in emails {
             carriers.entry(email).or_default().add(binding);
         }
     }
@@ -372,10 +373,11 @@ fn resolve_group(
     // its minted person would hand one human two persons AND give the
     // address two claimants, which resolves to NOBODY downstream — so the
     // human's activity would reach no metric at all.
-    let address = email.as_ref().and_then(|e| claims.get(e)).copied();
+    let address = email.as_ref().and_then(|e| claims.get(e));
+    let contested = matches!(address, Some(AddressClaim::Contested(_)));
     let address_person = match address {
-        Some(AddressClaim::Person(person)) => Some(person),
-        Some(AddressClaim::Contested) | None => None,
+        Some(AddressClaim::Person(person)) => Some(*person),
+        Some(AddressClaim::Contested(_)) | None => None,
     };
     let claim = address_person
         .map(Claim::Address)
@@ -403,7 +405,7 @@ fn resolve_group(
         }
 
         let mut profiles = bound;
-        if address != Some(AddressClaim::Contested) {
+        if !contested {
             profiles.append(&mut unbound);
         }
         out.reused_known += profiles.len();
@@ -453,7 +455,7 @@ fn resolve_group(
         return;
     }
 
-    if address == Some(AddressClaim::Contested) {
+    if contested {
         out.skipped_contested_email += group.profiles.len();
         return;
     }
@@ -708,8 +710,15 @@ pub fn build_profiles(rows: Vec<IdentityInputRow>) -> Vec<SeedProfile> {
 }
 
 fn carried_email(row: &IdentityInputRow) -> Option<NormalizedEmail> {
-    let carries = row.value_type == "email" && !row.is_delete && !row.value.trim().is_empty();
-    carries.then(|| casefold_email(&row.value))
+    if row.value_type != "email" || row.is_delete {
+        return None;
+    }
+    carried_address(&row.value)
+}
+
+#[must_use]
+pub(crate) fn carried_address(value: &str) -> Option<NormalizedEmail> {
+    (!value.trim().is_empty()).then(|| casefold_email(value))
 }
 
 #[must_use]
@@ -1081,7 +1090,7 @@ mod tests {
         let newcomer = prof("jira", "jr-1", Some("ci@corp.com"), false);
         let mut known = HashMap::new();
         known.insert(bot.account.clone(), excluded_bound());
-        let claims = address_claims(&[bot], &known);
+        let claims = address_claims([(&bot.account, bot.emails.as_slice())], &known);
 
         let out =
             resolve_without_roster(group_by_email(vec![newcomer]), &known, &claims, counter());

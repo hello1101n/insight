@@ -125,7 +125,10 @@ where
     warn_if_roster_spans_instances(&profiles, roster);
 
     let known = store.known_account_bindings(ctx).await?;
-    let claims = address_claims(&profiles, &known);
+    let claims = address_claims(
+        profiles.iter().map(|p| (&p.account, p.emails.as_slice())),
+        &known,
+    );
     let groups = group_by_email(profiles);
     let employee_ids = match roster {
         Some(roster) => {

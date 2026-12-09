@@ -5,13 +5,14 @@ use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::review_queue::AccountDescription;
-use crate::domain::seed::{MAX_VALUE_ID_CHARS, SourceAccountKey};
+use crate::domain::seed::{MAX_VALUE_ID_CHARS, NormalizedEmail, SourceAccountKey, carried_address};
 use crate::infra::db::tenant_scope::tenant_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountEvidence {
     pub account: SourceAccountKey,
     pub email: Option<String>,
+    pub emails: Vec<NormalizedEmail>,
     pub username: Option<String>,
     pub description: AccountDescription,
     pub is_closed: bool,
@@ -37,6 +38,10 @@ const FOLD_SQL_TEMPLATE: &str = r"
             ifNull(value, ''), (_synced_at, _version),
             value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
         )                                               AS email,
+        groupUniqArrayIf(
+            ifNull(value, ''),
+            value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
+        )                                               AS emails,
         argMaxIf(
             ifNull(value, ''), (_synced_at, _version),
             value_type = 'username' AND operation_type = 'UPSERT' AND value != ''
@@ -83,7 +88,7 @@ fn fold_sql() -> String {
     FOLD_SQL_TEMPLATE.replace("{MAX_ID_CHARS}", &MAX_VALUE_ID_CHARS.to_string())
 }
 
-const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, username, \
+const FOLD_COLUMNS: &str = "source_type, source_id, account_id, latest_op, email, emails, username, \
      display_name, first_name, last_name, job_title, department, status, manager_email, \
      binding_id";
 
@@ -130,6 +135,7 @@ struct FoldedRow {
     account_id: String,
     latest_op: String,
     email: String,
+    emails: Vec<String>,
     username: String,
     display_name: String,
     first_name: String,
@@ -304,11 +310,22 @@ fn map_row(row: FoldedRow) -> anyhow::Result<AccountEvidence> {
             account_id: row.account_id,
         },
         email: non_empty(row.email),
+        emails: carried_addresses(&row.emails),
         username: non_empty(row.username),
         description,
         is_closed: row.latest_op == "DELETE",
         states_binding_id: !row.binding_id.trim().is_empty(),
     })
+}
+
+fn carried_addresses(values: &[String]) -> Vec<NormalizedEmail> {
+    let mut emails: Vec<NormalizedEmail> = values
+        .iter()
+        .filter_map(|value| carried_address(value))
+        .collect();
+    emails.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    emails.dedup();
+    emails
 }
 
 fn list_sql(filtered: bool, by_source: bool, resuming: bool) -> String {
@@ -477,6 +494,7 @@ fn non_empty(value: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::seed::casefold_email;
 
     fn scoped_reads() -> [(&'static str, String); 4] {
         [
@@ -558,6 +576,7 @@ mod tests {
             account_id: "gh-1".to_owned(),
             latest_op: latest_op.to_owned(),
             email: email.to_owned(),
+            emails: Vec::new(),
             username: username.to_owned(),
             display_name: String::new(),
             first_name: String::new(),
@@ -569,6 +588,28 @@ mod tests {
             binding_id: "gh-1".to_owned(),
             order_label: String::new(),
         }
+    }
+
+    #[test]
+    fn every_address_the_fold_returns_is_carried_once_casefolded() -> anyhow::Result<()> {
+        let mut row = folded("UPSERT", "Ann@Example.com", "");
+        row.emails = [
+            "Ann@Example.com",
+            "  ",
+            "ann@example.com",
+            "ann.old@example.com",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+
+        assert_eq!(
+            map_row(row)?.emails,
+            vec![
+                casefold_email("ann.old@example.com"),
+                casefold_email("ann@example.com"),
+            ]
+        );
+        Ok(())
     }
 
     #[test]
