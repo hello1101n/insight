@@ -132,21 +132,23 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
     trigger_account = trigger["serviceAccountName"]
     assert trigger_account == airbyte["poll-job"]["serviceAccountName"] == "contract-airbyte-trigger"
     assert chart["Role", trigger_account]["rules"][2:] == [
+        {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "verbs": ["create"]},
         {
             "apiGroups": ["coordination.k8s.io"],
             "resources": ["leases"],
             "resourceNames": [lease],
             "verbs": ["get", "patch"],
-        }
+        },
     ]
     assert airbyte["resolve-connection-by-name"].get("serviceAccountName") != trigger_account
-    assert ("Lease", lease) in chart
+    assert all(kind != "Lease" for kind, _ in chart), "the launch step creates the Lease, not the chart"
     env = {item["name"]: item for item in trigger["container"]["env"]}
     poll_env = {item["name"]: item for item in airbyte["poll-job"]["container"]["env"]}
     capacity_keys = {
         "AIRBYTE_CAPACITY_CHECK_ENABLED",
         "AIRBYTE_CAPACITY_SETTINGS",
         "AIRBYTE_CAPACITY_LEASE",
+        "AIRBYTE_CAPACITY_LEASE_METADATA",
         "AIRBYTE_CAPACITY_NAMESPACES",
         "POD_UID",
     }
@@ -155,6 +157,15 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
     assert {name: env[name] for name in capacity_keys} == {name: poll_env[name] for name in capacity_keys}
     assert env["AIRBYTE_CAPACITY_CHECK_ENABLED"]["value"] == "true"
     assert env["AIRBYTE_CAPACITY_LEASE"]["value"] == lease
+    assert json.loads(env["AIRBYTE_CAPACITY_LEASE_METADATA"]["value"]) == {
+        "labels": {
+            "app.kubernetes.io/name": "insight",
+            "app.kubernetes.io/instance": "contract",
+            "app.kubernetes.io/managed-by": "Helm",
+            "app.kubernetes.io/part-of": "insight",
+        },
+        "annotations": {"meta.helm.sh/release-name": "contract", "meta.helm.sh/release-namespace": "default"},
+    }
     assert env["AIRBYTE_CAPACITY_NAMESPACES"]["value"] == "default"
     assert env["POD_UID"]["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.uid"
     assert json.loads(env["AIRBYTE_CAPACITY_SETTINGS"]["value"]) == {
@@ -193,7 +204,11 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         "ingestion.airbyteSync.capacityCheck.unschedulableSeconds=180",
     )
     separate_release = render("--set-string", "fullnameOverride=another")
-    assert ("Lease", "another-airbyte-capacity") in separate_release and ("Lease", lease) not in separate_release
+    separate_env = templates(separate_release, "airbyte-sync")["trigger-sync"]["container"]["env"]
+    assert {"name": "AIRBYTE_CAPACITY_LEASE", "value": "another-airbyte-capacity"} in separate_env
+    assert separate_release["Role", "another-airbyte-trigger"]["rules"][-1]["resourceNames"] == [
+        "another-airbyte-capacity"
+    ]
 
     for step in ("trigger-sync", "poll-job"):
         step_env = templates(override, "airbyte-sync")[step]["container"]["env"]
@@ -612,6 +627,48 @@ def test_resolver_can_list_workflows_and_patch_only_the_admission_annotation() -
     variables = {variable["name"]: variable["expression"] for variable in policy["variables"]}
     assert 'variables.resolver ? ["insight.cyberfabric.com/sync-admission"]' in variables["allowed"]
     assert "resolve-connection-by-name" in policy["validations"][0]["expression"]
+
+
+CLUSTER_SCOPED_KINDS = {
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "ValidatingAdmissionPolicy",
+    "ValidatingAdmissionPolicyBinding",
+}
+
+
+def test_cluster_resources_off_renders_no_cluster_scoped_object_and_keeps_namespaced_rbac() -> None:
+    default = render("--set", "airbyte.namespace=example-airbyte")
+    external = render("--set", "airbyte.namespace=example-airbyte,clusterResources.create=false")
+
+    cluster_scoped = {key for key in default if key[0] in CLUSTER_SCOPED_KINDS}
+    assert {kind for kind, _ in cluster_scoped} == CLUSTER_SCOPED_KINDS
+    assert not {key for key in external if key[0] in CLUSTER_SCOPED_KINDS}
+    assert set(default) - set(external) == cluster_scoped
+    for key in external:
+        if key[0] != "Secret":
+            assert external[key] == default[key], f"should render unchanged: {key!r}"
+
+
+def test_trigger_admission_permits_only_the_capacity_lease_on_create() -> None:
+    name = "contract-airbyte-trigger-lease.default"
+    chart = render()
+    policy = chart["ValidatingAdmissionPolicy", name]["spec"]
+    assert chart["ValidatingAdmissionPolicyBinding", name]["spec"] == {
+        "policyName": name,
+        "validationActions": ["Deny"],
+    }
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [
+        {"apiGroups": ["coordination.k8s.io"], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["leases"]}
+    ]
+    assert '"system:serviceaccount:default:contract-airbyte-trigger"' in policy["matchConditions"][0]["expression"]
+    assert [rule["expression"] for rule in policy["validations"]] == [
+        'object.metadata.name == "contract-airbyte-capacity"'
+    ]
+
+    disabled = render("--set", "ingestion.airbyteSync.capacityCheck.enabled=false")
+    assert ("ValidatingAdmissionPolicy", name) not in disabled
 
 
 def test_workflow_admission_policy_renders_without_api_discovery() -> None:
