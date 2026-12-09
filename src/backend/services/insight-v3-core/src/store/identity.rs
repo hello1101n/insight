@@ -70,11 +70,18 @@ struct BatchProfiles {
     profiles: Vec<BatchProfile>,
 }
 
-#[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize)]
 struct BatchProfile {
     person_id: Uuid,
     #[serde(default)]
     attributes: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    supervisor: Option<BatchSupervisor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BatchSupervisor {
+    person_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +140,7 @@ struct Fixed {
     names: Vec<(Uuid, String)>,
     names_unreachable: bool,
     roster: Roster,
+    reports: bool,
 }
 
 #[cfg(test)]
@@ -216,6 +224,7 @@ impl IdentityClient {
                 names: Vec::new(),
                 names_unreachable: false,
                 roster: Roster::Whole(vec![caller]),
+                reports: false,
             }),
         }
     }
@@ -247,6 +256,11 @@ impl IdentityClient {
             names_unreachable: true,
             ..fixed
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_reports(self, reports: bool) -> Self {
+        self.with(|fixed| Fixed { reports, ..fixed })
     }
 
     #[cfg(test)]
@@ -537,6 +551,46 @@ impl IdentityClient {
             }
         }
         Ok(values)
+    }
+
+    pub(crate) async fn caller_has_reports(
+        &self,
+        bearer: &Bearer,
+        caller: PersonId,
+        people: &[PersonId],
+    ) -> Result<bool, IdentityError> {
+        let (http, base_url) = match &self.mode {
+            Mode::Live { http, base_url } => (http, base_url.as_str()),
+            #[cfg(test)]
+            Mode::Fixed(fixed) => return Ok(fixed.reports),
+        };
+        if people.is_empty() {
+            return Ok(false);
+        }
+        for batch in people.chunks(VISIBLE_PERSONS_BATCH) {
+            let body = serde_json::json!({
+                "person_ids": batch.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            });
+            let response = http
+                .post(format!("{base_url}/v1/profiles/batch"))
+                .header(AUTHORIZATION, bearer.header_value())
+                .json(&body)
+                .send()
+                .await?;
+            if !response.status().is_success() {
+                return Err(IdentityError::Refused(response.status().as_u16()));
+            }
+            let page: BatchProfiles = response.json().await?;
+            if page.profiles.iter().any(|profile| {
+                profile
+                    .supervisor
+                    .as_ref()
+                    .is_some_and(|supervisor| supervisor.person_id == caller.uuid())
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) async fn holds_admin(

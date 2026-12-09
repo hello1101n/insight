@@ -36,6 +36,28 @@ vi.mock("@/queries/metrics-view", () => ({
   usePersonalMetricDefinitions: () => ({ data: mocks.personal }),
 }));
 
+vi.mock("@tanstack/react-query", async () => {
+  const actual = await vi.importActual<typeof import("@tanstack/react-query")>("@tanstack/react-query");
+  return {
+    ...actual,
+    useInfiniteQuery: () => ({
+      data: {
+        pages: [
+          {
+            count: 1,
+            records: [{ ref: "T-1", title: "First task", date: "2026-06-06" }],
+            next_cursor: null,
+          },
+        ],
+      },
+      isPending: false,
+      isError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+    }),
+  };
+});
+
 vi.mock("@/components/portal/personal-records-dialog", () => ({
   PersonalRecordsDialog: ({
     target,
@@ -65,12 +87,14 @@ function list(): ScoreList {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
-    scoring_version: "1.2",
-    config_version: 3,
+    formula_version: "1.2",
     show_ranks: true,
+    has_reports: true,
     scored: 2,
     median: 50,
-    pillars: [{ id: "flow", label: "Flow", weight: 100 }],
+    roles: [{ id: "00000000-0000-4000-8000-0000000000a1", name: "IC" }],
+    role: null,
+    pillars: [],
     people: [
       row(MANAGER, "Ada Manager", 70, 1, 4),
       row(REPORT, "Bea Report", 40, 2, -3),
@@ -84,11 +108,12 @@ function row(id: string, name: string, score: number, rank: number, delta: numbe
     name,
     scored: true,
     score,
-    band_id: score >= 50 ? "solid" : "developing",
-    band_label: score >= 50 ? "Solid" : "Developing",
+    band: score >= 50 ? "Solid" : "Developing",
     rank,
     delta,
-    pillars: [{ id: "flow", points: score, level: score, band_id: "solid", band_label: "Solid" }],
+    main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+    is_additional: false,
+    pillars: [],
   };
 }
 
@@ -105,11 +130,11 @@ function twoPillars(): ScoreDetail {
         {
           ...flow,
           id: "care",
-          label: "Care",
+          name: "Care",
           weight: 40,
-          factors: [
-            { ...flow.factors[0]!, id: "reviews", label: "Reviews performed", unit: "reviews", weight: 3 },
-            { ...flow.factors[0]!, id: "comments", label: "Comments on others", unit: "comments", weight: 1 },
+          metrics: [
+            { ...flow.metrics[0]!, metric_id: "reviews", label: "Reviews performed", unit: "reviews", weight: 3 },
+            { ...flow.metrics[0]!, metric_id: "comments", label: "Comments on others", unit: "comments", weight: 1 },
           ],
         },
       ],
@@ -124,47 +149,51 @@ function detail(): ScoreDetail {
     to: "2026-07-07",
     compare_from: "2026-05-06",
     compare_to: "2026-06-06",
-    scoring_version: "1.2",
-    config_version: 3,
+    formula_version: "1.2",
     show_ranks: true,
-    normalization: "org_relative",
+    has_reports: true,
     winsor_low: 5,
     winsor_high: 95,
     scored: 2,
     median: 50,
     bands: [
-      { id: "building", label: "Building", min: 0 },
-      { id: "developing", label: "Developing", min: 30 },
-      { id: "solid", label: "Solid", min: 50 },
-      { id: "strong", label: "Strong", min: 70 },
+      { name: "Building", from: 0, to: 29 },
+      { name: "Developing", from: 30, to: 49 },
+      { name: "Solid", from: 50, to: 69 },
+      { name: "Strong", from: 70, to: 100 },
     ],
+    roles: [],
+    role: null,
+    main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+    additional_roles: [],
+    is_additional: false,
     person: {
       person_id: REPORT,
       name: "Bea Report",
       scored: true,
       score: 40,
-      band_id: "developing",
-      band_label: "Developing",
+      band: "Developing",
       rank: 2,
+      main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+      is_additional: false,
       pillars: [
         {
           id: "flow",
-          label: "Flow",
+          name: "Flow",
           weight: 100,
           points: 40,
           level: 40,
-          band_id: "developing",
-          band_label: "Developing",
-          factors: [
+          band: "Developing",
+          metrics: [
             {
-              id: "friction",
+              metric_id: "friction",
               label: "Review wait",
               unit: "share",
               raw: 0.43,
               percentile: 40,
               median: 0.2,
               weight: 100,
-              direction: "lower_is_better",
+              better: "less",
               source: { kind: "builtin", metric_key: "git.review_wait_share" },
             },
           ],
@@ -174,32 +203,10 @@ function detail(): ScoreDetail {
         was: 42,
         now: 40,
         total: -2,
-        from_you: -6,
-        from_team: 4,
+        from_this_person: -6,
+        from_peers: 4,
         pillars: [{ id: "flow", was: 42, now: 40, delta: -2 }],
       },
-      ahead: {
-        person_id: MANAGER,
-        name: "Ada Manager",
-        rank: 1,
-        gap: 30,
-        pillar_id: "flow",
-        pillar_label: "Flow",
-        factor_id: "friction",
-        factor_label: "Review wait",
-        unit: "share",
-        you: 0.43,
-        them: 0.17,
-      },
-      context: [
-        {
-          id: "ai_leverage",
-          label: "AI leverage",
-          description: "Share of assisted pull requests.",
-          format: "percent",
-          value: 0,
-        },
-      ],
     },
   };
 }
@@ -257,27 +264,21 @@ describe("ScoringScreen", () => {
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
 
-    expect(openEvidenceTargets).toHaveBeenCalledTimes(1);
-    expect(openEvidenceTargets.mock.calls[0][0]).toEqual([
-      {
-        label: "Review wait",
-        selection: {
-          metric_key: "git.review_wait_share",
-          entity: { type: "person", id: REPORT },
-          period: { from: "2026-06-06", to: "2026-07-06" },
-          filters: [],
-          display_dimensions: [],
-        },
-      },
-    ]);
+    expect(openEvidenceTargets).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: /Review wait/ });
+    expect(dialog).toHaveTextContent("Ref");
+    expect(dialog).toHaveTextContent("Title");
+    expect(dialog).toHaveTextContent("Date");
+    expect(dialog).toHaveTextContent("T-1");
+    expect(screen.queryByRole("button", { name: /Export/ })).not.toBeInTheDocument();
   });
 
   it("opens the records of a personal metric on a person's work profile", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const personal = detail();
-    personal.person.pillars[0].factors[0] = {
-      ...personal.person.pillars[0].factors[0],
+    personal.person.pillars[0].metrics[0] = {
+      ...personal.person.pillars[0].metrics[0],
       label: "Tasks shipped",
       source: { kind: "personal", metric_id: "7b0c3d1e-0000-4000-8000-000000000009" },
     };
@@ -295,10 +296,9 @@ describe("ScoringScreen", () => {
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "Records behind Tasks shipped" }));
 
-    expect(screen.getByRole("dialog", { name: "Tasks shipped" })).toHaveTextContent(
-      `${REPORT} Bea Report`,
-    );
-    expect(screen.getByRole("dialog", { name: "Tasks shipped" })).toHaveTextContent("2026-06-06..2026-07-06");
+    const dialog = screen.getByRole("dialog", { name: /Tasks shipped/ });
+    expect(dialog).toHaveTextContent("T-1");
+    expect(screen.queryByRole("button", { name: /Export/ })).not.toBeInTheDocument();
   });
 
   it("keeps a metric value as plain text when the metric has no records", async () => {
@@ -314,16 +314,18 @@ describe("ScoringScreen", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
 
-    expect(screen.queryByRole("button", { name: "Records behind Review wait" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /Review wait/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Export/ })).not.toBeInTheDocument();
   });
 
   it("explains a personal metric with its own description", async () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const personal = detail();
-    personal.person.pillars[0].factors[0] = {
-      ...personal.person.pillars[0].factors[0],
+    personal.person.pillars[0].metrics[0] = {
+      ...personal.person.pillars[0].metrics[0],
       source: { kind: "personal", metric_id: "7b0c3d1e-0000-4000-8000-000000000009" },
     };
     mocks.personal = [
@@ -347,7 +349,7 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const old = detail();
-    old.person.pillars[0].factors[0] = { ...old.person.pillars[0].factors[0], source: null };
+    old.person.pillars[0].metrics[0] = { ...old.person.pillars[0].metrics[0], source: null };
     mocks.detail = { data: old, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
@@ -377,8 +379,8 @@ describe("ScoringScreen", () => {
     expect(screen.getAllByText("Developing").length).toBeGreaterThan(0);
     expect(screen.getByText("-6")).toBeInTheDocument();
     expect(screen.getByText("+4")).toBeInTheDocument();
-    expect(screen.getByText(/AI leverage/)).toBeInTheDocument();
-    expect(screen.getByText(/context, not scored/)).toBeInTheDocument();
+    expect(screen.getByText("From the peers")).toBeInTheDocument();
+    expect(screen.getByText("From this person")).toBeInTheDocument();
   });
 
   it("closes the pillar list with a total row instead of an equation", () => {
@@ -463,7 +465,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    await user.click(screen.getByRole("button", { name: "About From the team" }));
+    await user.click(screen.getByRole("button", { name: "About From the peers" }));
 
     expect(await screen.findByText(/because the other people's numbers changed/)).toBeInTheDocument();
   });
@@ -474,7 +476,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    await user.click(screen.getByRole("button", { name: "About From Bea Report" }));
+    await user.click(screen.getByRole("button", { name: "About From this person" }));
 
     expect(await screen.findByText(/because Bea Report's own numbers changed/)).toBeInTheDocument();
   });
@@ -483,7 +485,6 @@ describe("ScoringScreen", () => {
     portalRouter.set({ focus: REPORT });
     const first = detail();
     first.person.rank = 1;
-    first.person.ahead = null;
     mocks.detail = { data: first, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
@@ -545,7 +546,7 @@ describe("ScoringScreen", () => {
     );
     expect(steps[2]).toHaveTextContent("Pillar points = pillar value × pillar weight. The score is the sum of the points.");
     expect(screen.getByText(/Values below P5 count as P5/)).toBeInTheDocument();
-    expect(screen.getByText("A metric with no value drops out, and the other metrics share its weight.")).toBeInTheDocument();
+    expect(screen.getByText("No value stays, counts as 0, and lowers the score.")).toBeInTheDocument();
     expect(screen.queryByText(/Score: 40 = 40/)).not.toBeInTheDocument();
   });
 
@@ -643,7 +644,7 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const percent = detail();
-    percent.person.pillars[0].factors[0] = { ...percent.person.pillars[0].factors[0], unit: "%", raw: 25.08 };
+    percent.person.pillars[0].metrics[0] = { ...percent.person.pillars[0].metrics[0], unit: "%", raw: 25.08 };
     mocks.detail = { data: percent, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
@@ -692,17 +693,17 @@ describe("ScoringScreen", () => {
     portalRouter.set({ focus: REPORT });
     const partial = detail();
     partial.person.pillars[0].level = 48;
-    partial.person.pillars[0].factors = [
-      { ...partial.person.pillars[0].factors[0], weight: 30 },
+    partial.person.pillars[0].metrics = [
+      { ...partial.person.pillars[0].metrics[0], weight: 30 },
       {
-        id: "pickup",
+        metric_id: "pickup",
         label: "Pickup time",
         unit: "d",
         raw: 2,
         percentile: 60,
         median: 3,
         weight: 20,
-        direction: "lower_is_better",
+        better: "less",
       },
     ];
     mocks.detail = { data: partial, isPending: false, isError: false, error: null };
@@ -747,8 +748,8 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const percent = detail();
-    percent.person.pillars[0].factors[0] = {
-      ...percent.person.pillars[0].factors[0],
+    percent.person.pillars[0].metrics[0] = {
+      ...percent.person.pillars[0].metrics[0],
       unit: "%",
       raw: 25.08,
       median: 19.6,
@@ -782,7 +783,7 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const better = detail();
-    better.person.pillars[0].factors[0] = { ...better.person.pillars[0].factors[0], raw: 0.1, median: 0.2 };
+    better.person.pillars[0].metrics[0] = { ...better.person.pillars[0].metrics[0], raw: 0.1, median: 0.2 };
     mocks.detail = { data: better, isPending: false, isError: false, error: null };
     const { unmount } = render(<ScoringScreen person={MANAGER} />);
 
@@ -800,7 +801,7 @@ describe("ScoringScreen", () => {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
     const half = detail();
-    half.person.pillars[0].factors[0] = { ...half.person.pillars[0].factors[0], unit: "PRs", raw: 66, median: 68.5 };
+    half.person.pillars[0].metrics[0] = { ...half.person.pillars[0].metrics[0], unit: "PRs", raw: 66, median: 68.5 };
     mocks.detail = { data: half, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 

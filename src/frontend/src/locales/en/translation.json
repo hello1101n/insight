@@ -1382,8 +1382,9 @@
     "median": "Median of the {{scored}} is {{median}}",
     "whats_changed": "What's changed",
     "total": "Total",
-    "from_team": "From the team",
-    "from_you": "From you",
+    "from_team": "From the peers",
+    "from_you": "From this person",
+    "from_this_person": "From this person",
     "ranking_shifted": "the ranking shifted",
     "numbers_moved": "their own numbers moved",
     "from_team_info": "Points that changed because the other people's numbers changed. {{name}}'s numbers stay as they were in the comparison window. When the others do more, the same numbers rank lower.",
@@ -1410,7 +1411,9 @@
       "score_box": "Score {{score}} of 100",
       "band_box": "Band: {{label}}, {{min}}–{{max}}",
       "clip_rule": "Values below P{{low}} count as P{{low}}. Values above P{{high}} count as P{{high}}.",
-      "missing_rule": "A metric with no value drops out, and the other metrics share its weight.",
+      "missing_rule": "No value stays, counts as 0, and lowers the score.",
+      "more": "More is better",
+      "less": "Less is better",
       "rounding_rule": "The pillar points are rounded so that they add up to the score."
     },
     "pillar": "Pillar",
@@ -1427,6 +1430,17 @@
     "context_only": "context, not scored",
     "person": "Person",
     "score": "Score",
-    "band": "Band"
+    "band": "Band",
+    "role": "Role",
+    "all_roles": "All",
+    "additional": "Additional",
+    "main_role": "Main role",
+    "records_count_one": "{{count}} record",
+    "records_count_other": "{{count}} records",
+    "records_search": "Search records",
+    "records_empty": "No records",
+    "records_ref": "Ref",
+    "records_title": "Title",
+    "records_date": "Date"
   }
 }

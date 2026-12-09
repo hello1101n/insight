@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use regex::RegexBuilder;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -45,17 +46,18 @@ pub(crate) struct AdminMain {
     pub(crate) role_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RoleSource {
     Admin,
     Rule,
     Default,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RoleKind {
     Main,
-    #[allow(dead_code)]
     Additional,
 }
 
@@ -66,7 +68,7 @@ pub(crate) struct ResolvedMain {
     pub(crate) source: Option<RoleSource>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PersonRole {
     pub(crate) id: Uuid,
     pub(crate) person_id: String,

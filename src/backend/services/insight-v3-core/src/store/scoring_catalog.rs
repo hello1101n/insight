@@ -1,0 +1,196 @@
+use chrono::NaiveDate;
+use uuid::Uuid;
+
+use crate::domain::scoring::roles::{
+    MainRoleRule, PersonRole, ResolvedMain, RoleKind, RoleSource, after_role_deleted,
+    apply_main_resolution,
+};
+use crate::domain::scoring::{IC_ROLE_ID, SEED_RULE_ID};
+use crate::store::scoring::StoreError;
+
+const MAX_NAME: usize = 80;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoleRecord {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) formula_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FormulaLink {
+    Unchanged,
+    Set(Option<Uuid>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Catalog {
+    pub(crate) roles: Vec<RoleRecord>,
+    pub(crate) assignments: Vec<PersonRole>,
+    pub(crate) rule: MainRoleRule,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            roles: Vec::new(),
+            assignments: Vec::new(),
+            rule: MainRoleRule {
+                id: SEED_RULE_ID,
+                source: None,
+                field: None,
+                cases: Vec::new(),
+                default_role_id: Some(IC_ROLE_ID),
+            },
+        }
+    }
+}
+
+impl Catalog {
+    pub(crate) fn create_role(
+        &mut self,
+        name: &str,
+        formula_id: Option<Uuid>,
+    ) -> Result<RoleRecord, StoreError> {
+        let name = role_name(name)?;
+        if self
+            .roles
+            .iter()
+            .any(|role| role.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(StoreError::NameTaken);
+        }
+        let role = RoleRecord {
+            id: Uuid::now_v7(),
+            name,
+            formula_id,
+        };
+        self.roles.push(role.clone());
+        Ok(role)
+    }
+
+    pub(crate) fn update_role(
+        &mut self,
+        id: Uuid,
+        name: Option<&str>,
+        formula: &FormulaLink,
+    ) -> Result<RoleRecord, StoreError> {
+        let Some(index) = self.roles.iter().position(|role| role.id == id) else {
+            return Err(StoreError::Missing);
+        };
+        if let Some(name) = name {
+            let name = role_name(name)?;
+            if self.roles.iter().any(|role| {
+                role.id != id && role.name.eq_ignore_ascii_case(&name)
+            }) {
+                return Err(StoreError::NameTaken);
+            }
+            self.roles[index].name = name;
+        }
+        if let FormulaLink::Set(formula_id) = formula {
+            self.roles[index].formula_id = *formula_id;
+        }
+        Ok(self.roles[index].clone())
+    }
+
+    pub(crate) fn delete_role(&mut self, id: Uuid, on: NaiveDate) -> Result<(), StoreError> {
+        if !self.roles.iter().any(|role| role.id == id) {
+            return Err(StoreError::Missing);
+        }
+        let (rows, rule) = after_role_deleted(&self.assignments, &self.rule, id, on);
+        self.assignments = rows;
+        self.rule = rule;
+        self.roles.retain(|role| role.id != id);
+        Ok(())
+    }
+
+    pub(crate) fn set_main(
+        &mut self,
+        person_id: &str,
+        role_id: Option<Uuid>,
+        on: NaiveDate,
+    ) -> Result<(), StoreError> {
+        let person_id = person_id.trim();
+        if person_id.is_empty() {
+            return Err(StoreError::Invalid);
+        }
+        if let Some(role_id) = role_id
+            && !self.roles.iter().any(|role| role.id == role_id)
+        {
+            return Err(StoreError::Missing);
+        }
+        let resolved = ResolvedMain {
+            person_id: person_id.to_owned(),
+            role_id,
+            source: Some(RoleSource::Admin),
+        };
+        self.assignments = apply_main_resolution(&self.assignments, &resolved, on);
+        Ok(())
+    }
+
+    pub(crate) fn add_additional(
+        &mut self,
+        person_id: &str,
+        role_id: Uuid,
+        on: NaiveDate,
+    ) -> Result<(), StoreError> {
+        let person_id = person_id.trim();
+        if person_id.is_empty() {
+            return Err(StoreError::Invalid);
+        }
+        if !self.roles.iter().any(|role| role.id == role_id) {
+            return Err(StoreError::Missing);
+        }
+        let open = self.assignments.iter().any(|row| {
+            row.person_id == person_id
+                && row.kind == RoleKind::Additional
+                && row.role_id == Some(role_id)
+                && row.valid_to.is_none()
+        });
+        if open {
+            return Ok(());
+        }
+        self.assignments.push(PersonRole {
+            id: Uuid::now_v7(),
+            person_id: person_id.to_owned(),
+            role_id: Some(role_id),
+            kind: RoleKind::Additional,
+            source: RoleSource::Admin,
+            valid_from: Some(on),
+            valid_to: None,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn remove_additional(
+        &mut self,
+        person_id: &str,
+        role_id: Uuid,
+        on: NaiveDate,
+    ) -> Result<(), StoreError> {
+        let person_id = person_id.trim();
+        let Some(row) = self.assignments.iter_mut().find(|row| {
+            row.person_id == person_id
+                && row.kind == RoleKind::Additional
+                && row.role_id == Some(role_id)
+                && row.valid_to.is_none()
+        }) else {
+            return Err(StoreError::Missing);
+        };
+        row.valid_to = Some(on);
+        Ok(())
+    }
+
+    pub(crate) fn save_assignments(&mut self, rows: Vec<PersonRole>) {
+        self.assignments = rows;
+    }
+
+}
+
+fn role_name(name: &str) -> Result<String, StoreError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return Err(StoreError::Invalid);
+    }
+    Ok(name.to_owned())
+}

@@ -91,13 +91,6 @@ struct Prepared {
     cohort: usize,
 }
 
-pub(crate) fn empty_reason(people: &[InputPerson]) -> String {
-    if people.is_empty() {
-        return "the roster is empty".to_owned();
-    }
-    "nobody is in a role with a formula".to_owned()
-}
-
 pub(crate) fn view_for(report: &Report, visible: &HashSet<String>) -> Report {
     let peers_visible = report
         .scored_peer_ids

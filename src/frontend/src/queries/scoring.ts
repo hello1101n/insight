@@ -2,17 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 
 import { fetchScoreDetail, fetchScoreList } from "@/api/scoring-client";
 
-export function useScoreList() {
+export function useScoreList(role?: string) {
   return useQuery({
-    queryKey: ["scoring", "list"],
-    queryFn: fetchScoreList,
+    queryKey: ["scoring", "list", role ?? ""],
+    queryFn: () => fetchScoreList(role),
   });
 }
 
-export function useScoreDetail(personId: string | undefined) {
+export function useScoreDetail(personId: string | undefined, role?: string) {
   return useQuery({
-    queryKey: ["scoring", "detail", personId],
-    queryFn: () => fetchScoreDetail(personId ?? ""),
+    queryKey: ["scoring", "detail", personId, role ?? ""],
+    queryFn: () => fetchScoreDetail(personId ?? "", role),
     enabled: Boolean(personId),
   });
 }

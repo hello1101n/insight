@@ -15,6 +15,12 @@ pub(crate) enum StoreError {
     Failed,
     #[error("the scoring config version changed")]
     Conflict,
+    #[error("the role was not found")]
+    Missing,
+    #[error("a role with that name exists")]
+    NameTaken,
+    #[error("the role name is not valid")]
+    Invalid,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,31 +70,53 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
+    async fn list_roles(&self) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError>;
+    async fn create_role(
+        &self,
+        name: &str,
+        formula_id: Option<uuid::Uuid>,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError>;
+    async fn update_role(
+        &self,
+        id: uuid::Uuid,
+        name: Option<&str>,
+        formula: crate::store::scoring_catalog::FormulaLink,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError>;
+    async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError>;
+    async fn save_rule(
+        &self,
+        rule: &crate::domain::scoring::roles::MainRoleRule,
+    ) -> Result<(), StoreError>;
+    async fn assignments(&self) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
+    async fn set_main(
+        &self,
+        person_id: &str,
+        role_id: Option<uuid::Uuid>,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError>;
+    async fn add_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError>;
+    async fn remove_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError>;
+    async fn save_assignments(
+        &self,
+        rows: Vec<crate::domain::scoring::roles::PersonRole>,
+    ) -> Result<(), StoreError>;
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct MemoryState {
     configs: Vec<StoredConfig>,
     runs: Vec<StoredRun>,
-    assignments: Vec<crate::domain::scoring::roles::PersonRole>,
-    rule: crate::domain::scoring::roles::MainRoleRule,
-}
-
-impl Default for MemoryState {
-    fn default() -> Self {
-        Self {
-            configs: Vec::new(),
-            runs: Vec::new(),
-            assignments: Vec::new(),
-            rule: crate::domain::scoring::roles::MainRoleRule {
-                id: crate::domain::scoring::SEED_RULE_ID,
-                source: None,
-                field: None,
-                cases: Vec::new(),
-                default_role_id: Some(crate::domain::scoring::IC_ROLE_ID),
-            },
-        }
-    }
+    catalog: crate::store::scoring_catalog::Catalog,
 }
 
 #[derive(Debug, Default)]
@@ -195,15 +223,84 @@ impl ScoringStore for MemoryScoring {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        let mut state = self.lock();
-        let (rows, rule) = crate::domain::scoring::roles::after_role_deleted(
-            &state.assignments,
-            &state.rule,
-            role_id,
-            on,
-        );
-        state.assignments = rows;
-        state.rule = rule;
+        self.lock().catalog.delete_role(role_id, on)
+    }
+
+    async fn list_roles(
+        &self,
+    ) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError> {
+        Ok(self.lock().catalog.roles.clone())
+    }
+
+    async fn create_role(
+        &self,
+        name: &str,
+        formula_id: Option<uuid::Uuid>,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.lock().catalog.create_role(name, formula_id)
+    }
+
+    async fn update_role(
+        &self,
+        id: uuid::Uuid,
+        name: Option<&str>,
+        formula: crate::store::scoring_catalog::FormulaLink,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.lock().catalog.update_role(id, name, &formula)
+    }
+
+    async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
+        Ok(self.lock().catalog.rule.clone())
+    }
+
+    async fn save_rule(
+        &self,
+        rule: &crate::domain::scoring::roles::MainRoleRule,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.rule = rule.clone();
+        Ok(())
+    }
+
+    async fn assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        Ok(self.lock().catalog.assignments.clone())
+    }
+
+    async fn set_main(
+        &self,
+        person_id: &str,
+        role_id: Option<uuid::Uuid>,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.set_main(person_id, role_id, on)
+    }
+
+    async fn add_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.add_additional(person_id, role_id, on)
+    }
+
+    async fn remove_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .catalog
+            .remove_additional(person_id, role_id, on)
+    }
+
+    async fn save_assignments(
+        &self,
+        rows: Vec<crate::domain::scoring::roles::PersonRole>,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.save_assignments(rows);
         Ok(())
     }
 }
@@ -393,25 +490,109 @@ impl ScoringStore for MariaScoring {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        let rule = crate::domain::scoring::roles::MainRoleRule {
-            id: crate::domain::scoring::SEED_RULE_ID,
-            source: None,
-            field: None,
-            cases: Vec::new(),
-            default_role_id: Some(crate::domain::scoring::IC_ROLE_ID),
-        };
-        let (rows, updated) =
-            crate::domain::scoring::roles::after_role_deleted(&[], &rule, role_id, on);
-        let _ = (rows, updated);
-        self.db
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::MySql,
-                "DELETE FROM scoring_role WHERE id = ?",
-                [role_id.to_string().into()],
-            ))
+        self.mutate(|catalog| catalog.delete_role(role_id, on)).await
+    }
+
+    async fn list_roles(
+        &self,
+    ) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError> {
+        Ok(load_catalog(&self.db).await?.roles)
+    }
+
+    async fn create_role(
+        &self,
+        name: &str,
+        formula_id: Option<uuid::Uuid>,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.mutate(|catalog| catalog.create_role(name, formula_id))
             .await
-            .map_err(failed)?;
-        Ok(())
+    }
+
+    async fn update_role(
+        &self,
+        id: uuid::Uuid,
+        name: Option<&str>,
+        formula: crate::store::scoring_catalog::FormulaLink,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.mutate(|catalog| catalog.update_role(id, name, &formula))
+            .await
+    }
+
+    async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
+        Ok(load_catalog(&self.db).await?.rule)
+    }
+
+    async fn save_rule(
+        &self,
+        rule: &crate::domain::scoring::roles::MainRoleRule,
+    ) -> Result<(), StoreError> {
+        self.mutate(|catalog| {
+            catalog.rule = rule.clone();
+            Ok(())
+        })
+        .await
+    }
+
+    async fn assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        Ok(load_catalog(&self.db).await?.assignments)
+    }
+
+    async fn set_main(
+        &self,
+        person_id: &str,
+        role_id: Option<uuid::Uuid>,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.mutate(|catalog| catalog.set_main(person_id, role_id, on))
+            .await
+    }
+
+    async fn add_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.mutate(|catalog| catalog.add_additional(person_id, role_id, on))
+            .await
+    }
+
+    async fn remove_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.mutate(|catalog| catalog.remove_additional(person_id, role_id, on))
+            .await
+    }
+
+    async fn save_assignments(
+        &self,
+        rows: Vec<crate::domain::scoring::roles::PersonRole>,
+    ) -> Result<(), StoreError> {
+        self.mutate(|catalog| {
+            catalog.save_assignments(rows);
+            Ok(())
+        })
+        .await
+    }
+}
+
+impl MariaScoring {
+    async fn mutate<T>(
+        &self,
+        change: impl FnOnce(&mut crate::store::scoring_catalog::Catalog) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let transaction = self.db.begin().await.map_err(failed)?;
+        lock_rows(&transaction).await?;
+        let mut catalog = load_catalog(&transaction).await?;
+        let result = change(&mut catalog)?;
+        save_catalog(&transaction, &catalog).await?;
+        transaction.commit().await.map_err(failed)?;
+        Ok(result)
     }
 }
 
@@ -443,6 +624,269 @@ fn run_of(row: RunRow) -> Result<StoredRun, StoreError> {
 fn failed(error: impl std::fmt::Display) -> StoreError {
     tracing::error!(%error, "a scoring store query failed");
     StoreError::Failed
+}
+
+#[derive(Debug, FromQueryResult)]
+struct RoleSql {
+    id: String,
+    name: String,
+    formula_id: Option<String>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct AssignmentSql {
+    id: String,
+    person_id: String,
+    role_id: Option<String>,
+    kind: String,
+    source: String,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct RuleSql {
+    id: String,
+    source: Option<String>,
+    field_name: Option<String>,
+    cases: String,
+    default_role_id: Option<String>,
+}
+
+async fn lock_rows(conn: &impl ConnectionTrait) -> Result<(), StoreError> {
+    for sql in [
+        "SELECT id FROM scoring_role FOR UPDATE",
+        "SELECT id FROM scoring_person_role FOR UPDATE",
+        "SELECT id FROM scoring_main_role_rule FOR UPDATE",
+    ] {
+        conn.execute_raw(Statement::from_string(
+            DatabaseBackend::MySql,
+            sql.to_owned(),
+        ))
+        .await
+        .map_err(failed)?;
+    }
+    Ok(())
+}
+
+async fn load_catalog(
+    conn: &impl ConnectionTrait,
+) -> Result<crate::store::scoring_catalog::Catalog, StoreError> {
+    let roles = RoleSql::find_by_statement(Statement::from_string(
+        DatabaseBackend::MySql,
+        "SELECT id, name, formula_id FROM scoring_role".to_owned(),
+    ))
+    .all(conn)
+    .await
+    .map_err(failed)?;
+    let assignments = AssignmentSql::find_by_statement(Statement::from_string(
+        DatabaseBackend::MySql,
+        "SELECT id, person_id, role_id, kind, source,
+                CAST(valid_from AS CHAR) AS valid_from,
+                CAST(valid_to AS CHAR) AS valid_to
+         FROM scoring_person_role"
+            .to_owned(),
+    ))
+    .all(conn)
+    .await
+    .map_err(failed)?;
+    let rule = RuleSql::find_by_statement(Statement::from_string(
+        DatabaseBackend::MySql,
+        "SELECT id, source, field_name, CAST(cases AS CHAR) AS cases, default_role_id
+         FROM scoring_main_role_rule LIMIT 1"
+            .to_owned(),
+    ))
+    .one(conn)
+    .await
+    .map_err(failed)?;
+    catalog_of(roles, assignments, rule)
+}
+
+async fn save_catalog(
+    conn: &impl ConnectionTrait,
+    catalog: &crate::store::scoring_catalog::Catalog,
+) -> Result<(), StoreError> {
+    for statement in [
+        "DELETE FROM scoring_role",
+        "DELETE FROM scoring_person_role",
+        "DELETE FROM scoring_main_role_rule",
+    ] {
+        conn.execute_raw(Statement::from_string(
+            DatabaseBackend::MySql,
+            statement.to_owned(),
+        ))
+        .await
+        .map_err(failed)?;
+    }
+    for role in &catalog.roles {
+        conn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "INSERT INTO scoring_role (id, name, formula_id) VALUES (?, ?, ?)",
+            [
+                role.id.to_string().into(),
+                role.name.clone().into(),
+                role.formula_id.map(|id| id.to_string()).into(),
+            ],
+        ))
+        .await
+        .map_err(failed)?;
+    }
+    for row in &catalog.assignments {
+        conn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "INSERT INTO scoring_person_role
+                (id, person_id, role_id, kind, source, valid_from, valid_to)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.id.to_string().into(),
+                row.person_id.clone().into(),
+                row.role_id.map(|id| id.to_string()).into(),
+                kind_name(row.kind).into(),
+                source_name(row.source).into(),
+                row.valid_from.map(|date| date.to_string()).into(),
+                row.valid_to.map(|date| date.to_string()).into(),
+            ],
+        ))
+        .await
+        .map_err(failed)?;
+    }
+    let cases = serde_json::to_string(&case_json(&catalog.rule)).map_err(|error| {
+        tracing::error!(%error, "the main role rule could not be encoded");
+        StoreError::Failed
+    })?;
+    conn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::MySql,
+        "INSERT INTO scoring_main_role_rule (id, source, field_name, cases, default_role_id)
+         VALUES (?, ?, ?, ?, ?)",
+        [
+            catalog.rule.id.to_string().into(),
+            catalog.rule.source.clone().into(),
+            catalog.rule.field.clone().into(),
+            cases.into(),
+            catalog
+                .rule
+                .default_role_id
+                .map(|id| id.to_string())
+                .into(),
+        ],
+    ))
+    .await
+    .map_err(failed)?;
+    Ok(())
+}
+
+fn catalog_of(
+    roles: Vec<RoleSql>,
+    assignments: Vec<AssignmentSql>,
+    rule: Option<RuleSql>,
+) -> Result<crate::store::scoring_catalog::Catalog, StoreError> {
+    let roles = roles
+        .into_iter()
+        .map(|role| {
+            Ok(crate::store::scoring_catalog::RoleRecord {
+                id: parse_id(&role.id)?,
+                name: role.name,
+                formula_id: role.formula_id.as_deref().map(parse_id).transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let assignments = assignments
+        .into_iter()
+        .map(assignment_of)
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let rule = match rule {
+        Some(rule) => rule_of(rule)?,
+        None => crate::store::scoring_catalog::Catalog::default().rule,
+    };
+    Ok(crate::store::scoring_catalog::Catalog {
+        roles,
+        assignments,
+        rule,
+    })
+}
+
+fn assignment_of(
+    row: AssignmentSql,
+) -> Result<crate::domain::scoring::roles::PersonRole, StoreError> {
+    Ok(crate::domain::scoring::roles::PersonRole {
+        id: parse_id(&row.id)?,
+        person_id: row.person_id,
+        role_id: row.role_id.as_deref().map(parse_id).transpose()?,
+        kind: match row.kind.as_str() {
+            "main" => crate::domain::scoring::roles::RoleKind::Main,
+            "additional" => crate::domain::scoring::roles::RoleKind::Additional,
+            _ => return Err(StoreError::Failed),
+        },
+        source: match row.source.as_str() {
+            "admin" => crate::domain::scoring::roles::RoleSource::Admin,
+            "rule" => crate::domain::scoring::roles::RoleSource::Rule,
+            "default" => crate::domain::scoring::roles::RoleSource::Default,
+            _ => return Err(StoreError::Failed),
+        },
+        valid_from: row.valid_from.as_deref().map(parse_day).transpose()?,
+        valid_to: row.valid_to.as_deref().map(parse_day).transpose()?,
+    })
+}
+
+fn rule_of(row: RuleSql) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&row.cases).unwrap_or_default();
+    let mut parsed = Vec::new();
+    for case in cases {
+        let Some(regex) = case.get("regex").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some(role_id) = case.get("role_id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        parsed.push(crate::domain::scoring::roles::RoleCase {
+            regex: regex.to_owned(),
+            role_id: parse_id(role_id)?,
+        });
+    }
+    Ok(crate::domain::scoring::roles::MainRoleRule {
+        id: parse_id(&row.id)?,
+        source: row.source,
+        field: row.field_name,
+        cases: parsed,
+        default_role_id: row.default_role_id.as_deref().map(parse_id).transpose()?,
+    })
+}
+
+fn case_json(rule: &crate::domain::scoring::roles::MainRoleRule) -> Vec<serde_json::Value> {
+    rule.cases
+        .iter()
+        .map(|case| {
+            serde_json::json!({
+                "regex": case.regex,
+                "role_id": case.role_id.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_id(value: &str) -> Result<uuid::Uuid, StoreError> {
+    uuid::Uuid::parse_str(value.trim()).map_err(|_| StoreError::Failed)
+}
+
+fn parse_day(value: &str) -> Result<chrono::NaiveDate, StoreError> {
+    let text = value.trim();
+    let day = if text.len() >= 10 { &text[..10] } else { text };
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| StoreError::Failed)
+}
+
+fn kind_name(kind: crate::domain::scoring::roles::RoleKind) -> &'static str {
+    match kind {
+        crate::domain::scoring::roles::RoleKind::Main => "main",
+        crate::domain::scoring::roles::RoleKind::Additional => "additional",
+    }
+}
+
+fn source_name(source: crate::domain::scoring::roles::RoleSource) -> &'static str {
+    match source {
+        crate::domain::scoring::roles::RoleSource::Admin => "admin",
+        crate::domain::scoring::roles::RoleSource::Rule => "rule",
+        crate::domain::scoring::roles::RoleSource::Default => "default",
+    }
 }
 
 #[cfg(test)]
@@ -488,5 +932,201 @@ mod tests {
         let latest = store.latest_run().await.unwrap_or(None);
 
         assert_eq!(latest.map(|run| run.id), Some("run-2".to_owned()));
+    }
+
+    fn day(year: i32, month: u32, day_of_month: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(year, month, day_of_month)
+            .unwrap_or_else(|| panic!("date {year}-{month}-{day_of_month}"))
+    }
+
+    fn open_main<'a>(
+        rows: &'a [crate::domain::scoring::roles::PersonRole],
+        person: &str,
+    ) -> Vec<&'a crate::domain::scoring::roles::PersonRole> {
+        rows.iter()
+            .filter(|row| {
+                row.person_id == person
+                    && row.kind == crate::domain::scoring::roles::RoleKind::Main
+                    && row.valid_to.is_none()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn deleting_a_role_closes_its_assignments_and_blocks_the_rule() {
+        let store = MemoryScoring::default();
+        let ic = store
+            .create_role("IC", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let manager = store
+            .create_role("Manager", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let on = day(2026, 8, 1);
+        store
+            .set_main("ada", Some(ic.id), on)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .set_main("bea", Some(manager.id), on)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .add_additional("bea", ic.id, on)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut rule = store.rule().await.unwrap_or_else(|error| panic!("{error}"));
+        rule.cases = vec![
+            crate::domain::scoring::roles::RoleCase {
+                regex: "eng".to_owned(),
+                role_id: ic.id,
+            },
+            crate::domain::scoring::roles::RoleCase {
+                regex: "lead".to_owned(),
+                role_id: manager.id,
+            },
+        ];
+        rule.default_role_id = Some(ic.id);
+        store
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let renamed = store
+            .update_role(
+                ic.id,
+                Some("Individual"),
+                crate::store::scoring_catalog::FormulaLink::Set(None),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(renamed.name, "Individual");
+        assert_eq!(open_main(&store.assignments().await.unwrap_or_default(), "ada").len(), 1);
+
+        store
+            .delete_role(ic.id, day(2026, 8, 2))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let roles = store.list_roles().await.unwrap_or_default();
+        assert!(roles.iter().all(|role| role.id != ic.id));
+        let rows = store.assignments().await.unwrap_or_default();
+        let ada = open_main(&rows, "ada");
+        assert_eq!(ada.len(), 1);
+        assert_eq!(ada[0].role_id, None);
+        assert_eq!(ada[0].source, crate::domain::scoring::roles::RoleSource::Admin);
+        assert!(rows.iter().any(|row| {
+            row.person_id == "bea"
+                && row.kind == crate::domain::scoring::roles::RoleKind::Additional
+                && row.valid_to == Some(day(2026, 8, 2))
+        }));
+        assert_eq!(open_main(&rows, "bea")[0].role_id, Some(manager.id));
+        let rule = store.rule().await.unwrap_or_else(|error| panic!("{error}"));
+        assert!(rule.cases.iter().all(|case| case.role_id != ic.id));
+        assert_eq!(rule.default_role_id, None);
+
+        let people = vec![crate::domain::scoring::roles::PersonField {
+            person_id: "ada".to_owned(),
+            value: Some("Engineer".to_owned()),
+        }];
+        let admin = vec![crate::domain::scoring::roles::AdminMain {
+            person_id: "ada".to_owned(),
+            role_id: None,
+        }];
+        let resolved = crate::domain::scoring::roles::resolve_main_roles(&rule, &people, &admin)
+            .unwrap_or_default();
+        assert_eq!(resolved[0].role_id, None);
+        assert_eq!(
+            resolved[0].source,
+            Some(crate::domain::scoring::roles::RoleSource::Admin)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_main_role_closes_the_first_row() {
+        let store = MemoryScoring::default();
+        let ic = store
+            .create_role("IC", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let manager = store
+            .create_role("Manager", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .set_main("ada", Some(ic.id), day(2026, 1, 1))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .set_main("ada", Some(manager.id), day(2026, 2, 1))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let rows = store.assignments().await.unwrap_or_default();
+        let open = open_main(&rows, "ada");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].role_id, Some(manager.id));
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.kind == crate::domain::scoring::roles::RoleKind::Main)
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_a_role_commits_the_close_and_the_rule_together() {
+        let Some(db) = crate::live_mariadb::database_or_skip().await else {
+            return;
+        };
+        let _turn = crate::live_mariadb::TURN.lock().await;
+        let store = super::MariaScoring::new(db);
+        let created = store
+            .create_role("Probe role", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let on = day(2026, 8, 1);
+        store
+            .set_main("probe-person", Some(created.id), on)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .add_additional("probe-person", created.id, on)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut rule = store.rule().await.unwrap_or_else(|error| panic!("{error}"));
+        rule.cases.push(crate::domain::scoring::roles::RoleCase {
+            regex: "probe-only".to_owned(),
+            role_id: created.id,
+        });
+        if rule.default_role_id.is_none() {
+            rule.default_role_id = Some(created.id);
+        }
+        let previous_default = rule.default_role_id;
+        store
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        store
+            .delete_role(created.id, day(2026, 8, 2))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let roles = store.list_roles().await.unwrap_or_default();
+        assert!(roles.iter().all(|role| role.id != created.id));
+        let rows = store.assignments().await.unwrap_or_default();
+        let open = open_main(&rows, "probe-person");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].role_id, None);
+        assert!(rows.iter().any(|row| {
+            row.person_id == "probe-person"
+                && row.kind == crate::domain::scoring::roles::RoleKind::Additional
+                && row.valid_to == Some(day(2026, 8, 2))
+        }));
+        let rule = store.rule().await.unwrap_or_else(|error| panic!("{error}"));
+        assert!(rule.cases.iter().all(|case| case.role_id != created.id));
+        if previous_default == Some(created.id) {
+            assert_eq!(rule.default_role_id, None);
+        }
     }
 }

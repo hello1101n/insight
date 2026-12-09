@@ -11,6 +11,8 @@ use crate::domain::definition::DefinitionId;
 pub(crate) mod assemble;
 pub(crate) mod calculate;
 pub(crate) mod formula;
+pub(crate) mod publish;
+pub(crate) mod records;
 pub(crate) mod roles;
 mod scale;
 
@@ -108,10 +110,6 @@ impl Formula {
             .map_err(|error| ConfigError::Invalid(format!("the formula is not valid: {error}")))?;
         formula.normalize()?;
         Ok(formula)
-    }
-
-    pub(crate) fn version(&self) -> &str {
-        &self.version
     }
 
     fn normalize(&mut self) -> Result<(), ConfigError> {

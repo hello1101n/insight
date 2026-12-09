@@ -1,0 +1,149 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::assemble::RosterPerson;
+use super::calculate::Report;
+use super::roles::{
+    MainRoleRule, PersonField, PersonRole, RoleKind, RoleSource, RuleError, change_allowed,
+    resolve_main_roles, score_assigned_roles,
+};
+use super::{Formula, InputPerson};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RoleInput {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) formula: Option<Formula>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PreparedRun {
+    pub(crate) from: NaiveDate,
+    pub(crate) to: NaiveDate,
+    pub(crate) compare_from: NaiveDate,
+    pub(crate) compare_to: NaiveDate,
+    pub(crate) roster: Vec<RosterPerson>,
+    pub(crate) assignments: Vec<PersonRole>,
+    pub(crate) reports: Vec<RoleReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RoleReport {
+    pub(crate) role_id: Uuid,
+    pub(crate) report: Report,
+}
+
+pub(crate) struct RunBuild<'a> {
+    pub(crate) from: NaiveDate,
+    pub(crate) to: NaiveDate,
+    pub(crate) compare_from: NaiveDate,
+    pub(crate) compare_to: NaiveDate,
+    pub(crate) roster: &'a [InputPerson],
+    pub(crate) prior: &'a [InputPerson],
+    pub(crate) fields: &'a HashMap<String, String>,
+    pub(crate) rule: &'a MainRoleRule,
+    pub(crate) roles: &'a [RoleInput],
+    pub(crate) existing: &'a [PersonRole],
+    pub(crate) on: NaiveDate,
+}
+
+pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError> {
+    let from = build.from;
+    let to = build.to;
+    let compare_from = build.compare_from;
+    let compare_to = build.compare_to;
+    let on = build.on;
+    let roster = build.roster;
+    let prior = build.prior;
+    let fields = build.fields;
+    let rule = build.rule;
+    let roles = build.roles;
+    let existing = build.existing;
+    let people: Vec<PersonField> = roster
+        .iter()
+        .map(|person| PersonField {
+            person_id: person.id.clone(),
+            value: fields.get(&person.id).cloned(),
+        })
+        .collect();
+    let admin = admin_mains(existing);
+    let resolved = resolve_main_roles(rule, &people, &admin)?;
+    let mut assignments = existing.to_vec();
+    for item in &resolved {
+        assignments = super::roles::apply_main_resolution(&assignments, item, on);
+    }
+    let fresh = fresh_pairs(&assignments, from);
+    let scored = score_assigned_roles(
+        &roles
+            .iter()
+            .map(|role| (role.id, role.formula.as_ref()))
+            .collect::<Vec<_>>(),
+        roster,
+        prior,
+        &assignments,
+        &fresh,
+    );
+    Ok(PreparedRun {
+        from,
+        to,
+        compare_from,
+        compare_to,
+        roster: roster
+            .iter()
+            .map(|person| RosterPerson {
+                id: person.id.clone(),
+                name: person.name.clone(),
+            })
+            .collect(),
+        assignments,
+        reports: scored
+            .into_iter()
+            .map(|role| RoleReport {
+                role_id: role.role_id,
+                report: role.report,
+            })
+            .collect(),
+    })
+}
+
+fn admin_mains(rows: &[PersonRole]) -> Vec<super::roles::AdminMain> {
+    rows.iter()
+        .filter(|row| {
+            row.valid_to.is_none() && row.kind == RoleKind::Main && row.source == RoleSource::Admin
+        })
+        .map(|row| super::roles::AdminMain {
+            person_id: row.person_id.clone(),
+            role_id: row.role_id,
+        })
+        .collect()
+}
+
+fn fresh_pairs(rows: &[PersonRole], window_start: NaiveDate) -> HashSet<(String, Uuid)> {
+    rows.iter()
+        .filter(|row| {
+            row.valid_to.is_none()
+                && row.role_id.is_some()
+                && !change_allowed(row.valid_from, window_start)
+        })
+        .filter_map(|row| {
+            row.role_id
+                .map(|role| (row.person_id.clone(), role))
+        })
+        .collect()
+}
+
+pub(crate) fn open_main<'a>(rows: &'a [PersonRole], person: &str) -> Option<&'a PersonRole> {
+    rows.iter().find(|row| {
+        row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none()
+    })
+}
+
+pub(crate) fn suppress_scores(rows: &[PersonRole], person: &str, live_roles: &HashSet<Uuid>) -> bool {
+    match open_main(rows, person) {
+        Some(row) => row.role_id.is_none_or(|id| !live_roles.contains(&id)),
+        None => true,
+    }
+}

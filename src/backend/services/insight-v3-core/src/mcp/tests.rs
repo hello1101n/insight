@@ -207,6 +207,7 @@ fn a_bearer_header_yields_its_token_and_anything_else_yields_none() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "the list is the whole tool catalogue")]
 async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
     let issuer = Issuer::start().await;
     let config = McpConfig {
@@ -269,15 +270,19 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
     assert_eq!(
         names,
         [
+            "add_person_additional_role",
             "add_to_folder",
             "arrange_dashboard",
             "create_alert",
             "create_folder",
+            "create_role",
             "delete_alert",
             "delete_definition",
+            "delete_role",
             "describe_tables",
             "get_alert",
             "get_definition",
+            "get_main_role_rule",
             "get_scoring_config",
             "list_alert_destinations",
             "list_alert_notifications",
@@ -286,6 +291,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "list_definitions",
             "list_folders",
             "list_metric_grants",
+            "list_roles",
             "list_scoring_configs",
             "list_tables",
             "list_tags",
@@ -298,14 +304,18 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "put_widget",
             "recalculate_scores",
             "remove_from_folder",
+            "remove_person_additional_role",
             "run_metric",
             "search_definitions",
             "set_alert_enabled",
             "set_dashboard_tags",
+            "set_main_role_rule",
+            "set_person_main_role",
             "set_scoring_config",
             "share_metric",
             "unshare_metric",
             "update_alert",
+            "update_role",
         ],
         "{listed}"
     );

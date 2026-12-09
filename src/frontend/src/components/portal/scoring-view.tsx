@@ -11,13 +11,8 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
-import type { DateRange } from "@/api/period-to-date-range";
-import type { ScoreDetail, ScoreFactor, ScoreList, ScorePillar, ScoreRow } from "@/api/scoring-client";
-import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
-import {
-  PersonalRecordsDialog,
-  type PersonalRecordsTarget,
-} from "@/components/portal/personal-records-dialog";
+import type { ScoreDetail, ScoreList, ScoreMetric, ScorePillar, ScoreRow } from "@/api/scoring-client";
+import { ScoringRecordsDialog, type ScoringRecordsTarget } from "@/components/portal/scoring-records";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
@@ -31,17 +26,34 @@ const BAND_RAMP = ["bg-red-600", "bg-amber-500", "bg-emerald-500", "bg-emerald-7
 type SortKey = "name" | "score" | "rank" | "delta" | `pillar:${string}`;
 
 export function ScoringScreen({ person }: { person: string }) {
-  const search = useSearch({ strict: false }) as { focus?: string };
+  const search = useSearch({ strict: false }) as { focus?: string; role?: string };
   const navigate = useNavigate();
-  const list = useScoreList();
+  const list = useScoreList(search.role);
   const focus = search.focus;
-  const detail = useScoreDetail(focus);
+  const ownProfile = Boolean(list.data && !list.data.has_reports && !focus);
+  const detail = useScoreDetail(ownProfile ? person : focus, search.role);
 
   if (list.isPending) return <Status labelKey="scoring.loading" />;
   if (list.isError) return <Status labelKey="scoring.load_failed" />;
   if (!list.data) return <Status labelKey="scoring.empty" />;
 
-  if (focus) {
+  function openPerson(id: string) {
+    void navigate({
+      to: "/people/$person/team/$view",
+      params: { person, view: "score" },
+      search: (prev) => ({ ...prev, focus: id }),
+    });
+  }
+
+  function selectRole(role: string | undefined) {
+    void navigate({
+      to: "/people/$person/team/$view",
+      params: { person, view: "score" },
+      search: (prev) => ({ ...prev, role, focus: undefined }),
+    });
+  }
+
+  if (focus || ownProfile) {
     return (
       <ScoreDetailView
         detail={detail.data}
@@ -57,26 +69,17 @@ export function ScoringScreen({ person }: { person: string }) {
       />
     );
   }
-  return (
-    <ScoreListView
-      list={list.data}
-      onOpen={(id) => {
-        void navigate({
-          to: "/people/$person/team/$view",
-          params: { person, view: "score" },
-          search: (prev) => ({ ...prev, focus: id }),
-        });
-      }}
-    />
-  );
+  return <ScoreListView list={list.data} onOpen={openPerson} onRole={selectRole} />;
 }
 
 export function ScoreListView({
   list,
   onOpen,
+  onRole,
 }: {
   list: ScoreList;
   onOpen: (id: string) => void;
+  onRole?: (role: string | undefined) => void;
 }) {
   const { t } = useTranslation();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
@@ -103,26 +106,42 @@ export function ScoreListView({
         <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
         <p className="text-sm text-muted-foreground">
           {t("scoring.formula.version_period", {
-            version: list.scoring_version,
+            version: list.formula_version,
             period: periodLabel(list.from, list.to),
           })}
         </p>
       </header>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
+        <RoleChip
+          label={t("scoring.all_roles")}
+          selected={list.role == null}
+          onClick={() => onRole?.(undefined)}
+        />
+        {list.roles.map((role) => (
+          <RoleChip
+            key={role.id}
+            label={role.name}
+            selected={list.role?.id === role.id}
+            onClick={() => onRole?.(role.id)}
+          />
+        ))}
+      </div>
       <div className="overflow-x-auto rounded-xl border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left">
             <tr>
               <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
+              <th className="px-3 py-2 font-medium">{t("scoring.role")}</th>
               <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
               <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
               {list.show_ranks ? (
                 <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
               ) : null}
               <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
-              {list.pillars.map((pillar) => (
+                {list.pillars.map((pillar) => (
                 <SortHead
                   key={pillar.id}
-                  label={pillar.label}
+                  label={pillar.name}
                   onClick={() => toggle(`pillar:${pillar.id}`)}
                 />
               ))}
@@ -135,9 +154,13 @@ export function ScoreListView({
                   <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
                     {row.name}
                   </button>
+                  {row.is_additional ? (
+                    <span className="ml-2 text-xs text-muted-foreground">{t("scoring.additional")}</span>
+                  ) : null}
                 </td>
+                <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td>
                 <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
-                <td className="px-3 py-2">{row.band_label ?? t("scoring.not_scored")}</td>
+                <td className="px-3 py-2">{row.scored ? (row.band ?? "—") : t("scoring.not_scored")}</td>
                 {list.show_ranks ? (
                   <td className="px-3 py-2 tabular-nums">{row.rank ?? "—"}</td>
                 ) : null}
@@ -169,7 +192,7 @@ export function ScoreDetailView({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
+  const [records, setRecords] = useState<ScoringRecordsTarget | null>(null);
 
   function toggle(id: string) {
     setOpen((current) => {
@@ -193,7 +216,6 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
-  const range = { from: detail.from, to: dayBefore(detail.to) };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -201,6 +223,17 @@ export function ScoreDetailView({
         ← {t("scoring.all_scores")}
       </button>
       <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
+      {detail.main_role ? (
+        <p>
+          <span className="rounded-full border px-2 py-0.5 text-xs">{detail.main_role.name}</span>
+          <span className="ml-2 text-xs text-muted-foreground">{t("scoring.main_role")}</span>
+        </p>
+      ) : null}
+      {detail.additional_roles.length > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {detail.additional_roles.map((role) => role.name).join(", ")}
+        </p>
+      ) : null}
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -212,13 +245,13 @@ export function ScoreDetailView({
           </div>
           <div className="text-right text-sm">
             <p className="text-muted-foreground">
-              {t("scoring.formula.version", { version: detail.scoring_version })}
+              {t("scoring.formula.version", { version: detail.formula_version })}
             </p>
             <p className="text-muted-foreground">
               {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
             </p>
-            {subject.band_label ? (
-              <p className="mt-2 font-medium">{subject.band_label}</p>
+            {subject.scored && subject.band ? (
+              <p className="mt-2 font-medium">{subject.band}</p>
             ) : (
               <p className="mt-2">{t("scoring.not_scored")}</p>
             )}
@@ -253,44 +286,44 @@ export function ScoreDetailView({
                   className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
                   onClick={() => toggle(pillar.id)}
                 >
-                  <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band_id))} />
+                  <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band))} />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">
-                      {pillar.weight}% · {t("scoring.metric_count", { count: pillar.factors.length })}
+                      {pillar.weight}% · {t("scoring.metric_count", { count: pillar.metrics.length })}
                     </span>
-                    <span className="font-medium">{pillar.label}</span>
+                    <span className="font-medium">{pillar.name}</span>
                   </span>
-                  <span className="text-sm text-muted-foreground">{pillar.band_label}</span>
+                  <span className="text-sm text-muted-foreground">{pillar.band ?? t("scoring.not_scored")}</span>
                   <span className="w-16 text-right tabular-nums">{pillar.points} pts</span>
                 </button>
                 {open.has(pillar.id) ? (
                   <ul
-                    aria-label={t("scoring.pillar_metrics", { label: pillar.label })}
+                    aria-label={t("scoring.pillar_metrics", { label: pillar.name })}
                     className="mb-3 ml-[22px] flex flex-col gap-1 text-sm"
                   >
-                    {pillar.factors.map((factor, index) => (
-                      <li key={factor.id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
-                        <span>{factor.label}</span>
-                        <MetricInfo factor={factor} />{" "}
+                    {pillar.metrics.map((metric, index) => (
+                      <li key={metric.metric_id} data-testid="scoring-metric-row" className="flex items-center gap-1.5">
+                        <span>{metric.label}</span>
+                        <MetricInfo metric={metric} />{" "}
                         <span className="text-muted-foreground">—</span>{" "}
-                        <FactorValue
-                          factor={factor}
+                        <MetricValue
+                          metric={metric}
                           personId={subject.person_id}
                           personName={subject.name}
-                          range={range}
-                          onOpenPersonal={setRecords}
+                          roleId={detail.role?.id}
+                          onOpen={setRecords}
                         />{" "}
                         <span className="text-muted-foreground">·</span>{" "}
                         <span className="tabular-nums text-muted-foreground">
                           {t("scoring.median_value", {
-                            value: factor.median == null ? "—" : formatValue(factor.median, factor.unit),
+                            value: metric.median == null ? "—" : formatValue(metric.median, metric.unit),
                           })}
                         </span>
                         <span
                           data-testid="scoring-metric-weight"
                           className="ml-auto whitespace-nowrap text-muted-foreground"
                         >
-                          <span className="tabular-nums">{factorShares(pillar.factors)[index] ?? 0}%</span>{" "}
+                          <span className="tabular-nums">{metricShares(pillar.metrics)[index] ?? 0}%</span>{" "}
                           <span className="text-xs">{t("scoring.of_pillar")}</span>
                         </span>
                       </li>
@@ -308,80 +341,47 @@ export function ScoreDetailView({
         </section>
       ) : null}
 
-      {subject.context.map((item) => (
-        <p key={item.id} className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{item.label}</span>{" "}
-          {item.value == null
-            ? "—"
-            : item.format === "percent"
-              ? `${formatRaw(item.value)}%`
-              : formatRaw(item.value)}{" "}
-          — {item.description} — {t("scoring.context_only")}
-        </p>
-      ))}
-
       <Calculation detail={detail} />
-      <PersonalRecordsDialog target={records} range={range} onClose={() => setRecords(null)} />
+      <ScoringRecordsDialog target={records} onClose={() => setRecords(null)} />
     </div>
   );
 }
 
-function FactorValue({
-  factor,
+function MetricValue({
+  metric,
   personId,
   personName,
-  range,
-  onOpenPersonal,
+  roleId,
+  onOpen,
 }: {
-  factor: ScoreFactor;
+  metric: ScoreMetric;
   personId: string;
   personName: string;
-  range: DateRange;
-  onOpenPersonal: (target: PersonalRecordsTarget) => void;
+  roleId?: string;
+  onOpen: (target: ScoringRecordsTarget) => void;
 }) {
   const { t } = useTranslation();
-  const evidence = useMetricEvidenceOptional();
-  const source = factor.source ?? null;
-  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
-  const personal = usePersonalMetricDefinitions();
-  const text = formatValue(factor.raw, factor.unit);
-  const className = cn("tabular-nums", versusMedian(factor));
-  const open = openRecords();
-
-  function openRecords(): (() => void) | null {
-    if (source?.kind === "builtin" && builtin?.drilldown && evidence) {
-      const selection = {
-        metric_key: source.metric_key,
-        entity: { type: "person" as const, id: personId },
-        period: range,
-        filters: [],
-        display_dimensions: [],
-      };
-
-      return () =>
-        evidence.openEvidenceTargets([{ selection, label: factor.label }], {
-          activeMetricKey: source.metric_key,
-          title: [factor.label, personName, text, formatRange(range.from, range.to)].join(" · "),
-        });
-    }
-
-    if (source?.kind === "personal") {
-      const metric = personal.data?.find((item) => item.metric_key === personalKey(source.metric_id));
-
-      if (metric) return () => onOpenPersonal({ metric, personId, personName, value: text });
-    }
-
-    return null;
-  }
-
-  if (!open) return <span className={className}>{text}</span>;
+  const text = formatValue(metric.raw, metric.unit);
+  const className = cn(
+    "tabular-nums",
+    metric.raw == null && "rounded bg-amber-100 px-1",
+    versusMedian(metric),
+  );
 
   return (
     <button
       type="button"
-      aria-label={t("scoring.open_records", { label: factor.label })}
+      aria-label={t("scoring.open_records", { label: metric.label })}
       className={cn(className, "cursor-pointer hover:text-primary hover:underline")}
-      onClick={open}
+      onClick={() =>
+        onOpen({
+          personId,
+          personName,
+          metricId: metric.metric_id,
+          label: metric.label,
+          roleId,
+        })
+      }
     >
       {text}
     </button>
@@ -405,18 +405,18 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
       </h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <Stat label={t("scoring.total")} value={change.total} note={`${change.was} → ${change.now}`} />
-        {change.from_team != null ? (
+        {change.from_peers != null ? (
           <Stat
             label={t("scoring.from_team")}
-            value={change.from_team}
+            value={change.from_peers}
             note={t("scoring.ranking_shifted")}
             info={t("scoring.from_team_info", { name: detail.person.name })}
           />
         ) : null}
-        {change.from_you != null ? (
+        {change.from_this_person != null ? (
           <Stat
-            label={t("scoring.from_person", { name: detail.person.name })}
-            value={change.from_you}
+            label={t("scoring.from_this_person")}
+            value={change.from_this_person}
             note={t("scoring.numbers_moved")}
             info={t("scoring.from_person_info", { name: detail.person.name })}
           />
@@ -437,7 +437,7 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
             return (
               <tr key={pillar.id} className="border-t">
                 <td className="py-2">
-                  {pillar.label}
+                  {pillar.name}
                   <span className="ml-2 text-muted-foreground">{pillar.weight}%</span>
                 </td>
                 <td className="tabular-nums">{was?.was ?? "—"}</td>
@@ -475,12 +475,37 @@ function Stat({
   );
 }
 
+function RoleChip({
+  label,
+  selected,
+  onClick,
+}: {
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      className={cn(
+        "rounded-full border px-3 py-1 text-sm",
+        selected ? "bg-foreground text-background" : "bg-background",
+      )}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}
+
 function BandBar({
   score,
   bands,
 }: {
   score: number | null;
-  bands: Array<{ id: string; label: string; min: number }>;
+  bands: Array<{ name: string; from: number; to: number }>;
 }) {
   return (
     <div className="mt-4">
@@ -495,15 +520,15 @@ function BandBar({
       </div>
       <div data-testid="scoring-bands" className={cn("mt-1 flex", TEXT_EYEBROW)}>
         {bands.map((band, index) => {
-          const next = bands[index + 1]?.min ?? 100;
+          const next = bands[index + 1]?.from ?? 100;
           return (
             <span
-              key={band.id}
+              key={band.name}
               className="truncate text-center"
-              title={band.label}
-              style={{ width: `${next - band.min}%` }}
+              title={band.name}
+              style={{ width: `${next - band.from}%` }}
             >
-              {band.label}
+              {band.name}
             </span>
           );
         })}
@@ -512,8 +537,8 @@ function BandBar({
   );
 }
 
-function bandClass(bands: Array<{ id: string }>, id: string): string {
-  const index = bands.findIndex((band) => band.id === id);
+function bandClass(bands: Array<{ name: string }>, name: string | null): string {
+  const index = bands.findIndex((band) => band.name === name);
   if (index < 0 || bands.length <= 1) return BAND_RAMP[1] ?? "bg-muted";
   const slot = Math.round((index / (bands.length - 1)) * (BAND_RAMP.length - 1));
   return BAND_RAMP[slot] ?? "bg-muted";
@@ -553,9 +578,9 @@ function InfoTip({ title, body }: { title: string; body: string }) {
   );
 }
 
-function MetricInfo({ factor }: { factor: ScoreFactor }) {
+function MetricInfo({ metric }: { metric: ScoreMetric }) {
   const { t } = useTranslation();
-  const source = factor.source ?? null;
+  const source = metric.source ?? null;
   const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
   const personal = usePersonalMetricDefinitions();
   const definition =
@@ -572,7 +597,7 @@ function MetricInfo({ factor }: { factor: ScoreFactor }) {
         render={
           <button
             type="button"
-            aria-label={t("metrics_view.about_metric", { label: factor.label })}
+            aria-label={t("metrics_view.about_metric", { label: metric.label })}
             className="shrink-0 cursor-pointer rounded-full text-muted-foreground hover:text-foreground"
           />
         }
@@ -580,7 +605,7 @@ function MetricInfo({ factor }: { factor: ScoreFactor }) {
         <Info className="size-3.5" aria-hidden />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 gap-2 p-3">
-        <PopoverTitle className={TEXT_NAME}>{factor.label}</PopoverTitle>
+        <PopoverTitle className={TEXT_NAME}>{metric.label}</PopoverTitle>
         {description ? <PopoverDescription className={TEXT_BODY}>{description}</PopoverDescription> : null}
         {explanation ? (
           <div className={TEXT_BODY}>
@@ -600,7 +625,7 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
   const [expanded, setExpanded] = useState(false);
   const subject = detail.person;
   const scored = subject.scored && subject.score != null;
-  const band = bandRange(detail.bands, subject.band_id);
+  const band = bandRange(detail.bands, subject.band);
 
   return (
     <section className="rounded-xl border p-5">
@@ -661,29 +686,31 @@ function Calculation({ detail }: { detail: ScoreDetail }) {
 
 function PillarScheme({ pillar }: { pillar: ScorePillar }) {
   const { t } = useTranslation();
-  const shares = factorShares(pillar.factors);
-  const several = pillar.factors.length > 1;
+  const shares = metricShares(pillar.metrics);
+  const several = pillar.metrics.length > 1;
 
   return (
     <div data-testid="scoring-scheme-pillar" className="rounded-lg border p-3">
       <p className="font-medium">
-        {t("scoring.formula.pillar_head", { label: pillar.label, weight: pillar.weight })}
+        {t("scoring.formula.pillar_head", { label: pillar.name, weight: pillar.weight })}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-2 lg:flex-nowrap">
         <div className="flex min-w-0 flex-col gap-1.5">
-          {pillar.factors.map((factor, index) => (
-            <div key={factor.id} className={SCHEME_BOX}>
+          {pillar.metrics.map((metric, index) => (
+            <div key={metric.metric_id} className={SCHEME_BOX}>
               <p className="flex items-center gap-1">
                 {t("scoring.formula.metric_value", {
-                  label: factor.label,
-                  value: formatValue(factor.raw, factor.unit),
+                  label: metric.label,
+                  value: formatValue(metric.raw, metric.unit),
                 })}
-                <MetricInfo factor={factor} />
+                <MetricInfo metric={metric} />
               </p>
               {[
-                factor.direction ? t(`scoring.formula.${factor.direction}`) : null,
-                t("scoring.formula.ahead", { percentile: Math.round(factor.percentile) }),
-                several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.label }) : null,
+                metric.better === "less"
+                  ? t("scoring.formula.lower_is_better")
+                  : t("scoring.formula.higher_is_better"),
+                t("scoring.formula.ahead", { percentile: Math.round(metric.percentile) }),
+                several ? t("scoring.formula.share", { share: shares[index], pillar: pillar.name }) : null,
               ]
                 .filter((line) => line != null)
                 .map((line) => (
@@ -702,15 +729,15 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
           <SchemeArrow />
           <span className={SCHEME_BOX}>
             <span className="block whitespace-nowrap font-medium">
-              {t("scoring.formula.pillar_value_box", { label: pillar.label, value: pillar.level })}
+              {t("scoring.formula.pillar_value_box", { label: pillar.name, value: pillar.level })}
             </span>
             {several ? (
               <span className="block max-w-60 text-muted-foreground">
                 {t("scoring.formula.pillar_value_sum", {
-                  terms: pillar.factors
-                    .map((factor, index) =>
+                  terms: pillar.metrics
+                    .map((metric, index) =>
                       t("scoring.formula.pillar_value_term", {
-                        percentile: Math.round(factor.percentile),
+                        percentile: Math.round(metric.percentile),
                         share: shares[index],
                       }),
                     )
@@ -734,23 +761,21 @@ function SchemeArrow() {
   return <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
 }
 
-function factorShares(factors: ScoreFactor[]): number[] {
-  const total = factors.reduce((sum, factor) => sum + (factor.weight ?? 0), 0);
-  const weighted = total > 0 && factors.every((factor) => factor.weight != null);
-  return factors.map((factor) =>
-    Math.round(weighted ? ((factor.weight ?? 0) / total) * 100 : 100 / factors.length),
+function metricShares(metrics: ScoreMetric[]): number[] {
+  const total = metrics.reduce((sum, metric) => sum + metric.weight, 0);
+  const weighted = total > 0;
+  return metrics.map((metric) =>
+    Math.round(weighted ? (metric.weight / total) * 100 : 100 / metrics.length),
   );
 }
 
 function bandRange(
   bands: ScoreDetail["bands"],
-  id: string | null,
+  name: string | null,
 ): { label: string; min: number; max: number } | null {
-  const index = bands.findIndex((band) => band.id === id);
-  const band = bands[index];
+  const band = bands.find((item) => item.name === name);
   if (!band) return null;
-  const next = bands[index + 1];
-  return { label: band.label, min: band.min, max: next ? next.min - 1 : 100 };
+  return { label: band.name, min: band.from, max: band.to };
 }
 
 function Status({ label, labelKey }: { label?: string; labelKey?: string }) {
@@ -801,14 +826,15 @@ function formatRaw(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
-function versusMedian(factor: ScoreFactor): string {
-  if (factor.median == null || factor.direction == null) return "";
-  if (formatValue(factor.raw, factor.unit) === formatValue(factor.median, factor.unit)) return "";
-  const higher = factor.raw > factor.median;
-  return higher === (factor.direction === "higher_is_better") ? "text-success" : "text-destructive";
+function versusMedian(metric: ScoreMetric): string {
+  if (metric.median == null || metric.raw == null) return "";
+  if (formatValue(metric.raw, metric.unit) === formatValue(metric.median, metric.unit)) return "";
+  const higher = metric.raw > metric.median;
+  return higher === (metric.better === "more") ? "text-success" : "text-destructive";
 }
 
-function formatValue(value: number, unit: string | null): string {
+function formatValue(value: number | null, unit: string | null): string {
+  if (value == null) return "—";
   if (unit === "%") return `${Math.round(value)}%`;
   return `${formatRaw(value)} ${unit ?? ""}`.trim();
 }

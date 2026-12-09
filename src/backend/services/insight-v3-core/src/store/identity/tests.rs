@@ -223,3 +223,84 @@ async fn visible_fails_rather_than_hide_everyone_when_identity_refuses() {
         "{result:?}"
     );
 }
+
+#[tokio::test]
+async fn a_profile_field_is_read_in_batches_and_an_omitted_person_stays_absent() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let app = axum::Router::new().route(
+        "/v1/profiles/batch",
+        post(
+            move |State(seen): State<Arc<Mutex<Seen>>>, Json(body): Json<serde_json::Value>| async move {
+                let mut seen = seen.lock().unwrap_or_else(|error| panic!("{error}"));
+                seen.calls += 1;
+                seen.asked.extend(
+                    body["person_ids"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| id.as_str().and_then(|id| id.parse::<Uuid>().ok())),
+                );
+                let first = body["person_ids"][0].as_str().unwrap_or_default().to_owned();
+                Json(serde_json::json!({
+                    "profiles": [{ "person_id": first, "attributes": { "job_title": "Engineer" } }]
+                }))
+            },
+        ),
+    ).with_state(Arc::clone(&seen));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client = IdentityClient::new(&format!("http://{address}"))
+        .unwrap_or_else(|error| panic!("the client builds: {error}"));
+    let mut people: Vec<PersonId> = (1..=1001).map(person).collect();
+    let bearer = Bearer::synthetic("Bearer synthetic-token");
+
+    let values = client
+        .profile_attribute(&bearer, &people, "job_title", None)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(values.get(&person(1)).map(String::as_str), Some("Engineer"));
+    assert!(
+        !values.contains_key(&person(2)),
+        "an omitted person stays absent"
+    );
+    let seen = seen.lock().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(seen.calls, 2, "1001 people take two batches of 1000");
+    assert_eq!(seen.asked.len(), people.len());
+    people.sort();
+    let mut asked = seen.asked.clone();
+    asked.sort();
+    assert_eq!(asked, people.iter().map(|id| id.uuid()).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn a_profile_read_error_is_returned() {
+    let app = axum::Router::new().route(
+        "/v1/profiles/batch",
+        post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client = IdentityClient::new(&format!("http://{address}"))
+        .unwrap_or_else(|error| panic!("the client builds: {error}"));
+
+    let result = client
+        .profile_attribute(&Bearer::synthetic("Bearer synthetic-token"), &[person(1)], "job_title", None)
+        .await;
+
+    assert!(matches!(result, Err(IdentityError::Refused(503))), "{result:?}");
+}
