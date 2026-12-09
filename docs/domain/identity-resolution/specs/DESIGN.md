@@ -804,7 +804,7 @@ transactional apply is the tenant-scoped rebuild of the derived
      - The reason on the new rows is `auto-seed-employee-id-link`.
    - **Unbound account, contested e-mail**: the e-mail links the account to nobody. Rules:
      - The account links only by the roster employee ID that it states itself (`LinkedByEmployeeId`). The ID of another account in the group does not apply to it.
-     - The seed skips an account without such an ID. It creates no binding and mints no person. The run counts the account in `skipped_contested_email`.
+     - The seed skips an account without such an ID. It creates no binding and mints no person. The run counts the account in `skipped_contested_email`. When each skipped account of the group is closed, the run counts them in `skipped_closed`. This rule is the same when the bound accounts of the group name different persons.
      - The review queue shows each active skipped account as a `contested` item, with the claimant persons as candidates. The queue builds its claims with the same function, from the evidence of all accounts and the current bindings.
      - The queue reads the current e-mail of an account as the seed does. The current e-mail is the value of the newest UPSERT e-mail row. When the newest sync has more than one such row, the smallest value applies. A DELETE row does not change the current e-mail. The seed uses the value of a DELETE row only when the account has no UPSERT e-mail row.
      - The account search builds the claims of its page with the same function. It shows an address holder only when the claims of the e-mail name one person.
