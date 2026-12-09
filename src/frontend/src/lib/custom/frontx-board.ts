@@ -31,7 +31,6 @@ import {
 import { BAR_MAX_PX } from "@/components/chart-series";
 import {
   ALL_TIME,
-  drawsSparkline,
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
@@ -943,8 +942,7 @@ function widgetCell(
   shape: Drawn,
   key: string,
   windowed: boolean,
-  size: WidgetSize,
-  tall: boolean
+  size: WidgetSize
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
   const description: unknown = widget.body.description;
@@ -967,7 +965,7 @@ function widgetCell(
   if (widget.body.type === "stat") {
     return {
       size,
-      height: tall ? "high" : "low",
+      height: "low",
       widget: { ...instance("cell"), title_overflow: "truncate" },
     };
   }
@@ -1028,34 +1026,6 @@ function proseCells(
   ];
 }
 
-// INVARIANT: the stat cards of one run share a height, and a card with a sparkline needs a high cell to draw it under its number and caption.
-function tallStats(
-  items: DashboardItem[],
-  byId: ReadonlyMap<string, DashboardWidget>
-): Set<number> {
-  const tall = new Set<number>();
-  let run: number[] = [];
-  let sparkline = false;
-  const close = () => {
-    if (sparkline) for (const index of run) tall.add(index);
-    run = [];
-    sparkline = false;
-  };
-
-  items.forEach((item, index) => {
-    const widget = "widget" in item ? byId.get(item.widget) : undefined;
-    if (widget?.body.type !== "stat") {
-      close();
-      return;
-    }
-    run.push(index);
-    sparkline ||= drawsSparkline(widget);
-  });
-  close();
-
-  return tall;
-}
-
 // INVARIANT: a cell id comes from its item without its size and the item's repeat count, not its position, so an insert or a resize keeps the cells drawn.
 function itemKeys(items: DashboardItem[]): string[] {
   const seen = new Map<string, number>();
@@ -1083,7 +1053,6 @@ export function frontxBoard(
 
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
-  const tall = tallStats(items, byId);
   const drawnWidgets = new Map<string, DashboardWidget>();
   const places = new Map<string, number>();
 
@@ -1130,8 +1099,7 @@ export function frontxBoard(
       widget.records === false ? shape : pickable(shape),
       key,
       windowed,
-      widgetSize(item.size),
-      tall.has(index)
+      widgetSize(item.size)
     );
     drawnWidgets.set(cell.widget.id, widget);
     places.set(cell.widget.id, index);

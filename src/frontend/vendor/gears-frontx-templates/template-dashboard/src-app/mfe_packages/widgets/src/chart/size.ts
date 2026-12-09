@@ -13,7 +13,7 @@ const contentSizeOf = (element: HTMLElement) => {
   };
 };
 
-/** The size of an element, measured when it mounts and kept current by a ResizeObserver; 0 by 0 until it is laid out. The element comes third. */
+/** The size of an element, measured when it mounts and kept current by a ResizeObserver; 0 by 0 until it is laid out. */
 export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
   const [element, setElement] = useState<T | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -25,7 +25,7 @@ export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-  return [setElement, size, element] as const;
+  return [setElement, size] as const;
 }
 
 /**
