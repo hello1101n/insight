@@ -399,7 +399,7 @@ const SCREEN_GAP = (what: string): LensRoadmap => ({
 const GIT_CATEGORY_NOTES = [
   "Every file gets one category, from its path — the first rule that matches wins.",
   "Vendored / Generated — dependency folders, build output, minified and generated files, lockfiles.",
-  "Tests — files named *.test.* or *.spec.*, and anything under test/, tests/ or __tests__/.",
+  "Tests — *.test.* and *.spec.* files, and files under test/, tests/ or __tests__/, other than .md, .mdx, .rst and .adoc.",
   "Documentation — .md, .mdx, .rst and .adoc files, and anything under docs/.",
   "Configuration — .yaml, .toml, .cfg and .ini files, and lockfiles not already counted as generated.",
   "Code — source files in a programming or markup language, such as .py, .ts and .rs.",
