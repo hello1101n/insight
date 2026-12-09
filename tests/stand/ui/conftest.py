@@ -43,6 +43,7 @@ from insight_stand import (
     ADMIN_ROLE,
     LEAD_ROLE,
     Manifest,
+    Person,
     persona_password,
     verify_realm_roles,
 )
@@ -50,6 +51,7 @@ from insight_stand.session import DEFAULT_MAX_SESSION_AGE_S
 from playwright.sync_api import Browser, BrowserContext, Page, StorageState, expect
 from pytest_playwright.pytest_playwright import CreateContextCallback
 
+from .login import login_token
 from .page_watch import USAGE_PATH, PageWatch
 from .pages.keycloak_login_page import KeycloakLoginPage
 from .pages.login_page import LoginPage
@@ -129,15 +131,7 @@ def browser_state_for(
             context.route(f"**{USAGE_PATH}", lambda route: route.fulfill(status=204))
             try:
                 page = context.new_page()
-                login = LoginPage(page)
-                response = login.start()
-                assert 300 <= response.status < 400, "Login must redirect to the IdP"
-                location = response.headers.get("location")
-                assert location, "Login redirect must name the authorize endpoint"
-                login.open_password_form(location, base_url)
-                KeycloakLoginPage(page).fill_and_submit(
-                    person.email, persona_password(person.email)
-                )
+                _sign_in(page, base_url, person)
                 with step("Verify the Insight portal opened"):
                     expect(PortalShell(page).rail.zones().first).to_be_visible(timeout=30_000)
                 states[person.email] = (time.monotonic(), context.storage_state())
@@ -147,6 +141,29 @@ def browser_state_for(
         return states[person.email][1]
 
     return state_for
+
+
+def _sign_in(page: Page, base_url: str, person: Person) -> None:
+    login = LoginPage(page)
+    token = login_token()
+    if token:
+        response = login.sign_in_with_token(token)
+        assert response.status == 204, f"Token sign-in must set a session, got {response.status}"
+        owner = login.session_person_id()
+        if owner != person.uuid:
+            pytest.skip(
+                f"the login token signs in as {owner}, not as the {person.email} persona "
+                f"({person.uuid}); give the token of that persona to run this test"
+            )
+        page.goto(PortalShell.PATH, wait_until="domcontentloaded")
+        return
+
+    response = login.start()
+    assert 300 <= response.status < 400, "Login must redirect to the IdP"
+    location = response.headers.get("location")
+    assert location, "Login redirect must name the authorize endpoint"
+    login.open_password_form(location, base_url)
+    KeycloakLoginPage(page).fill_and_submit(person.email, persona_password(person.email))
 
 
 @pytest.fixture
