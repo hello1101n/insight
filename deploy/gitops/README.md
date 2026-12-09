@@ -370,7 +370,18 @@ provider of the same tenant. `externalId` is the value of the
 `idpSubClaim` of that provider for the person, because the login is
 looked up by that value. In Entra ID, `sub` and the object ID (`oid`) are
 different values. Quote a numeric value, for example a GitHub user ID.
-The list is not active yet: the chart checks it, and no component reads it.
+After each install and upgrade, the hook Job
+`<release>-identity-resolution-seed-admins` reads the list. For each
+admin, it binds the account to a person in the tenant and grants that
+person the `admin` role. If the account has a binding in the tenant,
+the Job uses that person. The Job never removes a binding or a role.
+The Job does not grant `admin` again to a person who held it before.
+To restore a revoked admin, grant the role in the UI. To restore a
+tenant with no admin, list another account in `admins`. The Job skips
+an account excluded as not-a-person and logs an error.
+The admin then signs in with no connector data. The chart refuses
+`identityResolution.bootstrapAdminPersonId` and
+`authenticator.oidc.resolveBy: email` with `admins`.
 
 ### Source type of each provider
 

@@ -65,10 +65,7 @@ install. It is not a request fallback. These readers use it:
 
 1. The persons-seed runner (`src/seed_runner.rs`). It writes seed rows
    under this tenant.
-2. The migrate-time first-admin bootstrap
-   (`src/infra/db/bootstrap.rs`). It writes the first `admin`
-   assignment under this tenant.
-3. `POST /internal/persons/provision`. The service principal sends a
+2. `POST /internal/persons/provision`. The service principal sends a
    `tenant_id` in the request body. The service refuses the request
    when this value is not the install tenant.
 
@@ -81,9 +78,10 @@ install. It is not a request fallback. These readers use it:
 - The chart sets `tenant_default_id` only from
   `authenticator.oidc.defaultTenantId`. The request path and the seed
   path then agree on the tenant.
-- A second tenant on one install needs changes to the seed runner, the
-  bootstrap and the provision endpoint. Each one must take its tenant
-  from the caller or from the run, not from the config.
+- A second tenant on one install needs changes to the seed runner and
+  the provision endpoint. Each one must take its tenant from the caller
+  or from the run, not from the config. The `seed-admins` subcommand
+  takes the tenant of each admin from its input file (#4384).
 
 ### Confirmation
 
