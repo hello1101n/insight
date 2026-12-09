@@ -109,7 +109,7 @@
                 "host"
               ],
               "default": false,
-              "description": "Whether the chart offers its data view and opens it from a click on a segment. With host, a click on a mark goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
+              "description": "Whether the chart offers its data view and opens it from a click on a segment. With host, a click on a segment goes to the host as the pick_mark action, and the chart offers no data view. Without it, false."
             },
             "center": {
               "enum": [
@@ -123,19 +123,10 @@
               "type": "string",
               "description": "Optional short caption under the total. Allowed with center total only (a cross-check the widget runs)."
             },
-            "slice_labels": {
-              "enum": [
-                "none",
-                "value",
-                "share"
-              ],
-              "default": "none",
-              "description": "What a slice writes on itself, at the middle of its ring: value, its delivered value formatted by value_format; share, its share of the sum as a percent; none. A slice whose text does not fit it there writes nothing, and the tooltip, the legend and the text alternative still name it. Without it, none."
-            },
             "legend_share": {
               "type": "boolean",
               "default": false,
-              "description": "true: each legend item and the tooltip write the slice's share of the sum as a percent after its value (\"Bug 1,086 · 71%\"). A null slice, or a sum of 0 or beyond the largest number, writes no share. Without it, false."
+              "description": "true: each legend item and the tooltip write the slice's share of the sum as a percent after its value (\"Bug 1,086 · 71%\"), and the text alternative and the data view get a share column. Every share of one pie takes the decimals, up to two, of its most precise share. A null slice, or a sum of 0 or beyond the largest number, writes no share. Without it, false."
             }
           }
         }

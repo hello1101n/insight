@@ -31,7 +31,6 @@ import {
 import { BAR_MAX_PX } from "@/components/chart-series";
 import {
   ALL_TIME,
-  drawsSparkline,
   readsLastPeriod,
   runOptions,
 } from "@/lib/custom/board-range";
@@ -659,12 +658,16 @@ function scatter(
             series: [{ name: name(widget.y), type: "scatter" }],
             legend_position: "none",
           }
-        : { unlisted_type: "scatter", legend_position: "bottom" }),
+        : {
+            series_default: { type: "scatter" },
+            legend_position: "bottom",
+          }),
       // INVARIANT: the FrontX scatter tooltip names x by the x axis label, and "x" without one.
       x_axis: {
         type: "value",
         label: name(widget.x),
-        ...formatted(xFormat),
+        // INVARIANT: FrontX writes x ticks in compact notation ("1K") only when x has a format.
+        ...formatted(xFormat ?? { value_type: "number" }),
         ...tickSteps(xFormat),
       },
       y_axis: { type: "value", label: name(widget.y), ...tickSteps(format) },
@@ -784,12 +787,14 @@ function drawn(
           { ...lines, ...values }
         );
       }
+      const area = widget.type === "area";
       return seriesPerValue({ ...widget, series: widget.series }, name, shown, {
         ...lines,
-        unlisted_type: widget.type,
-        ...(widget.type === "area"
-          ? { unlisted_stack_group: widget.series, ...values }
-          : {}),
+        series_default: {
+          type: widget.type,
+          ...(area ? { stack_group: widget.series } : {}),
+        },
+        ...(area ? values : {}),
       });
     }
     case "bar": {
@@ -835,7 +840,7 @@ function drawn(
           shown,
           {
             ...render,
-            unlisted_stack_group: widget.series,
+            series_default: { stack_group: widget.series },
             stack_labels: "total",
           }
         );
@@ -937,8 +942,7 @@ function widgetCell(
   shape: Drawn,
   key: string,
   windowed: boolean,
-  size: WidgetSize,
-  tall: boolean
+  size: WidgetSize
 ): DashboardCell {
   const title = widget.body.title ?? widget.name;
   const description: unknown = widget.body.description;
@@ -961,12 +965,8 @@ function widgetCell(
   if (widget.body.type === "stat") {
     return {
       size,
-      height: tall ? "high" : "low",
-      widget: {
-        ...instance("cell"),
-        title_overflow: "truncate",
-        subtitle_overflow: "truncate",
-      },
+      height: "low",
+      widget: { ...instance("cell"), title_overflow: "truncate" },
     };
   }
   return {
@@ -991,7 +991,7 @@ const UNKNOWN = plain("Unknown widget type.");
 function noteCell(
   dashboard: string,
   key: string,
-  render: { body: string; tone?: "destructive" },
+  render: { body: string; tone?: "danger" },
   title?: string
 ): DashboardCell {
   return {
@@ -1020,38 +1020,10 @@ function proseCells(
       frame: false,
       widget: {
         id: markdownId(`${dashboard}/${key}`),
-        render,
+        render: { ...render, text_width: "reading" },
       },
     },
   ];
-}
-
-// INVARIANT: the stat cards of one run share a height, and a card with a sparkline needs a high cell to draw it under its number and caption.
-function tallStats(
-  items: DashboardItem[],
-  byId: ReadonlyMap<string, DashboardWidget>
-): Set<number> {
-  const tall = new Set<number>();
-  let run: number[] = [];
-  let sparkline = false;
-  const close = () => {
-    if (sparkline) for (const index of run) tall.add(index);
-    run = [];
-    sparkline = false;
-  };
-
-  items.forEach((item, index) => {
-    const widget = "widget" in item ? byId.get(item.widget) : undefined;
-    if (widget?.body.type !== "stat") {
-      close();
-      return;
-    }
-    run.push(index);
-    sparkline ||= drawsSparkline(widget);
-  });
-  close();
-
-  return tall;
 }
 
 // INVARIANT: a cell id comes from its item without its size and the item's repeat count, not its position, so an insert or a resize keeps the cells drawn.
@@ -1081,7 +1053,6 @@ export function frontxBoard(
 
   const items = dashboardItems(read.body);
   const keys = itemKeys(items);
-  const tall = tallStats(items, byId);
   const drawnWidgets = new Map<string, DashboardWidget>();
   const places = new Map<string, number>();
 
@@ -1099,7 +1070,7 @@ export function frontxBoard(
 
     const widget = byId.get(item.widget);
     if (!widget) {
-      return [noteCell(id, key, { body: GONE, tone: "destructive" })];
+      return [noteCell(id, key, { body: GONE, tone: "danger" })];
     }
 
     const shape = drawn(
@@ -1128,8 +1099,7 @@ export function frontxBoard(
       widget.records === false ? shape : pickable(shape),
       key,
       windowed,
-      widgetSize(item.size),
-      tall.has(index)
+      widgetSize(item.size)
     );
     drawnWidgets.set(cell.widget.id, widget);
     places.set(cell.widget.id, index);
@@ -1142,7 +1112,13 @@ export function frontxBoard(
     id: dashboardId,
     title: read.body.title || read.name,
     // INVARIANT: Insight draws two medium cells in a row, and a flexible grid packs three.
-    layout: { cells, flexible: false },
+    layout: {
+      cells,
+      flexible: false,
+      description_display: "badge",
+      narrow_actions: "title_row",
+      badge_width: "whole",
+    },
   };
 
   return {

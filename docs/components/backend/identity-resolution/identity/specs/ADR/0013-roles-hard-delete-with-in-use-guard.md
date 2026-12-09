@@ -146,13 +146,21 @@ deletes successfully).
 ## More Information
 
 The seeded `admin` role (UUID `a4d11000-0000-4000-8000-000000000001`)
-is effectively undeletable in any tenant where bootstrap has run —
-the bootstrap admin assignment counts as an active assignment, so
-the guard fires. Operators who genuinely want to "drop the admin
-role" must first revoke every admin assignment in every tenant; the
-result is a tenant that can never use the CRUD endpoints again
-without re-running bootstrap. See ADR-0014 for the related last-
-admin protection.
+is a built-in role. A built-in role has a NULL `insight_tenant_id`.
+Every tenant reads it, and no tenant can delete it: the endpoint
+answers 409 `role_built_in`. See ADR-0014 for the related last-admin
+protection.
+
+A custom role belongs to one tenant (`insight_tenant_id`). The name is
+unique in its tenant (`uk_tenant_name`), and a custom role cannot use
+the name of a built-in role. A tenant admin lists, creates, grants and
+deletes only the custom roles of their own tenant. The delete guard
+counts the active assignments of that tenant only. A role of another
+tenant answers 404 on delete and 400 `unknown_role` on grant.
+
+Migration 022 keeps a custom role that has no owner tenant. It parks the
+role under the nil tenant, which no request context has. The upgrade
+note in the service README tells how to find and move these roles.
 
 ## Traceability
 

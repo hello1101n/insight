@@ -30,7 +30,7 @@ const MAX_LOGGED_IDP_ERROR_CHARS: usize = 200;
 const MAX_HOST_CHARS: usize = 255;
 const MAX_EMAIL_CHARS: usize = 254;
 
-static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
+pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -225,12 +225,21 @@ pub async fn callback(
         .await
     {
         Ok(idp) => idp,
-        Err(e) => {
+        Err(crate::oidc::ExchangeError::Exchange(e)) => {
             tracing::warn!(
                 error = format!("{e:#}"),
                 "oidc code exchange / id_token validation failed"
             );
             return login_error_redirect(&state.cfg.default_return_to, LoginError::ExchangeFailed);
+        }
+        Err(crate::oidc::ExchangeError::UnresolvableLogin(e)) => {
+            tracing::warn!(
+                target: "audit",
+                event = "login_denied_unresolvable_login",
+                error = format!("{e:#}"),
+                "Login denied: the id_token names no IdP or external id that this install resolves."
+            );
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
     };
 
@@ -244,6 +253,18 @@ pub async fn callback(
         return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
     };
     idp.identity.tenant_id = tenant_id.to_string();
+
+    let callback_host_client = state.oidc.for_host(&request_host(&headers));
+    if let Err(denial) = crate::host_binding::check(
+        oidc.issuer(),
+        callback_host_client
+            .as_deref()
+            .map(crate::oidc::OidcClient::issuer),
+        oidc.host_tenant(),
+        tenant_id,
+    ) {
+        return login_denied_host_binding(&state, &headers, &idp, denial);
+    }
 
     if let Some(old_token) = cookie::read(&jar)
         && let Ok(Some((old_sid, _))) = state.sessions.resolve_by_token(&old_token).await
@@ -381,6 +402,41 @@ fn login_denied_unknown_host(
         .into_response()
 }
 
+fn login_denied_host_binding(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    idp: &crate::oidc::AuthenticatedIdp,
+    denial: crate::host_binding::HostBindingDenial,
+) -> Response {
+    let host = sanitize_for_log(&request_host(headers), MAX_HOST_CHARS);
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_host_binding",
+        reason = denial.reason(),
+        host,
+        idp_sub = %idp.identity.sub,
+        "Login denied: the callback Host or its tenant does not match the sign-in."
+    );
+    let client = ClientInfo::from_headers(headers);
+    state.audit.emit(AuditEvent {
+        action: AuditAction::Login,
+        outcome: AuditOutcome::Failure,
+        tenant_id: idp.identity.tenant_id.clone(),
+        actor_person_id: String::new(),
+        actor_ip: client.ip,
+        actor_user_agent: client.user_agent,
+        correlation_id: correlation_id(headers),
+        resource_type: "session",
+        resource_id: String::new(),
+        details: serde_json::json!({
+            "reason": denial.reason(),
+            "host": host,
+            "idp_sub": idp.identity.sub,
+        }),
+    });
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
+}
+
 struct ClientInfo {
     user_agent: String,
     ip: String,
@@ -415,7 +471,7 @@ fn gateway_observed_client_ip(headers: &axum::http::HeaderMap) -> String {
         .to_owned()
 }
 
-fn correlation_id(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn correlation_id(headers: &axum::http::HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -609,6 +665,7 @@ async fn mint_and_store_session(
         sid: session_id.clone(),
         iss: cfg.gateway_issuer.clone(),
         aud: cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
@@ -676,6 +733,28 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
         Some(roles) if !roles.is_empty() => roles,
         Some(_) | None => default_roles.to_vec(),
     }
+}
+
+pub async fn api_token_authz(
+    Extension(state): Extension<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let authorization = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+
+    crate::api_tokens::exchange::respond(
+        &crate::api_tokens::exchange::ExchangeEnv {
+            db: &state.api_tokens_db,
+            slots: &state.api_token_lookup_slots,
+            keystore: &state.keystore,
+            cfg: &state.cfg,
+            resolver: state.resolver.as_ref(),
+        },
+        authorization,
+        chrono::Utc::now(),
+    )
+    .await
 }
 
 #[derive(Debug)]
@@ -774,6 +853,7 @@ async fn reissue_jwt(
         sid: session_id.to_owned(),
         iss: state.cfg.gateway_issuer.clone(),
         aud: state.cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
@@ -1527,7 +1607,11 @@ fn jwt_exp(jwt: &str) -> Option<u64> {
         .as_u64()
 }
 
-fn build_response(status: StatusCode, headers: Vec<(HeaderName, String)>, body: Body) -> Response {
+pub(crate) fn build_response(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Body,
+) -> Response {
     let mut resp = Response::new(body);
     *resp.status_mut() = status;
     let h = resp.headers_mut();

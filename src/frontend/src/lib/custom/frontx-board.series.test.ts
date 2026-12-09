@@ -177,9 +177,9 @@ describe("a chart of several y columns", () => {
   it("opens the rows at the x of a picked mark, whichever series it is on", () => {
     const answer = cellAnswer(listed(several("bar")), { drawn: ACTIVITY });
 
-    expect(
-      markPoint(several("bar"), answer, { row: 1, series: 1, values: [] })
-    ).toEqual({ x: "2026-11-02" });
+    expect(markPoint(several("bar"), answer, { row: 1, series: 1 })).toEqual({
+      x: "2026-11-02",
+    });
   });
 });
 
@@ -457,8 +457,8 @@ describe("a chart compared with the period before", () => {
       previous: BEFORE,
     });
 
-    expect(markPoint(compared("line"), answer, { row: 1, values: [] })).toEqual(
-      { x: "2026-11-03" }
-    );
+    expect(markPoint(compared("line"), answer, { row: 1 })).toEqual({
+      x: "2026-11-03",
+    });
   });
 });

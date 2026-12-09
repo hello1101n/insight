@@ -152,8 +152,11 @@ fn evidence_scope(req: &ValidatedMetricDrilldown, params: &mut Vec<String>) -> S
 }
 
 fn folded_record_source(database: &str, table: &str, scope: &str, parts: &str) -> String {
+    // INVARIANT: the persons identity join reads insight_tenant_id on these rows.
+    // The query fails when this column is absent from the fold.
     format!(
-        "(SELECT evidence.entity_id AS entity_id, \
+        "(SELECT evidence.insight_tenant_id AS insight_tenant_id, \
+                 evidence.entity_id AS entity_id, \
                  evidence.account_source_type AS account_source_type, \
                  evidence.account_source_id AS account_source_id, \
                  evidence.account_id AS account_id, \
@@ -169,9 +172,10 @@ fn folded_record_source(database: &str, table: &str, scope: &str, parts: &str) -
                  mapUpdate(any(evidence.details), map({parts_key}, {parts})) AS details \
           FROM {database}.{table} AS evidence \
           WHERE {scope} \
-          GROUP BY evidence.entity_id, evidence.account_source_type, \
-                   evidence.account_source_id, evidence.account_id, \
-                   evidence.source_key, evidence.measure_key, record_id) AS evidence",
+          GROUP BY evidence.insight_tenant_id, evidence.entity_id, \
+                   evidence.account_source_type, evidence.account_source_id, \
+                   evidence.account_id, evidence.source_key, evidence.measure_key, \
+                   record_id) AS evidence",
         record_key = record_key_expr(),
         parts_key = sql_string_literal(PARTS_KEY),
         parts = parts_expr(parts),
@@ -1387,6 +1391,27 @@ mod tests {
                 "two repositories sharing a label stay two records: {sql}"
             );
         }
+    }
+
+    #[test]
+    fn a_folded_record_keeps_the_tenant_the_identity_join_reads() {
+        let (sql, _) = compile_query(&folded_plan(MetricDrilldownEntity::Persons {
+            ids: vec![TEST_PERSON.to_string()],
+        }))
+        .unwrap_or_else(|error| panic!("query must compile: {error}"));
+
+        let folded_end = sql
+            .find("record_id) AS evidence")
+            .unwrap_or_else(|| panic!("the rows fold: {sql}"));
+        let folded = &sql[..folded_end];
+        assert!(
+            folded.contains("evidence.insight_tenant_id AS insight_tenant_id"),
+            "the identity join reads the tenant after the fold: {sql}"
+        );
+        assert!(
+            folded.contains("GROUP BY evidence.insight_tenant_id, evidence.entity_id,"),
+            "two tenants stay two records: {sql}"
+        );
     }
 
     #[test]

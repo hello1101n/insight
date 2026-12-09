@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Bug, Megaphone, type LucideIcon } from "lucide-react";
+import { Bug, KeyRound, Megaphone, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useViewer } from "@/auth";
@@ -18,6 +18,7 @@ import { resolveZoneItem } from "@/lib/portal/nav-model";
 import { linkTo } from "@/lib/portal/portal-routes";
 import { useNavLocation } from "@/lib/portal/use-nav-location";
 import { useIcPerson } from "@/queries/ic-dashboard";
+import { useIsAdmin } from "@/queries/identity-me";
 import { useRelease } from "@/queries/release";
 
 export function AppSidebarFooter({
@@ -33,6 +34,7 @@ export function AppSidebarFooter({
   const viewerQ = useIcPerson(viewerPersonId ?? "");
   const viewer = viewerQ.data ?? null;
   const release = useRelease().data;
+  const { isAdmin } = useIsAdmin();
 
   const primaryEmail = viewer?.email ?? viewerEmail;
   const primary = (viewer ? personName(viewer) : null) ?? primaryEmail;
@@ -47,6 +49,14 @@ export function AppSidebarFooter({
           label={t("whats_new.nav_label")}
           onNavigate={onNavigate}
         />
+        {isAdmin ? (
+          <MenuEntry
+            surface="api-tokens"
+            icon={KeyRound}
+            label={t("nav.items.api_tokens")}
+            onNavigate={onNavigate}
+          />
+        ) : null}
         {showFeedback && feedback ? (
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -68,9 +78,7 @@ export function AppSidebarFooter({
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" className="cursor-default">
               <Avatar className="shrink-0">
-                <AvatarFallback>
-                  {getInitials(primary) || "?"}
-                </AvatarFallback>
+                <AvatarFallback>{getInitials(primary) || "?"}</AvatarFallback>
               </Avatar>
               <div className="flex min-w-0 flex-1 flex-col leading-tight">
                 <span className="truncate text-sm font-medium text-sidebar-foreground">
@@ -115,7 +123,10 @@ function MenuEntry({
       <SidebarMenuButton
         isActive={zone === "manage" && item === surface}
         render={
-          <Link {...linkTo({ zone: "manage", item: surface })} onClick={onNavigate} />
+          <Link
+            {...linkTo({ zone: "manage", item: surface })}
+            onClick={onNavigate}
+          />
         }
       >
         <Icon />

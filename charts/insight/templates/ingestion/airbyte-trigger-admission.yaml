@@ -1,4 +1,4 @@
-{{- if .Values.ingestion.templates.enabled }}
+{{- if and .Values.ingestion.templates.enabled .Values.clusterResources.create }}
 {{- $account := printf "%s-airbyte-trigger" (include "insight.fullname" .) }}
 {{- $resolver := printf "%s-sync-admission" (include "insight.fullname" .) }}
 {{- $policy := printf "%s.%s" $account .Release.Namespace }}
@@ -63,4 +63,37 @@ metadata:
 spec:
   policyName: {{ $policy }}
   validationActions: [Deny]
+{{- if .Values.ingestion.airbyteSync.capacityCheck.enabled }}
+{{- $leasePolicy := printf "%s-lease.%s" $account .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $leasePolicy }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [leases]
+  matchConditions:
+    - name: trigger-account
+      expression: >-
+        request.namespace == {{ .Release.Namespace | quote }} &&
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $account | quote }}
+  validations:
+    - expression: >-
+        object.metadata.name == {{ printf "%s-airbyte-capacity" (include "insight.fullname" .) | quote }}
+      message: The Airbyte pod may create only the capacity Lease.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $leasePolicy }}
+spec:
+  policyName: {{ $leasePolicy }}
+  validationActions: [Deny]
+{{- end }}
 {{- end }}

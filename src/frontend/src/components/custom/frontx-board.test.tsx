@@ -11,8 +11,9 @@ import {
   CellFrame,
   type CellAction,
   type CellActionTarget,
-  type CellFailureReport,
   type DashboardHost,
+  type DashboardRootOptions,
+  type FailureReport,
   type FrameTexts,
   type MarkPick,
 } from "@gears-frontx/frontx-dashboard-root";
@@ -38,9 +39,15 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   toast: { add: vi.fn() },
 }));
 
+interface MockRoot {
+  host: DashboardHost;
+  options: Omit<DashboardRootOptions, "host">;
+}
+
 const fx = vi.hoisted(() => ({
-  hosts: [] as DashboardHost[],
-  onFailure: undefined as ((failure: CellFailureReport) => void) | undefined,
+  drawnRoot: undefined as MockRoot | undefined,
+  refreshes: 0,
+  onFailure: undefined as ((report: FailureReport) => void) | undefined,
   cellActions: undefined as
     ((target: CellActionTarget) => readonly CellAction[]) | undefined,
   texts: undefined as { frame?: Partial<FrameTexts> } | undefined,
@@ -65,28 +72,34 @@ vi.mock("@gears-frontx/frontx-dashboard-root", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@gears-frontx/frontx-dashboard-root")
   >()),
-  DashboardRoot: class {
-    constructor({
-      host,
-      onFailure,
-    }: {
-      host: DashboardHost;
-      onFailure: (failure: CellFailureReport) => void;
-    }) {
-      fx.hosts.push(host);
-      fx.onFailure = onFailure;
+  DashboardRoot: class implements MockRoot {
+    host: DashboardHost;
+    options: Omit<DashboardRootOptions, "host">;
+    constructor({ host, ...options }: DashboardRootOptions) {
+      this.host = host;
+      this.options = options;
     }
-    reload() {}
+    refresh() {
+      fx.refreshes += 1;
+      return Promise.resolve({ ok: true });
+    }
+    release() {
+      return Promise.resolve();
+    }
   },
   Dashboard: (props: {
+    root: MockRoot;
     dashboardId: string;
     theme: string;
     variables: Record<string, string>;
     overlayContainer: HTMLElement;
+    onFailure?: (report: FailureReport) => void;
     cellActions?: (target: CellActionTarget) => readonly CellAction[];
     texts?: { frame?: Partial<FrameTexts> };
     onMarkPick?: (pick: MarkPick) => void;
   }) => {
+    fx.drawnRoot = props.root;
+    fx.onFailure = props.onFailure;
     fx.cellActions = props.cellActions;
     fx.texts = props.texts;
     fx.onMarkPick = props.onMarkPick;
@@ -165,7 +178,7 @@ async function hostOf(
     wrapper,
   });
   await screen.findByTestId("frontx-dashboard");
-  return fx.hosts.at(-1)!;
+  return fx.drawnRoot!.host;
 }
 
 const WITH_PROSE: DashboardRead = {
@@ -188,7 +201,14 @@ function actionsOf(
   widgetId: string,
   role: CellActionTarget["role"] = "cell"
 ): readonly CellAction[] {
-  return fx.cellActions?.({ dashboardId: dashboard.id, widgetId, role }) ?? [];
+  return (
+    fx.cellActions?.({
+      dashboardId: dashboard.id,
+      widgetId,
+      role,
+      state: "shown",
+    }) ?? []
+  );
 }
 
 // WORKAROUND: the React Compiler keeps a FrontX cell's actions until cellActions changes. The mocked Dashboard is not compiled, so this helper keeps them the same way.
@@ -205,7 +225,10 @@ function heldLabelsOf(
   held.set(ask, byTarget);
   const target = `${role} ${widgetId}`;
   if (!byTarget.has(target)) {
-    byTarget.set(target, ask({ dashboardId: dashboard.id, widgetId, role }));
+    byTarget.set(
+      target,
+      ask({ dashboardId: dashboard.id, widgetId, role, state: "shown" })
+    );
   }
   return byTarget.get(target)!.map((action) => action.label);
 }
@@ -306,11 +329,7 @@ describe("FrontxBoard", () => {
   });
 
   it("serves the board file followed by the widget parts", async () => {
-    render(<FrontxBoard id="board-e" read={READ} range={undefined} />, {
-      wrapper,
-    });
-    await screen.findByTestId("frontx-dashboard");
-    const host = fx.hosts.at(-1)!;
+    const host = await hostOf("board-e");
 
     const file = await host.loadFile(new AbortController().signal);
 
@@ -467,7 +486,7 @@ describe("FrontxBoard", () => {
         "This widget couldn't be loaded."
       );
       expect(fx.texts?.frame?.cannotBeShownFor).toEqual({
-        ...(request ? { request } : {}),
+        ...(request ? { request, request_refused: request } : {}),
         transform: "Couldn't draw this widget.",
         data: "Couldn't draw this widget.",
         render_widget: "Couldn't draw this widget.",
@@ -568,7 +587,7 @@ describe("FrontxBoard", () => {
         dashboardId: dashboard.id,
         widgetId: cell.widget.id,
         role: "cell",
-        mark: { row: 1, series: 0, values: ["Oct 2", 5] },
+        mark: { row: 1, series: 0 },
         answer,
       })
     );
@@ -621,7 +640,7 @@ describe("FrontxBoard", () => {
         dashboardId: dashboard.id,
         widgetId: cell.widget.id,
         role: "cell",
-        mark: { row: 0, values: ["Oct 1", 3] },
+        mark: { row: 0 },
         answer: { columns: ["bucket", "deploys"], rows: [["2026-10-01", 3]] },
       })
     );
@@ -651,7 +670,7 @@ describe("FrontxBoard", () => {
         dashboardId: dashboard.id,
         widgetId: cell.widget.id,
         role: "cell",
-        mark: { row: 0, series: 0, values: ["Oct 1", 3] },
+        mark: { row: 0, series: 0 },
       })
     );
 
@@ -664,21 +683,28 @@ describe("FrontxBoard", () => {
     const dashboard = await shownDashboard(await hostOf("board-x"));
     const [cell] = dashboard.layout.cells;
     const failure = {
+      scope: "cell",
+      kind: "transform",
       widgetType: "frontx.dashboard.widget.cartesian_chart.v1~",
       role: "larger_view",
-      reason: { kind: "transform", message: "No such key: alice@example.com" },
+      retryable: false,
+      message: "No such key: alice@example.com",
     } as const;
 
-    fx.onFailure!({
-      ...failure,
-      dashboardId: dashboard.id,
-      widgetId: cell.larger_view!.id,
-    });
-    fx.onFailure!({
-      ...failure,
-      dashboardId: "gts.frontx.dashboard.dashboard.dashboard.v1~another",
-      widgetId: "another-widget",
-    });
+    act(() =>
+      fx.onFailure!({
+        ...failure,
+        dashboardId: dashboard.id,
+        widgetId: cell.larger_view!.id,
+      })
+    );
+    act(() =>
+      fx.onFailure!({
+        ...failure,
+        dashboardId: "gts.frontx.dashboard.dashboard.dashboard.v1~another",
+        widgetId: "another-widget",
+      })
+    );
 
     const reports = vi.mocked(Sentry.captureMessage).mock.calls;
     expect(reports).toEqual([
@@ -710,6 +736,70 @@ describe("FrontxBoard", () => {
       ],
     ]);
     expect(JSON.stringify(reports)).not.toContain("alice@example.com");
+  });
+
+  it("reports a dashboard that fails to load with its kind and Insight id, and without its message", async () => {
+    const dashboard = await shownDashboard(await hostOf("board-dx"));
+
+    act(() =>
+      fx.onFailure!({
+        scope: "dashboard",
+        kind: "file",
+        dashboardId: dashboard.id,
+        message: "No such key: alice@example.com",
+      })
+    );
+
+    const reports = vi.mocked(Sentry.captureMessage).mock.calls;
+    expect(reports).toEqual([
+      [
+        `A FrontX dashboard failed: ${dashboard.id}`,
+        {
+          level: "error",
+          fingerprint: ["frontx-dashboard-failure", "file"],
+          tags: {
+            "frontx.failure_kind": "file",
+            "insight.dashboard_id": "board-dx",
+          },
+        },
+      ],
+    ]);
+    expect(JSON.stringify(reports)).not.toContain("alice@example.com");
+  });
+
+  it("keeps a drawn cell drawn while it runs again", async () => {
+    await hostOf("board-keep");
+
+    expect(fx.drawnRoot?.options).toEqual({ keepDrawing: true });
+  });
+
+  it("lets a new root read the first board at its first load, with no refresh", async () => {
+    vi.resetModules();
+    const { default: FirstBoard } =
+      await import("@/components/custom/frontx-board");
+    const before = fx.refreshes;
+
+    render(<FirstBoard id="board-first" read={READ} range="P7D" />, {
+      wrapper,
+    });
+    await screen.findByTestId("frontx-dashboard");
+
+    expect(fx.refreshes).toBe(before);
+  });
+
+  it("refreshes the root for a board with other content, and not for the same board drawn again", async () => {
+    const { rerender } = render(
+      <FrontxBoard id="board-r1" read={READ} range="P7D" />,
+      { wrapper }
+    );
+    await screen.findByTestId("frontx-dashboard");
+    const before = fx.refreshes;
+
+    rerender(<FrontxBoard id="board-r1" read={READ} range="P7D" />);
+    expect(fx.refreshes).toBe(before);
+
+    rerender(<FrontxBoard id="board-r2" read={READ} range="P7D" />);
+    await waitFor(() => expect(fx.refreshes).toBe(before + 1));
   });
 
   it("says so when the widgets do not load", async () => {
@@ -836,7 +926,7 @@ describe("FrontxBoard widget menu", () => {
       </QueryClientProvider>
     );
     await screen.findByTestId("frontx-dashboard");
-    return fx.hosts.at(-1)!;
+    return fx.drawnRoot!.host;
   }
 
   function drawAction(action: CellAction) {

@@ -77,7 +77,7 @@ bronze:
     - { $ref: ../templates/claude_team_member.yaml#/templates/claude_team_member, unique_key: member-kim-second, account: '{"uuid": "seat-kim-second", "email_address": "kim.second@example.org", "full_name": "Kim Vance"}', seat_tier: null }
 
   bronze_claude_team.claude_team_overage_spend:
-    - { $ref: ../templates/claude_team_overage.yaml#/templates/alice, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-alice, used_credits: 50,  monthly_credit_limit: 1000, seat_tier: unassigned }
+    - { $ref: ../templates/claude_team_overage.yaml#/templates/alice, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-alice, used_credits: 50,  monthly_credit_limit: 1000 }
     - { $ref: ../templates/claude_team_overage.yaml#/templates/bob,   _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-bob,   used_credits: 100, monthly_credit_limit: 1000 }
     - { $ref: ../templates/claude_team_overage.yaml#/templates/carol, _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-carol, used_credits: 150, monthly_credit_limit: 1000 }
     - { $ref: ../templates/claude_team_overage.yaml#/templates/dave,  _airbyte_extracted_at: "2026-12-10T00:00:00Z", unique_key: seat-dave,  used_credits: 200, monthly_credit_limit: 1000 }

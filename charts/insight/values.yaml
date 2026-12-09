@@ -89,6 +89,10 @@ credentials:
   # DB password on each reconcile.
   deploymentMode: helm # helm | gitops
   autoGenerate: true
+# false: the chart renders no cluster-scoped objects. Install them outside the
+# chart (README, "Cluster-scoped objects") or ingestion does not work.
+clusterResources:
+  create: true
 # ─── Global values ────────────────────────────────────────────────────────
 # Everything under `global:` is visible to all subcharts automatically.
 # IMPORTANT: bitnami charts read `global.imageRegistry` and rewrite all
@@ -234,14 +238,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.09.08.55-c013998" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.08.09.20-55ed006" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.09.08.55-c013998" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -482,6 +486,8 @@ gateway:
       # Target listener on the Gateway (e.g. https). Empty = all listeners.
       sectionName: ""
     host: ""
+    # More hostnames, e.g. "*.insight.example" for one host per tenant.
+    hosts: []
 # ─── Authenticator (OIDC login + Redis sessions + gateway-JWT mint) ─────────
 authenticator:
   replicaCount: 1
@@ -495,6 +501,17 @@ authenticator:
   # Leaf config (redis/identity/gateway_issuer/idp/redirect) is composed by the
   # umbrella into `insight-authenticator-config` (templates/secrets.yaml).
   existingSecret: "insight-authenticator-config"
+  # Host map of keycloakConfig.tenants (templates/authenticator-hosts.yaml).
+  # The chart renders it in GitOps mode too.
+  hostsConfigMap: "insight-authenticator-hosts"
+  # One entry per tenant whose clientSecretEnv is not the default. Read the
+  # value from the Secret that holds that variable for keycloakConfig:
+  #   - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+  #     valueFrom:
+  #       secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+  extraEnv: []
+  databaseName: authenticator
+  migrateEnvSecret: "insight-authenticator-migrate-env"
   # ES256 signing keys (current.pem PKCS#8). NOT auto-generated — supplied as a
   # sealed/BYO Secret with key `current.pem` (local: sealed under
   # environments/local/sealed-secrets/insight/).
@@ -511,7 +528,7 @@ authenticator:
   # OIDC upstream + browser callback, folded into insight-authenticator-config.
   # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
   oidc:
-    issuerUrl: "" # the broker realm of the bundled Keycloak, e.g. https://<host>/kc/realms/insight-broker
+    issuerUrl: "" # the tenant realm of the bundled Keycloak, e.g. https://<host>/kc/realms/<realm>
     clientId: "insight-authenticator"
     clientSecret: ""
     redirectUri: "" # browser-facing callback, through the gateway edge
@@ -555,13 +572,29 @@ authenticator:
     resolveBy: external_id
     # The identity-resolution source_type this IdP is seeded under (e.g.
     # "ms-entra") — the login-bootstrap person lookup is scoped to it. Required
-    # when resolveBy is external_id (an empty value fails config validation at
-    # boot); unread when resolveBy is email.
+    # when resolveBy is external_id and brokeredIdps is empty (an empty value
+    # fails config validation at boot); unread when resolveBy is email.
     sourceType: ""
     # id_token claim carrying the IdP's stable external user id for
     # sourceType (e.g. Entra's "oid"). Defaults to "sub". Unread when
-    # resolveBy is email.
+    # resolveBy is email or brokeredIdps is set.
     externalIdClaim: "sub"
+    # One source type per brokered IdP, for a tenant that signs in through
+    # more than one IdP (for example Entra and GitHub). Keys are the tenant
+    # UUID, then the IdP alias of that tenant's realm: each realm names its
+    # own aliases. The realm's `idp_alias` mapper stamps the alias of the
+    # login into the id_token. The login is looked up under the source type
+    # of its tenant and alias. Set it and leave sourceType empty.
+    # A login with no alias, or with a tenant and alias this map does not
+    # name, is refused. A direct Keycloak login (a user of the realm itself)
+    # has no alias, so this mode admits brokered logins only.
+    # The render fails when keycloakConfig.tenants brokers an alias this map
+    # does not name for that tenant.
+    #   brokeredIdps:
+    #     "00000000-0000-4000-8000-000000000001":
+    #       entra:  { sourceType: ms-entra, externalIdClaim: idp_sub }
+    #       github: { sourceType: github,   externalIdClaim: idp_sub }
+    brokeredIdps: {}
     # Provision a person on first successful login instead of refusing one the
     # journal has no binding for yet.
     #
@@ -648,7 +681,42 @@ keycloakConfig:
   # always contains. Local adds ',/config/*.json' for the generated realm.
   filesLocations: "/config/*.yaml"
   # Pre-created realms ConfigMap (empty = <release>-keycloak-config-realms).
+  # Set filesLocations to "" when tenants holds all the realms of the install.
   realmsConfigMap: ""
+  # One Keycloak realm per tenant (#4455). The chart renders each realm: the
+  # insight claim scope, the insight-authenticator client and the identity
+  # providers below. Each provider pins tenantId as the tenant_id claim.
+  # Keycloak serves the realm on https://<host><path of keycloak.hostname>,
+  # and the login page lists every provider of the tenant. Put each provider
+  # secret in `config` as a $(env:VAR) placeholder only.
+  # The authenticator gets one host per tenant (#4456): the Host of the
+  # sign-in selects the realm, and a token of another tenant gets no session.
+  # Put each host in gateway.route and keycloak.route (host or hosts).
+  # When this list is not empty, the Job sets no INSIGHT_TENANT_ID: an env
+  # realm file that names it fails the upgrade hook. To move a one-realm
+  # install, see "Move a one-realm install to tenants" in deploy/gitops/README.md.
+  #   - realm: acme
+  #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+  #     host: acme.insight.example
+  #     displayName: Acme
+  #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
+  #     identityProviders:
+  #       - alias: entra
+  #         displayName: Microsoft Entra ID
+  #         providerId: oidc
+  #         idpSubClaim: oid          # stamped as idp_sub; default sub, for github the profile id
+  #         trustEmail: false         # default false: true links one e-mail across providers
+  #         config:                   # Keycloak provider settings, as is
+  #           issuer: https://login.microsoftonline.com/<tid>/v2.0
+  #           # Keycloak does not read the discovery document: copy these from it.
+  #           authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+  #           tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+  #           jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+  #           useJwksUrl: "true"
+  #           validateSignature: "true"
+  #           clientId: $(env:ACME_ENTRA_CLIENT_ID)
+  #           clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+  tenants: []
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 500m, memory: 512Mi}

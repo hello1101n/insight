@@ -3,16 +3,16 @@ import { Text } from '@gears-frontx/ui-kit';
 import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
-import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { HeatmapData, HeatmapRender } from '../types';
 import { ChartShell } from '../chart/ChartShell';
 import type { ValuesTable } from '../chart/DataView';
 import { dayOf } from '../time';
 import styles from '../widgets.module.css';
 
-/** From this much of the scale up, a tile's fill is dark enough for its value to read in the foreground over it. */
+/** From this percent of the kit colour up (the floor included), a tile's fill is dark enough for its value to read in the foreground over it. */
 const STRONG_FROM = 60;
-// INVARIANT: the scale legend starts at this mix too (--heat-floor), so its low end matches the lowest tile.
+/** The percent of the kit colour the lowest value mixes; the scale legend starts at it too (--heat-floor). */
 const FLOOR_MIX = 20;
 /** The least room between two x labels of a matrix that names only every second (or third, ...) column. */
 const LABEL_SPACE = 4;
@@ -160,7 +160,7 @@ interface Tile {
  * categories; calendar mode draws one tile per day, a column per week and a row per weekday, with the
  * months above the columns. Colour is never the only signal: every tile names its place and value,
  * and the delivered values stand in a visually hidden table. With drill_down the tiles are buttons
- * that open the data view with their row picked.
+ * that open the data view with their row picked, and with drill_down host buttons that send their row to the host.
  */
 export function Heatmap({
   payload,
@@ -180,7 +180,7 @@ export function Heatmap({
 }) {
   const { render, data, value_format } = payload;
   const pick = render.drill_down === 'host' ? sendPick : undefined;
-  const label = labelProp ?? payload.title ?? texts.chart;
+  const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   // Calendar mode measures its box as it is laid out: whether it scrolls sideways, and which values fit their tiles.
   const [calendarBox, setCalendarBox] = useState<HTMLDivElement | null>(null);
   const [calendarScrolls, setCalendarScrolls] = useState(false);
@@ -269,7 +269,8 @@ export function Heatmap({
       style: mix === null ? at : ({ ...at, '--heat-mix': `${mix}%` } as CSSProperties),
     };
     const content = render.show_cell_values === true && value !== null ? <span data-heat-value="">{shown(value)}</span> : null;
-    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on, as a tile with no value does under empty_tile_drill_down false.
+    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on, as a tile with no
+    // value does under empty_tile_drill_down false.
     if (onPick && row !== null && (value !== null || render.empty_tile_drill_down !== false))
       return (
         <button key={key} type="button" {...common} className={`${common.className} ${styles.heatButton}`} onClick={() => onPick(row)}>
@@ -282,20 +283,6 @@ export function Heatmap({
       </span>
     );
   };
-
-  // The colour scale, with its ends as numbers.
-  const legend =
-    Number.isFinite(scaleMin) && Number.isFinite(scaleMax) && halfSpan >= 0 ? (
-      <div className={styles.heatLegend}>
-        <Text typography="micro" tone="muted" render={<span />}>
-          {shown(scaleMin)}
-        </Text>
-        <span className={styles.heatScale} style={{ '--heat-floor': `${FLOOR_MIX}%` } as CSSProperties} aria-hidden="true" />
-        <Text typography="micro" tone="muted" render={<span />}>
-          {shown(scaleMax)}
-        </Text>
-      </div>
-    ) : null;
 
   let draw: (onPick: ((row: number) => void) | undefined) => ReactNode;
   if (calendar) {
@@ -315,7 +302,7 @@ export function Heatmap({
       >
         <div
           className={render.show_cell_values === true ? `${styles.heatGrid} ${styles.heatCalendar} ${styles.heatValues}` : `${styles.heatGrid} ${styles.heatCalendar}`}
-          style={{ '--heat-weeks': layout.weeks, gridTemplateColumns: `var(--heat-day-label) repeat(${layout.weeks}, var(--heat-tile-inline))` } as CSSProperties}
+          style={{ '--heat-weeks': layout.weeks, gridTemplateColumns: `var(--heat-day-label) repeat(${layout.weeks}, var(--heat-tile))` } as CSSProperties}
         >
           {/* The month labels stand over the first week of each month, each as wide as the weeks up to the next one. */}
           <span aria-hidden="true" />
@@ -357,7 +344,6 @@ export function Heatmap({
             ),
           )}
         </div>
-        {legend}
       </div>
       {render.x_axis_label !== undefined ? (
         <Text typography="meta" tone="muted" render={<span />} className={`${styles.heatTitle} ${styles.heatTitleX}`}>
@@ -449,6 +435,20 @@ export function Heatmap({
     );
   }
 
+  // The colour scale, with its ends as numbers.
+  const legend =
+    Number.isFinite(scaleMin) && Number.isFinite(scaleMax) && halfSpan >= 0 ? (
+      <div className={styles.heatLegend}>
+        <Text typography="micro" tone="muted" render={<span />}>
+          {shown(scaleMin)}
+        </Text>
+        <span className={styles.heatScale} style={{ '--heat-floor': `${FLOOR_MIX}%` } as CSSProperties} aria-hidden="true" />
+        <Text typography="micro" tone="muted" render={<span />}>
+          {shown(scaleMax)}
+        </Text>
+      </div>
+    ) : null;
+
   return (
     <div className={styles.heat} role="figure" aria-label={label}>
       {render.drill_down === true || pick ? (
@@ -464,14 +464,14 @@ export function Heatmap({
           draw={(onPick) => (
             <div className={styles.heatBody}>
               {draw(onPick)}
-              {calendar ? null : legend}
+              {legend}
             </div>
           )}
         />
       ) : (
         <>
           {draw(undefined)}
-          {calendar ? null : legend}
+          {legend}
         </>
       )}
       {/* A text alternative of the delivered values, in delivered order. */}

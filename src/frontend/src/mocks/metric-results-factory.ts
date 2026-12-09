@@ -93,6 +93,7 @@ const MOCK_DIMENSION_VALUES: Record<
     { value: "docs", label: "Documentation" },
     { value: "config", label: "Configuration" },
     { value: "vendored", label: "Vendored / Generated" },
+    { value: "other", label: "Other" },
   ],
   branch_scope: [
     { value: "default", label: "Default branch" },
