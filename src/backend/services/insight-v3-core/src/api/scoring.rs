@@ -1739,9 +1739,10 @@ fn detail_json(
         .and_then(|report| report.people.iter().find(|item| item.id == person))
         .cloned()
         .unwrap_or_else(|| unscored_person(&prepared.roster, person));
-    let show_ranks = report.is_some_and(|report| report.show_ranks) && view.has_reports;
     let hidden = report.is_none()
         || crate::domain::scoring::publish::suppress_scores(assignments, person, live);
+    let header = report.filter(|_| !hidden);
+    let show_ranks = header.is_some_and(|report| report.show_ranks) && view.has_reports;
     let body = if hidden {
         json!({
             "person_id": subject.id,
@@ -1764,14 +1765,14 @@ fn detail_json(
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "formula_version": report.map(|report| &report.formula_version),
+        "formula_version": header.map(|report| &report.formula_version),
         "show_ranks": show_ranks,
         "has_reports": view.has_reports,
-        "winsor_low": report.map(|report| report.winsor_low),
-        "winsor_high": report.map(|report| report.winsor_high),
-        "scored": report.map_or(0, |report| report.scored),
-        "median": shown_optional(show_ranks, serde_json::to_value(report.and_then(|report| report.median)).unwrap_or(Value::Null)),
-        "bands": report.map(|report| report.bands.as_slice()).unwrap_or_default(),
+        "winsor_low": header.map(|report| report.winsor_low),
+        "winsor_high": header.map(|report| report.winsor_high),
+        "scored": header.map_or(0, |report| report.scored),
+        "median": shown_optional(show_ranks, serde_json::to_value(header.and_then(|report| report.median)).unwrap_or(Value::Null)),
+        "bands": header.map(|report| report.bands.as_slice()).unwrap_or_default(),
         "roles": roles_json(prepared, catalog),
         "role": selected.map(|id| role_json(id, catalog)),
         "main_role": main_role_scored(assignments, person, catalog, live, viewed),
@@ -1951,13 +1952,16 @@ fn additional_json(
         .filter_map(|row| row.role_id)
         .collect();
     roles.sort_by_key(|role| role_name(*role, catalog).to_lowercase());
+    let hidden = crate::domain::scoring::publish::suppress_scores(assignments, person, live);
+
     roles
         .into_iter()
         .map(|role| {
             let scored = viewed
                 .iter()
                 .find(|(id, _)| *id == role)
-                .and_then(|(_, report)| report.people.iter().find(|item| item.id == person));
+                .and_then(|(_, report)| report.people.iter().find(|item| item.id == person))
+                .filter(|_| !hidden);
             json!({
                 "id": role,
                 "name": role_name(role, catalog),
@@ -3509,6 +3513,51 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
         assert_eq!(unknown["context"]["resource_name"], "role", "{unknown}");
+    }
+
+    async fn an_analyst_whose_main_role_is_gone() -> (axum::Router, Uuid) {
+        let state = Arc::new(state());
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
+        let deleted = state
+            .scoring()
+            .delete_role(designer, day("2026-12-03"))
+            .await;
+        assert!(deleted.is_ok(), "{deleted:?}");
+
+        (app, analyst)
+    }
+
+    #[tokio::test]
+    async fn an_additional_role_has_no_score_once_the_main_role_is_gone() {
+        let (app, analyst) = an_analyst_whose_main_role_is_gone().await;
+
+        let (status, profile) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        let additional = &profile["additional_roles"][0];
+        assert_eq!(additional["id"], analyst.to_string(), "{profile}");
+        assert!(additional["score"].is_null(), "{profile}");
+        assert!(additional["band"].is_null(), "{profile}");
+    }
+
+    #[tokio::test]
+    async fn a_hidden_profile_has_no_formula_version_bands_or_median() {
+        let (app, analyst) = an_analyst_whose_main_role_is_gone().await;
+
+        let (status, profile) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={analyst}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+        assert!(profile["formula_version"].is_null(), "{profile}");
+        assert_eq!(profile["bands"], serde_json::json!([]), "{profile}");
+        assert!(profile["median"].is_null(), "{profile}");
     }
 
     #[tokio::test]
