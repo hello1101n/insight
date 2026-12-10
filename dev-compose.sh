@@ -2367,6 +2367,8 @@ test_stand_test_in_image() {
   local realm="$TEST_STAND_REALM_FILE"
   [[ -f "$realm" ]] && run_args+=(-v "$PWD/${realm}:/workspace/${realm}:ro")
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
+  # A personal API token makes the UI journeys sign in at /auth/token-login.
+  [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the

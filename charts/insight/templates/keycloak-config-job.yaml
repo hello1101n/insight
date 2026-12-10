@@ -46,7 +46,7 @@ spec:
         app.kubernetes.io/component: keycloak-config
     spec:
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

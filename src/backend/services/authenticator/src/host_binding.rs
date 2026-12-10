@@ -26,6 +26,13 @@ pub(crate) fn check(
     if callback_host_issuer != Some(login_issuer) {
         return Err(HostBindingDenial::OtherHost);
     }
+    check_tenant(host_tenant, token_tenant)
+}
+
+pub(crate) fn check_tenant(
+    host_tenant: Option<Uuid>,
+    token_tenant: Uuid,
+) -> Result<(), HostBindingDenial> {
     match host_tenant {
         Some(host_tenant) if host_tenant != token_tenant => Err(HostBindingDenial::OtherTenant),
         Some(_) | None => Ok(()),

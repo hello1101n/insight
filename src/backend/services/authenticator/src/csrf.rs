@@ -18,6 +18,7 @@ const EXEMPT_PATHS: &[&str] = &[
     "/auth/oauth/register",
     "/auth/oauth/token",
     "/auth/oauth/revoke",
+    "/auth/token-login",
 ];
 
 #[derive(Debug, PartialEq, Eq)]

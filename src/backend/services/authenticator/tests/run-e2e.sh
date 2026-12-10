@@ -214,7 +214,7 @@ if ! wait_ready authenticator2 "http://localhost:$AUTH2_PORT/.well-known/jwks.js
   exit 1
 fi
 
-echo "==> authenticator #3 :$AUTH3_PORT (host-keyed issuer map, ADR-0003)"
+echo "==> authenticator #3 :$AUTH3_PORT (host-keyed issuer map, ADR-0003; token sign-in on)"
 AUTH3_CONFIG="$(mktemp "${TMPDIR:-/tmp}/authenticator-e2e-cfg3.XXXXXX")"
 sed -e "s/8083/$AUTH3_PORT/g" -e "s/8093/$TOKEN3_PORT/g" \
     -e 's#/tmp/authenticator-grpc#/tmp/authenticator-e2e3-grpc#' \
@@ -229,6 +229,7 @@ APP__gears__authenticator__config__idp__external_id_claim=email \
 APP__gears__authenticator__config__idp__hosts="{\"tenant-a.example\": {\"issuer_url\": \"$ISSUER\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_ID\"}, \"tenant-b.example\": {\"issuer_url\": \"$ISSUER_B\", \"client_id\": \"insight-authenticator\", \"client_secret\": \"insight-authenticator-dev-secret\", \"tenant_id\": \"$KC_TENANT_B_ID\"}}" \
 APP__gears__authenticator__config__redirect_uri="http://localhost:$AUTH3_PORT/auth/callback" \
 APP__gears__authenticator__config__service_tokens__public_key_dir="$SVC_KEYS_DIR" \
+APP__gears__authenticator__config__token_login_enabled=true \
   ./target/release/authenticator -c "$AUTH3_CONFIG" run \
   >/tmp/authenticator-e2e-auth3.log 2>&1 &
 pids+=($!)
@@ -306,6 +307,12 @@ AUTH_BASE="http://localhost:$AUTH3_PORT" AUTH_FLAT_BASE="http://localhost:$AUTH_
   E2E_IDP_ISSUER="$ISSUER" E2E_IDP2_ISSUER="$ISSUER_B" \
   E2E_USER="$E2E_USER" \
   cargo test --release -p authenticator --test e2e_hostmap -- --ignored --nocapture
+
+echo "==> run the token sign-in loop (stand smoke on tenant realms)"
+AUTH_BASE="http://localhost:$AUTH3_PORT" AUTH_FLAT_BASE="http://localhost:$AUTH_PORT" \
+  IDENTITY_BASE="http://localhost:$IDENTITY_PORT" DATABASE_URL="$DATABASE_URL" \
+  E2E_TENANT_A="$KC_TENANT_ID" E2E_TENANT_B="$KC_TENANT_B_ID" \
+  cargo test --release -p authenticator --test e2e_token_login -- --ignored --nocapture
 
 echo "==> run the brokered login loop (one source type per brokered IdP)"
 AUTH_BASE="http://localhost:$AUTH4_PORT" AUTH_LOG=/tmp/authenticator-e2e-auth4.log \
