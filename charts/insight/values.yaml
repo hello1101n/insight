@@ -597,6 +597,10 @@ authenticator:
   # minted for that person instead of the authenticated one. Dev/demo
   # environments ONLY — MUST stay false anywhere real users log in.
   overrideEnabled: false
+  # Serve `POST /auth/token-login`: a personal API token of an admin buys a
+  # session cookie for the host of its tenant. For stand smoke tests where the
+  # tenant realm has no password form. Off: the route does not exist.
+  tokenLoginEnabled: false
 # ─── keycloak ────────────────────────────────────────────────────────────────
 # The stack's Keycloak (identity broker, ADR-0003): start, MariaDB-backed,
 # admin from a Secret; realm content via keycloakConfig only. REQUIRED: the

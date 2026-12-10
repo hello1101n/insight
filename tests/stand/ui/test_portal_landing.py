@@ -15,6 +15,7 @@ import pytest
 from insight_stand import PersonaSession
 from playwright.sync_api import Page, expect
 
+from .login import TOKEN_ENV, login_token
 from .pages.keycloak_login_page import KeycloakLoginPage
 from .pages.login_page import LoginPage
 from .pages.portal_shell import PortalShell
@@ -24,6 +25,9 @@ pytestmark = pytest.mark.reliability
 
 
 @pytest.mark.requires_seed("dev_lead")
+@pytest.mark.skipif(
+    login_token() is not None, reason=f"{TOKEN_ENV} is set: the stand has no password sign-in"
+)
 def test_signing_in_lands_in_the_portal(
     page: Page,
     session_for: Callable[[str], PersonaSession],
