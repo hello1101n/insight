@@ -177,10 +177,42 @@ def test_a_published_run_lists_roles_and_pages_records(
     )
     assert records.status_code == 200, f"status={records.status_code} {records.text[:400]}"
     page = records.json()
-    assert isinstance(page["count"], int)
-    assert isinstance(page["records"], list)
+    assert set(page) == {"records", "next_cursor"}, page
+    assert len(page["records"]) <= 5, page
     for row in page["records"]:
         assert set(row) == {"ref", "title", "date"}
+    dates = [row["date"] for row in page["records"]]
+    assert dates == sorted(dates, reverse=True), dates
+
+    broken = lead_session.client.get(
+        RECORDS,
+        params={"person": person["person_id"], "metric": metric, "cursor": "not-a-cursor"},
+    )
+    assert broken.status_code == 400, f"status={broken.status_code} {broken.text[:400]}"
+
+    if page["next_cursor"] is None:
+        return
+    following = lead_session.client.get(
+        RECORDS,
+        params={
+            "person": person["person_id"],
+            "metric": metric,
+            "limit": "5",
+            "cursor": page["next_cursor"],
+        },
+    )
+    assert following.status_code == 200, f"status={following.status_code} {following.text[:400]}"
+    assert following.json()["records"] != page["records"]
+    other_search = lead_session.client.get(
+        RECORDS,
+        params={
+            "person": person["person_id"],
+            "metric": metric,
+            "q": "example",
+            "cursor": page["next_cursor"],
+        },
+    )
+    assert other_search.status_code == 400, other_search.text[:400]
 
 
 @pytest.mark.security

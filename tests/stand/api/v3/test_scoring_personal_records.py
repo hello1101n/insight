@@ -191,6 +191,30 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
             params={"person": lead_session.person.uuid, "metric": formula_metric},
         )
         assert page.status_code == 200, page.text[:400]
+        assert set(page.json()) == {"records", "next_cursor"}, page.text[:600]
         rows = page.json()["records"]
         match = [row for row in rows if row["title"] == NOTE and row["date"] == day]
         assert match, page.text[:600]
+
+        found = lead_session.client.get(
+            RECORDS,
+            params={
+                "person": lead_session.person.uuid,
+                "metric": formula_metric,
+                "q": NOTE.upper(),
+            },
+        )
+        assert found.status_code == 200, found.text[:400]
+        titles = {row["title"] for row in found.json()["records"]}
+        assert titles == {NOTE}, found.text[:600]
+
+        nothing = lead_session.client.get(
+            RECORDS,
+            params={
+                "person": lead_session.person.uuid,
+                "metric": formula_metric,
+                "q": "no such text",
+            },
+        )
+        assert nothing.status_code == 200, nothing.text[:400]
+        assert nothing.json() == {"records": [], "next_cursor": None}, nothing.text[:600]
