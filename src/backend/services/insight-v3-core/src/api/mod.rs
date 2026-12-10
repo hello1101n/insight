@@ -134,6 +134,7 @@ pub(crate) struct AppState {
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
     preset_records: std::sync::Mutex<Vec<crate::domain::scoring::records::ScoreRecord>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
+    scoring_window_days: u32,
 }
 
 #[derive(Debug)]
@@ -251,6 +252,7 @@ impl AppState {
             preset_scores: std::sync::Mutex::new(None),
             preset_records: std::sync::Mutex::new(Vec::new()),
             scoring_today: std::sync::Mutex::new(None),
+            scoring_window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
         }
     }
 
@@ -260,6 +262,15 @@ impl AppState {
     ) -> Self {
         self.scoring = scoring;
         self
+    }
+
+    pub(crate) fn with_scoring_window_days(mut self, days: u32) -> Self {
+        self.scoring_window_days = days;
+        self
+    }
+
+    pub(crate) fn scoring_window_days(&self) -> u32 {
+        self.scoring_window_days
     }
 
     pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {

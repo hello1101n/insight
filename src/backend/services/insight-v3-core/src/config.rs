@@ -216,12 +216,14 @@ impl Default for ScoringNightlyConfig {
 #[serde(default)]
 pub(crate) struct ScoringConfig {
     pub(crate) runs_kept: u64,
+    pub(crate) window_days: u32,
 }
 
 impl Default for ScoringConfig {
     fn default() -> Self {
         Self {
             runs_kept: crate::domain::scoring::DEFAULT_RUNS_KEPT,
+            window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
         }
     }
 }
@@ -745,6 +747,9 @@ fn validate_scoring(scoring: ScoringConfig) -> Result<ScoringConfig, ConfigError
     if scoring.runs_kept == 0 {
         return Err(ConfigError::ScoringRunsKept);
     }
+    if !(1..=crate::domain::scoring::MAX_WINDOW_DAYS).contains(&scoring.window_days) {
+        return Err(ConfigError::ScoringWindowDays);
+    }
 
     Ok(scoring)
 }
@@ -886,6 +891,8 @@ pub(crate) enum ConfigError {
     AlertIntervals,
     #[error("gears.insight-v3-core.config.scoring.runs_kept must be positive")]
     ScoringRunsKept,
+    #[error("gears.insight-v3-core.config.scoring.window_days must be 1 to 365")]
+    ScoringWindowDays,
     #[error("gears.insight-v3-core.config.alerts capacity settings must be positive")]
     AlertCapacity,
     #[error(

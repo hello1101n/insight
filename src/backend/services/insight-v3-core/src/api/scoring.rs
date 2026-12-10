@@ -443,7 +443,7 @@ async fn read_run(
     caller: &Caller,
     today: chrono::NaiveDate,
 ) -> Result<RunInputs, CanonicalError> {
-    let window = crate::api::scoring_nightly::scoring_window(today);
+    let window = crate::api::scoring_nightly::scoring_window(today, state.scoring_window_days());
     let roles = run_roles(state).await?;
     let readings = cohort(state, caller, &roles, &window).await?;
     let rule = state
@@ -3650,6 +3650,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_manual_run_uses_the_configured_window_length() {
+        let state = Arc::new(
+            state()
+                .with_scoring_today(day("2026-12-03"))
+                .with_scoring_window_days(30)
+                .with_preset_scores(PresetReadings {
+                    now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
+                    prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
+                }),
+        );
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, created) =
+            send(app, "POST", "/v1/scoring/runs", Some(serde_json::json!({}))).await;
+
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["from"], "2026-11-03");
+        assert_eq!(run.document["to"], "2026-12-03");
+        assert_eq!(run.document["compare_from"], "2026-10-04");
+        assert_eq!(run.document["compare_to"], "2026-11-03");
+    }
+
+    #[tokio::test]
     async fn a_person_new_in_a_later_run_has_no_previous_score() {
         let state = state().with_preset_scores(PresetReadings {
             now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
@@ -3711,7 +3743,7 @@ mod tests {
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
-        let window = crate::api::scoring_nightly::scoring_window(day("2026-12-03"));
+        let window = crate::api::scoring_nightly::scoring_window(day("2026-12-03"), 90);
         assert_eq!(run.document["from"], window.from.as_str());
         assert_eq!(run.document["to"], window.to.as_str());
         assert_eq!(run.document["compare_from"], window.compare_from.as_str());

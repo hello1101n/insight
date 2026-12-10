@@ -942,6 +942,41 @@ fn scoring_that_keeps_no_runs_is_refused() {
 }
 
 #[test]
+fn scoring_window_is_ninety_days_by_default() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
+
+    assert_eq!(validated.scoring().window_days, 90);
+}
+
+#[test]
+fn a_scoring_window_of_zero_or_over_a_year_is_refused() {
+    for days in [0, 366] {
+        let mut config = valid_config();
+        config.scoring.window_days = days;
+
+        let Err(error) = config.validate() else {
+            panic!("a window of {days} days should be refused");
+        };
+
+        assert!(error.to_string().contains("scoring.window_days"), "{error}");
+    }
+}
+
+#[test]
+fn a_scoring_window_of_a_year_is_accepted() {
+    let mut config = valid_config();
+    config.scoring.window_days = 365;
+
+    let validated = config
+        .validate()
+        .unwrap_or_else(|error| panic!("365 days is valid: {error}"));
+
+    assert_eq!(validated.scoring().window_days, 365);
+}
+
+#[test]
 fn a_nightly_pattern_that_is_not_cron_is_refused() {
     let mut config = valid_config();
     config.scoring_nightly.pattern = "every night".to_owned();

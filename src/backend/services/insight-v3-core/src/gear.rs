@@ -107,6 +107,18 @@ async fn start_workers(
     start_scoring_nightly(config, app, cancellation.child_token()).await
 }
 
+fn with_scoring_settings(
+    app: crate::api::AppState,
+    scoring: &crate::config::ScoringConfig,
+    db: sea_orm::DatabaseConnection,
+) -> crate::api::AppState {
+    app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
+        db,
+        scoring.runs_kept,
+    )))
+    .with_scoring_window_days(scoring.window_days)
+}
+
 struct ScoringNightly(Arc<crate::api::AppState>);
 
 #[async_trait]
@@ -298,10 +310,7 @@ impl Gear for InsightV3CoreGear {
                 destinations: alerts.destinations(),
             });
         }
-        let mut app = app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
-            db_for_scoring,
-            config.scoring().runs_kept,
-        )));
+        let mut app = with_scoring_settings(app, config.scoring(), db_for_scoring);
         if !config.analytics_url().is_empty() {
             app = app.with_analytics_url(config.analytics_url().to_owned());
         }

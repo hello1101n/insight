@@ -9,8 +9,6 @@ use crate::domain::access::{Caller, PersonId};
 
 pub(crate) const SYSTEM: &str = "system";
 
-const WINDOW: Days = Days::new(90);
-
 #[derive(Debug)]
 pub(crate) struct ScoringWindow {
     pub(crate) from: String,
@@ -19,12 +17,13 @@ pub(crate) struct ScoringWindow {
     pub(crate) compare_to: String,
 }
 
-pub(crate) fn scoring_window(today: NaiveDate) -> ScoringWindow {
-    let from = today - WINDOW;
+pub(crate) fn scoring_window(today: NaiveDate, days: u32) -> ScoringWindow {
+    let window = Days::new(u64::from(days));
+    let from = today - window;
     ScoringWindow {
         from: day(from),
         to: day(today),
-        compare_from: day(from - WINDOW),
+        compare_from: day(from - window),
         compare_to: day(from),
     }
 }
@@ -53,11 +52,21 @@ mod tests {
 
     #[test]
     fn the_nightly_window_is_90_full_days_against_the_90_before() {
-        let window = scoring_window(day("2026-12-03"));
+        let window = scoring_window(day("2026-12-03"), 90);
 
         assert_eq!(window.from, "2026-09-04");
         assert_eq!(window.to, "2026-12-03");
         assert_eq!(window.compare_from, "2026-06-06");
         assert_eq!(window.compare_to, "2026-09-04");
+    }
+
+    #[test]
+    fn a_30_day_setting_gives_a_30_day_window_against_the_30_before() {
+        let window = scoring_window(day("2026-12-03"), 30);
+
+        assert_eq!(window.from, "2026-11-03");
+        assert_eq!(window.to, "2026-12-03");
+        assert_eq!(window.compare_from, "2026-10-04");
+        assert_eq!(window.compare_to, "2026-11-03");
     }
 }

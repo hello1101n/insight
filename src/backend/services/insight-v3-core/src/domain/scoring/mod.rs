@@ -25,6 +25,8 @@ pub(crate) use formula::{
 };
 
 pub(crate) const DEFAULT_RUNS_KEPT: u64 = 90;
+pub(crate) const DEFAULT_WINDOW_DAYS: u32 = 90;
+pub(crate) const MAX_WINDOW_DAYS: u32 = 365;
 
 const MAX_PILLARS: usize = 8;
 const MAX_METRICS: usize = 12;
