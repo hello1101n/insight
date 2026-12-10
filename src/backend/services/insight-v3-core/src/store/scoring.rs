@@ -277,7 +277,12 @@ impl ScoringStore for MemoryScoring {
         role_id: Option<uuid::Uuid>,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        self.lock().catalog.set_main(person_id, role_id, on)
+        let mut state = self.lock();
+        let run_published = !state.runs.is_empty();
+
+        state
+            .catalog
+            .set_main(person_id, role_id, on, run_published)
     }
 
     async fn add_additional(
@@ -550,7 +555,9 @@ impl ScoringStore for MariaScoring {
         role_id: Option<uuid::Uuid>,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        self.mutate(|catalog| catalog.set_main(person_id, role_id, on))
+        let run_published = self.latest_run().await?.is_some();
+
+        self.mutate(|catalog| catalog.set_main(person_id, role_id, on, run_published))
             .await
     }
 
@@ -1078,6 +1085,32 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn an_admin_main_role_after_the_first_run_starts_on_its_date() {
+        let store = MemoryScoring::default();
+        let ic = store
+            .create_role("IC", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .set_main("ada", Some(ic.id), day(2026, 1, 1))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .insert_run("run-1", &json!({"n": 1}), "admin")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        store
+            .set_main("bea", Some(ic.id), day(2026, 2, 1))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let rows = store.assignments().await.unwrap_or_default();
+        assert_eq!(open_main(&rows, "ada")[0].valid_from, None);
+        assert_eq!(open_main(&rows, "bea")[0].valid_from, Some(day(2026, 2, 1)));
     }
 
     #[tokio::test]

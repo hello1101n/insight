@@ -628,12 +628,12 @@ fn the_same_role_keeps_valid_from_and_a_return_opens_a_third_row() {
     };
     let first = day(2026, 1, 1);
     let later = day(2026, 3, 1);
-    let rows = apply_main_resolution(&[], &ic, first);
-    let kept = apply_main_resolution(&rows, &ic, later);
+    let rows = apply_main_resolution(&[], &ic, first, false);
+    let kept = apply_main_resolution(&rows, &ic, later, false);
     assert_eq!(open_main(&kept, "ada").len(), 1);
     assert_eq!(open_main(&kept, "ada")[0].valid_from, None);
 
-    let changed = apply_main_resolution(&kept, &manager, day(2026, 4, 1));
+    let changed = apply_main_resolution(&kept, &manager, day(2026, 4, 1), false);
     assert_eq!(changed.len(), 2);
     assert_eq!(open_main(&changed, "ada")[0].role_id, Some(MANAGER_ROLE_ID));
     assert_eq!(
@@ -641,7 +641,7 @@ fn the_same_role_keeps_valid_from_and_a_return_opens_a_third_row() {
         Some(day(2026, 4, 1))
     );
 
-    let returned = apply_main_resolution(&changed, &ic, day(2026, 5, 1));
+    let returned = apply_main_resolution(&changed, &ic, day(2026, 5, 1), false);
     let mains: Vec<_> = returned
         .iter()
         .filter(|row| row.kind == RoleKind::Main)
@@ -665,12 +665,12 @@ fn a_removal_and_a_re_entry_use_the_calculation_date() {
         role_id: None,
         source: None,
     };
-    let rows = apply_main_resolution(&[], &ic, day(2026, 1, 1));
-    let removed = apply_main_resolution(&rows, &gone, day(2026, 6, 1));
+    let rows = apply_main_resolution(&[], &ic, day(2026, 1, 1), false);
+    let removed = apply_main_resolution(&rows, &gone, day(2026, 6, 1), false);
     assert!(open_main(&removed, "ada").is_empty());
     assert_eq!(removed[0].valid_to, Some(day(2026, 6, 1)));
 
-    let back = apply_main_resolution(&removed, &ic, day(2026, 7, 2));
+    let back = apply_main_resolution(&removed, &ic, day(2026, 7, 2), false);
     assert_eq!(open_main(&back, "ada")[0].valid_from, Some(day(2026, 7, 2)));
 
     let window = day(2026, 6, 1);
@@ -864,9 +864,9 @@ fn an_admin_choice_of_the_rule_role_becomes_admin() {
         source: Some(RoleSource::Admin),
         ..by_rule.clone()
     };
-    let rows = apply_main_resolution(&[], &by_rule, day(2026, 1, 1));
+    let rows = apply_main_resolution(&[], &by_rule, day(2026, 1, 1), false);
 
-    let chosen = apply_main_resolution(&rows, &by_admin, day(2026, 2, 1));
+    let chosen = apply_main_resolution(&rows, &by_admin, day(2026, 2, 1), false);
 
     assert_eq!(chosen.len(), 1);
     assert_eq!(chosen[0].id, rows[0].id);
@@ -875,12 +875,81 @@ fn an_admin_choice_of_the_rule_role_becomes_admin() {
 
     let lead = rule(Some("job_title"), vec![case("lead", MANAGER_ROLE_ID)], None);
     let fields = HashMap::from([("ada".to_owned(), "Lead".to_owned())]);
-    let run = run_with(&lead, &chosen, &[person("ada", &[])], &[], &fields);
+    let run = run_with(&lead, &chosen, &[person("ada", &[])], &[], &fields, true);
 
     let open = open_main(&run.assignments, "ada");
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].role_id, Some(IC_ROLE_ID));
     assert_eq!(open[0].source, RoleSource::Admin);
+}
+
+#[test]
+fn a_person_new_after_the_first_run_has_no_previous_score() {
+    let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
+    let existing = [main_row("bea", Some(IC_ROLE_ID))];
+    let now = [
+        person("ada", &[(METRIC_A, 3.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
+    ];
+    let prior = [
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
+    ];
+
+    let run = run_with(&ic_for_all, &existing, &now, &prior, &HashMap::new(), true);
+
+    assert_eq!(
+        open_main(&run.assignments, "ada")[0].valid_from,
+        Some(day(2026, 7, 1))
+    );
+    assert!(!has_change(&run, "ada"));
+    assert!(has_change(&run, "bea"));
+}
+
+#[test]
+fn a_main_row_before_the_first_run_keeps_the_previous_score() {
+    let by_admin = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(IC_ROLE_ID),
+        source: Some(RoleSource::Admin),
+    };
+    let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
+    let now = [
+        person("ada", &[(METRIC_A, 3.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
+    ];
+    let prior = [
+        person("ada", &[(METRIC_A, 1.0)]),
+        person("bea", &[(METRIC_A, 1.0)]),
+    ];
+    let rows = apply_main_resolution(&[], &by_admin, day(2026, 6, 15), false);
+
+    let first = run_with(&ic_for_all, &rows, &now, &prior, &HashMap::new(), false);
+    let second = run_with(
+        &ic_for_all,
+        &first.assignments,
+        &now,
+        &prior,
+        &HashMap::new(),
+        true,
+    );
+
+    assert_eq!(open_main(&rows, "ada")[0].valid_from, None);
+    assert_eq!(open_main(&second.assignments, "ada")[0].valid_from, None);
+    assert_eq!(open_main(&second.assignments, "bea")[0].valid_from, None);
+    assert!(has_change(&first, "ada"));
+    assert!(has_change(&second, "ada"));
+    assert!(has_change(&second, "bea"));
+}
+
+fn has_change(run: &PreparedRun, person: &str) -> bool {
+    let Some(ic) = run.reports.iter().find(|role| role.role_id == IC_ROLE_ID) else {
+        panic!("the IC role has a report");
+    };
+    let Some(entry) = ic.report.people.iter().find(|entry| entry.id == person) else {
+        panic!("{person} is scored");
+    };
+    entry.change.is_some()
 }
 
 fn run_with(
@@ -889,6 +958,7 @@ fn run_with(
     now: &[InputPerson],
     prior: &[InputPerson],
     fields: &HashMap<String, String>,
+    run_published: bool,
 ) -> PreparedRun {
     let roles = [
         RoleInput {
@@ -915,6 +985,7 @@ fn run_with(
         roles: &roles,
         existing,
         on: day(2026, 7, 1),
+        run_published,
     }) else {
         panic!("the rule is valid");
     };

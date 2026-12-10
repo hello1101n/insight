@@ -111,6 +111,7 @@ impl Catalog {
         person_id: &str,
         role_id: Option<Uuid>,
         on: NaiveDate,
+        run_published: bool,
     ) -> Result<(), StoreError> {
         let person_id = person_id.trim();
         if person_id.is_empty() {
@@ -126,7 +127,7 @@ impl Catalog {
             role_id,
             source: Some(RoleSource::Admin),
         };
-        self.assignments = apply_main_resolution(&self.assignments, &resolved, on);
+        self.assignments = apply_main_resolution(&self.assignments, &resolved, on, run_published);
         Ok(())
     }
 

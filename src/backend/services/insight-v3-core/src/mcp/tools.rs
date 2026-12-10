@@ -1515,7 +1515,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_person_main_role",
-        description = "Sets one person's main role, or clears it when role_id is null. An administrator value wins over the rule and the default. The open main row closes and a new row opens. The first main row has no start date. Only an administrator can call this."
+        description = "Sets one person's main role, or clears it when role_id is null. An administrator value wins over the rule and the default. The open main row closes and a new row opens. If no scoring run was published, the first main row has no start date. Only an administrator can call this."
     )]
     async fn set_person_main_role(
         &self,

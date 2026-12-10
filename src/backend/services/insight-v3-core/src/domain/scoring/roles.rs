@@ -132,6 +132,7 @@ pub(crate) fn apply_main_resolution(
     rows: &[PersonRole],
     resolved: &ResolvedMain,
     on: NaiveDate,
+    run_published: bool,
 ) -> Vec<PersonRole> {
     let mut next = rows.to_vec();
     let open = open_main_index(&next, &resolved.person_id);
@@ -158,7 +159,11 @@ pub(crate) fn apply_main_resolution(
         role_id: resolved.role_id,
         kind: RoleKind::Main,
         source,
-        valid_from: if first { None } else { Some(on) },
+        valid_from: if first && !run_published {
+            None
+        } else {
+            Some(on)
+        },
         valid_to: None,
     });
     next

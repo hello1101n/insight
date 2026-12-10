@@ -419,6 +419,12 @@ pub(crate) async fn run_calculation_on(
         .assignments()
         .await
         .map_err(|error| store_error(&error))?;
+    let run_published = state
+        .scoring()
+        .latest_run()
+        .await
+        .map_err(|error| store_error(&error))?
+        .is_some();
     let fields = role_fields(state, &caller, &now, &rule).await?;
     let prepared =
         crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
@@ -439,6 +445,7 @@ pub(crate) async fn run_calculation_on(
             roles: &role_inputs,
             existing: &existing,
             on: today,
+            run_published,
         })
         .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))?;
     state
@@ -2895,6 +2902,49 @@ mod tests {
         assert_eq!(run.document["to"], "2026-12-03");
         assert_eq!(run.document["compare_from"], "2026-06-06");
         assert_eq!(run.document["compare_to"], "2026-09-04");
+    }
+
+    #[tokio::test]
+    async fn a_person_new_in_a_later_run_has_no_previous_score() {
+        let state = state().with_preset_scores(PresetReadings {
+            now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
+            prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
+        });
+        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(first.is_ok(), "{first:?}");
+        let state = state.with_preset_scores(PresetReadings {
+            now: vec![
+                engineer(MANAGER, 2.0),
+                engineer(REPORT, 3.0),
+                engineer(INDIRECT, 4.0),
+            ],
+            prior: vec![
+                engineer(MANAGER, 1.0),
+                engineer(REPORT, 1.0),
+                engineer(INDIRECT, 1.0),
+            ],
+        });
+
+        let later = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+
+        assert!(later.is_ok(), "{later:?}");
+        let run = latest_run(&state).await;
+        let ic = crate::domain::scoring::IC_ROLE_ID.to_string();
+        let Some(people) = run.document["reports"]
+            .as_array()
+            .and_then(|reports| reports.iter().find(|role| role["role_id"] == ic.as_str()))
+            .and_then(|role| role["report"]["people"].as_array())
+        else {
+            panic!("the IC role has a report: {}", run.document);
+        };
+        let change = |id: &str| {
+            let Some(person) = people.iter().find(|person| person["id"] == id) else {
+                panic!("{id} is scored");
+            };
+            person["change"].clone()
+        };
+        assert!(change(INDIRECT).is_null(), "{people:?}");
+        assert!(!change(REPORT).is_null(), "{people:?}");
     }
 
     #[tokio::test]

@@ -48,6 +48,7 @@ pub(crate) struct RunBuild<'a> {
     pub(crate) roles: &'a [RoleInput],
     pub(crate) existing: &'a [PersonRole],
     pub(crate) on: NaiveDate,
+    pub(crate) run_published: bool,
 }
 
 pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError> {
@@ -62,6 +63,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
     let rule = build.rule;
     let roles = build.roles;
     let existing = build.existing;
+    let run_published = build.run_published;
     let people: Vec<PersonField> = roster
         .iter()
         .map(|person| PersonField {
@@ -73,7 +75,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
     let resolved = resolve_main_roles(rule, &people, &admin)?;
     let mut assignments = existing.to_vec();
     for item in &resolved {
-        assignments = super::roles::apply_main_resolution(&assignments, item, on);
+        assignments = super::roles::apply_main_resolution(&assignments, item, on, run_published);
     }
     let fresh = fresh_pairs(&assignments, from);
     let scored = score_assigned_roles(
