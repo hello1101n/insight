@@ -1,8 +1,12 @@
+mod catalog_write;
+mod changes;
 mod maria;
 mod memory;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_tests;
 
 pub(crate) use maria::MariaScoring;
 pub(crate) use memory::MemoryScoring;
