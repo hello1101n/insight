@@ -18,6 +18,7 @@ There is still no anonymous implementation — an unauthenticated client is an
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections.abc import Sequence
@@ -25,7 +26,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from .errors import LoginNotCompletedError
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from .errors import LoginNotCompletedError, validation_problems
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import httpx
@@ -48,6 +51,15 @@ SESSION_COOKIE_NAME = "__Host-sid"
 # long suite cannot have a session expire mid-run — a whole class of flake for
 # the price of one extra login.
 DEFAULT_MAX_SESSION_AGE_S = 300.0
+
+# A stand whose tenant realm has no password form gives a personal API token of
+# an admin here instead. The authenticator then serves `TOKEN_LOGIN_PATH` and
+# opens a session for the owner of the token.
+TOKEN_ENV = "INSIGHT_STAND_LOGIN_TOKEN"
+TOKEN_LOGIN_PATH = "/auth/token-login"
+
+# Names the person a session cookie belongs to, in `user`.
+ME_PATH = "/auth/me"
 
 # Keycloak's login form posts to .../login-actions/authenticate. Matching on
 # that rather than "the first <form>" survives extra forms on the page
@@ -227,10 +239,109 @@ class LoginSession:
         self._acquired_at = 0.0
 
 
+class AuthMe(BaseModel):
+    """The slice of the `GET /auth/me` body that names the session owner."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    user: str
+
+
+def session_owner(body: str) -> str:
+    """The person id in a `GET /auth/me` body."""
+    try:
+        return AuthMe.model_validate_json(body).user
+    except ValidationError as exc:
+        raise LoginNotCompletedError(
+            f"GET {ME_PATH} answered no session owner: {validation_problems(exc)}",
+            stopped_at=ME_PATH,
+        ) from None
+
+
+def login_token() -> str | None:
+    """The token from `TOKEN_ENV`, or None when the stand signs in with a password."""
+    return (os.environ.get(TOKEN_ENV) or "").strip() or None
+
+
+@dataclass
+class TokenLoginSession:
+    """A session won at `POST /auth/token-login` with a personal API token.
+
+    For a stand whose tenant realm has no password form. No IdP page opens:
+    the authenticator checks the token and sets `__Host-sid` for its owner.
+    `person_id` is that owner, read from `/auth/me` after each login.
+    """
+
+    base_url: str
+    # repr=False: a live API token has no business in a CI log.
+    token: str = field(repr=False)
+    session_cookie_name: str = SESSION_COOKIE_NAME
+    login_path: str = TOKEN_LOGIN_PATH
+    timeout_s: float = 30.0
+    max_session_age_s: float = DEFAULT_MAX_SESSION_AGE_S
+    person_id: str | None = field(default=None, init=False)
+    _session_cookie: str | None = field(default=None, init=False, repr=False)
+    _acquired_at: float = field(default=0.0, init=False, repr=False)
+
+    def headers(self) -> dict[str, str]:
+        if self._session_cookie is None or self._is_stale():
+            self.login()
+        return {"Cookie": f"{self.session_cookie_name}={self._session_cookie}"}
+
+    def is_authenticated(self) -> bool:
+        return self._session_cookie is not None and not self._is_stale()
+
+    def _is_stale(self) -> bool:
+        return (time.monotonic() - self._acquired_at) > self.max_session_age_s
+
+    def login(self) -> None:
+        import httpx
+
+        with httpx.Client(
+            base_url=self.base_url, timeout=self.timeout_s, follow_redirects=False
+        ) as client:
+            response = client.post(
+                self.login_path, headers={"Authorization": f"Bearer {self.token}"}
+            )
+            if response.status_code != 204:
+                raise LoginNotCompletedError(
+                    f"POST {self.login_path} answered {response.status_code}, not 204: "
+                    f"{response.text[:300]}",
+                    stopped_at=str(response.url),
+                )
+            cookie = client.cookies.get(self.session_cookie_name)
+            if not cookie:
+                raise LoginNotCompletedError(
+                    f"POST {self.login_path} did not set {self.session_cookie_name!r}",
+                    stopped_at=str(response.url),
+                )
+            me = client.get(ME_PATH, headers={"Cookie": f"{self.session_cookie_name}={cookie}"})
+            if me.status_code != 200:
+                raise LoginNotCompletedError(
+                    f"GET {ME_PATH} answered {me.status_code} for a fresh token session",
+                    stopped_at=str(me.url),
+                )
+            self.person_id = session_owner(me.text)
+            self._session_cookie = cookie
+            self._acquired_at = time.monotonic()
+
+    def logout(self) -> None:
+        """Forget the session so the next `headers()` signs in again."""
+        self._session_cookie = None
+        self._acquired_at = 0.0
+
+
 __all__: Sequence[str] = (
     "CALLBACK_PATH",
     "DEFAULT_MAX_SESSION_AGE_S",
     "LOGIN_PATH",
+    "ME_PATH",
     "SESSION_COOKIE_NAME",
+    "TOKEN_ENV",
+    "TOKEN_LOGIN_PATH",
+    "AuthMe",
     "LoginSession",
+    "TokenLoginSession",
+    "login_token",
+    "session_owner",
 )

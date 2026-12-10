@@ -44,6 +44,9 @@ from insight_stand import (
     LEAD_ROLE,
     Manifest,
     Person,
+    TokenOwnerError,
+    check_token_owner,
+    login_token,
     persona_password,
     verify_realm_roles,
 )
@@ -51,7 +54,6 @@ from insight_stand.session import DEFAULT_MAX_SESSION_AGE_S
 from playwright.sync_api import Browser, BrowserContext, Page, StorageState, expect
 from pytest_playwright.pytest_playwright import CreateContextCallback
 
-from .login import login_token
 from .page_watch import USAGE_PATH, PageWatch
 from .pages.keycloak_login_page import KeycloakLoginPage
 from .pages.login_page import LoginPage
@@ -149,12 +151,10 @@ def _sign_in(page: Page, base_url: str, person: Person) -> None:
     if token:
         response = login.sign_in_with_token(token)
         assert response.status == 204, f"Token sign-in must set a session, got {response.status}"
-        owner = login.session_person_id()
-        if owner != person.uuid:
-            pytest.skip(
-                f"the login token signs in as {owner}, not as the {person.email} persona "
-                f"({person.uuid}); give the token of that persona to run this test"
-            )
+        try:
+            check_token_owner(login.session_person_id(), person)
+        except TokenOwnerError as exc:
+            pytest.skip(str(exc))
         page.goto(PortalShell.PATH, wait_until="domcontentloaded")
         return
 

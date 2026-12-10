@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from urllib.parse import urljoin
 
+from insight_stand import ME_PATH, TOKEN_LOGIN_PATH, session_owner
 from playwright.sync_api import APIResponse, Locator, Page
 
-from ..login import TOKEN_LOGIN_PATH, password_form_url
+from ..login import password_form_url
 
 
 class LoginPage:
@@ -42,8 +43,8 @@ class LoginPage:
 
     def session_person_id(self) -> str:
         """The person the session cookie of this browser context belongs to."""
-        response = self.page.request.get("/auth/me")
+        response = self.page.request.get(ME_PATH)
         assert response.status == 200, (
-            f"/auth/me must answer a fresh session, got {response.status}"
+            f"{ME_PATH} must answer a fresh session, got {response.status}"
         )
-        return str(response.json()["user"])
+        return session_owner(response.text())
