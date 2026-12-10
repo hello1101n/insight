@@ -10,8 +10,7 @@ range.
 
 The seeded rule gives every person the main role IC. The second test assigns
 two additional roles and clears one main role through the administrator tools,
-then checks the buttons and the "Not scored" page in the browser. It puts the
-role rows back and deletes the role it created.
+then checks the buttons and the "Not scored" page in the browser.
 """
 
 from __future__ import annotations

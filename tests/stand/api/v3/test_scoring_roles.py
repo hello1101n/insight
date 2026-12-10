@@ -10,8 +10,7 @@
 
 The tools are the only administrator path for a person's roles. The test takes
 the same OAuth token a person grants in the browser, then reads the score
-through the gateway. Each test puts back the role rows it changes and the roles
-it creates, then publishes a run.
+through the gateway.
 """
 
 from __future__ import annotations

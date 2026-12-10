@@ -9,8 +9,7 @@
 
 The row is synthetic. The read goes through the same personal-record query the
 score uses. A preset ledger is empty on this stack, so a matching row means the
-query ran. The test then puts the formula back, takes the metric away, and
-removes the dataset with its table.
+query ran.
 """
 
 from __future__ import annotations
