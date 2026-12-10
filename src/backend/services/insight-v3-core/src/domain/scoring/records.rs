@@ -1,9 +1,8 @@
-use base64::Engine as _;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::drilldown::{CursorError, fingerprint};
+use crate::domain::drilldown::{CursorError, Sealed, fingerprint, open, seal};
 
 const CURSOR_VERSION: u8 = 1;
 
@@ -37,6 +36,12 @@ struct Resume {
     version: u8,
     fingerprint: String,
     offset: usize,
+}
+
+impl Sealed for Resume {
+    fn version(&self) -> u8 {
+        self.version
+    }
 }
 
 pub(crate) struct RecordQuery<'a> {
@@ -122,25 +127,16 @@ fn bind(asked: &RecordQuery<'_>, needle: &str) -> String {
     ))
 }
 
-fn seal(fingerprint: &str, offset: usize) -> String {
-    let resume = Resume {
+fn seal_offset(fingerprint: &str, offset: usize) -> String {
+    seal(&Resume {
         version: CURSOR_VERSION,
         fingerprint: fingerprint.to_owned(),
         offset,
-    };
-    let bytes = serde_json::to_vec(&resume).unwrap_or_default();
-
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    })
 }
 
-fn open(written: &str, fingerprint: &str) -> Result<usize, CursorError> {
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(written)
-        .map_err(|_| CursorError::Malformed)?;
-    let resume: Resume = serde_json::from_slice(&bytes).map_err(|_| CursorError::Malformed)?;
-    if resume.version != CURSOR_VERSION {
-        return Err(CursorError::Version);
-    }
+fn open_offset(written: &str, fingerprint: &str) -> Result<usize, CursorError> {
+    let resume: Resume = open(written, CURSOR_VERSION)?;
     if resume.fingerprint != fingerprint {
         return Err(CursorError::Selection);
     }
@@ -156,7 +152,7 @@ pub(crate) fn page_records(
     let bound = bind(asked, &needle);
     let start = asked
         .cursor
-        .map(|written| open(written, &bound))
+        .map(|written| open_offset(written, &bound))
         .transpose()?
         .unwrap_or(0);
 
@@ -179,7 +175,7 @@ pub(crate) fn page_records(
 
     let start = start.min(matched.len());
     let end = start.saturating_add(asked.limit.max(1)).min(matched.len());
-    let next = (end < matched.len()).then(|| seal(&bound, end));
+    let next = (end < matched.len()).then(|| seal_offset(&bound, end));
     let kept: Vec<ScoreRecord> = matched[start..end]
         .iter()
         .map(|record| (*record).clone())

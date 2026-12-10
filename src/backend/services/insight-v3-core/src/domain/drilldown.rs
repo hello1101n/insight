@@ -20,7 +20,7 @@ use super::query::time_window::{Grain, Window, WindowRequest};
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 
-pub(crate) use cursor::{CursorError, fingerprint};
+pub(crate) use cursor::{CursorError, Sealed, fingerprint, open, seal};
 pub(crate) use point::{Point, PointError};
 pub(crate) use records::Records;
 
