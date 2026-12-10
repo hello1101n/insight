@@ -1,0 +1,128 @@
+"""`/api/v3/v1/scoring` — one published score for each role.
+
+    GET  /v1/scoring          200 after a run · 404 before one · 403 for a hidden person
+    GET  /v1/scoring/config   200 for a signed-in caller
+    PUT  /v1/scoring/config   403 for a caller who is not an administrator
+    POST /v1/scoring/runs     200 for an administrator · 400 when the body names a window · 403 otherwise
+    GET  /v1/scoring/records  200 for a visible person · 403 for a person in another tenant
+
+The run has no caller-chosen window. The records page reads the same window the
+score used. A caller who cannot see the person gets no rows.
+"""
+
+from __future__ import annotations
+
+import pytest
+from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
+
+pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead")
+
+SCORING = v3_path("/v1/scoring")
+CONFIG = v3_path("/v1/scoring/config")
+RUNS = v3_path("/v1/scoring/runs")
+RECORDS = v3_path("/v1/scoring/records")
+
+
+def _slow(session: PersonaSession) -> ApiClient:
+    """A scoring run reads every built-in metric. The default client stops too soon."""
+    return ApiClient(
+        base_url=session.client.base_url,
+        session=session.client.session,
+        timeout_s=180.0,
+    )
+
+
+def _publish(admin: PersonaSession) -> None:
+    response = _slow(admin).post(RUNS, json_body={})
+    assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
+
+
+@pytest.mark.security
+def test_a_member_cannot_publish_a_run_or_save_a_formula(lead_session: PersonaSession) -> None:
+    refused = lead_session.client.post(RUNS, json_body={})
+    assert refused.status_code == 403, f"status={refused.status_code} {refused.text[:300]}"
+    # An empty object never reaches the administrator check. The saved formula
+    # does, and a caller who is not an administrator is refused.
+    current = lead_session.client.get(CONFIG)
+    assert current.status_code == 200, f"status={current.status_code} {current.text[:300]}"
+    saved = lead_session.client.put(CONFIG, json_body=current.json()["config"])
+    assert saved.status_code == 403, f"status={saved.status_code} {saved.text[:300]}"
+
+
+@pytest.mark.reliability
+def test_an_administrator_saves_the_current_formula(admin_operator_session: PersonaSession) -> None:
+    current = admin_operator_session.client.get(CONFIG)
+    assert current.status_code == 200, f"status={current.status_code} {current.text[:300]}"
+    saved = admin_operator_session.client.put(CONFIG, json_body=current.json()["config"])
+    assert saved.status_code == 200, f"status={saved.status_code} {saved.text[:300]}"
+    assert "version" in saved.json()
+
+
+@pytest.mark.reliability
+def test_a_run_refuses_a_window(admin_operator_session: PersonaSession) -> None:
+    response = admin_operator_session.client.post(
+        RUNS,
+        json_body={"from": "2026-06-06", "to": "2026-07-06"},
+    )
+    assert response.status_code == 400, f"status={response.status_code} {response.text[:300]}"
+
+
+@pytest.mark.reliability
+def test_a_published_run_lists_roles_and_pages_records(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+
+    config = lead_session.client.get(CONFIG)
+    assert config.status_code == 200, f"status={config.status_code} {config.text[:300]}"
+    assert "config" in config.json()
+
+    listing = lead_session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
+    body = listing.json()
+    names = [role["name"] for role in body["roles"]]
+    assert "IC" in names, body["roles"]
+    assert "Manager" in names, body["roles"]
+    assert body["pillars"] == []
+    assert body["people"], "the published run has nobody the caller can see"
+
+    person = body["people"][0]
+    detail = lead_session.client.get(SCORING, params={"person": person["person_id"]})
+    assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
+    viewed = detail.json()
+    assert viewed["main_role"]["name"] == "IC"
+    metric = viewed["person"]["pillars"][0]["metrics"][0]["metric_id"]
+
+    records = lead_session.client.get(
+        RECORDS,
+        params={"person": person["person_id"], "metric": metric, "limit": "5"},
+    )
+    assert records.status_code == 200, f"status={records.status_code} {records.text[:400]}"
+    page = records.json()
+    assert isinstance(page["count"], int)
+    assert isinstance(page["records"], list)
+    for row in page["records"]:
+        assert set(row) == {"ref", "title", "date"}
+
+
+@pytest.mark.security
+def test_another_tenant_cannot_read_the_records(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+    other_tenant_session: PersonaSession,
+    stand_manifest: Manifest,
+) -> None:
+    _publish(admin_operator_session)
+    listing = lead_session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:300]}"
+    person = listing.json()["people"][0]["person_id"]
+    detail = lead_session.client.get(SCORING, params={"person": person})
+    metric = detail.json()["person"]["pillars"][0]["metrics"][0]["metric_id"]
+
+    hidden = other_tenant_session.client.get(
+        RECORDS,
+        params={"person": person, "metric": metric},
+    )
+    assert hidden.status_code == 403, f"status={hidden.status_code} {hidden.text[:300]}"
+    assert stand_manifest.fixture("other_tenant_lead").uuid != person
