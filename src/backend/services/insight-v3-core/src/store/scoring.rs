@@ -55,6 +55,13 @@ impl EncodedRun {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NewRun<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) document: &'a EncodedRun,
+    pub(crate) by: &'a str,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StoredRun {
     pub(crate) id: String,
@@ -80,8 +87,15 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     ) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError>;
+    #[cfg(test)]
     async fn insert_run(&self, id: &str, document: &EncodedRun, by: &str)
     -> Result<(), StoreError>;
+    async fn publish_run(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+        run: NewRun<'_>,
+    ) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
     async fn has_run(&self) -> Result<bool, StoreError>;
     async fn delete_role(
@@ -135,6 +149,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         &self,
         rows: Vec<crate::domain::scoring::roles::PersonRole>,
     ) -> Result<(), StoreError>;
+    #[cfg(test)]
     async fn apply_resolutions(
         &self,
         resolved: &[crate::domain::scoring::roles::ResolvedMain],

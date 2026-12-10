@@ -3,13 +3,37 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{ConfigMeta, EncodedRun, ScoringStore, StoreError, StoredConfig, StoredRun};
+use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRun};
 
 #[derive(Debug, Default)]
 pub(super) struct MemoryState {
     configs: Vec<StoredConfig>,
     pub(super) runs: Vec<StoredRun>,
     catalog: crate::store::scoring_catalog::Catalog,
+}
+
+impl MemoryState {
+    fn keep_run(&mut self, run: StoredRun, runs_kept: u64) {
+        self.runs.push(run);
+
+        let kept = usize::try_from(runs_kept).unwrap_or(usize::MAX);
+        let excess = self.runs.len().saturating_sub(kept);
+        self.runs.drain(..excess);
+    }
+}
+
+fn stored_run(run: NewRun<'_>) -> Result<StoredRun, StoreError> {
+    let document = serde_json::from_str(run.document.as_str()).map_err(|error| {
+        tracing::error!(%error, "a scoring run is not json");
+        StoreError::Failed
+    })?;
+
+    Ok(StoredRun {
+        id: run.id.to_owned(),
+        document,
+        created_by: run.by.to_owned(),
+        created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
+    })
 }
 
 #[derive(Debug)]
@@ -121,28 +145,31 @@ impl ScoringStore for MemoryScoring {
         Ok(listed)
     }
 
+    #[cfg(test)]
     async fn insert_run(
         &self,
         id: &str,
-        document: &EncodedRun,
+        document: &super::EncodedRun,
         by: &str,
     ) -> Result<(), StoreError> {
-        let document = serde_json::from_str(document.as_str()).map_err(|error| {
-            tracing::error!(%error, "a scoring run is not json");
-            StoreError::Failed
-        })?;
+        let run = stored_run(NewRun { id, document, by })?;
+
+        self.lock().keep_run(run, self.runs_kept);
+        Ok(())
+    }
+
+    async fn publish_run(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+        run: NewRun<'_>,
+    ) -> Result<(), StoreError> {
+        let run = stored_run(run)?;
 
         let mut state = self.lock();
-        state.runs.push(StoredRun {
-            id: id.to_owned(),
-            document,
-            created_by: by.to_owned(),
-            created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
-        });
-
-        let kept = usize::try_from(self.runs_kept).unwrap_or(usize::MAX);
-        let excess = state.runs.len().saturating_sub(kept);
-        state.runs.drain(..excess);
+        let run_published = !state.runs.is_empty();
+        state.catalog.apply_resolutions(resolved, on, run_published);
+        state.keep_run(run, self.runs_kept);
         Ok(())
     }
 
@@ -250,6 +277,7 @@ impl ScoringStore for MemoryScoring {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn apply_resolutions(
         &self,
         resolved: &[crate::domain::scoring::roles::ResolvedMain],

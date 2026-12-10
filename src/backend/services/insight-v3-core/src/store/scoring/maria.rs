@@ -6,7 +6,7 @@ use sea_orm::{
 };
 use serde_json::Value;
 
-use super::{ConfigMeta, EncodedRun, ScoringStore, StoreError, StoredConfig, StoredRun};
+use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRun};
 
 const TRIM_RUNS: &str = "DELETE FROM scoring_role_run WHERE id NOT IN (SELECT id FROM (SELECT id FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
 
@@ -175,30 +175,35 @@ impl ScoringStore for MariaScoring {
             .collect()
     }
 
+    #[cfg(test)]
     async fn insert_run(
         &self,
         id: &str,
-        document: &EncodedRun,
+        document: &super::EncodedRun,
         by: &str,
     ) -> Result<(), StoreError> {
         let transaction = self.db.begin().await.map_err(failed)?;
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::MySql,
-                "INSERT INTO scoring_role_run (id, document, created_by, created_at)
-                 VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
-                [id.into(), document.as_str().into(), by.into()],
-            ))
-            .await
-            .map_err(failed)?;
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::MySql,
-                TRIM_RUNS,
-                [self.runs_kept.into()],
-            ))
-            .await
-            .map_err(failed)?;
+
+        self.store_run(&transaction, NewRun { id, document, by })
+            .await?;
+        transaction.commit().await.map_err(failed)?;
+        Ok(())
+    }
+
+    async fn publish_run(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+        run: NewRun<'_>,
+    ) -> Result<(), StoreError> {
+        let transaction = self.db.begin().await.map_err(failed)?;
+
+        change_catalog(&transaction, |catalog, run_published| {
+            catalog.apply_resolutions(resolved, on, run_published);
+            Ok(())
+        })
+        .await?;
+        self.store_run(&transaction, run).await?;
         transaction.commit().await.map_err(failed)?;
         Ok(())
     }
@@ -323,6 +328,7 @@ impl ScoringStore for MariaScoring {
         .await
     }
 
+    #[cfg(test)]
     async fn apply_resolutions(
         &self,
         resolved: &[crate::domain::scoring::roles::ResolvedMain],
@@ -349,16 +355,48 @@ impl MariaScoring {
         change: impl FnOnce(&mut crate::store::scoring_catalog::Catalog, bool) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let transaction = self.db.begin().await.map_err(failed)?;
-        lock_rows(&transaction).await?;
-        let run_published = run_exists(&transaction).await?;
-        let mut catalog = load_catalog(&transaction).await?;
 
-        let result = change(&mut catalog, run_published)?;
-
-        save_catalog(&transaction, &catalog).await?;
+        let result = change_catalog(&transaction, change).await?;
         transaction.commit().await.map_err(failed)?;
         Ok(result)
     }
+
+    async fn store_run(
+        &self,
+        conn: &impl ConnectionTrait,
+        run: NewRun<'_>,
+    ) -> Result<(), StoreError> {
+        conn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "INSERT INTO scoring_role_run (id, document, created_by, created_at)
+             VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
+            [run.id.into(), run.document.as_str().into(), run.by.into()],
+        ))
+        .await
+        .map_err(failed)?;
+        conn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            TRIM_RUNS,
+            [self.runs_kept.into()],
+        ))
+        .await
+        .map_err(failed)?;
+        Ok(())
+    }
+}
+
+async fn change_catalog<T>(
+    conn: &impl ConnectionTrait,
+    change: impl FnOnce(&mut crate::store::scoring_catalog::Catalog, bool) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    lock_rows(conn).await?;
+    let run_published = run_exists(conn).await?;
+    let mut catalog = load_catalog(conn).await?;
+
+    let result = change(&mut catalog, run_published)?;
+
+    save_catalog(conn, &catalog).await?;
+    Ok(result)
 }
 
 fn config_of(row: ConfigRow) -> Result<StoredConfig, StoreError> {

@@ -514,15 +514,14 @@ async fn publish_run(
         ScoringApiError::internal()
     })??;
 
+    let run = crate::store::scoring::NewRun {
+        id: &id,
+        document: &document,
+        by,
+    };
     state
         .scoring()
-        .apply_resolutions(&planned.resolutions, today)
-        .await
-        .map_err(|error| store_error(&error))?;
-
-    state
-        .scoring()
-        .insert_run(&id, &document, by)
+        .publish_run(&planned.resolutions, today, run)
         .await
         .map_err(|error| store_error(&error))?;
 
@@ -4087,11 +4086,14 @@ mod tests {
     mod mariadb {
         use std::sync::Arc;
 
+        use uuid::Uuid;
+
         use super::{
             a_pinned_rule_role_sent_back_to_the_rule, a_role_deleted_while_the_run_waits,
-            an_admin_change_while_the_run_waits, state,
+            an_admin_change_while_the_run_waits, day, readings_of, state,
         };
         use crate::api::AppState;
+        use crate::domain::access::{Caller, PersonId};
         use crate::store::scoring::MariaScoring;
 
         async fn on_mariadb() -> Option<AppState> {
@@ -4118,6 +4120,47 @@ mod tests {
             let _turn = crate::live_mariadb::TURN.lock().await;
 
             a_role_deleted_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_that_is_not_stored_changes_no_role_row() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+            let today = day("2026-12-03");
+            let person = Uuid::now_v7().to_string();
+            let state = state.with_preset_scores(readings_of(&[&person]));
+            let scoring = state.scoring();
+            let given = scoring
+                .create_role(&crate::live_mariadb::unique("Role"), None)
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            let mut rule = scoring
+                .rule()
+                .await
+                .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+            rule.default_role_id = Some(given.id);
+            scoring
+                .save_rule(&rule)
+                .await
+                .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+            let system = Caller::administrator(PersonId::new(Uuid::nil()));
+            let inputs = super::super::read_run(&state, &system, today)
+                .await
+                .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+            let longer_than_the_column = "a".repeat(37);
+
+            let published =
+                super::super::publish_run(&state, inputs, &longer_than_the_column, today).await;
+
+            assert!(published.is_err(), "{published:?}");
+            let rows = scoring
+                .assignments()
+                .await
+                .unwrap_or_else(|error| panic!("the rows load: {error}"));
+            let held: Vec<_> = rows.iter().filter(|row| row.person_id == person).collect();
+            assert!(held.is_empty(), "{held:?}");
         }
 
         #[tokio::test]
