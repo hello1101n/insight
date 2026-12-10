@@ -104,5 +104,6 @@ spec:
               echo "ClickHouse reachable."
               bash /ingestion/scripts/create-databases.sh
           env:
-            {{- include "insight.clickhouse.ddlEnv" (dict "root" . "bootstrap" (include "insight.clickhouse.syncPasswordNeedsBootstrap" .)) | nindent 12 }}
+            {{- $serviceSecret := ternary (include "insight.clickhouse.serviceUsersBootstrapSecret" .) "" .Values.credentials.autoGenerate }}
+            {{- include "insight.clickhouse.ddlEnv" (dict "root" . "bootstrap" (include "insight.clickhouse.syncPasswordNeedsBootstrap" .) "serviceSecret" $serviceSecret "preUpgrade" true) | nindent 12 }}
 {{- end }}

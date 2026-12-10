@@ -3,6 +3,10 @@
   value: "true"
 - name: AIRBYTE_CAPACITY_LEASE
   value: {{ printf "%s-airbyte-capacity" (include "insight.fullname" .) | quote }}
+{{- $leaseLabels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "insight" }}
+{{- $leaseAnnotations := dict "meta.helm.sh/release-name" .Release.Name "meta.helm.sh/release-namespace" .Release.Namespace }}
+- name: AIRBYTE_CAPACITY_LEASE_METADATA
+  value: {{ dict "labels" $leaseLabels "annotations" $leaseAnnotations | toJson | quote }}
 - name: AIRBYTE_CAPACITY_NAMESPACES
   value: {{ include "insight.airbyteCapacity.namespaces" . | quote }}
 - name: AIRBYTE_CAPACITY_SETTINGS
@@ -56,7 +60,14 @@ spec:
         parameters:
           {{- include "insight.syncResources.input" . | nindent 10 }}
           - name: connection_name
+          - name: sync_dedup
+            default: "false"
           - name: airbyte_url
+      outputs:
+        parameters:
+          - name: sync_admission
+            valueFrom:
+              parameter: {{ `"{{steps.resolve-connection-by-name.outputs.parameters.sync_admission}}"` }}
       steps:
         - - name: resolve-connection-by-name
             template: resolve-connection-by-name
@@ -64,10 +75,13 @@ spec:
               parameters:
                 - name: connection_name
                   value: {{ `"{{inputs.parameters.connection_name}}"` }}
+                - name: sync_dedup
+                  value: {{ `"{{inputs.parameters.sync_dedup}}"` }}
                 - name: airbyte_url
                   value: {{ `"{{inputs.parameters.airbyte_url}}"` }}
         - - name: sync
             template: sync
+            when: {{ `"'{{steps.resolve-connection-by-name.outputs.parameters.sync_admission}}' == 'admitted'"` }}
             arguments:
               parameters:
                 {{- include "insight.syncResources.argument" . | nindent 16 }}
@@ -77,6 +91,7 @@ spec:
                   value: {{ `"{{inputs.parameters.airbyte_url}}"` }}
 
     - name: resolve-connection-by-name
+      serviceAccountName: {{ include "insight.fullname" . }}-sync-admission
       retryStrategy:
         limit: 3
         retryPolicy: OnError
@@ -87,12 +102,16 @@ spec:
       inputs:
         parameters:
           - name: connection_name
+          - name: sync_dedup
           - name: airbyte_url
       outputs:
         parameters:
           - name: connection_id
             valueFrom:
               path: /tmp/connection_id.txt
+          - name: sync_admission
+            valueFrom:
+              path: /tmp/sync_admission.txt
       script:
         image: {{ required "ingestion.toolboxImage is required when ingestion.templates.enabled=true" .Values.ingestion.toolboxImage | quote }}
         command: [bash]
@@ -112,12 +131,29 @@ spec:
             value: {{ default "instance-admin-client-id" .Values.airbyte.authSecret.clientIdKey | quote }}
           - name: AIRBYTE_CLIENT_SECRET_KEY
             value: {{ default "instance-admin-client-secret" .Values.airbyte.authSecret.clientSecretKey | quote }}
+          - name: SYNC_DEDUP
+            value: {{ `"{{inputs.parameters.sync_dedup}}"` }}
+          - name: WORKFLOW_NAMESPACE
+            value: {{ .Release.Namespace | quote }}
+          - name: WORKFLOW_NAME
+            value: {{ `"{{workflow.name}}"` }}
+          - name: WORKFLOW_UID
+            value: {{ `"{{workflow.uid}}"` }}
           - name: CONNECTION_NAME
             value: {{ `"{{inputs.parameters.connection_name}}"` }}
           - name: CONNECTORS_DIR
             value: "/ingestion/connectors"
         source: |
           set -euo pipefail
+          admission=admitted
+          if [[ "$SYNC_DEDUP" == true ]]; then
+            admission="$(python3 /ingestion/scripts/sync_admission.py)"
+          fi
+          printf '%s' "$admission" > /tmp/sync_admission.txt
+          if [[ "$admission" == coalesced ]]; then
+            : > /tmp/connection_id.txt
+            exit 0
+          fi
           source /ingestion/reconcile-connectors/lib/airbyte.sh
           source /ingestion/reconcile-connectors/lib/argo.sh
           name="$CONNECTION_NAME"

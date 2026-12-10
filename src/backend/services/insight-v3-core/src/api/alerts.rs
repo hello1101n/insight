@@ -12,6 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::alerts::condition::{ConditionShape, Witness};
 use crate::domain::alerts::rule::{AlertRule, AlertSummary, Notification};
@@ -216,7 +217,7 @@ pub(crate) fn witness_response(witness: &Witness) -> WitnessResponse {
         matched: witness.matched,
         answered: witness.answered,
         columns: witness.columns.clone(),
-        rows: witness.rows.clone(),
+        rows: witness.rows.as_slice().to_vec(),
     }
 }
 
@@ -346,7 +347,7 @@ fn list_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts")
         .operation_id("insight_v3_core.alerts.list")
         .summary("List alerts, or the ones matching ?q=")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(query_param(
             "q",
@@ -361,6 +362,7 @@ fn list_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of alerts, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -372,7 +374,7 @@ fn create_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts")
         .operation_id("insight_v3_core.alerts.create")
         .summary("Create an alert")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<RuleDraft>(openapi, "The rule")
         .json_response_with_schema::<RuleResponse>(
@@ -381,6 +383,7 @@ fn create_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule as stored, with its id",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_409(openapi)
         .error_500(openapi)
@@ -393,12 +396,13 @@ fn put_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::put("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.replace")
         .summary("Replace an alert at its expected revision")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .json_request::<RuleDraft>(openapi, "The rule")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -412,7 +416,7 @@ fn get_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.get")
         .summary("Read an alert and what its latest check found")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .json_response_with_schema::<RuleResponse>(
@@ -421,6 +425,7 @@ fn get_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The rule and its state",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -433,11 +438,12 @@ fn delete_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::delete("/v1/alerts/{id}")
         .operation_id("insight_v3_core.alerts.delete")
         .summary("Remove an alert, its schedule and its notifications")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .no_content_response(StatusCode::NO_CONTENT, "Alert removed")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -450,12 +456,13 @@ fn enable_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/{id}/enable")
         .operation_id("insight_v3_core.alerts.enable")
         .summary("Turn an alert's checks on")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -469,12 +476,13 @@ fn disable_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/{id}/disable")
         .operation_id("insight_v3_core.alerts.disable")
         .summary("Turn an alert's checks off and withdraw what it has not sent")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .json_request::<EnabledRequest>(openapi, "The revision this expects to change")
         .json_response_with_schema::<RuleResponse>(openapi, StatusCode::OK, "The rule as stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -490,7 +498,7 @@ fn notifications_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alerts/{id}/notifications")
         .operation_id("insight_v3_core.alerts.notifications")
         .summary("The notifications an alert's checks have owed, newest first")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param())
         .param(limit)
@@ -501,6 +509,7 @@ fn notifications_route(openapi: &dyn OpenApiRegistry) -> Router {
             "One page of notifications",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -513,13 +522,14 @@ fn destinations_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::get("/v1/alert-destinations")
         .operation_id("insight_v3_core.alerts.destinations")
         .summary("The destinations an alert may send to")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response_with_schema::<DestinationsResponse>(
             openapi,
             StatusCode::OK,
             "Every configured destination, by name",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .handler(list_destinations)
@@ -530,7 +540,7 @@ fn preview_route(openapi: &dyn OpenApiRegistry) -> Router {
     OperationBuilder::post("/v1/alerts/preview")
         .operation_id("insight_v3_core.alerts.preview")
         .summary("What a check of a metric, window and condition would find now")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<PreviewDraft>(openapi, "The metric, window and condition")
         .json_response_with_schema::<PreviewResponse>(
@@ -539,6 +549,7 @@ fn preview_route(openapi: &dyn OpenApiRegistry) -> Router {
             "The outcome and the rows judged; nothing is recorded",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_429(openapi)
         .error_500(openapi)

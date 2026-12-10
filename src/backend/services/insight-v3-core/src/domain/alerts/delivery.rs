@@ -43,14 +43,14 @@ impl Message {
             .into_iter()
             .chain(notification.context_columns.iter().map(String::as_str))
             .collect();
-        let rows = (!witness.rows.is_empty()).then(|| line(&rows_seen(witness, &read)));
-        let checked = format!("Checked {}.", stamp(notification.evaluated_at));
+        let rows = (!witness.rows.as_slice().is_empty()).then(|| line(&rows_seen(witness, &read)));
+        let checked = line(&format!("Checked {}.", stamp(notification.evaluated_at)));
         let parts = Parts {
-            heading: &heading,
-            met: &met,
-            counted: counted.as_deref(),
-            rows: rows.as_deref(),
-            checked: &checked,
+            heading,
+            met,
+            counted,
+            rows,
+            checked,
         };
 
         Self {
@@ -65,22 +65,22 @@ impl Message {
     }
 }
 
-struct Parts<'a> {
-    heading: &'a str,
-    met: &'a str,
-    counted: Option<&'a str>,
-    rows: Option<&'a str>,
-    checked: &'a str,
+struct Parts {
+    heading: Line,
+    met: Line,
+    counted: Option<Line>,
+    rows: Option<Line>,
+    checked: Line,
 }
 
-impl Parts<'_> {
+impl Parts {
     fn joined(&self, plain: impl Fn(&str) -> String, rows: impl Fn(&str) -> String) -> String {
         [
-            Some(plain(self.heading)),
-            Some(plain(self.met)),
-            self.counted.map(&plain),
-            self.rows.map(rows),
-            Some(plain(self.checked)),
+            Some(plain(&self.heading.0)),
+            Some(plain(&self.met.0)),
+            self.counted.as_ref().map(|counted| plain(&counted.0)),
+            self.rows.as_ref().map(|seen| rows(&seen.0)),
+            Some(plain(&self.checked.0)),
         ]
         .into_iter()
         .flatten()
@@ -110,8 +110,11 @@ fn matched(witness: &Witness) -> String {
     format!("{} of {} {rows}", witness.matched, witness.answered)
 }
 
-fn line(text: &str) -> String {
-    cut(&single_line(text), MAX_LINE_CHARS)
+#[derive(Debug)]
+struct Line(String);
+
+fn line(text: &str) -> Line {
+    Line(cut(&single_line(text), MAX_LINE_CHARS))
 }
 
 fn single_line(text: &str) -> String {
@@ -139,6 +142,7 @@ fn cut(text: &str, chars: usize) -> String {
 fn rows_seen(witness: &Witness, read: &[&str]) -> String {
     let rows: Vec<String> = witness
         .rows
+        .as_slice()
         .iter()
         .map(|row| {
             let mut groups = Vec::new();
@@ -239,7 +243,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::domain::alerts::condition::Condition;
+    use crate::domain::alerts::condition::{Condition, WitnessRows};
     use crate::domain::alerts::rule::{AlertName, NotificationStatus};
     use crate::domain::definition::DefinitionId;
     use crate::domain::query::metric_query::ColumnKind;
@@ -281,7 +285,8 @@ mod tests {
             matched,
             answered,
             columns: columns.iter().map(|&column| column.to_owned()).collect(),
-            rows,
+            rows: WitnessRows::new(columns.len(), rows)
+                .unwrap_or_else(|| panic!("a test witness fits its columns")),
         }
     }
 

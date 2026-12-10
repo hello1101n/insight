@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { authStore } from "@/auth/auth-store";
 import type {
   ConnectorHealthSummary,
   ConnectorRun,
@@ -63,6 +64,7 @@ vi.mock("@/queries/connector-health", () => ({
   }),
   useWriteConnectorSchedule: () => ({ mutateAsync: vi.fn() }),
   useConnectorScheduleSuspension: () => ({ isPending: false, isError: false }),
+  useConnectorSyncAction: () => ({ isPending: false, isError: false }),
 }));
 
 import { AppTooltips, openTooltip } from "@/test/tooltip";
@@ -87,6 +89,71 @@ function expectTone(element: HTMLElement, tone: keyof typeof TONE_VARIANT) {
 }
 
 const NOW = "2026-01-15T12:00:00.000Z";
+
+it("shows only the signed-in tenant's connectors and sync actions", () => {
+  const tenantA = "10000000-0000-4000-8000-000000000001";
+  const tenantB = "20000000-0000-4000-8000-000000000002";
+  authStore.setAuthenticated({
+    personId: "person-a",
+    email: "admin@example.com",
+    tenantId: tenantA,
+    roles: ["admin"],
+    csrfToken: "fixture",
+    expiresAt: null,
+    refreshAt: null,
+    impersonatorEmail: null,
+  });
+  const connector = {
+    connector: "example-tracker",
+    source_id: "main",
+    configured: true,
+    schedule: { crons: ["0 6 * * *"], suspended: false },
+  };
+  mocks.summary.data = summary({
+    sync_actions_available: true,
+    connectors: [
+      { ...connector, tenant_id: tenantA },
+      { ...connector, tenant_id: tenantB, source_id: "other" },
+      {
+        ...connector,
+        tenant_id: "default",
+        source_id: "retired",
+        configured: false,
+      },
+    ],
+  });
+  try {
+    render(<ConnectorHealthPane />);
+
+    expect(screen.getByRole("cell", { name: "main" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    expect(screen.queryByRole("cell", { name: "other" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("cell", { name: "retired" })
+    ).not.toBeInTheDocument();
+  } finally {
+    authStore.setUnauthenticated();
+  }
+});
+
+it("does not display hosted connectors without a tenant", () => {
+  mocks.summary.data = summary({
+    sync_actions_available: true,
+    connectors: [
+      {
+        connector: "example-tracker",
+        tenant_id: "default",
+        source_id: "retired",
+        configured: false,
+        last_sync: null,
+      },
+    ],
+  });
+  render(<ConnectorHealthPane />);
+
+  expect(screen.getByText("No connectors are available.")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
 
 it("shows Not loaded for an expanded configured row without a source id", async () => {
   mocks.summary.data = summary({
@@ -808,7 +875,7 @@ describe("the pane prints what it was served", () => {
     expect(rowFor("bravo")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("truncates a UUID-length tenant below its source while retaining the full identity", () => {
+  it("shows the source and omits the tenant from the instance cell", () => {
     const tenant = "00000000-0000-4000-8000-000000000001";
     mocks.summary.data = summary({
       connectors: [
@@ -824,31 +891,22 @@ describe("the pane prints what it was served", () => {
     render(<ConnectorHealthPane />);
 
     const cell = within(rowFor("example-tracker")).getAllByRole("cell")[1];
-    const tenantLine = within(cell).getByText(tenant);
-    const sourceLine = within(cell).getByText("example-tracker-main");
-    expect(tenantLine).toHaveClass(
-      "max-w-40",
-      "truncate",
-      "text-xs",
-      "text-muted-foreground"
-    );
-    expect(tenantLine).toHaveAttribute("title", tenant);
-    expect(sourceLine).toHaveClass("block");
-    expect(sourceLine.nextElementSibling).toBe(tenantLine);
-    expect(cell).toHaveAccessibleName(`${tenant} / example-tracker-main`);
+    expect(cell).toHaveTextContent(/^example-tracker-main$/);
+    expect(cell).toHaveAccessibleName("example-tracker-main");
+    expect(within(cell).queryByTitle(tenant)).not.toBeInTheDocument();
   });
 
   it.each([
-    [undefined, undefined, "—", ["—"]],
-    [null, null, "—", ["—"]],
-    ["", "", "—", ["—"]],
-    ["acme", undefined, "acme / —", ["—", "acme"]],
-    ["acme", "", "acme / —", ["—", "acme"]],
-    [undefined, "main", "— / main", ["main", "—"]],
-    ["", "main", "— / main", ["main", "—"]],
+    [undefined, undefined, "—"],
+    [null, null, "—"],
+    ["", "", "—"],
+    ["acme", undefined, "—"],
+    ["acme", "", "—"],
+    [undefined, "main", "main"],
+    ["", "main", "main"],
   ] as const)(
-    "keeps missing identity values explicit for tenant %s and source %s",
-    (tenant, source, label, lines) => {
+    "shows the source or a placeholder for tenant %s and source %s",
+    (tenant, source, label) => {
       mocks.summary.data = summary({
         connectors: [
           {
@@ -863,12 +921,8 @@ describe("the pane prints what it was served", () => {
       render(<ConnectorHealthPane />);
 
       const cell = within(rowFor("example-tracker")).getAllByRole("cell")[1];
-      const visibleLines =
-        cell.children.length === 0
-          ? [cell.textContent]
-          : Array.from(cell.children, (child) => child.textContent);
       expect(cell).toHaveAccessibleName(label);
-      expect(visibleLines).toEqual(lines);
+      expect(cell.textContent).toBe(label);
     }
   );
 
@@ -896,15 +950,8 @@ describe("the pane prints what it was served", () => {
     expect(screen.getAllByRole("cell", { name: "claude-team" })).toHaveLength(
       2
     );
-    for (const [source, tenant] of [
-      ["claude-team-main", "acme"],
-      ["claude-team-second", "example-tenant"],
-    ]) {
-      const sourceLine = screen.getByText(source);
-      expect(sourceLine).toBeInTheDocument();
-      const cell = sourceLine.closest("td")!;
-      expect(within(cell).getByText(tenant)).toBeInTheDocument();
-      expect(cell).toHaveAccessibleName(`${tenant} / ${source}`);
+    for (const source of ["claude-team-main", "claude-team-second"]) {
+      expect(screen.getByRole("cell", { name: source })).toBeInTheDocument();
     }
   });
 
@@ -934,11 +981,9 @@ describe("the pane prints what it was served", () => {
 
     const expanded = screen.getAllByRole("row", { expanded: true });
     expect(expanded).toHaveLength(1);
-    const sourceLine = within(expanded[0]).getByText("claude-team-second");
-    expect(sourceLine).toBeInTheDocument();
-    const cell = sourceLine.closest("td")!;
-    expect(within(cell).getByText("acme")).toBeInTheDocument();
-    expect(cell).toHaveAccessibleName("acme / claude-team-second");
+    expect(
+      within(expanded[0]).getByRole("cell", { name: "claude-team-second" })
+    ).toBeInTheDocument();
   });
 
   it("points two rows at two disclosures when an identity carries a separator", () => {
@@ -1344,6 +1389,56 @@ describe("a row expands to its recent syncs", () => {
     await userEvent.keyboard(" ");
 
     expect(rowFor("alpha")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  describe("on a small screen", () => {
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+      scrolled.mockReset();
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: true,
+        media: query,
+      }));
+      vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+        run(0);
+        return 0;
+      });
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        value: scrolled,
+        configurable: true,
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    });
+
+    it.each(["click", "Enter"] as const)(
+      "brings a connector opened by %s to the top of the screen",
+      async (gesture) => {
+        mocks.summary.data = summary({
+          connectors: [{ connector: "alpha", configured: true, last_sync: null }],
+        });
+        render(<ConnectorHealthPane />);
+
+        if (gesture === "click") {
+          await userEvent.click(rowFor("alpha"));
+        } else {
+          rowFor("alpha").focus();
+          await userEvent.keyboard("{Enter}");
+        }
+
+        expect(scrolled).toHaveBeenCalledWith({
+          block: "start",
+          inline: "nearest",
+        });
+        expect(scrolled.mock.contexts[0]).toBe(
+          screen.getByRole("cell", { name: "alpha" })
+        );
+      }
+    );
   });
 
   it("does not open the connector when a selection was dragged across it", async () => {

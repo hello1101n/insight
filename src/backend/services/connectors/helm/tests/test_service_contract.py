@@ -175,10 +175,10 @@ def test_umbrella_uses_existing_password_secrets_for_both_workloads(connectors_u
             assert env["reconcile_workflow_name"]["value"] == "contract-test-reconcile-loop"
             assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
             assert env["clickhouse_url"]["value"] == "https://warehouse.example.test:8124"
-            assert env["clickhouse_user"]["value"] == "example-reader"
+            assert env["clickhouse_user"]["value"] == "insight_connectors"
             assert env["clickhouse_password"]["valueFrom"]["secretKeyRef"] == {
                 "name": "example-ch-creds",
-                "key": "example-ch-password",
+                "key": "clickhouse-connectors-password",
             }
             assert env["identity_url"]["value"] == "http://contract-test-identity-resolution:8082"
 
@@ -221,7 +221,7 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
         if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "contract-test-connectors-gears-config"
     )
     config = yaml.safe_load(configmap["data"]["insight.yaml"])
-    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty"}
+    assert config["logging"]["default"] == {"console_level": "debug", "console_format": "pretty", "file": ""}
     assert config["gears"]["connectors"]["config"]["cluster"]["enabled"] is True
     assert "drift" not in config["gears"]["connectors"]["config"]
     assert config["gears"]["connectors"]["config"]["namespace"] == "default"
@@ -234,11 +234,15 @@ def test_gears_host_verifies_gateway_identity(connectors_umbrella: Path) -> None
     assert jwt["trusted_issuers"][0]["issuer"] == "https://contract-test-authenticator.default.svc.cluster.local:8443"
 
 
-def test_role_patches_schedules_and_stops_workflows_with_read_only_pod_access() -> None:
+def test_role_patches_schedules_and_controls_workflows_with_read_only_pod_access() -> None:
     documents = connectors_documents(CONNECTORS_CHART)
     assert workload(documents, "Role")["rules"] == [
         {"apiGroups": ["argoproj.io"], "resources": ["cronworkflows"], "verbs": ["get", "list", "watch", "patch"]},
-        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["list", "watch", "patch"]},
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["workflows"],
+            "verbs": ["get", "list", "watch", "create", "patch"],
+        },
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
     ]
     binding = workload(documents, "RoleBinding")

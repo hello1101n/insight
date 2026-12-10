@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -234,9 +235,17 @@ def _strip_wrappers(ch_type: str) -> str:
     return ch_type
 
 
+_TIMEZONE_ARGUMENT = re.compile(r"^(DateTime64\(\d+), *'[^']*'\)$")
+
+
+def _without_timezone(ch_type: str) -> str:
+    """A DateTime64 timezone sets how a value prints, not the instant it stores."""
+    return _TIMEZONE_ARGUMENT.sub(r"\1)", ch_type)
+
+
 def _types_compatible(expected: str, existing: str) -> bool:
-    expected_base = _strip_wrappers(expected)
-    existing_base = _strip_wrappers(existing)
+    expected_base = _without_timezone(_strip_wrappers(expected))
+    existing_base = _without_timezone(_strip_wrappers(existing))
     if expected_base == existing_base:
         return True
     if {expected_base, existing_base} == {"Bool", "UInt8"}:

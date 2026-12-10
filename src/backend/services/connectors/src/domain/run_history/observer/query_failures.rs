@@ -1,4 +1,4 @@
-use std::{future::Future, time::Duration};
+use std::{future::Future, num::NonZeroU64, time::Duration};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -14,6 +14,9 @@ const LOG_SETTLE_TIME: chrono::Duration = chrono::Duration::seconds(10);
 const LOOKUP_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
 const LOOKUP_PERIOD: Duration = Duration::from_secs(10);
 const CONCURRENT_LOOKUPS: usize = 8;
+const LOOKUP_LIMIT_SECS: NonZeroU64 = NonZeroU64::MIN;
+const LOOKUP_WAIT: Duration = Duration::from_secs(2);
+const _: () = assert!(LOOKUP_WAIT.as_secs() > LOOKUP_LIMIT_SECS.get());
 
 #[derive(Debug, clickhouse::Row, Deserialize)]
 struct QueryFailure {
@@ -203,9 +206,9 @@ async fn query(
            AND query_start_time_microseconds >= fromUnixTimestamp64Milli(?, 'UTC')
            AND event_time_microseconds <= fromUnixTimestamp64Milli(?, 'UTC')
          ORDER BY (exception_code>0) DESC, event_time_microseconds DESC
-         LIMIT 1 SETTINGS max_execution_time=1,skip_unavailable_shards=0"
+         LIMIT 1"
     );
-    let mut query = ch.system_query(&sql);
+    let mut query = ch.system_probe(&sql, LOOKUP_LIMIT_SECS);
     if !cluster.is_empty() {
         query = query.bind(cluster);
     }
@@ -217,7 +220,7 @@ async fn query(
         .bind(tag)
         .bind(start.timestamp_millis())
         .bind(end.timestamp_millis());
-    Ok(tokio::time::timeout(Duration::from_secs(2), query.fetch_optional()).await??)
+    Ok(tokio::time::timeout(LOOKUP_WAIT, query.fetch_optional()).await??)
 }
 
 #[cfg(test)]

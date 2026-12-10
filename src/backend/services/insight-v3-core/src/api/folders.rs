@@ -12,6 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::owner_json;
 use super::errors::ApiErrors;
 use crate::domain::access::{FOLDER_NOT_EDITOR, FOLDER_NOT_OWNER, FolderAccess};
@@ -148,12 +149,13 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/folders")
         .operation_id("insight_v3_core.folders.list")
         .summary("List the folders the caller sees, each with their access and how many dashboards they see in it")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(
             StatusCode::OK,
             "The folders, and how many visible dashboards are in none of them",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -164,11 +166,12 @@ pub(crate) fn register_routes(
     let create = OperationBuilder::post("/v1/folders")
         .operation_id("insight_v3_core.folders.create")
         .summary("Make a folder of the caller's own")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<NameRequest>(openapi, "The folder's name")
         .json_response(StatusCode::CREATED, "The folder, with its id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_409(openapi)
         .error_500(openapi)
@@ -180,12 +183,13 @@ pub(crate) fn register_routes(
     let rename = OperationBuilder::patch("/v1/folders/{id}")
         .operation_id("insight_v3_core.folders.rename")
         .summary("Rename a folder the caller owns or edits, or an ownerless one")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param.clone())
         .json_request::<NameRequest>(openapi, "The folder's new name")
         .json_response(StatusCode::OK, "The folder under its new name")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -197,10 +201,11 @@ pub(crate) fn register_routes(
     let remove = OperationBuilder::delete("/v1/folders/{id}")
         .operation_id("insight_v3_core.folders.delete")
         .summary("Remove a folder the caller owns, or an ownerless one; its dashboards stay")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Folder removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -224,7 +229,7 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
     let add = OperationBuilder::put("/v1/folders/{id}/dashboards/{dashboard_id}")
         .operation_id("insight_v3_core.folders.dashboards.put")
         .summary("Put a dashboard the caller sees in a folder they own or edit; it carries the folder's audience only where they own the dashboard or hold an editor grant on it")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(folder())
         .param(dashboard())
@@ -233,6 +238,7 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
             "Whether the entry carries the folder's audience to the dashboard",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -245,12 +251,13 @@ fn entry_routes(openapi: &dyn OpenApiRegistry, state: &Arc<AppState>) -> Router 
     let remove = OperationBuilder::delete("/v1/folders/{id}/dashboards/{dashboard_id}")
         .operation_id("insight_v3_core.folders.dashboards.delete")
         .summary("Take a dashboard out of a folder the caller owns or edits; the dashboard stays")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(folder())
         .param(dashboard())
         .no_content_response(StatusCode::NO_CONTENT, "Not in the folder")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)

@@ -1,5 +1,6 @@
 pub mod error;
 pub mod handlers;
+mod token_login;
 
 use std::sync::Arc;
 
@@ -25,6 +26,52 @@ pub struct AppState {
     pub authn_client: Arc<dyn authenticator_sdk::AuthenticatorClientV1>,
     pub audit: crate::audit::AuditEmitter,
     pub mcp_oauth: McpOAuthStore,
+    pub api_tokens_db: sea_orm::DatabaseConnection,
+    pub api_token_lookup_slots: tokio::sync::Semaphore,
+}
+
+#[cfg(test)]
+const UNREACHABLE_TEST_DATABASE_URL: &str = "mysql://u:p@127.0.0.1:1/authenticator";
+
+#[cfg(test)]
+impl AppState {
+    pub(crate) async fn for_test(
+        redis_url: &str,
+        identity_url: &str,
+        cfg: AuthenticatorConfig,
+        audit: crate::audit::AuditEmitter,
+        api_tokens_db: Option<sea_orm::DatabaseConnection>,
+    ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
+        use p256::elliptic_curve::Generate as _;
+        use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
+
+        let pem = p256::SecretKey::generate().to_pkcs8_pem(LineEnding::LF)?;
+        let keystore = Arc::new(KeyStore::from_pem_for_test(&pem)?);
+        let sessions = SessionManager::connect(redis_url).await?;
+        let resolver = Arc::new(crate::identity::IdentityPersonResolver::new(
+            identity_url,
+            keystore.clone(),
+            cfg.gateway_issuer.clone(),
+            cfg.jwt_audience.clone(),
+        )?);
+
+        Ok(Arc::new(Self {
+            oidc: IssuerSelector::build(&cfg)?,
+            service_registry: ServiceRegistry::build(&cfg.service_tokens)?,
+            authn_client: Arc::new(crate::local_client::LocalClient::new(sessions.clone())),
+            mcp_oauth: McpOAuthStore::connect(redis_url).await?,
+            cfg,
+            sessions,
+            keystore,
+            resolver,
+            audit,
+            api_tokens_db: match api_tokens_db {
+                Some(db) => db,
+                None => crate::api_tokens::db::connect_lazy(UNREACHABLE_TEST_DATABASE_URL).await?,
+            },
+            api_token_lookup_slots: tokio::sync::Semaphore::new(8),
+        }))
+    }
 }
 
 pub fn register_routes(
@@ -54,8 +101,10 @@ pub(crate) mod test_support;
 
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let router = register_auth_routes(router, openapi);
+    let router = register_token_login_route(router, openapi);
     let router = register_mcp_oauth_routes(router, openapi);
     let router = register_session_routes(router, openapi);
+    let router = register_api_token_routes(router, openapi);
     let router = register_internal_routes(router, openapi);
     register_well_known_routes(router, openapi)
 }
@@ -203,6 +252,25 @@ fn register_auth_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router
         .register(router, openapi)
 }
 
+fn register_token_login_route(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
+    OperationBuilder::post("/auth/token-login")
+        .operation_id("authenticator.token_login")
+        .summary(
+            "Sign in with a personal API token of an admin and set the session cookie \
+             (served only when token_login_enabled)",
+        )
+        .tag("auth")
+        .anonymous()
+        .exposed()
+        .no_content_response(StatusCode::NO_CONTENT, "Session cookie set")
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_404(openapi)
+        .error_503(openapi)
+        .handler(token_login::token_login)
+        .register(router, openapi)
+}
+
 fn register_session_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let mut router = router;
 
@@ -255,7 +323,109 @@ fn register_session_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Rou
     router
 }
 
+fn register_api_token_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
+    use crate::api_tokens::api;
+
+    let mut router = router;
+
+    router = OperationBuilder::get("/v1/api-tokens")
+        .operation_id("authenticator.api_tokens.list")
+        .summary("The caller's personal API tokens")
+        .tag("api-tokens")
+        .authenticated()
+        .no_license_required()
+        .query_param_typed(
+            "limit",
+            false,
+            "Tokens on one page, also spelled `$top`; default and maximum: the gears `max_top` (1000)",
+            "integer",
+        )
+        .query_param(
+            "cursor",
+            false,
+            "`page_info.next_cursor` of the previous page, also spelled `$skiptoken`",
+        )
+        .json_response_with_schema::<toolkit_odata::Page<api::ApiTokenEntry>>(
+            openapi,
+            StatusCode::OK,
+            "The tokens of the caller, expired ones included, newest first; never the token itself",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_500(openapi)
+        .handler(api::list_api_tokens)
+        .register(router, openapi);
+
+    router = OperationBuilder::post("/v1/api-tokens")
+        .operation_id("authenticator.api_tokens.create")
+        .summary("Create a personal API token for the caller")
+        .tag("api-tokens")
+        .authenticated()
+        .no_license_required()
+        .json_request::<api::ApiTokenRequest>(openapi, "The token's label and lifetime")
+        .json_response_with_schema::<api::CreatedApiToken>(
+            openapi,
+            StatusCode::CREATED,
+            "The token, shown this once",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_415(openapi)
+        .error_500(openapi)
+        .handler(api::create_api_token)
+        .register(router, openapi);
+
+    router = OperationBuilder::get("/v1/api-tokens/{token_id}")
+        .operation_id("authenticator.api_tokens.get")
+        .summary("One personal API token of the caller")
+        .tag("api-tokens")
+        .authenticated()
+        .no_license_required()
+        .path_param("token_id", "Token id from the list")
+        .json_response_with_schema::<api::ApiTokenEntry>(openapi, StatusCode::OK, "The token")
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_404(openapi)
+        .error_500(openapi)
+        .handler(api::get_api_token)
+        .register(router, openapi);
+
+    OperationBuilder::post("/v1/api-tokens/{token_id}/revoke")
+        .operation_id("authenticator.api_tokens.revoke")
+        .summary("Revoke and delete a personal API token of the caller")
+        .tag("api-tokens")
+        .authenticated()
+        .no_license_required()
+        .path_param("token_id", "Token id from the list")
+        .json_request::<api::RevokeApiTokenRequest>(openapi, "Why the token is revoked")
+        .no_content_response(
+            StatusCode::NO_CONTENT,
+            "The token is deleted, or the caller has no token with this id",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_415(openapi)
+        .error_500(openapi)
+        .handler(api::revoke_api_token)
+        .register(router, openapi)
+}
+
 fn register_internal_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
+    let router = OperationBuilder::get("/internal/api-token/authz")
+        .operation_id("authenticator.api_token_authz")
+        .summary("Exchange a personal API token for a gateway JWT")
+        .tag("internal")
+        .anonymous()
+        .exposed()
+        .no_content_response(StatusCode::OK, "JWT attached via X-Gateway-Jwt")
+        .error_401(openapi)
+        .error_503(openapi)
+        .handler(handlers::api_token_authz)
+        .register(router, openapi);
+
     OperationBuilder::get("/internal/authz")
         .operation_id("authenticator.authz")
         .summary("Exchange the session cookie for the linked gateway JWT")

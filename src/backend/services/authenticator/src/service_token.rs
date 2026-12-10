@@ -7,8 +7,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
@@ -108,25 +106,27 @@ struct AssertionClaims {
 }
 
 #[derive(Debug)]
-struct VerifiedAssertion {
+struct VerifiedAssertion<'r> {
     service: String,
+    roles: &'r [String],
+    tenants: &'r [Uuid],
     jti: String,
     exp: u64,
 }
 
-fn verify_assertion(
-    registry: &ServiceRegistry,
+fn verify_assertion<'r>(
+    registry: &'r ServiceRegistry,
     expected_aud: &str,
     max_lifetime_seconds: u64,
     leeway_seconds: u64,
     assertion: &str,
-) -> Result<VerifiedAssertion, &'static str> {
-    let iss = unverified_claim(assertion, "iss").ok_or("missing_iss")?;
-    let entry = registry.get(&iss).ok_or("unknown_service")?;
+) -> Result<VerifiedAssertion<'r>, &'static str> {
+    let claimed_service = crate::oidc::payload_string(assertion, "iss").ok_or("missing_iss")?;
+    let entry = registry.get(&claimed_service).ok_or("unknown_service")?;
 
     let mut validation = Validation::new(Algorithm::ES256);
     validation.set_audience(&[expected_aud]);
-    validation.set_issuer(&[iss.as_str()]);
+    validation.set_issuer(&[claimed_service.as_str()]);
     validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
     validation.validate_exp = true;
     validation.leeway = leeway_seconds;
@@ -146,24 +146,19 @@ fn verify_assertion(
     }
     let claims = verified.ok_or("assertion_verification_failed")?;
 
-    if claims.sub != iss {
+    if claims.sub != claimed_service {
         return Err("sub_mismatch");
     }
     if claims.exp.saturating_sub(claims.iat) > max_lifetime_seconds {
         return Err("assertion_lifetime_too_long");
     }
     Ok(VerifiedAssertion {
-        service: iss,
+        service: claimed_service,
+        roles: &entry.roles,
+        tenants: &entry.tenants,
         jti: claims.jti,
         exp: claims.exp,
     })
-}
-
-fn unverified_claim(jwt: &str, field: &str) -> Option<String> {
-    let payload_b64 = jwt.split('.').nth(1)?;
-    let bytes = B64.decode(payload_b64).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value.get(field)?.as_str().map(ToOwned::to_owned)
 }
 
 fn build_service_claims(
@@ -183,12 +178,13 @@ fn build_service_claims(
     );
     GatewayClaims {
         sub: subject.to_string(),
-        tenant_id: tenant_id.to_string(),
+        tenant_id,
         roles,
         sub_type: SERVICE_SUBJECT_TYPE.to_owned(),
         sid: format!("service:{service}"),
         iss: cfg.gateway_issuer.clone(),
         aud: cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp: now + cfg.service_tokens.token_ttl_seconds,
         jti: Uuid::now_v7().to_string(),
@@ -270,10 +266,7 @@ async fn token_handler(
         }
     };
 
-    let Some(entry) = state.service_registry.get(&verified.service) else {
-        return unauthenticated("unknown_service");
-    };
-    if !entry.tenants.contains(&requested_tenant) {
+    if !verified.tenants.contains(&requested_tenant) {
         tracing::warn!(
             target: "audit",
             event = "service_token_denied_tenant",
@@ -311,7 +304,7 @@ async fn token_handler(
     let claims = build_service_claims(
         &state.cfg,
         &verified.service,
-        &entry.roles,
+        verified.roles,
         requested_tenant,
         now,
     );
@@ -335,9 +328,9 @@ async fn token_handler(
         "service token issued"
     );
     state.audit.emit(crate::audit::AuditEvent {
-        action: "service_token_issued",
-        outcome: "success",
-        tenant_id: claims.tenant_id.clone(),
+        action: crate::audit::AuditAction::ServiceTokenIssued,
+        outcome: crate::audit::AuditOutcome::Success,
+        tenant_id: claims.tenant_id.to_string(),
         actor_person_id: String::new(),
         actor_ip: String::new(),
         actor_user_agent: String::new(),
@@ -486,6 +479,8 @@ mod tests {
         let a = sign(&priv_pem, &assertion("testclient", 30));
         let v = verify_assertion(&reg, AUD, 60, 30, &a).unwrap();
         assert_eq!(v.service, "testclient");
+        assert_eq!(v.roles, ["service"]);
+        assert_eq!(v.tenants, [Uuid::from_u128(0xa)]);
         assert!(!v.jti.is_empty());
     }
 
@@ -610,7 +605,7 @@ mod tests {
         assert_eq!(claims.sub_type, "service");
         assert_eq!(claims.sid, "service:seeder");
         assert!(claims.roles.contains(&"service".to_owned()));
-        assert_eq!(claims.tenant_id, Uuid::from_u128(0xa).to_string());
+        assert_eq!(claims.tenant_id, Uuid::from_u128(0xa));
         assert_eq!(claims.exp, 1_000 + cfg.service_tokens.token_ttl_seconds);
     }
 
@@ -629,6 +624,6 @@ mod tests {
             1,
             "service role must not be duplicated"
         );
-        assert_eq!(claims.tenant_id, Uuid::from_u128(0xb).to_string());
+        assert_eq!(claims.tenant_id, Uuid::from_u128(0xb));
     }
 }

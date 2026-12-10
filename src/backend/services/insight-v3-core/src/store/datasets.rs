@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::domain::datasets::{
     Attempt, Dataset, DatasetPage, DatasetStoreError, Datasets, Finish, Held, Lease,
-    OperationToken, Owning, Refused, Taken, Taking, finishing, taking,
+    OperationToken, Owning, Refused, Replaced, Taken, Taking, finishing, taking,
 };
 use crate::domain::definition::{DefinitionId, Page};
 use crate::domain::kinds::dataset::state::{DatasetState, Operation};
@@ -127,7 +127,7 @@ impl Datasets for MariaDatasets {
         &self,
         name: &DefinitionId,
         declaration: &Value,
-    ) -> Result<bool, DatasetStoreError> {
+    ) -> Result<Replaced, DatasetStoreError> {
         let replaced = self
             .db
             .execute_raw(Statement::from_sql_and_values(
@@ -141,7 +141,11 @@ impl Datasets for MariaDatasets {
             ))
             .await?;
 
-        Ok(replaced.rows_affected() > 0)
+        if replaced.rows_affected() == 0 {
+            return Ok(Replaced::Gone);
+        }
+
+        Ok(Replaced::Done)
     }
 
     async fn finish(

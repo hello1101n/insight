@@ -23,11 +23,12 @@
 #
 # The script reads from `environments/$ENV/values.yaml`:
 #   .mariadb.host    .mariadb.port   .mariadb.username    .mariadb.database
-#   .clickhouse.host .clickhouse.port .clickhouse.username .clickhouse.database
+#   .clickhouse.host .clickhouse.port .clickhouse.database
 #   .redis.host      .redis.port
 #   .identityResolution.databaseName (defaults to "identity")
-#   .insightV3Core.existingSecret (optional; when set, compose that Secret and
-#                                  require insight-v3-core-token to exist)
+#   .insightV3Core.existingSecret (optional; when set and
+#                                  .global.insightV3Core.deploy is true, compose
+#                                  that Secret and require insight-v3-core-token)
 #   .authenticator.oidc.defaultTenantId (required; the install's one tenant,
 #                                 a lowercase UUID — the chart's single tenant
 #                                 source. The keys that used to copy it are
@@ -52,6 +53,14 @@
 #                                        identity-resolution source_type this
 #                                        IdP is seeded under, e.g. "ms-entra").
 #   .authenticator.oidc.externalIdClaim  optional; default "sub" (Entra: "oid").
+#   .analytics.aiAssist.enabled  .adminOnly  .model
+#   .analytics.aiAssist.credentialsSecret
+#                                optional; the chart's defaults (false, true,
+#                                "claude-sonnet-5"). With enabled=true,
+#                                credentialsSecret must name a sealed Secret
+#                                with token-encryption-key (required) and
+#                                api-key (optional). The pod reads them by
+#                                secretKeyRef. values.yaml must not carry them.
 #
 # Cleartext passwords live only in this shell's memory; they are never
 # written to disk and never echoed.
@@ -76,7 +85,6 @@ MDB_USER=$(yq -r '.mariadb.username'         "$VALUES")
 MDB_DB=$(  yq -r '.mariadb.database'         "$VALUES")
 CH_HOST=$( yq -r '.clickhouse.host'          "$VALUES")
 CH_PORT=$( yq -r '.clickhouse.port  // 8123' "$VALUES")
-CH_USER=$( yq -r '.clickhouse.username'      "$VALUES")
 CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 # Topology of the warehouse (epic #2010). The chart renders these into the
 # service Secrets under credentials.autoGenerate; in gitops mode this script is
@@ -85,6 +93,10 @@ CH_DB=$(   yq -r '.clickhouse.database'      "$VALUES")
 CH_CLUSTER_MODE=$(yq -r '.clickhouse.clusterMode // false' "$VALUES")
 CH_CLUSTER_NAME=$(yq -r '.clickhouse.clusterName // ""'    "$VALUES")
 CORE_CONFIG_SECRET=$(yq -r '.insightV3Core.existingSecret // ""' "$VALUES")
+# A Secret name left behind after the service is turned off composes nothing.
+if [ "$(yq -r '.global.insightV3Core.deploy // false' "$VALUES")" != "true" ]; then
+  CORE_CONFIG_SECRET=""
+fi
 CORE_SERVICE_KEY_SECRET=$(yq -r '.insightV3Core.serviceKey.secret // ""' "$VALUES")
 RD_HOST=$( yq -r '.redis.host'               "$VALUES")
 RD_PORT=$( yq -r '.redis.port       // 6379' "$VALUES")
@@ -102,6 +114,7 @@ fi
 IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN=$(yq -r '.identityResolution.bootstrapAdminPersonId // ""' "$VALUES")
 IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' "$VALUES")
 CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
+AUTHENTICATOR_DB=$(yq -r '.authenticator.databaseName // "authenticator"' "$VALUES")
 CORE_CH_READER=$(yq -r '.insightV3Core.clickhouseReaderUsername // "insight_v3_reader"' "$VALUES")
 # The identity URL ANALYTICS calls. Empty = the identity-resolution Service
 # (constructorfabric/insight#1602). The AUTHENTICATOR does NOT use this —
@@ -161,9 +174,6 @@ AUTH_REDIRECT_URI=$(render_tpl "$(yq -r '.authenticator.oidc.redirectUri // ""' 
 # splits it back into a list). Default matches the config default; an IdP that
 # only issues a refresh token WITH offline_access (e.g. Entra) adds it here.
 AUTH_SCOPES=$(yq -r '(.authenticator.oidc.scopes // ["openid","email","profile"]) | join(" ")' "$VALUES")
-# Tenant sourcing: the id_token claim naming the single tenant (`tenant_id` on
-# Keycloak, `tid` on Entra); a claim-less IdP (e.g. Okta) falls back to TENANT_ID.
-AUTH_TENANT_CLAIM=$(yq -r '.authenticator.oidc.tenantClaim // "tenant_id"' "$VALUES")
 # Which question the login bootstrap asks to find the person: `external_id`
 # (default) resolves by the IdP's own stable user id under source_type;
 # `email` resolves by the token's `email` claim against the ROSTER's addresses
@@ -183,11 +193,25 @@ AUTH_SOURCE_TYPE=$(yq -r '.authenticator.oidc.sourceType // ""' "$VALUES")
 # id_token claim carrying the IdP's stable external user id for source_type
 # (Entra: "oid"; the generic OIDC "sub" is not the same directory-stable id).
 AUTH_EXTERNAL_ID_CLAIM=$(yq -r '.authenticator.oidc.externalIdClaim // "sub"' "$VALUES")
+for removed in .keycloakConfig.tenants .authenticator.oidc.brokeredIdps; do
+  if [ "$(yq -r "$removed | type" "$VALUES")" != "!!null" ]; then
+    echo "ERROR: ${removed#.} is removed in $VALUES: declare the tenants, with sourceType and externalIdClaim on each identity provider, in the top-level tenants value (#4384)" >&2
+    exit 1
+  fi
+done
+# One source type per tenant and brokered IdP alias, as the gear's JSON map,
+# from the identity providers in `tenants`. Empty ("{}") when no provider sets
+# sourceType or externalIdClaim: the install keeps the install-wide sourceType.
+AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | if ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) == 0 then {} else ($tenants | map({"key": .tenantId, "value": ((.identityProviders // []) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries)}) | from_entries) end' "$VALUES")
+# The Secret holds it as a single-quoted YAML scalar, where a quote is doubled.
+AUTH_BROKERED_IDPS_YAML=${AUTH_BROKERED_IDPS//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
 # chart-rendered path defaults it the same way.
 AUTH_PROVISION_ON_LOGIN=$(yq -r '.authenticator.oidc.provisionOnLogin // false' "$VALUES")
 # `__override` view-as login (insight#1941/#1944) — dev/demo stands ONLY.
 AUTH_OVERRIDE_ENABLED=$(yq -r '.authenticator.overrideEnabled // false' "$VALUES")
+# `POST /auth/token-login` for stand smoke tests (insight#4461).
+AUTH_TOKEN_LOGIN_ENABLED=$(yq -r '.authenticator.tokenLoginEnabled // false' "$VALUES")
 # The authn-tls discovery FQDN — the minted token `iss` and downstream issuer.
 GATEWAY_ISSUER="https://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8443"
 GATEWAY_JWKS_URL="http://${RELEASE}-authenticator.${NS_APP}.svc.cluster.local:8083/.well-known/jwks.json"
@@ -202,9 +226,14 @@ case "$AUTH_RESOLVE_BY" in
 esac
 
 # sourceType scopes the external-id resolve, so it is required only there. The
-# email mode resolves against the roster and never reads it.
-REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
-if [ "$AUTH_RESOLVE_BY" = "external_id" ]; then
+# email mode resolves against the roster and never reads it. With tenants, the
+# chart renders the host map (ConfigMap insight-authenticator-hosts) instead of
+# one issuer.
+REQUIRED_AUTH_VARS=""
+if [ "$(yq -r '.tenants // [] | length' "$VALUES")" = "0" ]; then
+  REQUIRED_AUTH_VARS="AUTH_IDP_ISSUER AUTH_REDIRECT_URI"
+fi
+if [ "$AUTH_RESOLVE_BY" = "external_id" ] && [ "$AUTH_BROKERED_IDPS" = "{}" ]; then
   REQUIRED_AUTH_VARS="$REQUIRED_AUTH_VARS AUTH_SOURCE_TYPE"
 fi
 for v in $REQUIRED_AUTH_VARS; do
@@ -213,6 +242,24 @@ for v in $REQUIRED_AUTH_VARS; do
     exit 1
   }
 done
+
+# The chart refuses the same shapes at render; the gear refuses them at boot,
+# where they show only as a crash.
+if [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
+  [ "$AUTH_RESOLVE_BY" = "external_id" ] || {
+    echo "ERROR: an identity provider in tenants sets sourceType, which cannot be used with resolveBy=email in $VALUES — an email login reads no source type" >&2
+    exit 1
+  }
+  [ -z "$AUTH_SOURCE_TYPE" ] || [ "$AUTH_SOURCE_TYPE" = "null" ] || {
+    echo "ERROR: authenticator.oidc.sourceType must be empty when an identity provider in tenants sets sourceType in $VALUES — each brokered IdP names its own source type" >&2
+    exit 1
+  }
+  INCOMPLETE_IDPS=$(echo "$AUTH_BROKERED_IDPS" | yq -p=json -r 'to_entries | .[] | .key as $tenant | .value | to_entries | .[] | select(.value.source_type == "" or .value.external_id_claim == "") | $tenant + "/" + .key')
+  [ -z "$INCOMPLETE_IDPS" ] || {
+    echo "ERROR: every identity provider in tenants needs sourceType and externalIdClaim when one sets them, in $VALUES: $INCOMPLETE_IDPS" >&2
+    exit 1
+  }
+fi
 
 # The email mode's lookup is confined to the roster, and identity refuses it
 # with no roster declared — every sign-in would be denied. Catch it here, while
@@ -232,7 +279,7 @@ if [ "$AUTH_RESOLVE_BY" = "email" ]; then
   fi
 fi
 
-for v in MDB_HOST MDB_USER MDB_DB CH_HOST CH_USER CH_DB RD_HOST; do
+for v in MDB_HOST MDB_USER MDB_DB CH_HOST CH_DB RD_HOST; do
   [ -n "${!v}" ] && [ "${!v}" != "null" ] || {
     echo "ERROR: $v not set in $VALUES" >&2
     exit 1
@@ -251,30 +298,31 @@ fi
 
 MDB_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
   -o jsonpath='{.data.mariadb-password}'   | base64 -d)
-CH_PW=$( kubectl -n "$NS_APP" get secret insight-db-creds \
-  -o jsonpath='{.data.clickhouse-password}'| base64 -d)
 RD_PW=$( kubectl -n "$NS_APP" get secret insight-db-creds \
   -o jsonpath='{.data.redis-password}'     | base64 -d)
-# Which ClickHouse user analytics connects as — the #1964 admin→read-only
-# cutover switch, same contract as identityUrl above. Empty keeps the
-# historical admin user, so environments pinned to a release without
-# insight#2036 (which provisions the user) are untouched; per env, set
-# .clickhouse.analyticsUsername to "presentation" once its pin carries #2036
-# (the clickhouse-<user>-password key must be sealed into insight-db-creds).
-# Rollback is clearing it back (+ rollout restart of analytics).
-CH_ANALYTICS_USER=$(yq -r '.clickhouse.analyticsUsername // ""' "$VALUES")
-[ "$CH_ANALYTICS_USER" != "null" ] || CH_ANALYTICS_USER=""
-if [ -n "$CH_ANALYTICS_USER" ]; then
-  CH_ANALYTICS_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
-    -o jsonpath="{.data.clickhouse-${CH_ANALYTICS_USER}-password}" | base64 -d)
-else
-  CH_ANALYTICS_USER="$CH_USER"
-  CH_ANALYTICS_PW="$CH_PW"
-fi
+# Each service logs in to ClickHouse as its own user, never as the admin. The
+# pods read those passwords from insight-db-creds by secretKeyRef, and
+# create-databases.sh provisions the users from the same keys.
+read_creds_key() {
+  kubectl -n "$NS_APP" get secret insight-db-creds -o jsonpath="{.data.$1}" | base64 -d
+}
 
-for v in MDB_PW CH_PW CH_ANALYTICS_PW; do
+for v in MDB_PW; do
   [ -n "${!v}" ] || {
     echo "ERROR: $v missing from $NS_APP/insight-db-creds — refusing to compose with empty password" >&2
+    exit 1
+  }
+done
+# The chart reads these keys by secretKeyRef (insight.clickhouse.serviceUserKeys).
+# A missing key holds the database hook in CreateContainerConfigError until the
+# Helm timeout, so the composer refuses it first.
+SERVICE_KEYS=(clickhouse-presentation-password clickhouse-identity-password clickhouse-connectors-password clickhouse-reconcile-password)
+if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
+  SERVICE_KEYS+=(clickhouse-v3-password clickhouse-v3-reader-password)
+fi
+for key in "${SERVICE_KEYS[@]}"; do
+  [ -n "$(read_creds_key "$key")" ] || {
+    echo "ERROR: $key missing from $NS_APP/insight-db-creds. Seal it before the deploy: each service logs in to ClickHouse as its own user." >&2
     exit 1
   }
 done
@@ -286,10 +334,15 @@ done
 #
 # The Deployment takes the token by secretKeyRef, so it is read here only to
 # fail the apply with a named Secret rather than a pod that never starts.
-CORE_CH_READER_PW=""
 if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
-  CORE_CH_READER_PW=$(kubectl -n "$NS_APP" get secret insight-db-creds \
-    -o jsonpath='{.data.clickhouse-v3-reader-password}' 2>/dev/null | base64 -d 2>/dev/null || true)
+  CORE_CH_PW=$(read_creds_key clickhouse-v3-password)
+  CORE_CH_READER_PW=$(read_creds_key clickhouse-v3-reader-password)
+  for v in CORE_CH_PW CORE_CH_READER_PW; do
+    [ -n "${!v}" ] || {
+      echo "ERROR: $v missing from $NS_APP/insight-db-creds. insight-v3-core does not start without its own ClickHouse users." >&2
+      exit 1
+    }
+  done
   for _ in $(seq 1 30); do
     kubectl -n "$NS_APP" get secret insight-v3-core-token >/dev/null 2>&1 && break
     sleep 1
@@ -305,6 +358,51 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     exit 1
   }
   unset CORE_TOKEN
+fi
+
+# Explaining a metric with an LLM. The same three plain keys and defaults as the
+# chart's credentials.autoGenerate path. The pod reads the two sealed keys from
+# analytics.aiAssist.credentialsSecret by secretKeyRef; this script only checks it.
+AI_ASSIST_ENABLED=$(yq -r '.analytics.aiAssist.enabled // false' "$VALUES")
+# yq's `//` also fires on false, so it cannot default a boolean that is true.
+AI_ASSIST_ADMIN_ONLY=$(yq -r '.analytics.aiAssist.adminOnly' "$VALUES")
+[ "$AI_ASSIST_ADMIN_ONLY" != "null" ] || AI_ASSIST_ADMIN_ONLY="true"
+AI_ASSIST_MODEL=$(yq -r '.analytics.aiAssist.model // ""' "$VALUES")
+[ -n "$AI_ASSIST_MODEL" ] || AI_ASSIST_MODEL="claude-sonnet-5"
+AI_ASSIST_SECRET=$(yq -r '.analytics.aiAssist.credentialsSecret // ""' "$VALUES")
+for key in tokenEncryptionKey apiKey; do
+  if [ -n "$(yq -r ".analytics.aiAssist.${key} // \"\"" "$VALUES")" ]; then
+    echo "ERROR: analytics.aiAssist.${key} is set in $VALUES. Seal it in the Secret that analytics.aiAssist.credentialsSecret names." >&2
+    exit 1
+  fi
+done
+if [ "$AI_ASSIST_ENABLED" = "true" ]; then
+  [ -n "$AI_ASSIST_SECRET" ] || {
+    echo "ERROR: analytics.aiAssist.enabled is true in $VALUES, but analytics.aiAssist.credentialsSecret is empty. Set it to the sealed Secret, for example insight-ai-assist." >&2
+    exit 1
+  }
+  for _ in $(seq 1 30); do
+    kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" >/dev/null 2>&1 || {
+    echo "ERROR: Secret $NS_APP/$AI_ASSIST_SECRET not found. Add { name: $AI_ASSIST_SECRET, enabled: true } to secrets.services in the inventory, then run make seal." >&2
+    exit 1
+  }
+  AI_ASSIST_TOKEN_KEY=$(kubectl -n "$NS_APP" get secret "$AI_ASSIST_SECRET" \
+    -o jsonpath='{.data.token-encryption-key}' | base64 -d)
+  [ -n "$AI_ASSIST_TOKEN_KEY" ] || {
+    echo "ERROR: Secret $NS_APP/$AI_ASSIST_SECRET has no token-encryption-key. Seal one: openssl rand -base64 32." >&2
+    exit 1
+  }
+  AI_ASSIST_TOKEN_KEY="${AI_ASSIST_TOKEN_KEY#"${AI_ASSIST_TOKEN_KEY%%[![:space:]]*}"}"
+  AI_ASSIST_TOKEN_KEY="${AI_ASSIST_TOKEN_KEY%"${AI_ASSIST_TOKEN_KEY##*[![:space:]]}"}"
+  # Padded standard base64 of exactly 32 bytes: the only form analytics accepts at boot.
+  [[ "$AI_ASSIST_TOKEN_KEY" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] || {
+    echo "ERROR: token-encryption-key in Secret $NS_APP/$AI_ASSIST_SECRET is not base64 of 32 bytes. Analytics refuses it at boot." >&2
+    exit 1
+  }
+  unset AI_ASSIST_TOKEN_KEY
 fi
 
 # Redis password is optional in principle; compose the URL without auth
@@ -356,10 +454,10 @@ stringData:
   APP__gears__analytics__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${MDB_DB}"
   APP__gears__analytics__config__clickhouse_url: "http://${CH_HOST}:${CH_PORT}"
   APP__gears__analytics__config__clickhouse_database: "${CH_DB}"
-  APP__gears__analytics__config__clickhouse_user: "${CH_ANALYTICS_USER}"
-  APP__gears__analytics__config__clickhouse_password: "${CH_ANALYTICS_PW}"
   APP__gears__analytics__config__identity_url: "${IDENTITY_URL}"
-  APP__gears__analytics__config__redis_url: "${REDIS_URL}"
+  APP__gears__analytics__config__ai_assist__enabled: "${AI_ASSIST_ENABLED}"
+  APP__gears__analytics__config__ai_assist__admin_only: "${AI_ASSIST_ADMIN_ONLY}"
+  APP__gears__analytics__config__ai_assist__model: "${AI_ASSIST_MODEL}"
 EOF
 } | put_secret insight-analytics-config
 echo "composed → $NS_APP/insight-analytics-config"
@@ -370,8 +468,8 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
   kubectl -n "$NS_APP" create secret generic "$CORE_CONFIG_SECRET" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_url="http://${CH_HOST}:${CH_PORT}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_database="${CH_DB}" \
-    --from-literal=APP__gears__insight_v3_core__config__clickhouse_user="${CH_USER}" \
-    --from-literal=APP__gears__insight_v3_core__config__clickhouse_password="${CH_PW}" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_user="insight_v3" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_password="${CORE_CH_PW}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_mode="${CH_CLUSTER_MODE}" \
     --from-literal=APP__gears__insight_v3_core__config__clickhouse_cluster_name="${CH_CLUSTER_NAME}" \
     --from-literal=APP__gears__insight_v3_core__config__database_url="mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${CORE_DB}" \
@@ -379,8 +477,8 @@ if [ -n "$CORE_CONFIG_SECRET" ] && [ "$CORE_CONFIG_SECRET" != "null" ]; then
     --from-literal=APP__gears__insight_v3_core__config__analytics_url="${ANALYTICS_URL}" \
     --from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_url="redis://${RD_HOST}:${RD_PORT}" \
     ${RD_PW:+--from-literal=APP__gears__insight_v3_core__config__scoring_nightly__redis_password="${RD_PW}"} \
-    ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}"} \
-    ${CORE_CH_READER_PW:+--from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}"} \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_user="${CORE_CH_READER}" \
+    --from-literal=APP__gears__insight_v3_core__config__clickhouse_query_password="${CORE_CH_READER_PW}" \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_token_endpoint="${AUTH_TOKEN_AUD}"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__service_private_key_path="/keys/insight-v3.key.pem"} \
     ${CORE_SERVICE_KEY_SECRET:+--from-literal=APP__gears__insight_v3_core__config__tenant_id="${TENANT_ID}"} \
@@ -407,13 +505,12 @@ metadata:
 type: Opaque
 stringData:
   APP__gears__authenticator__config__redis_url: "${REDIS_URL}"
+  APP__gears__authenticator__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${AUTHENTICATOR_DB}"
   APP__gears__authenticator__config__identity_url: "${AUTHENTICATOR_IDENTITY_URL}"
   APP__gears__authenticator__config__gateway_issuer: "${GATEWAY_ISSUER}"
   APP__gears__authenticator__config__idp__issuer_url: "${AUTH_IDP_ISSUER}"
   APP__gears__authenticator__config__idp__client_id: "${AUTH_CLIENT_ID}"
   APP__gears__authenticator__config__idp__client_secret: "${AUTH_CLIENT_SECRET}"
-  APP__gears__authenticator__config__idp__tenant_claim: "${AUTH_TENANT_CLAIM}"
-  APP__gears__authenticator__config__idp__default_tenant_id: "${TENANT_ID}"
   APP__gears__authenticator__config__idp__source_type: "${AUTH_SOURCE_TYPE}"
   APP__gears__authenticator__config__idp__external_id_claim: "${AUTH_EXTERNAL_ID_CLAIM}"
   APP__gears__authenticator__config__idp__provision_on_login: "${AUTH_PROVISION_ON_LOGIN}"
@@ -421,6 +518,7 @@ stringData:
   APP__gears__authenticator__config__oidc_scopes: "${AUTH_SCOPES}"
   APP__gears__authenticator__config__service_tokens__audience: "${AUTH_TOKEN_AUD}"
   APP__gears__authenticator__config__override_enabled: "${AUTH_OVERRIDE_ENABLED}"
+  APP__gears__authenticator__config__token_login_enabled: "${AUTH_TOKEN_LOGIN_ENABLED}"
 EOF
   # The resolution mode, emitted ONLY when it is not the gear's own default.
   #
@@ -435,6 +533,10 @@ EOF
   # necessarily runs a pin that understands the key.
   if [ "$AUTH_RESOLVE_BY" = "email" ]; then
     echo "  APP__gears__authenticator__config__idp__resolve_by: \"email\""
+  fi
+  # The same applies to brokered_idps: an empty map is the gear's own default.
+  if [ "$AUTH_BROKERED_IDPS" != "{}" ]; then
+    echo "  APP__gears__authenticator__config__idp__brokered_idps: '${AUTH_BROKERED_IDPS_YAML}'"
   fi
 } | put_secret insight-authenticator-config
 echo "composed → $NS_APP/insight-authenticator-config"
@@ -458,8 +560,6 @@ stringData:
   APP__gears__identity_resolution__config__database_url: "mysql://${MDB_USER}:${MDB_PW}@${MDB_HOST}:${MDB_PORT}/${IDENTITY_RESOLUTION_DB}"
   APP__gears__identity_resolution__config__clickhouse_url: "http://${CH_HOST}:${CH_PORT}"
   APP__gears__identity_resolution__config__clickhouse_database: "${CH_DB}"
-  APP__gears__identity_resolution__config__clickhouse_user: "${CH_USER}"
-  APP__gears__identity_resolution__config__clickhouse_password: "${CH_PW}"
   APP__gears__identity_resolution__config__clickhouse_cluster_mode: "${CH_CLUSTER_MODE}"
   APP__gears__identity_resolution__config__clickhouse_cluster_name: "${CH_CLUSTER_NAME}"
 EOF
@@ -473,4 +573,4 @@ EOF
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
 # Don't echo any of the passwords; clear the shell env explicitly.
-unset MDB_PW CH_PW RD_PW REDIS_URL CH_ANALYTICS_PW CORE_TOKEN CORE_CH_READER_PW
+unset MDB_PW RD_PW REDIS_URL CORE_TOKEN CORE_CH_PW CORE_CH_READER_PW

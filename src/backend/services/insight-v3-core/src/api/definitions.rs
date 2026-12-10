@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path, Query, RawQuery};
 use axum::http::StatusCode;
@@ -14,6 +15,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::folders::{folder_error, holding_json};
 use super::tags::{names_json, tag_error, tags_in};
@@ -114,7 +116,7 @@ fn register_list(
     let builder = OperationBuilder::get(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.list"))
         .summary("List definitions by id and name, or the ones matching ?q=")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(query_param(
             "q",
@@ -162,6 +164,7 @@ fn register_list(
             "One page of ids and names, metrics and widgets with their body and last change, widgets with the name of the metric they draw, dashboards with their owner and the caller's access, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -186,11 +189,12 @@ fn register_kind(
     let create = OperationBuilder::post(format!("/v1/{segment}"))
         .operation_id(format!("insight_v3_core.{segment}.create"))
         .summary("Create a definition under a fresh id")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .json_response(StatusCode::CREATED, "The new definition's id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -202,12 +206,13 @@ fn register_kind(
     let replace = OperationBuilder::put(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.put"))
         .summary("Replace an existing definition's name and body")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param.clone())
         .json_request::<DefinitionRequest>(openapi, "The definition's name and body")
         .no_content_response(StatusCode::NO_CONTENT, "Definition stored")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -220,13 +225,14 @@ fn register_kind(
     let get = OperationBuilder::get(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.get"))
         .summary("Read a definition")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param.clone())
         .json_response(
             StatusCode::OK,
             "The definition's id, name and body; a dashboard's owner, the caller's access, whether an entry they add carries, the folders they see holding it, and its tags",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -241,10 +247,11 @@ fn register_kind(
     let remove = OperationBuilder::delete(format!("/v1/{segment}/{{id}}"))
         .operation_id(format!("insight_v3_core.{segment}.delete"))
         .summary("Remove a definition")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param)
         .no_content_response(StatusCode::NO_CONTENT, "Definition removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -299,7 +306,7 @@ fn owner_name_json(owner: Owner, names: &HashMap<PersonId, String>) -> Option<St
 
 pub(crate) async fn owner_names(
     state: &AppState,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     owners: impl Iterator<Item = Owner>,
 ) -> HashMap<PersonId, String> {
     let mut people: Vec<PersonId> = owners.filter_map(Owner::person).collect();
@@ -309,11 +316,8 @@ pub(crate) async fn owner_names(
         return HashMap::new();
     }
 
-    let read = tokio::time::timeout(
-        OWNER_NAMES_TIMEOUT,
-        state.identity().names(authorization, &people),
-    )
-    .await;
+    let read =
+        tokio::time::timeout(OWNER_NAMES_TIMEOUT, state.identity().names(bearer, &people)).await;
     match read {
         Ok(Ok(names)) => names,
         Ok(Err(error)) => {
@@ -330,13 +334,13 @@ pub(crate) async fn owner_names(
 async fn dashboard_meta(
     state: &AppState,
     surfaces: &Surfaces<'_>,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     id: &DefinitionId,
     stored: &StoredDefinition,
 ) -> Result<DashboardMeta, CanonicalError> {
     let seen = surfaces.seen(id).await.map_err(custom_error)?;
     let visibility = surfaces.visibility(id).await.map_err(custom_error)?;
-    let names = owner_names(state, authorization, std::iter::once(seen.owner)).await;
+    let names = owner_names(state, bearer, std::iter::once(seen.owner)).await;
     let folders = state
         .folders()
         .folders_holding(id, surfaces.caller())
@@ -375,6 +379,10 @@ pub(super) fn custom_error(error: CustomError) -> CanonicalError {
             .create(),
         CustomError::InUse { .. } => DefinitionApiError::failed_precondition()
             .with_precondition_violation("name", detail, "in_use")
+            .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
+            .create(),
+        CustomError::BreaksWidget { .. } => DefinitionApiError::failed_precondition()
+            .with_precondition_violation("body", detail, "breaks_widget")
             .with_override(Http::status_code(StatusCode::CONFLICT.as_u16()))
             .create(),
         CustomError::Store(DefinitionStoreError::TagsFull) => {
@@ -489,10 +497,11 @@ fn register_dependents(
     OperationBuilder::get(format!("/v1/{segment}/{{id}}/dependents"))
         .operation_id(format!("insight_v3_core.{segment}.dependents"))
         .summary("Every definition that names this one")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "What would break if this were removed")
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -626,8 +635,8 @@ async fn get_definition(
 
     let clock = surfaces.clock_of(kind, &stored.body).await;
     let meta = if kind == DefinitionKind::Dashboard {
-        let authorization = crate::api::forwarded_authorization(&headers);
-        Some(dashboard_meta(&state, &surfaces, authorization, &id, &stored).await?)
+        let bearer = Bearer::forwarded(&headers)?;
+        Some(dashboard_meta(&state, &surfaces, &bearer, &id, &stored).await?)
     } else {
         None
     };
@@ -656,19 +665,14 @@ pub(crate) fn query_error(error: &QueryError) -> CanonicalError {
 async fn listed_page(
     state: &AppState,
     surfaces: &Surfaces<'_>,
-    authorization: Option<&str>,
+    bearer: &Bearer,
     kind: DefinitionKind,
     query: &DashboardQuery,
     page: Page,
 ) -> Result<(serde_json::Value, u64), CustomError> {
     let Some(library) = kind.library() else {
         let found = surfaces.page_dashboards(query, page).await?;
-        let names = owner_names(
-            state,
-            authorization,
-            found.items.iter().map(|item| item.owner),
-        )
-        .await;
+        let names = owner_names(state, bearer, found.items.iter().map(|item| item.owner)).await;
         return Ok((dashboards_json(&found.items, Some(&names)), found.total));
     };
 
@@ -704,17 +708,10 @@ async fn list_definitions(
         search.sort.as_deref(),
     )
     .map_err(|error| query_error(&error))?;
-    let authorization = crate::api::forwarded_authorization(&headers);
-    let (items, total) = listed_page(
-        &state,
-        &state.surfaces(caller),
-        authorization,
-        kind,
-        &query,
-        page,
-    )
-    .await
-    .map_err(custom_error)?;
+    let bearer = Bearer::forwarded(&headers)?;
+    let (items, total) = listed_page(&state, &state.surfaces(caller), &bearer, kind, &query, page)
+        .await
+        .map_err(custom_error)?;
 
     Ok(Json(serde_json::json!({
         "items": items,

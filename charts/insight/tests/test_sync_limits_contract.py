@@ -45,7 +45,8 @@ def templates(chart: dict[tuple[str, str], dict], workflow: str) -> dict[str, di
 def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, dict]) -> None:
     default = charts["defaults"]
     pipeline = templates(default, "ingestion-pipeline")
-    assert all("synchronization" not in spec for spec in pipeline.values())
+    assert pipeline["pipeline"]["synchronization"]["mutexes"] == [{"name": "{{inputs.parameters.connection_name}}"}]
+    assert "synchronization" not in pipeline["transform"]
     assert ("WorkflowTemplate", "stage-admission") not in default
     groups = {
         "transform-jira-staging": "staging",
@@ -68,12 +69,18 @@ def test_pipeline_serializes_each_writer_group_without_a_gate(charts: dict[str, 
     assert templates(default, "identity-seed-run")["run"]["synchronization"]["mutexes"] == [{"name": "ch-identity"}]
 
 
-def test_bronze_and_checks_run_without_argo_synchronization(charts: dict[str, dict]) -> None:
+def test_bronze_and_checks_do_not_acquire_a_second_connection_lock(charts: dict[str, dict]) -> None:
     for chart in charts.values():
         bronze = templates(chart, "airbyte-sync")
         pipeline = templates(chart, "ingestion-pipeline")["pipeline"]
         sync = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "sync")
         assert sync["templateRef"] == {"name": "airbyte-sync", "template": "main"}
+        transform = next(task for task in pipeline["dag"]["tasks"] if task["name"] == "transform")
+        assert "tasks.sync.outputs.parameters.sync_admission" in transform["when"]
+        assert (
+            "steps.resolve-connection-by-name.outputs.parameters.sync_admission"
+            in bronze["main"]["steps"][1][0]["when"]
+        )
         assert "synchronization" not in templates(chart, "connector-checks")["run"]
         assert ("ConfigMap", "insight-sync" + "-limits") not in chart
         assert all("synchronization" not in spec for spec in bronze.values())
@@ -125,21 +132,23 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
     trigger_account = trigger["serviceAccountName"]
     assert trigger_account == airbyte["poll-job"]["serviceAccountName"] == "contract-airbyte-trigger"
     assert chart["Role", trigger_account]["rules"][2:] == [
+        {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "verbs": ["create"]},
         {
             "apiGroups": ["coordination.k8s.io"],
             "resources": ["leases"],
             "resourceNames": [lease],
             "verbs": ["get", "patch"],
-        }
+        },
     ]
     assert airbyte["resolve-connection-by-name"].get("serviceAccountName") != trigger_account
-    assert ("Lease", lease) in chart
+    assert all(kind != "Lease" for kind, _ in chart), "the launch step creates the Lease, not the chart"
     env = {item["name"]: item for item in trigger["container"]["env"]}
     poll_env = {item["name"]: item for item in airbyte["poll-job"]["container"]["env"]}
     capacity_keys = {
         "AIRBYTE_CAPACITY_CHECK_ENABLED",
         "AIRBYTE_CAPACITY_SETTINGS",
         "AIRBYTE_CAPACITY_LEASE",
+        "AIRBYTE_CAPACITY_LEASE_METADATA",
         "AIRBYTE_CAPACITY_NAMESPACES",
         "POD_UID",
     }
@@ -148,6 +157,15 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
     assert {name: env[name] for name in capacity_keys} == {name: poll_env[name] for name in capacity_keys}
     assert env["AIRBYTE_CAPACITY_CHECK_ENABLED"]["value"] == "true"
     assert env["AIRBYTE_CAPACITY_LEASE"]["value"] == lease
+    assert json.loads(env["AIRBYTE_CAPACITY_LEASE_METADATA"]["value"]) == {
+        "labels": {
+            "app.kubernetes.io/name": "insight",
+            "app.kubernetes.io/instance": "contract",
+            "app.kubernetes.io/managed-by": "Helm",
+            "app.kubernetes.io/part-of": "insight",
+        },
+        "annotations": {"meta.helm.sh/release-name": "contract", "meta.helm.sh/release-namespace": "default"},
+    }
     assert env["AIRBYTE_CAPACITY_NAMESPACES"]["value"] == "default"
     assert env["POD_UID"]["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.uid"
     assert json.loads(env["AIRBYTE_CAPACITY_SETTINGS"]["value"]) == {
@@ -186,7 +204,11 @@ def test_capacity_access_and_settings_are_scoped_to_the_enabled_launch_steps(cha
         "ingestion.airbyteSync.capacityCheck.unschedulableSeconds=180",
     )
     separate_release = render("--set-string", "fullnameOverride=another")
-    assert ("Lease", "another-airbyte-capacity") in separate_release and ("Lease", lease) not in separate_release
+    separate_env = templates(separate_release, "airbyte-sync")["trigger-sync"]["container"]["env"]
+    assert {"name": "AIRBYTE_CAPACITY_LEASE", "value": "another-airbyte-capacity"} in separate_env
+    assert separate_release["Role", "another-airbyte-trigger"]["rules"][-1]["resourceNames"] == [
+        "another-airbyte-capacity"
+    ]
 
     for step in ("trigger-sync", "poll-job"):
         step_env = templates(override, "airbyte-sync")[step]["container"]["env"]
@@ -224,10 +246,10 @@ def test_syncs_always_use_the_sync_user(charts: dict[str, dict]) -> None:
     assert {"name": "RECONCILE_SYNC_PASSWORD_SECRET", "value": "insight-db-creds"} in env
     assert {"name": "RECONCILE_SYNC_PASSWORD_KEY", "value": "clickhouse-sync-password"} in env
     assert not {entry["name"] for entry in env} & {"RECONCILE_DEST_CLICKHOUSE_PASSWORD", "RECONCILE_SYNC_USER_ENABLED"}
-    assert {"name": "RECONCILE_SWEEP_CLICKHOUSE_USERNAME", "value": "test"} in env
+    assert {"name": "RECONCILE_SWEEP_CLICKHOUSE_USERNAME", "value": "insight_reconcile"} in env
     assert {
         "name": "RECONCILE_SWEEP_CLICKHOUSE_PASSWORD",
-        "valueFrom": {"secretKeyRef": {"name": "insight-db-creds", "key": "clickhouse-password"}},
+        "valueFrom": {"secretKeyRef": {"name": "insight-db-creds", "key": "clickhouse-reconcile-password"}},
     } in env
     assert ("ConfigMap", "contract-reconcile-destinations") in default
     password = default["Secret", "insight-db-creds"]["stringData"]["clickhouse-sync-password"]
@@ -295,9 +317,13 @@ def test_syncs_always_use_the_sync_user(charts: dict[str, dict]) -> None:
         if provision:
             assert env["CLICKHOUSE_SYNC_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "etl-credentials"
             assert env["CLICKHOUSE_SYNC_TOTAL_MEMORY_BYTES"]["value"] == "12884901888"
-        for service, key in [("analytics", "analytics"), ("identity-resolution", "identity_resolution")]:
-            field = f"APP__gears__{key}__config__clickhouse_user"
-            assert chart["Secret", f"insight-{service}-config"]["stringData"][field] == "test"
+        for service, key, user in [
+            ("analytics", "analytics", "presentation"),
+            ("identity-resolution", "identity_resolution", "insight_identity"),
+        ]:
+            pod = chart["Deployment", f"contract-{service}"]["spec"]["template"]["spec"]["containers"][0]
+            env = {entry["name"]: entry for entry in pod["env"]}
+            assert env[f"APP__gears__{key}__config__clickhouse_user"]["value"] == user
 
 
 def test_operator_credentials_carry_the_sync_password() -> None:
@@ -581,6 +607,70 @@ def test_capacity_rbac_grants_the_launch_steps_only_nodes_and_allowlisted_pods()
             assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": role_name}
 
 
+def test_resolver_can_list_workflows_and_patch_only_the_admission_annotation() -> None:
+    chart = render()
+    account = "contract-sync-admission"
+    resolver = templates(chart, "airbyte-sync")["resolve-connection-by-name"]
+    assert resolver["serviceAccountName"] == account
+    assert chart["Role", account]["rules"] == [
+        {"apiGroups": ["argoproj.io"], "resources": ["workflows"], "verbs": ["get", "list", "patch"]},
+        {"apiGroups": ["argoproj.io"], "resources": ["workflowtaskresults"], "verbs": ["create", "patch"]},
+    ]
+    assert chart["RoleBinding", account]["subjects"] == [
+        {"kind": "ServiceAccount", "name": account, "namespace": "default"}
+    ]
+    assert {"kind": "ServiceAccount", "name": account, "namespace": "default"} in chart[
+        "RoleBinding", "contract-airbyte-auth-reader"
+    ]["subjects"]
+    policy = chart["ValidatingAdmissionPolicy", "contract-airbyte-trigger.default"]["spec"]
+    assert "system:serviceaccount:default:contract-sync-admission" in str(policy["matchConditions"])
+    variables = {variable["name"]: variable["expression"] for variable in policy["variables"]}
+    assert 'variables.resolver ? ["insight.cyberfabric.com/sync-admission"]' in variables["allowed"]
+    assert "resolve-connection-by-name" in policy["validations"][0]["expression"]
+
+
+CLUSTER_SCOPED_KINDS = {
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "ValidatingAdmissionPolicy",
+    "ValidatingAdmissionPolicyBinding",
+}
+
+
+def test_cluster_resources_off_renders_no_cluster_scoped_object_and_keeps_namespaced_rbac() -> None:
+    default = render("--set", "airbyte.namespace=example-airbyte")
+    external = render("--set", "airbyte.namespace=example-airbyte,clusterResources.create=false")
+
+    cluster_scoped = {key for key in default if key[0] in CLUSTER_SCOPED_KINDS}
+    assert {kind for kind, _ in cluster_scoped} == CLUSTER_SCOPED_KINDS
+    assert not {key for key in external if key[0] in CLUSTER_SCOPED_KINDS}
+    assert set(default) - set(external) == cluster_scoped
+    for key in external:
+        if key[0] != "Secret":
+            assert external[key] == default[key], f"should render unchanged: {key!r}"
+
+
+def test_trigger_admission_permits_only_the_capacity_lease_on_create() -> None:
+    name = "contract-airbyte-trigger-lease.default"
+    chart = render()
+    policy = chart["ValidatingAdmissionPolicy", name]["spec"]
+    assert chart["ValidatingAdmissionPolicyBinding", name]["spec"] == {
+        "policyName": name,
+        "validationActions": ["Deny"],
+    }
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [
+        {"apiGroups": ["coordination.k8s.io"], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["leases"]}
+    ]
+    assert '"system:serviceaccount:default:contract-airbyte-trigger"' in policy["matchConditions"][0]["expression"]
+    assert [rule["expression"] for rule in policy["validations"]] == [
+        'object.metadata.name == "contract-airbyte-capacity"'
+    ]
+
+    disabled = render("--set", "ingestion.airbyteSync.capacityCheck.enabled=false")
+    assert ("ValidatingAdmissionPolicy", name) not in disabled
+
+
 def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     name = "contract-airbyte-trigger.default"
     resources = render()
@@ -591,6 +681,28 @@ def test_workflow_admission_policy_renders_without_api_discovery() -> None:
     assert resources[policy]["spec"]["failurePolicy"] == "Fail"
     assert "authentication.kubernetes.io/pod-name" in str(resources[policy]["spec"]["variables"])
     assert "workflows" in resources[policy]["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
+
+
+def test_connectors_workflow_admission_uses_the_reconcile_account() -> None:
+    resources = render()
+    name = "contract-connectors-workflows.default"
+    policy = resources["ValidatingAdmissionPolicy", name]["spec"]
+    binding = resources["ValidatingAdmissionPolicyBinding", name]["spec"]
+    account = resources["CronWorkflow", "contract-reconcile-loop"]["spec"]["workflowSpec"]["serviceAccountName"]
+
+    assert binding == {"policyName": name, "validationActions": ["Deny"]}
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "apiVersions": ["v1alpha1"],
+            "operations": ["CREATE", "UPDATE"],
+            "resources": ["workflows"],
+        }
+    ]
+    assert 'request.namespace == "default"' in policy["matchConditions"][0]["expression"]
+    assert '"system:serviceaccount:default:contract-connectors"' in policy["matchConditions"][0]["expression"]
+    assert f'object.spec.serviceAccountName == "{account}"' in policy["validations"][0]["expression"]
 
 
 @pytest.mark.parametrize("key", ["managePlatformAccess", "airbyteSync.allowWorkflowPatchWithoutPolicy"])

@@ -4,7 +4,7 @@ use serde_json::json;
 
 use chrono::{DateTime, Utc};
 
-use super::condition::{Condition, ConditionError, Problem, Witness, evaluate};
+use super::condition::{Condition, ConditionError, Problem, Witness, WitnessRows, evaluate};
 use super::rule::RuleSpec;
 use super::*;
 use crate::domain::metric_run::Columns;
@@ -18,6 +18,8 @@ fn result(columns: &[&str], rows: &[&[serde_json::Value]]) -> RunResult {
         units: std::collections::BTreeMap::new(),
         undated: None,
         clock: None,
+        periods: None,
+        reached_limit: false,
     }
 }
 
@@ -55,7 +57,8 @@ fn seen(breached: bool, value: serde_json::Value) -> Outcome {
             matched: u64::from(breached),
             answered: 1,
             columns: vec!["total".to_owned()],
-            rows: vec![vec![value]],
+            rows: WitnessRows::new(1, vec![vec![value]])
+                .unwrap_or_else(|| panic!("one cell fits one column")),
         },
     }
 }
@@ -711,5 +714,29 @@ fn a_threshold_is_worded_exactly_as_javascript_writes_it() {
 
     for (number, expected) in cases {
         assert_eq!(number.exact(), expected, "should write {number:?}");
+    }
+}
+
+#[test]
+fn a_stored_witness_reads_back_only_with_one_cell_per_column_and_at_most_five_rows() {
+    let row = |cells: &[i64]| json!(cells);
+    let cases = [
+        ("five full rows", vec![row(&[1, 2]); 5], true),
+        ("no rows", vec![], true),
+        ("a short row", vec![row(&[1, 2]), row(&[3])], false),
+        ("a long row", vec![row(&[1, 2, 3])], false),
+        ("six rows", vec![row(&[1, 2]); 6], false),
+        ("a row that is not a list", vec![json!(1)], false),
+    ];
+
+    for (case, rows, read) in cases {
+        let stored =
+            json!({ "matched": 1, "answered": 9, "columns": ["team", "total"], "rows": rows });
+
+        assert_eq!(
+            Witness::from_json(&stored).is_some(),
+            read,
+            "should read back: {read} for {case}"
+        );
     }
 }

@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use toolkit_security::SecurityContext;
+
 use super::*;
 use crate::domain::sync_service::{
     LayoutChange, PersonsLogReader, SyncJournal, SyncOutcome, TenantResult, publish_layout,
@@ -36,8 +38,11 @@ impl Live {
         }
         let user = std::env::var("INTEGRATION_TESTS_CLICKHOUSE_USER").unwrap_or_default();
         let password = std::env::var("INTEGRATION_TESTS_CLICKHOUSE_PASSWORD").unwrap_or_default();
-        let mut writer =
-            ClickHouseIdentityPersonsWriter::connect(&url, &user, &password, Topology::Standalone);
+        let mut config = Config::new(url, DATABASE);
+        if !user.is_empty() {
+            config = config.with_auth(user, password);
+        }
+        let mut writer = ClickHouseIdentityPersonsWriter::connect(config);
         writer.target = format!("identity_persons_live_{}", Uuid::now_v7().simple());
         Some(Self { writer })
     }
@@ -154,7 +159,8 @@ impl PersonsLogReader for Log {
     async fn read_all(&self) -> anyhow::Result<Vec<PersonsLogRow>> {
         Ok(self.rows.clone())
     }
-    async fn read_tenant(&self, tenant: Uuid) -> anyhow::Result<Vec<PersonsLogRow>> {
+    async fn read_tenant(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<PersonsLogRow>> {
+        let tenant = ctx.subject_tenant_id();
         anyhow::ensure!(
             self.unreadable != Some(tenant),
             "the log of the tenant is unreadable"
@@ -166,7 +172,8 @@ impl PersonsLogReader for Log {
             .cloned()
             .collect())
     }
-    async fn latest_id(&self, tenant: Uuid) -> anyhow::Result<Option<u64>> {
+    async fn latest_id(&self, ctx: &SecurityContext) -> anyhow::Result<Option<u64>> {
+        let tenant = ctx.subject_tenant_id();
         Ok(self
             .rows
             .iter()
@@ -180,10 +187,10 @@ struct NoJournal;
 
 #[async_trait]
 impl SyncJournal for NoJournal {
-    async fn open(&self, _: Uuid) -> anyhow::Result<Uuid> {
+    async fn open(&self, _: &SecurityContext) -> anyhow::Result<Uuid> {
         Ok(Uuid::now_v7())
     }
-    async fn close(&self, _: Uuid, _: Uuid, _: &TenantResult) {}
+    async fn close(&self, _: Uuid, _: &SecurityContext, _: &TenantResult) {}
 }
 
 #[tokio::test]

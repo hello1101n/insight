@@ -92,10 +92,12 @@ export function useMetricCollection(
   const catalog = useAvailableMetricKeys();
   const dimensions = useDeclaredMetricDimensions();
   const gate = useMetricGate();
+  const catalogPending =
+    catalog.status === "pending" || dimensions.status === "pending";
   const asked = filterCollectionByKey(
     filterCollectionToDeclaredDimensions(
-      filterCollectionToAvailable(collection, catalog.keys),
-      dimensions.byMetricKey
+      filterCollectionToAvailable(collection, catalog),
+      dimensions
     ),
     gate
   );
@@ -111,8 +113,7 @@ export function useMetricCollection(
   const enabled =
     entitySelected(entity, ids) &&
     request.metrics.length > 0 &&
-    !catalog.isPending &&
-    !dimensions.isPending &&
+    !catalogPending &&
     Boolean(range.from && range.to);
 
   const current = useQuery({
@@ -134,8 +135,7 @@ export function useMetricCollection(
     previousByKey,
     isPending:
       (current.isPending && enabled) ||
-      (entitySelected(entity, ids) &&
-        (catalog.isPending || dimensions.isPending)),
+      (entitySelected(entity, ids) && catalogPending),
     isFetching: current.isFetching,
     isError: enabled && current.isError,
     refetch: () => {
@@ -167,17 +167,18 @@ export function useMetricCollectionSet(
   const catalog = useAvailableMetricKeys();
   const dimensions = useDeclaredMetricDimensions();
   const gate = useMetricGate();
+  const catalogPending =
+    catalog.status === "pending" || dimensions.status === "pending";
   const enabled =
     entitySelected(entity, ids) &&
-    !catalog.isPending &&
-    !dimensions.isPending &&
+    !catalogPending &&
     Boolean(range.from && range.to);
 
   const requests = collections.flatMap(({ key, collection: raw }) => {
     const collection = filterCollectionByKey(
       filterCollectionToDeclaredDimensions(
-        filterCollectionToAvailable(raw, catalog.keys),
-        dimensions.byMetricKey
+        filterCollectionToAvailable(raw, catalog),
+        dimensions
       ),
       gate
     );
@@ -234,8 +235,7 @@ export function useMetricCollectionSet(
       isPending:
         (existing?.isPending ?? false) ||
         (query.isPending && active) ||
-        (entitySelected(entity, ids) &&
-          (catalog.isPending || dimensions.isPending)),
+        (entitySelected(entity, ids) && catalogPending),
       isFetching: (existing?.isFetching ?? false) || query.isFetching,
       isError: (existing?.isError ?? false) || (active && query.isError),
       refetch: existing

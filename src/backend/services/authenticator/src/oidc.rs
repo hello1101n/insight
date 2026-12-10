@@ -1,3 +1,5 @@
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -6,9 +8,15 @@ use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
+use secrecy::{ExposeSecret as _, SecretString};
+use tokio::time::Instant;
+use uuid::Uuid;
 
-use crate::config::{HostIdpConfig, IdpConfig, ResolveBy};
+use crate::config::{HostIdpConfig, IdpConfig, LoginSource, LoginSources, ResolveBy};
 use crate::identity::IdpIdentity;
+
+pub(crate) const IDP_HTTP_TIMEOUT_SECS: u64 = 10;
+const REFRESH_METADATA_MAX_AGE_SECS: u64 = 900;
 
 pub struct AuthorizeStart {
     pub url: String,
@@ -26,6 +34,23 @@ pub struct AuthenticatedIdp {
     pub expires_in: Option<u64>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ExchangeError {
+    #[error("oidc code exchange / id_token validation failed: {0:#}")]
+    Exchange(anyhow::Error),
+    #[error("the id_token names no login this install resolves: {0:#}")]
+    UnresolvableLogin(anyhow::Error),
+}
+
+struct VerifiedLogin {
+    sub: String,
+    issuer: String,
+    email: String,
+    id_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+}
+
 #[derive(Debug)]
 pub enum RefreshOutcome {
     Refreshed {
@@ -37,41 +62,42 @@ pub enum RefreshOutcome {
 }
 
 pub fn build_http(idp: &IdpConfig) -> anyhow::Result<reqwest::Client> {
-    let builder = if idp.extra_ca_cert_path.is_empty() {
-        insight_http_client::client_builder()?
-    } else {
-        // Trust an extra internal/corporate CA for the IdP connection on top
-        // of the system store. The file may carry a full chain (intermediate
-        // + root); a file with no certificate fails loudly at startup.
-        let pem = std::fs::read(&idp.extra_ca_cert_path)
-            .with_context(|| format!("read extra_ca_cert_path {:?}", idp.extra_ca_cert_path))?;
-        insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
-            format!(
-                "load PEM cert bundle from extra_ca_cert_path {:?}",
-                idp.extra_ca_cert_path
-            )
-        })?
+    let builder = match &idp.extra_ca_cert_path {
+        None => insight_http_client::client_builder()?,
+        Some(extra_ca_cert_path) => {
+            let pem = std::fs::read(extra_ca_cert_path)
+                .with_context(|| format!("read extra_ca_cert_path {extra_ca_cert_path:?}"))?;
+            insight_http_client::client_builder_with_extra_roots(&pem).with_context(|| {
+                format!("load PEM cert bundle from extra_ca_cert_path {extra_ca_cert_path:?}")
+            })?
+        }
     };
     // Do not follow redirects: SSRF-safety guidance from the openidconnect docs.
     builder
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(IDP_HTTP_TIMEOUT_SECS))
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .context("build OIDC HTTP client")
 }
 
-#[derive(Clone)]
 pub struct OidcClient {
     issuer_url: String,
     client_id: String,
-    client_secret: String,
+    client_secret: Option<SecretString>,
     redirect_uri: String,
-    tenant_claim: String,
-    default_tenant_id: String,
-    external_id_claim: String,
+    host_tenant: Option<Uuid>,
+    login_sources: LoginSources,
     resolve_by: ResolveBy,
     http: reqwest::Client,
+    // INVARIANT: refresh-only; logins rediscover, so an id_token is never checked against a stale JWKS.
+    refresh_metadata: Mutex<Option<DiscoveredMetadata>>,
+}
+
+#[derive(Debug)]
+struct DiscoveredMetadata {
+    metadata: CoreProviderMetadata,
+    discovered_at: Instant,
 }
 
 impl OidcClient {
@@ -85,11 +111,11 @@ impl OidcClient {
             client_id: idp.client_id.clone(),
             client_secret: idp.client_secret.clone(),
             redirect_uri: redirect_uri.to_owned(),
-            tenant_claim: idp.tenant_claim.clone(),
-            default_tenant_id: idp.default_tenant_id.clone(),
-            external_id_claim: idp.external_id_claim.clone(),
+            host_tenant: None,
+            login_sources: idp.login_sources(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -97,20 +123,24 @@ impl OidcClient {
     pub fn for_host(
         idp: &IdpConfig,
         entry: &HostIdpConfig,
+        client_secret: Option<SecretString>,
+        host_tenant: Uuid,
         default_redirect_uri: &str,
         http: reqwest::Client,
     ) -> Self {
-        let pick = |own: &str, shared: &str| if own.is_empty() { shared } else { own }.to_owned();
         Self {
             issuer_url: entry.issuer_url.clone(),
             client_id: entry.client_id.clone(),
-            client_secret: entry.client_secret.clone(),
-            redirect_uri: pick(&entry.redirect_uri, default_redirect_uri),
-            tenant_claim: idp.tenant_claim.clone(),
-            default_tenant_id: pick(&entry.default_tenant_id, &idp.default_tenant_id),
-            external_id_claim: idp.external_id_claim.clone(),
+            client_secret: client_secret.or_else(|| idp.client_secret.clone()),
+            redirect_uri: entry
+                .redirect_uri
+                .clone()
+                .unwrap_or_else(|| default_redirect_uri.to_owned()),
+            host_tenant: Some(host_tenant),
+            login_sources: idp.login_sources(),
             resolve_by: idp.resolve_by,
             http,
+            refresh_metadata: Mutex::default(),
         }
     }
 
@@ -121,8 +151,35 @@ impl OidcClient {
             .context("OIDC discovery")
     }
 
+    async fn metadata_for_refresh(&self) -> anyhow::Result<CoreProviderMetadata> {
+        let max_age = std::time::Duration::from_secs(REFRESH_METADATA_MAX_AGE_SECS);
+        let fresh = self
+            .cached_refresh_metadata()
+            .as_ref()
+            .filter(|cached| cached.discovered_at.elapsed() < max_age)
+            .map(|cached| cached.metadata.clone());
+        if let Some(metadata) = fresh {
+            return Ok(metadata);
+        }
+
+        let metadata = self.metadata().await?;
+        *self.cached_refresh_metadata() = Some(DiscoveredMetadata {
+            metadata: metadata.clone(),
+            discovered_at: Instant::now(),
+        });
+        Ok(metadata)
+    }
+
+    fn cached_refresh_metadata(&self) -> MutexGuard<'_, Option<DiscoveredMetadata>> {
+        self.refresh_metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn secret(&self) -> Option<ClientSecret> {
-        (!self.client_secret.is_empty()).then(|| ClientSecret::new(self.client_secret.clone()))
+        self.client_secret
+            .as_ref()
+            .map(|secret| ClientSecret::new(secret.expose_secret().to_owned()))
     }
 
     pub async fn authorize(&self, scopes: &[String]) -> anyhow::Result<AuthorizeStart> {
@@ -162,7 +219,43 @@ impl OidcClient {
         code: &str,
         pkce_verifier: &str,
         expected_nonce: &str,
-    ) -> anyhow::Result<AuthenticatedIdp> {
+    ) -> Result<AuthenticatedIdp, ExchangeError> {
+        let login = self
+            .verified_login(code, pkce_verifier, expected_nonce)
+            .await
+            .map_err(ExchangeError::Exchange)?;
+
+        let raw = &login.id_token;
+        let resolve_by = resolve_target(
+            self.resolve_by,
+            raw,
+            &login.sub,
+            &self.login_sources,
+            &login.email,
+        )
+        .map_err(ExchangeError::UnresolvableLogin)?;
+
+        Ok(AuthenticatedIdp {
+            identity: IdpIdentity {
+                tenant_id: payload_tenant(raw),
+                sub: login.sub,
+                email: login.email,
+                resolve_by,
+            },
+            issuer: login.issuer,
+            idp_sid: payload_string(raw, "sid"),
+            id_token: login.id_token,
+            refresh_token: login.refresh_token,
+            expires_in: login.expires_in,
+        })
+    }
+
+    async fn verified_login(
+        &self,
+        code: &str,
+        pkce_verifier: &str,
+        expected_nonce: &str,
+    ) -> anyhow::Result<VerifiedLogin> {
         let client = CoreClient::from_provider_metadata(
             self.metadata().await?,
             ClientId::new(self.client_id.clone()),
@@ -199,44 +292,29 @@ impl OidcClient {
             )
             .context("id_token validation failed")?;
 
-        let sub = claims.subject().to_string();
-        let issuer = claims.issuer().to_string();
-        let email = claims.email().map(|e| e.to_string()).unwrap_or_default();
-
-        let raw = id_token.to_string();
-        let mut tenant_id = payload_tenant(&raw, &self.tenant_claim);
-        if tenant_id.is_empty() && !self.default_tenant_id.is_empty() {
-            tracing::debug!(tenant_id = %self.default_tenant_id, "id_token carries no tenant claim; using idp.default_tenant_id");
-            tenant_id.clone_from(&self.default_tenant_id);
-        }
-        let idp_sid = payload_string(&raw, "sid");
-
-        let resolve_by =
-            resolve_target(self.resolve_by, &raw, &sub, &self.external_id_claim, &email)?;
-
-        Ok(AuthenticatedIdp {
-            identity: IdpIdentity {
-                sub,
-                email,
-                tenant_id,
-                resolve_by,
-            },
-            issuer,
-            idp_sid,
-            id_token: raw,
+        Ok(VerifiedLogin {
+            sub: claims.subject().to_string(),
+            issuer: claims.issuer().to_string(),
+            email: claims.email().map(|e| e.to_string()).unwrap_or_default(),
+            id_token: id_token.to_string(),
             refresh_token: token.refresh_token().map(|r| r.secret().clone()),
             expires_in: token.expires_in().map(|d| d.as_secs()),
         })
     }
 
-    pub async fn refresh_grant(&self, refresh_token: &str) -> RefreshOutcome {
+    pub async fn refresh_grant(&self, refresh_token: &str, send_by: Instant) -> RefreshOutcome {
         use openidconnect::RequestTokenError::ServerResponse;
         use openidconnect::core::CoreErrorResponseType;
 
-        let metadata = match self.metadata().await {
+        let metadata = match self.metadata_for_refresh().await {
             Ok(m) => m,
             Err(e) => return RefreshOutcome::Transient(format!("discovery: {e:#}")),
         };
+        if Instant::now() > send_by {
+            return RefreshOutcome::Transient(
+                "token request not sent: the refresh reached it after its send-by time".to_owned(),
+            );
+        }
         let client = CoreClient::from_provider_metadata(
             metadata,
             ClientId::new(self.client_id.clone()),
@@ -245,7 +323,10 @@ impl OidcClient {
         let rt = openidconnect::RefreshToken::new(refresh_token.to_owned());
         let request = match client.exchange_refresh_token(&rt) {
             Ok(r) => r,
-            Err(e) => return RefreshOutcome::Transient(format!("build refresh request: {e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                return RefreshOutcome::Transient(format!("build refresh request: {e}"));
+            }
         };
         let result = request.request_async(&self.http).await;
 
@@ -263,13 +344,21 @@ impl OidcClient {
                         .unwrap_or_default(),
                 )
             }
-            Err(e) => RefreshOutcome::Transient(format!("{e}")),
+            Err(e) => {
+                *self.cached_refresh_metadata() = None;
+                RefreshOutcome::Transient(format!("{e}"))
+            }
         }
     }
 
     #[must_use]
     pub fn issuer(&self) -> &str {
         &self.issuer_url
+    }
+
+    #[must_use]
+    pub fn host_tenant(&self) -> Option<Uuid> {
+        self.host_tenant
     }
 
     #[must_use]
@@ -335,9 +424,19 @@ impl OidcClient {
     }
 }
 
+pub(crate) fn login_tenant(tenant_claim_value: &str) -> Option<Uuid> {
+    Uuid::parse_str(tenant_claim_value.trim()).ok()
+}
+
+/// The broker realm stamps this claim on every id_token (ADR-0003).
+const TENANT_CLAIM: &str = "tenant_id";
+
 /// A string array is tolerated by taking its first entry (a Keycloak multivalued mapper).
-fn payload_tenant(jwt: &str, field: &str) -> String {
-    match payload(jwt).as_ref().and_then(|v| v.get(field).cloned()) {
+fn payload_tenant(jwt: &str) -> String {
+    match unverified_jwt_payload(jwt)
+        .as_ref()
+        .and_then(|v| v.get(TENANT_CLAIM).cloned())
+    {
         Some(serde_json::Value::String(s)) => s,
         Some(v) => serde_json::from_value::<Vec<String>>(v)
             .ok()
@@ -347,23 +446,62 @@ fn payload_tenant(jwt: &str, field: &str) -> String {
     }
 }
 
+/// The broker realm stamps the alias of the brokered IdP of the login (ADR-0003).
+const IDP_ALIAS_CLAIM: &str = "idp_alias";
+/// The broker realm stamps the alias of the IdP that last wrote the upstream ID (ADR-0003).
+const IDP_SUB_ALIAS_CLAIM: &str = "idp_sub_alias";
+
+fn login_source<'a>(sources: &'a LoginSources, raw: &str) -> anyhow::Result<&'a LoginSource> {
+    match sources {
+        LoginSources::Install(source) => Ok(source),
+        LoginSources::PerBrokeredIdp(by_tenant) => {
+            let alias = payload_string(raw, IDP_ALIAS_CLAIM).with_context(|| {
+                format!(
+                    "id_token carries no `{IDP_ALIAS_CLAIM}` claim but idp.brokered_idps is set — \
+                     refusing a login that names no brokered IdP"
+                )
+            })?;
+            let sub_alias = payload_string(raw, IDP_SUB_ALIAS_CLAIM);
+            anyhow::ensure!(
+                sub_alias.as_deref() == Some(alias.as_str()),
+                "id_token names the brokered IdP {alias:?}, but its upstream ID came from \
+                 {sub_alias:?} (`{IDP_SUB_ALIAS_CLAIM}`) — refusing the login"
+            );
+            let tenant = login_tenant(&payload_tenant(raw));
+            tenant
+                .and_then(|tenant| by_tenant.get(&tenant))
+                .and_then(|by_alias| by_alias.get(&alias))
+                .with_context(|| {
+                    format!(
+                        "id_token names the brokered IdP {alias:?} of tenant {tenant:?}, \
+                         which idp.brokered_idps does not map — refusing the login"
+                    )
+                })
+        }
+    }
+}
+
 fn resolve_target(
     mode: ResolveBy,
     raw: &str,
     sub: &str,
-    external_id_claim: &str,
+    sources: &LoginSources,
     email: &str,
 ) -> anyhow::Result<crate::identity::ResolveTarget> {
     match mode {
         ResolveBy::ExternalId => {
-            let external_id =
-                extract_external_id(raw, external_id_claim, sub).with_context(|| {
-                    format!(
-                        "id_token carries no non-empty `{external_id_claim}` claim \
-                     (idp.external_id_claim) — cannot resolve person for login"
-                    )
-                })?;
-            Ok(crate::identity::ResolveTarget::ExternalId(external_id))
+            let source = login_source(sources, raw)?;
+            let claim = &source.external_id_claim;
+            let external_id = extract_external_id(raw, claim, sub).with_context(|| {
+                format!(
+                    "id_token carries no non-empty `{claim}` claim \
+                     (external_id_claim) — cannot resolve person for login"
+                )
+            })?;
+            Ok(crate::identity::ResolveTarget::ExternalId {
+                source_type: source.source_type.clone(),
+                external_id,
+            })
         }
         ResolveBy::Email => {
             let email = email.trim();
@@ -405,21 +543,29 @@ fn extract_external_id(raw_id_token: &str, external_id_claim: &str, sub: &str) -
 }
 
 pub(crate) fn payload_string(jwt: &str, field: &str) -> Option<String> {
-    payload(jwt)?
+    unverified_jwt_payload(jwt)?
         .get(field)?
         .as_str()
         .map(std::borrow::ToOwned::to_owned)
 }
 
 fn payload_bool(jwt: &str, field: &str) -> Option<bool> {
-    payload(jwt)?.get(field)?.as_bool()
+    unverified_jwt_payload(jwt)?.get(field)?.as_bool()
 }
 
-fn payload(jwt: &str) -> Option<serde_json::Value> {
+pub(crate) fn unverified_jwt_payload(jwt: &str) -> Option<serde_json::Value> {
     let segment = jwt.split('.').nth(1)?;
     let bytes = B64.decode(segment).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+
+#[cfg(test)]
+#[path = "oidc_refresh_tests.rs"]
+mod refresh_tests;
+
+#[cfg(test)]
+#[path = "oidc_brokered_login_tests.rs"]
+mod brokered_login_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -431,26 +577,243 @@ mod tests {
         format!("e30.{body}.sig")
     }
 
+    fn install(claim: &str) -> LoginSources {
+        LoginSources::Install(LoginSource {
+            source_type: "faketest".to_owned(),
+            external_id_claim: claim.to_owned(),
+        })
+    }
+
+    const TENANT_A: &str = "00000000-0000-4000-8000-00000000000a";
+    const TENANT_B: &str = "00000000-0000-4000-8000-00000000000b";
+
+    fn idps(entries: &[(&str, &str, &str)]) -> std::collections::HashMap<String, LoginSource> {
+        entries
+            .iter()
+            .map(|(alias, source_type, claim)| {
+                (
+                    (*alias).to_owned(),
+                    LoginSource {
+                        source_type: (*source_type).to_owned(),
+                        external_id_claim: (*claim).to_owned(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn entra_and_github() -> LoginSources {
+        LoginSources::PerBrokeredIdp(std::collections::HashMap::from([
+            (
+                Uuid::parse_str(TENANT_A).unwrap(),
+                idps(&[
+                    ("entra", "ms-entra", "idp_sub"),
+                    ("github", "github", "sub"),
+                ]),
+            ),
+            (
+                Uuid::parse_str(TENANT_B).unwrap(),
+                idps(&[("entra", "okta", "idp_sub")]),
+            ),
+        ]))
+    }
+
+    fn external_id_target(claims: &serde_json::Value) -> anyhow::Result<(String, String)> {
+        let mut claims = claims.clone();
+        if claims.get("tenant_id").is_none() {
+            claims["tenant_id"] = serde_json::json!(TENANT_A);
+        }
+        if claims.get("idp_sub_alias").is_none() {
+            claims["idp_sub_alias"] = claims["idp_alias"].clone();
+        }
+        let jwt = jwt_with(&claims);
+        let sub = claims["sub"].as_str().unwrap_or_default();
+        match resolve_target(ResolveBy::ExternalId, &jwt, sub, &entra_and_github(), "")? {
+            crate::identity::ResolveTarget::ExternalId {
+                source_type,
+                external_id,
+            } => Ok((source_type, external_id)),
+            other => anyhow::bail!("not an external-id target: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_brokered_idp_resolves_under_its_own_source_type_and_claim() {
+        for (case, claims, expected) in [
+            (
+                "entra reads idp_sub",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "entra", "idp_sub": "oid-1"}),
+                ("ms-entra", "oid-1"),
+            ),
+            (
+                "github reads sub",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "github", "idp_sub": "oid-1"}),
+                ("github", "kc-1"),
+            ),
+            (
+                "another tenant's entra is another directory",
+                serde_json::json!({"sub": "kc-1", "tenant_id": TENANT_B, "idp_alias": "entra", "idp_sub": "oid-1"}),
+                ("okta", "oid-1"),
+            ),
+        ] {
+            let (source_type, external_id) = external_id_target(&claims).expect(case);
+            assert_eq!(
+                (source_type.as_str(), external_id.as_str()),
+                expected,
+                "wrong source for: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_login_that_names_no_mapped_brokered_idp_is_refused() {
+        for (case, claims) in [
+            (
+                "no alias claim (a direct Keycloak login)",
+                serde_json::json!({"sub": "kc-1", "idp_sub": "oid-1"}),
+            ),
+            (
+                "alias not in the map",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "gitlab", "idp_sub": "oid-1"}),
+            ),
+            (
+                "alias differs in case",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "Entra", "idp_sub": "oid-1"}),
+            ),
+            (
+                "alias is not a string",
+                serde_json::json!({"sub": "kc-1", "idp_alias": ["entra"], "idp_sub": "oid-1"}),
+            ),
+            (
+                "mapped alias without its claim",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "entra"}),
+            ),
+            (
+                "upstream ID written by another IdP of a linked account",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "entra", "idp_sub": "583231", "idp_sub_alias": "github"}),
+            ),
+            (
+                "upstream ID that names no IdP",
+                serde_json::json!({"sub": "kc-1", "idp_alias": "entra", "idp_sub": "oid-1", "idp_sub_alias": null}),
+            ),
+            (
+                "alias mapped only in another tenant",
+                serde_json::json!({"sub": "kc-1", "tenant_id": TENANT_B, "idp_alias": "github", "idp_sub": "oid-1"}),
+            ),
+            (
+                "tenant the map does not name",
+                serde_json::json!({"sub": "kc-1", "tenant_id": "00000000-0000-4000-8000-00000000000c", "idp_alias": "entra", "idp_sub": "oid-1"}),
+            ),
+            (
+                "tenant claim is not a UUID",
+                serde_json::json!({"sub": "kc-1", "tenant_id": "tenant-a", "idp_alias": "entra", "idp_sub": "oid-1"}),
+            ),
+        ] {
+            assert!(
+                external_id_target(&claims).is_err(),
+                "should refuse: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_install_wide_source_ignores_the_alias_claim() {
+        let jwt = jwt_with(&serde_json::json!({"sub": "kc-1", "idp_alias": "anything"}));
+        assert!(matches!(
+            resolve_target(ResolveBy::ExternalId, &jwt, "kc-1", &install("sub"), "")
+                .expect("resolves"),
+            crate::identity::ResolveTarget::ExternalId { ref source_type, ref external_id }
+                if source_type == "faketest" && external_id == "kc-1"
+        ));
+    }
+
     #[test]
     fn tenant_claim_string_and_array_shapes() {
         let jwt = jwt_with(&serde_json::json!({"tenant_id": "t1"}));
-        assert_eq!(payload_tenant(&jwt, "tenant_id"), "t1");
-        let jwt = jwt_with(&serde_json::json!({"tid": "dir-guid"}));
-        assert_eq!(payload_tenant(&jwt, "tid"), "dir-guid");
+        assert_eq!(payload_tenant(&jwt), "t1");
 
         let jwt = jwt_with(&serde_json::json!({"tenant_id": ["t1", "t2"]}));
-        assert_eq!(payload_tenant(&jwt, "tenant_id"), "t1");
+        assert_eq!(payload_tenant(&jwt), "t1");
     }
 
     #[test]
     fn tenant_claim_absent_or_malformed_is_empty() {
         let jwt = jwt_with(&serde_json::json!({"sub": "u1"}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
 
         let jwt = jwt_with(&serde_json::json!({"tenant_id": 42}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
         let jwt = jwt_with(&serde_json::json!({"tenant_id": ["t1", 2]}));
-        assert!(payload_tenant(&jwt, "tenant_id").is_empty());
+        assert!(payload_tenant(&jwt).is_empty());
+    }
+
+    #[test]
+    fn an_id_token_without_a_uuid_tenant_claim_is_denied_login() {
+        for (case, claims) in [
+            ("no tenant claim", serde_json::json!({"sub": "u1"})),
+            (
+                "empty claim",
+                serde_json::json!({"sub": "u1", "tenant_id": ""}),
+            ),
+            (
+                "blank claim",
+                serde_json::json!({"sub": "u1", "tenant_id": "  "}),
+            ),
+            (
+                "not a UUID",
+                serde_json::json!({"sub": "u1", "tenant_id": "tenant-a"}),
+            ),
+            (
+                "not a string",
+                serde_json::json!({"sub": "u1", "tenant_id": 42}),
+            ),
+            (
+                "claim under another name",
+                serde_json::json!({"sub": "u1", "tid": "00000000-0000-4000-8000-000000000001"}),
+            ),
+        ] {
+            let jwt = jwt_with(&claims);
+            assert_eq!(
+                login_tenant(&payload_tenant(&jwt)),
+                None,
+                "should deny login: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_login_gets_the_tenant_of_its_own_id_token() {
+        let tenant_a = Uuid::from_u128(0xa);
+        let tenant_b = Uuid::from_u128(0xb);
+        for (case, claim, expected) in [
+            (
+                "tenant A",
+                serde_json::json!(tenant_a.to_string()),
+                tenant_a,
+            ),
+            (
+                "tenant B",
+                serde_json::json!(tenant_b.to_string()),
+                tenant_b,
+            ),
+            (
+                "upper case",
+                serde_json::json!(tenant_b.to_string().to_uppercase()),
+                tenant_b,
+            ),
+            (
+                "multivalued mapper",
+                serde_json::json!([tenant_a.to_string(), tenant_b.to_string()]),
+                tenant_a,
+            ),
+        ] {
+            let jwt = jwt_with(&serde_json::json!({"sub": "u1", "tenant_id": claim}));
+            assert_eq!(
+                login_tenant(&payload_tenant(&jwt)),
+                Some(expected),
+                "wrong tenant for: {case}"
+            );
+        }
     }
 
     #[test]
@@ -487,9 +850,9 @@ mod tests {
     fn external_id_mode_is_unchanged_and_still_fails_closed() {
         let with_oid = jwt_with(&serde_json::json!({"sub": "pairwise", "oid": "dir-id"}));
         assert!(matches!(
-            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", "oid", "ivan@vz.com")
+            resolve_target(ResolveBy::ExternalId, &with_oid, "pairwise", &install("oid"), "user@example.com")
                 .expect("resolves"),
-            crate::identity::ResolveTarget::ExternalId(ref v) if v == "dir-id"
+            crate::identity::ResolveTarget::ExternalId { ref external_id, .. } if external_id == "dir-id"
         ));
 
         let without_oid = jwt_with(&serde_json::json!({"sub": "pairwise"}));
@@ -498,8 +861,8 @@ mod tests {
                 ResolveBy::ExternalId,
                 &without_oid,
                 "pairwise",
-                "oid",
-                "ivan@vz.com"
+                &install("oid"),
+                "user@example.com"
             )
             .is_err(),
             "a missing external id must refuse, not fall through to the address",
@@ -508,16 +871,16 @@ mod tests {
 
     #[test]
     fn email_mode_resolves_against_the_roster_and_refuses_without_an_address() {
-        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "ivan@vz.com"}));
+        let jwt = jwt_with(&serde_json::json!({"sub": "kc-uuid", "email": "user@example.com"}));
         assert!(matches!(
-            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", "ivan@vz.com")
+            resolve_target(ResolveBy::Email, &jwt, "kc-uuid", &install("sub"), "user@example.com")
                 .expect("resolves"),
-            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "ivan@vz.com"
+            crate::identity::ResolveTarget::RosterEmail(ref v) if v == "user@example.com"
         ));
 
         for absent in ["", "   "] {
             assert!(
-                resolve_target(ResolveBy::Email, &jwt, "kc-uuid", "sub", absent).is_err(),
+                resolve_target(ResolveBy::Email, &jwt, "kc-uuid", &install("sub"), absent).is_err(),
                 "an empty address must refuse the login",
             );
         }
@@ -526,20 +889,34 @@ mod tests {
     #[test]
     fn an_unverified_address_is_refused_only_when_the_idp_says_so() {
         let unverified = jwt_with(
-            &serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": false}),
+            &serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": false}),
         );
         assert!(
-            resolve_target(ResolveBy::Email, &unverified, "s", "sub", "ivan@vz.com").is_err(),
+            resolve_target(
+                ResolveBy::Email,
+                &unverified,
+                "s",
+                &install("sub"),
+                "user@example.com"
+            )
+            .is_err(),
             "email_verified=false must refuse",
         );
 
         for tolerated in [
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com", "email_verified": true}),
-            serde_json::json!({"sub": "s", "email": "ivan@vz.com"}),
+            serde_json::json!({"sub": "s", "email": "user@example.com", "email_verified": true}),
+            serde_json::json!({"sub": "s", "email": "user@example.com"}),
         ] {
             let jwt = jwt_with(&tolerated);
             assert!(
-                resolve_target(ResolveBy::Email, &jwt, "s", "sub", "ivan@vz.com").is_ok(),
+                resolve_target(
+                    ResolveBy::Email,
+                    &jwt,
+                    "s",
+                    &install("sub"),
+                    "user@example.com"
+                )
+                .is_ok(),
                 "{tolerated} must resolve",
             );
         }
@@ -551,7 +928,10 @@ mod tests {
             sub: "idp|dev-lead".to_owned(),
             email: "dev@company.nonpresent".to_owned(),
             tenant_id: "t1".to_owned(),
-            resolve_by: crate::identity::ResolveTarget::ExternalId("idp|dev-lead".to_owned()),
+            resolve_by: crate::identity::ResolveTarget::ExternalId {
+                source_type: "faketest".to_owned(),
+                external_id: "idp|dev-lead".to_owned(),
+            },
         };
         let override_target = crate::identity::IdpIdentity {
             sub: String::new(),
@@ -561,7 +941,7 @@ mod tests {
         };
         assert!(matches!(
             login.resolve_by,
-            crate::identity::ResolveTarget::ExternalId(ref v) if v == "idp|dev-lead"
+            crate::identity::ResolveTarget::ExternalId { ref external_id, .. } if external_id == "idp|dev-lead"
         ));
         assert!(matches!(
             override_target.resolve_by,

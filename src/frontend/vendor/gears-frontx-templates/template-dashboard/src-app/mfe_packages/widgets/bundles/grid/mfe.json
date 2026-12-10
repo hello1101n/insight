@@ -107,7 +107,8 @@
                 "integer",
                 "null"
               ],
-              "description": "Optional row count of the full result, when rows holds only its first rows. A count below the number of rows fails the grid's own check. A count above it adds a note with both counts above the table, and the search box then says that it searches only the rows shown. Absent, null or equal to the number of rows, it shows no note. The grid never cuts rows itself, and the 500-row cap stays."
+              "minimum": 0,
+              "description": "Optional row count of the full result, when rows holds only its first rows; 0 or more. A count that is not a whole number, or one below the number of rows, fails the grid's own check. A count above it adds a note with both counts above the table, and the search box then says that it searches only the loaded rows. Absent, null or equal to the number of rows, it shows no note. With no rows the grid shows its empty state and no note, whatever the count. The grid never cuts rows itself, and the 500-row cap stays."
             }
           }
         }
@@ -152,7 +153,7 @@
                   "width": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Optional width in pixels. The table is at least as wide as the sum of its column widths, counting 160 pixels for a column without one; a grid wider than its cell scrolls sideways inside it. With column_widths content, a width is the column's least width, and a wider value widens it."
+                    "description": "Optional width in pixels. With column_widths shared or absent, the table is at least as wide as the sum of its column widths, counting 160 pixels for a column without one. A grid wider than its cell scrolls sideways inside it. With column_widths content, a width is the column's least width, and a wider value widens it."
                   },
                   "format": {
                     "type": "object",
@@ -169,7 +170,7 @@
                   },
                   "value_format": {
                     "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
-                    "description": "Optional format of this column's numbers, of the shared value_format type. It replaces the widget's value_format in this column: the text of its cells, which the search matches and a badge column sorts by, and the values its sparkline text alternative names. A number still sorts by its value. A column without it takes the widget's value_format. A progress column shows a percent and takes no value_format."
+                    "description": "Optional value format of this column's numbers: a number in a text or badge cell, and the values a sparkline's text alternative names. Without it, the column takes the widget's value_format, so a percent column can sit beside plain counts. The column's format.notation still applies. A progress column shows a percent and takes none. Sorting and search read the column's numbers and the text this format shows."
                   },
                   "align": {
                     "enum": [
@@ -201,7 +202,15 @@
                       "sparkline"
                     ],
                     "default": "text",
-                    "description": "Optional way a cell draws its value. text (the default) shows it as text. badge shows a string as a badge toned by tones (null or a blank string is an empty cell). progress shows a number from 0 to 1 as a bar with its percent as text (null is an empty cell; a value that is not a number or lies outside 0 to 1 fails the grid's own check). sparkline shows a list of numbers or nulls as a small line in the theme's chart colour, with no axes, its text alternative naming the first, last, lowest and highest values (null is an empty cell; a value that is not a list fails the grid's own check). Without it, text."
+                    "description": "Optional way a cell draws its value. text (the default) shows it as text. badge shows a string as a badge toned by tones (null or a blank string is an empty cell). progress shows a number from 0 to 1 as a bar with its percent as text (null is an empty cell; a value that is not a number or lies outside 0 to 1 fails the grid's own check, except a value above 1 with above_one full). sparkline shows a list of numbers or nulls as a small line in the theme's chart colour, with no axes, its text alternative naming the first, last, lowest and highest values (null is an empty cell; a value that is not a list fails the grid's own check). Without it, text."
+                  },
+                  "above_one": {
+                    "enum": [
+                      "fail",
+                      "full"
+                    ],
+                    "default": "fail",
+                    "description": "Optional way a progress column takes a value above 1. fail (the default) fails the grid's own check. full draws a full bar with the value's own percent as text, so 1.2 shows a full bar and 120%. Allowed with kind progress only: with any other kind it fails the grid's own check."
                   },
                   "tones": {
                     "$ref": "gts://gts.frontx.dashboard.widget.tones.v1~",
@@ -272,7 +281,12 @@
             "column_widths": {
               "enum": ["shared", "content"],
               "default": "shared",
-              "description": "Optional way the columns get their widths. shared (the default): the columns share the grid's width, each column's width is its track, and a long value wraps. content: each column is as wide as its widest value or its title, every value stays on one line, and a grid wider than its cell scrolls sideways inside it."
+              "description": "Optional way the columns get their widths. shared (the default): the columns share the grid's width, each column's width is its track, and a long value wraps. content: each column is as wide as its widest value or its title on the page shown, every value stays on one line, and a grid wider than its cell scrolls sideways inside it. The widths follow the rows of the current page, so they can change when the viewer pages, sorts or searches. A column with overflow truncate is then as wide as its longest value on the page and cuts nothing."
+            },
+            "row_numbers": {
+              "type": "boolean",
+              "default": false,
+              "description": "Optional first column titled # that numbers the shown rows from 1, in the shown order: after a sort it numbers the sorted rows, after a search the matching rows, and a later page goes on from the page before. It cannot be sorted, and it stays in place with frozen columns. false (the default) draws none."
             }
           }
         }

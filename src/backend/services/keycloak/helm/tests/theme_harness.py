@@ -15,9 +15,7 @@ HERE = Path(__file__).resolve()
 SUBCHART = HERE.parents[1]
 REPO_ROOT = HERE.parents[6]
 UMBRELLA = REPO_ROOT / "charts" / "insight"
-CANONICAL_REALMS = sorted(
-    (REPO_ROOT / "deploy" / "gitops" / "environments").glob("*/keycloak/realms/insight-broker.yaml")
-)
+TENANT_VALUES = REPO_ROOT / "deploy" / "compose" / "keycloak" / "tests" / "two-tenants.values.yaml"
 
 RELEASE = "contract-test"
 
@@ -90,6 +88,10 @@ UMBRELLA_BASE = [
     "keycloak.database.passwordSecret.key=password",
     "--set",
     "keycloak.hostname=https://example.test/kc",
+    "--set",
+    "keycloakConfig.enabled=true",
+    "--set",
+    "keycloakConfig.url=https://example.test/kc",
 ]
 
 
@@ -114,6 +116,11 @@ def one(docs: list[dict], kind: str, name: str) -> dict:
     found = [d for d in docs if d.get("kind") == kind and d["metadata"]["name"] == want]
     assert len(found) == 1, f"expected one {kind} named {want!r}, got {len(found)}"
     return found[0]
+
+
+def tenant_realms(docs: list[dict]) -> list[dict]:
+    data = one(docs, "ConfigMap", "keycloak-tenant-realms")["data"]
+    return [yaml.safe_load(realm) for _, realm in sorted(data.items())]
 
 
 def theme_configmap(docs: list[dict]) -> dict:

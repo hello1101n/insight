@@ -13,15 +13,18 @@ fn valid_config() -> GearConfig {
         datasets_database: "insight_datasets".to_owned(),
         clickhouse_cluster_mode: false,
         clickhouse_cluster_name: String::new(),
-        clickhouse_user: None,
-        clickhouse_password: None,
-        clickhouse_query_user: None,
-        clickhouse_query_password: None,
+        clickhouse_user: Some("writer".to_owned()),
+        clickhouse_password: Some(SecretString::from("writer-secret")),
+        clickhouse_query_user: Some("reader".to_owned()),
+        clickhouse_query_password: Some(SecretString::from("reader-secret")),
+        clickhouse_query: insight_clickhouse::QueryBounds::default(),
         ingest_token: SecretString::from("test-ingest-token-0123456789abcdef"),
         anthropic_token: SecretString::from("test-anthropic-token"),
         mcp: McpConfig::default(),
         chat_model: "claude-sonnet-5".to_owned(),
-        database_url: "mysql://insight:secret@mariadb.example.test:3306/insight_v3".to_owned(),
+        database_url: SecretString::from(
+            "mysql://insight:secret@mariadb.example.test:3306/insight_v3",
+        ),
         identity_url: "http://identity-resolution.example.test:8082".to_owned(),
         analytics_url: "http://analytics.example.test:8081".to_owned(),
         service_name: "insight-v3".to_owned(),
@@ -37,7 +40,7 @@ fn valid_config() -> GearConfig {
 fn alerts_on() -> AlertsConfig {
     AlertsConfig {
         enabled: true,
-        redis_url: "redis://redis.example.test:6379".to_owned(),
+        redis_url: SecretString::from("redis://redis.example.test:6379"),
         destinations: std::collections::BTreeMap::from([(
             "ops".to_owned(),
             DestinationConfig::Discord {
@@ -61,7 +64,7 @@ fn alerts_are_off_by_default_and_need_no_redis_then() {
 fn enabled_alerts_need_a_redis_and_sane_bounds() {
     let mut config = valid_config();
     config.alerts = AlertsConfig {
-        redis_url: String::new(),
+        redis_url: SecretString::from(String::new()),
         ..alerts_on()
     };
     assert!(matches!(
@@ -165,7 +168,7 @@ fn enabled_alerts_need_a_redis_and_sane_bounds() {
 fn the_redis_url_is_redacted_from_debug_output() {
     let mut config = valid_config();
     config.alerts = AlertsConfig {
-        redis_url: "redis://:alert-redis-secret@redis.example.test:6379".to_owned(),
+        redis_url: SecretString::from("redis://:alert-redis-secret@redis.example.test:6379"),
         redis_password: Some(SecretString::from("alert-redis-password")),
         ..alerts_on()
     };
@@ -256,7 +259,7 @@ fn a_plain_http_destination_is_admitted_on_loopback_only() {
 
     for (value, accepted) in cases {
         assert_eq!(
-            is_https_url(value),
+            is_https_or_loopback_http_url(value),
             accepted,
             "should accept {value:?}: {accepted}"
         );
@@ -270,7 +273,7 @@ fn a_redis_password_kept_apart_reaches_the_client_whatever_it_contains() {
     for password in ["plain", "p@ss/w:rd#?%25 x", "pässwörd"] {
         let mut config = valid_config();
         config.alerts = AlertsConfig {
-            redis_url: "redis://redis.example.test:6379".to_owned(),
+            redis_url: SecretString::from("redis://redis.example.test:6379"),
             redis_password: Some(SecretString::from(password)),
             ..alerts_on()
         };
@@ -281,7 +284,7 @@ fn a_redis_password_kept_apart_reaches_the_client_whatever_it_contains() {
         let alerts = validated.alerts();
         let info = alerts
             .redis_url
-            .as_str()
+            .expose_secret()
             .into_connection_info()
             .unwrap_or_else(|error| {
                 panic!("the client should read the URL for {password:?}: {error}")
@@ -308,7 +311,7 @@ fn a_redis_password_kept_apart_reaches_the_client_whatever_it_contains() {
 fn a_redis_url_without_a_separate_password_passes_through_untouched() {
     let mut config = valid_config();
     config.alerts = AlertsConfig {
-        redis_url: "redis://:embedded-secret@redis.example.test:6379/1".to_owned(),
+        redis_url: SecretString::from("redis://:embedded-secret@redis.example.test:6379/1"),
         redis_password: Some(SecretString::from(String::new())),
         ..alerts_on()
     };
@@ -318,7 +321,7 @@ fn a_redis_url_without_a_separate_password_passes_through_untouched() {
         .unwrap_or_else(|error| panic!("an embedded password alone is fine: {error}"));
 
     assert_eq!(
-        validated.alerts().redis_url,
+        validated.alerts().redis_url.expose_secret(),
         "redis://:embedded-secret@redis.example.test:6379/1"
     );
 }
@@ -338,7 +341,7 @@ fn a_second_redis_password_or_an_unusable_url_is_refused() {
     for (url, expected) in cases {
         let mut config = valid_config();
         config.alerts = AlertsConfig {
-            redis_url: url.to_owned(),
+            redis_url: SecretString::from(url),
             redis_password: Some(SecretString::from("apart")),
             ..alerts_on()
         };
@@ -472,7 +475,6 @@ fn a_stand_without_an_anthropic_token_still_serves_everything_else() {
 #[test]
 fn secrets_are_redacted_from_debug_output() {
     let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
     config.clickhouse_password = Some(SecretString::from("database-secret"));
 
     let rendered = format!("{config:?}");
@@ -482,15 +484,56 @@ fn secrets_are_redacted_from_debug_output() {
     assert!(!rendered.contains("test-anthropic-token"));
 }
 
-#[test]
-fn credentials_must_be_complete() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
+const INCOMPLETE_CREDENTIALS: [(Option<&str>, Option<&str>); 5] = [
+    (None, None),
+    (Some(""), Some("")),
+    (Some("user"), None),
+    (None, Some("secret")),
+    (Some("  "), Some("secret")),
+];
 
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::IncompleteCredentials)
-    ));
+#[test]
+fn the_service_refuses_to_start_without_a_complete_dataset_writer_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_user = user.map(str::to_owned);
+        config.clickhouse_password = password.map(SecretString::from);
+
+        assert!(
+            matches!(config.validate(), Err(ConfigError::MissingCredentials)),
+            "should refuse writer user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
+}
+
+#[test]
+fn migrate_refuses_to_run_without_a_complete_dataset_writer_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_user = user.map(str::to_owned);
+        config.clickhouse_password = password.map(SecretString::from);
+
+        assert!(
+            matches!(
+                config.validate_stores(),
+                Err(ConfigError::MissingCredentials)
+            ),
+            "should refuse writer user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
+}
+
+#[test]
+fn the_dataset_client_runs_as_the_writer() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
+    let client = validated.datasets_client();
+
+    assert_eq!(client.config().user.as_deref(), Some("writer"));
+    assert_eq!(client.config().password.as_deref(), Some("writer-secret"));
 }
 
 #[test]
@@ -537,29 +580,8 @@ fn ingest_token_accepts_the_minimum_size_boundary() {
 }
 
 #[test]
-fn the_query_client_falls_back_to_the_ordinary_credentials_when_no_reader_is_configured() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-
-    let validated = config
-        .validate()
-        .unwrap_or_else(|error| panic!("config must be valid: {error}"));
-    let client = validated.clickhouse_query_client();
-
-    assert_eq!(client.config().user.as_deref(), Some("writer"));
-    assert_eq!(client.config().password.as_deref(), Some("writer-secret"));
-}
-
-#[test]
-fn the_query_client_uses_the_reader_when_it_is_configured() {
-    let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-    config.clickhouse_query_user = Some("reader".to_owned());
-    config.clickhouse_query_password = Some(SecretString::from("reader-secret"));
-
-    let validated = config
+fn the_query_client_runs_as_the_reader_and_never_as_the_dataset_writer() {
+    let validated = valid_config()
         .validate()
         .unwrap_or_else(|error| panic!("config must be valid: {error}"));
     let client = validated.clickhouse_query_client();
@@ -569,30 +591,62 @@ fn the_query_client_uses_the_reader_when_it_is_configured() {
 }
 
 #[test]
-fn a_blank_reader_setting_reads_as_unset_rather_than_as_a_credential() {
+fn the_service_refuses_to_start_without_a_complete_reader_credential() {
+    for (user, password) in INCOMPLETE_CREDENTIALS {
+        let mut config = valid_config();
+        config.clickhouse_query_user = user.map(str::to_owned);
+        config.clickhouse_query_password = password.map(SecretString::from);
+
+        assert!(
+            matches!(config.validate(), Err(ConfigError::MissingQueryCredentials)),
+            "should refuse reader user {user:?} with password set: {}",
+            password.is_some()
+        );
+    }
+}
+
+#[test]
+fn the_configured_query_bounds_reach_every_clickhouse_client() -> Result<(), serde_json::Error> {
+    let bounds = serde_json::from_value(json!({
+        "timeout_secs": 300,
+        "max_threads": 2,
+        "max_memory_bytes": 1_073_741_824_u64,
+    }))?;
     let mut config = valid_config();
-    config.clickhouse_user = Some("writer".to_owned());
-    config.clickhouse_password = Some(SecretString::from("writer-secret"));
-    config.clickhouse_query_user = Some(String::new());
-    config.clickhouse_query_password = Some(SecretString::from(String::new()));
+    config.clickhouse_query = bounds;
+    let mut stores_config = valid_config();
+    stores_config.clickhouse_query = bounds;
+    let stores = stores_config
+        .validate_stores()
+        .unwrap_or_else(|error| panic!("stores must be valid: {error}"));
 
     let validated = config
         .validate()
         .unwrap_or_else(|error| panic!("config must be valid: {error}"));
-    let client = validated.clickhouse_query_client();
 
-    assert_eq!(client.config().user.as_deref(), Some("writer"));
-}
-
-#[test]
-fn half_a_reader_credential_is_refused_instead_of_falling_back() {
-    let mut config = valid_config();
-    config.clickhouse_query_user = Some("reader".to_owned());
-
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::IncompleteQueryCredentials)
-    ));
+    for (name, client) in [
+        ("query", validated.clickhouse_query_client()),
+        ("datasets", validated.datasets_client()),
+        ("stores", stores.clickhouse().clone()),
+    ] {
+        let bounds = client.config();
+        assert_eq!(
+            bounds.query_timeout,
+            Some(std::time::Duration::from_secs(300)),
+            "timeout of the {name} client"
+        );
+        assert_eq!(
+            bounds.query_max_threads,
+            Some(2),
+            "threads of the {name} client"
+        );
+        assert_eq!(
+            bounds.query_max_memory_bytes,
+            Some(1_073_741_824),
+            "memory of the {name} client"
+        );
+    }
+    Ok(())
 }
 fn mcp(enabled: bool, bind_addr: &str, public_url: &str) -> McpConfig {
     McpConfig {
@@ -717,7 +771,6 @@ fn a_clustered_warehouse_carries_its_cluster_into_every_client() {
     .unwrap_or_else(|error| panic!("a named cluster is valid: {error}"));
 
     for client in [
-        validated.clickhouse_client(),
         validated.clickhouse_query_client(),
         validated.datasets_client(),
     ] {
@@ -912,14 +965,14 @@ fn a_disabled_nightly_job_skips_the_pattern_check() {
 fn the_nightly_job_keeps_its_redis_with_alerts_off() {
     let mut config = valid_config();
     config.alerts.enabled = false;
-    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_url = SecretString::from("redis://redis.example.test:6379");
 
     let validated = config
         .validate()
         .unwrap_or_else(|error| panic!("a nightly Redis without alerts is valid: {error}"));
 
     assert_eq!(
-        validated.scoring_nightly().redis_url,
+        validated.scoring_nightly().redis_url.expose_secret(),
         "redis://redis.example.test:6379"
     );
 }
@@ -927,7 +980,8 @@ fn the_nightly_job_keeps_its_redis_with_alerts_off() {
 #[test]
 fn the_nightly_redis_url_is_redacted_from_debug_output() {
     let mut config = valid_config();
-    config.scoring_nightly.redis_url = "redis://:nightly-secret@redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_url =
+        SecretString::from("redis://:nightly-secret@redis.example.test:6379");
     config.scoring_nightly.redis_password = Some(SecretString::from("nightly-password"));
 
     assert!(!format!("{config:?}").contains("nightly-secret"));
@@ -948,7 +1002,7 @@ fn a_nightly_redis_password_kept_apart_reaches_the_client_whatever_it_contains()
 
     let password = "p@ss/w:rd#?%25 x";
     let mut config = valid_config();
-    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_url = SecretString::from("redis://redis.example.test:6379");
     config.scoring_nightly.redis_password = Some(SecretString::from(password));
 
     let validated = config
@@ -957,7 +1011,7 @@ fn a_nightly_redis_password_kept_apart_reaches_the_client_whatever_it_contains()
     let nightly = validated.scoring_nightly();
     let info = nightly
         .redis_url
-        .as_str()
+        .expose_secret()
         .into_connection_info()
         .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
 
@@ -968,7 +1022,8 @@ fn a_nightly_redis_password_kept_apart_reaches_the_client_whatever_it_contains()
 #[test]
 fn a_nightly_redis_url_that_cannot_carry_the_password_is_refused() {
     let mut twice = valid_config();
-    twice.scoring_nightly.redis_url = "redis://:embedded@redis.example.test:6379".to_owned();
+    twice.scoring_nightly.redis_url =
+        SecretString::from("redis://:embedded@redis.example.test:6379");
     twice.scoring_nightly.redis_password = Some(SecretString::from("apart"));
 
     let refusal = twice.validate().err();
@@ -981,7 +1036,7 @@ fn a_nightly_redis_url_that_cannot_carry_the_password_is_refused() {
     );
 
     let mut unusable = valid_config();
-    unusable.scoring_nightly.redis_url = "not a url".to_owned();
+    unusable.scoring_nightly.redis_url = SecretString::from("not a url");
     unusable.scoring_nightly.redis_password = Some(SecretString::from("apart"));
 
     let Err(error) = unusable.validate() else {
@@ -1009,10 +1064,10 @@ fn the_nightly_job_without_its_own_redis_uses_the_alerts_redis() {
         .validate()
         .unwrap_or_else(|error| panic!("the config is valid: {error}"));
 
-    assert!(!validated.alerts().redis_url.is_empty());
+    assert!(!validated.alerts().redis_url.expose_secret().is_empty());
     assert_eq!(
-        validated.scoring_nightly().redis_url,
-        validated.alerts().redis_url
+        validated.scoring_nightly().redis_url.expose_secret(),
+        validated.alerts().redis_url.expose_secret()
     );
 }
 
@@ -1020,14 +1075,14 @@ fn the_nightly_job_without_its_own_redis_uses_the_alerts_redis() {
 fn the_nightly_job_prefers_its_own_redis_over_the_alerts_redis() {
     let mut config = valid_config();
     config.alerts = alerts_on();
-    config.scoring_nightly.redis_url = "redis://nightly.example.test:6379".to_owned();
+    config.scoring_nightly.redis_url = SecretString::from("redis://nightly.example.test:6379");
 
     let validated = config
         .validate()
         .unwrap_or_else(|error| panic!("the config is valid: {error}"));
 
     assert_eq!(
-        validated.scoring_nightly().redis_url,
+        validated.scoring_nightly().redis_url.expose_secret(),
         "redis://nightly.example.test:6379"
     );
 }
@@ -1038,7 +1093,13 @@ fn the_nightly_job_has_no_redis_when_alerts_are_off_and_none_is_set() {
         .validate()
         .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
 
-    assert!(validated.scoring_nightly().redis_url.is_empty());
+    assert!(
+        validated
+            .scoring_nightly()
+            .redis_url
+            .expose_secret()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1047,7 +1108,7 @@ fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
 
     let mut config = valid_config();
     config.scoring_nightly.enabled = false;
-    config.scoring_nightly.redis_url = "redis://redis.example.test:6379".to_owned();
+    config.scoring_nightly.redis_url = SecretString::from("redis://redis.example.test:6379");
     config.scoring_nightly.redis_password = Some(SecretString::from("apart"));
 
     let validated = config
@@ -1056,7 +1117,7 @@ fn a_disabled_nightly_job_keeps_a_redis_it_can_remove_its_schedule_from() {
     let info = validated
         .scoring_nightly()
         .redis_url
-        .as_str()
+        .expose_secret()
         .into_connection_info()
         .unwrap_or_else(|error| panic!("the client should read the URL: {error}"));
 

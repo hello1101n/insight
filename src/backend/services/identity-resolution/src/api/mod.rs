@@ -6,6 +6,7 @@ mod gate;
 mod handlers;
 #[cfg(test)]
 mod http_live_tests;
+mod internal_s2s;
 mod listing;
 pub mod me;
 pub mod people;
@@ -84,26 +85,10 @@ pub fn openapi_document() -> anyhow::Result<utoipa::openapi::OpenApi> {
 
 #[expect(clippy::too_many_lines)] // one flat block per route — readability over splitting
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
-    let router = router.route(
-        "/internal/persons/by-external-id",
-        axum::routing::get(handlers::internal_person_by_external_id),
-    );
-    let router = router.route(
-        "/internal/persons/by-roster-email",
-        axum::routing::get(handlers::internal_person_by_roster_email),
-    );
-    let router = router.route(
-        "/internal/persons/by-email-override",
-        axum::routing::get(handlers::internal_person_by_email_override),
-    );
-    let router = router.route(
-        "/internal/persons/provision",
-        axum::routing::post(handlers::internal_provision_person),
-    );
-    let router = router.route(
-        "/internal/persons/active-roles",
-        axum::routing::get(handlers::internal_person_active_roles),
-    );
+    let router = internal_s2s::register_routes(router);
+    let operators = operator_operations(Router::new(), openapi)
+        .route_layer(axum::middleware::from_fn(gate::require_admin));
+    let router = router.merge(operators);
 
     let router = OperationBuilder::post("/v1/profiles")
         .operation_id("identity_resolution.profiles.resolve")
@@ -161,7 +146,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .query_param(
             "q",
             false,
-            "Search display name, first name, last name, username, or email; every whitespace-separated term must match",
+            "Search display name, first name, last name, username, or email; every whitespace-separated term must match the start of one of them or of a word after a space",
         )
         .query_param(
             "ids",
@@ -204,6 +189,105 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(people::get_person)
         .register(router, openapi);
 
+    let router = OperationBuilder::get("/v1/subchart")
+        .operation_id("identity_resolution.subchart.forest")
+        .summary("Org forest the caller can see")
+        .authenticated()
+        .query_param_typed(
+            "depth",
+            false,
+            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
+            "integer",
+        )
+        .query_param(
+            "valid_at",
+            false,
+            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
+        )
+        .no_license_required()
+        .json_response_with_schema::<subchart::SubchartForestResponse>(
+            openapi,
+            StatusCode::OK,
+            "Visible forest",
+        )
+        .standard_errors(openapi)
+        .handler(subchart::get_forest)
+        .register(router, openapi);
+
+    let router = OperationBuilder::get("/v1/subchart/{person_id}")
+        .operation_id("identity_resolution.subchart.get")
+        .summary("Depth-bounded org subtree rooted at a person")
+        .authenticated()
+        .path_param("person_id", "Person the subtree is rooted at")
+        .query_param_typed(
+            "depth",
+            false,
+            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
+            "integer",
+        )
+        .query_param(
+            "valid_at",
+            false,
+            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
+        )
+        .no_license_required()
+        .json_response_with_schema::<subchart::SubchartResponse>(
+            openapi,
+            StatusCode::OK,
+            "Subchart",
+        )
+        .standard_errors(openapi)
+        .handler(subchart::get_subchart)
+        .register(router, openapi);
+
+    let router = OperationBuilder::get("/v1/visible-persons")
+        .operation_id("identity_resolution.visible_persons.list")
+        .summary("List the org members the caller may see")
+        .description(
+            "The organisation's roster: persons a connector claims as an account \
+             holder. An address seen only in someone else's data — a commit author \
+             nobody here holds — is an identity the journal carries, not a member, \
+             and is left out. The POST sibling confirms visibility over any person \
+             id, so it answers for a wider set than this lists.",
+        )
+        .authenticated()
+        .query_param(
+            "q",
+            false,
+            "Whitespace-separated terms; absent browses the roster",
+        )
+        .query_param_typed("limit", false, "Page size (1..=500, default 50)", "integer")
+        .query_param("cursor", false, "Resume token from a previous page")
+        .no_license_required()
+        .json_response_with_schema::<visible_persons::VisiblePersonsPageResponse>(
+            openapi,
+            StatusCode::OK,
+            "One page of visible persons",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_500(openapi)
+        .handler(visible_persons::list_visible_persons)
+        .register(router, openapi);
+
+    OperationBuilder::post("/v1/visible-persons")
+        .operation_id("identity_resolution.visible_persons.create")
+        .summary("Filter person ids to the ones the caller may see")
+        .authenticated()
+        .no_license_required()
+        .json_request::<visible_persons::VisiblePersonsRequest>(openapi, "Person ids to check")
+        .json_response_with_schema::<visible_persons::VisiblePersonsResponse>(
+            openapi,
+            StatusCode::OK,
+            "Visible subset",
+        )
+        .standard_errors(openapi)
+        .handler(visible_persons::filter_visible_persons)
+        .register(router, openapi)
+}
+
+#[expect(clippy::too_many_lines)] // one flat block per route — readability over splitting
+fn operator_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let router = OperationBuilder::get("/v1/persons")
         .operation_id("identity_resolution.persons.search")
         .summary("List the tenant's persons, narrowed by search terms (admin)")
@@ -214,11 +298,11 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
             "Search terms, at most 8 (200 characters total); every \
              whitespace-separated term must match one of the person's current \
              identity values — email, username or display/first/last name \
-             (case-insensitive substring), the same five the row's own label is \
-             built from. Titles, statuses and the HR employee id are served on \
-             the profile but not searched. A term that parses as a UUID names a \
-             person id instead. Absent or blank lists every person of the \
-             tenant.",
+             (case-insensitive, from the start of the value or of a word after \
+             a space), the same five the row's own label is built from. Titles, \
+             statuses and the HR employee id are served on the profile but not \
+             searched. A term that parses as a UUID names a person id instead. \
+             Absent or blank lists every person of the tenant.",
         )
         .query_param_typed(
             "limit",
@@ -645,7 +729,7 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .handler(visibility::list_visibility)
         .register(router, openapi);
 
-    let router = OperationBuilder::delete("/v1/visibility/{id}")
+    OperationBuilder::delete("/v1/visibility/{id}")
         .operation_id("identity_resolution.visibility.delete")
         .summary("Revoke a visibility grant (admin)")
         .authenticated()
@@ -656,102 +740,6 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .no_content_response(StatusCode::NO_CONTENT, "Grant revoked")
         .standard_errors(openapi)
         .handler(visibility::delete_visibility)
-        .register(router, openapi);
-
-    let router = OperationBuilder::get("/v1/subchart")
-        .operation_id("identity_resolution.subchart.forest")
-        .summary("Org forest the caller can see")
-        .authenticated()
-        .query_param_typed(
-            "depth",
-            false,
-            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
-            "integer",
-        )
-        .query_param(
-            "valid_at",
-            false,
-            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
-        )
-        .no_license_required()
-        .json_response_with_schema::<subchart::SubchartForestResponse>(
-            openapi,
-            StatusCode::OK,
-            "Visible forest",
-        )
-        .standard_errors(openapi)
-        .handler(subchart::get_forest)
-        .register(router, openapi);
-
-    let router = OperationBuilder::get("/v1/subchart/{person_id}")
-        .operation_id("identity_resolution.subchart.get")
-        .summary("Depth-bounded org subtree rooted at a person")
-        .authenticated()
-        .path_param("person_id", "Person the subtree is rooted at")
-        .query_param_typed(
-            "depth",
-            false,
-            "Max descent depth (>= 0); capped at the server's maximum, which is also the default",
-            "integer",
-        )
-        .query_param(
-            "valid_at",
-            false,
-            "Point-in-time lens (ISO-8601 / RFC-3339); absent reads the current state",
-        )
-        .no_license_required()
-        .json_response_with_schema::<subchart::SubchartResponse>(
-            openapi,
-            StatusCode::OK,
-            "Subchart",
-        )
-        .standard_errors(openapi)
-        .handler(subchart::get_subchart)
-        .register(router, openapi);
-
-    let router = OperationBuilder::get("/v1/visible-persons")
-        .operation_id("identity_resolution.visible_persons.list")
-        .summary("List the org members the caller may see")
-        .description(
-            "The organisation's roster: persons a connector claims as an account \
-             holder. An address seen only in someone else's data — a commit author \
-             nobody here holds — is an identity the journal carries, not a member, \
-             and is left out. The POST sibling confirms visibility over any person \
-             id, so it answers for a wider set than this lists.",
-        )
-        .authenticated()
-        .query_param(
-            "q",
-            false,
-            "Whitespace-separated terms; absent browses the roster",
-        )
-        .query_param_typed("limit", false, "Page size (1..=500, default 50)", "integer")
-        .query_param("cursor", false, "Resume token from a previous page")
-        .no_license_required()
-        .json_response_with_schema::<visible_persons::VisiblePersonsPageResponse>(
-            openapi,
-            StatusCode::OK,
-            "One page of visible persons",
-        )
-        .error_400(openapi)
-        .error_401(openapi)
-        .error_500(openapi)
-        .handler(visible_persons::list_visible_persons)
-        .register(router, openapi);
-
-    OperationBuilder::post("/v1/visible-persons")
-        .operation_id("identity_resolution.visible_persons.create")
-        .summary("Filter person ids to the ones the caller may see")
-        .authenticated()
-        .no_license_required()
-        .json_request::<visible_persons::VisiblePersonsRequest>(openapi, "Person ids to check")
-        .json_response_with_schema::<visible_persons::VisiblePersonsResponse>(
-            openapi,
-            StatusCode::OK,
-            "Visible subset",
-        )
-        .standard_errors(openapi)
-        .handler(visible_persons::filter_visible_persons)
         .register(router, openapi)
 }
 

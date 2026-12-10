@@ -69,7 +69,7 @@ The authenticator is a standalone BFF service: no proxying, plus the two routing
 
 Three deliberate changes against the old BFF spec shape the design. First, the gateway JWT is **born at login together with the session** and stored linked 1:1 to it -- not minted lazily per request; the hot path serves a stored token and reissues it ahead of expiry. Second, the session's **identity is split from its credential**: a stable `session_id` (UUIDv7) keys everything server-side, while the cookie value is a rotating mapping to it -- rotation is one write plus one expiring key. Third, **IdP tokens are refreshed in the background**, so a session can never outlive the IdP's willingness to vouch for the user.
 
-The authenticator is a plain HTTP service: no proxying, no K8s API access, no streaming -- deliberately small and testable, because it is the security-critical core. It is an idiomatic gears-rust toolkit gear (see 3.10), stateless across pods, with all state in Redis and background workers behind a Redis leader lock. The `auth_request` pattern (Envoy `ext_authz`, Traefik `forwardAuth` are the same contract) keeps it edge-agnostic: if nginx is ever replaced, the authenticator survives untouched.
+The authenticator is a plain HTTP service: no proxying, no K8s API access, no streaming -- deliberately small and testable, because it is the security-critical core. It is an idiomatic gears-rust toolkit gear (see 3.10), stateless across pods, with session state in Redis and background workers behind a Redis leader lock. Personal API tokens are stored in MariaDB. The gateway caches each token exchange, so MariaDB is not read on every request. The `auth_request` pattern (Envoy `ext_authz` is the same contract) keeps it edge-agnostic: if nginx is ever replaced, the authenticator survives untouched.
 
 ### 1.2 Architecture Drivers
 
@@ -103,7 +103,7 @@ The authenticator is a plain HTTP service: no proxying, no K8s API access, no st
 | `cpt-insightspec-nfr-auth-cookie-attrs` | Hardened cookie attributes | Auth Controller | Single cookie helper; attributes hard-coded | Snapshot test on `Set-Cookie` |
 | `cpt-insightspec-nfr-auth-audit` | 100% auth-event audit | Audit Emitter | One emitter called from every state change | Integration test per auth action |
 | `cpt-insightspec-nfr-auth-rate-limit` | Layer-2 precise limits | Auth Controller | Redis token bucket by session/user + login-state cap | Flood test: 429 at cap, bounded Redis entries |
-| `cpt-insightspec-nfr-auth-fail-closed` | No auth without Redis | Session Manager | No local cache; readiness = Redis + keys loaded | Kill Redis; verify 401/503 + not-ready |
+| `cpt-insightspec-nfr-auth-fail-closed` | No auth without Redis | Session Manager | No local cache; readiness = Redis + keys loaded. MariaDB is not in readiness: with it down the service stays ready and only personal-token calls fail | Kill Redis; verify 401/503 + not-ready. Kill MariaDB; verify the service stays ready and sessions still work |
 
 **ADRs**:
 
@@ -266,6 +266,7 @@ The authenticator is an idiomatic gears-rust gear built on the published `cf-gea
 | `IdpRefreshSchedule` | Sessions due for IdP token refresh, scored by due time | Redis ZSET `{asm}:idp_refresh_due` |
 | `ServiceRegistryEntry` | Service name, public key(s) (inline or by file path), allowed roles | Gitops-reviewable config (mounted) |
 | `SigningKey` | Current + previous JWT signing keys | Mounted K8s Secret, in-process cache |
+| `PersonalApiToken` | Long-lived API token of one person: tenant, person, label, hint, creator, creation and expiry time, and a PBKDF2-HMAC-SHA256 hash of the token with the key id as the salt; the token itself is never stored. A revoke deletes the row; an expired row stays until its owner revokes it | MariaDB table `api_tokens` in schema `authenticator` |
 
 Relationships:
 - `Person` (owned by Identity Service) has 0..N `Session`s.
@@ -916,6 +917,7 @@ Step-10 additions (all defaulted; the config struct mirrors them 1:1):
 | `authenticator.rate_limit.login_state_max` | `1000` | Cap on concurrent live login states; excess `/auth/login` → 429. |
 | `authenticator.rate_limit.refresh_burst` / `refresh_per_minute` | `5` / `6` | Per-session `/auth/refresh` token bucket (burst 0 disables). |
 | `authenticator.override_enabled` | `false` | Honor `__override=<email>` on `/auth/login` (view-as, DD-AUTH-09). Dev/demo environments ONLY — never set where real users log in. |
+| `authenticator.token_login_enabled` | `false` | Serve `POST /auth/token-login` for stand smoke tests. Off: the route does not exist. The session has no IdP data: no strict cap, no refresh, no RP logout. |
 | `authenticator.rate_limit.callback_burst` / `callback_per_minute` | `5` / `10` | Per-state `/auth/callback` token bucket. |
 | `authenticator.audit.brokers` | `""` | Redpanda bootstrap servers for audit events; empty = disabled (structured log only). |
 | `authenticator.audit.topic` | `insight.audit.events` | The platform audit topic. |
@@ -1134,7 +1136,7 @@ Decisions that predate this spec, recorded here with their original IDs (code an
 
 **Why**: The gateway hardening made viewer identity exclusively gateway-authored (inbound `X-Insight-*` stripped), which correctly killed the old client-side override; the replacement must therefore act where identity is authored. All decision inputs are server-side (flag, login-state value, person store) — the parameter itself is never trusted as identity, so the spoofing hole stays closed. A per-user allowlist is deliberately absent: roles are `default_roles` until the permissions service exists, so the flag marks the whole *environment* (dev/demo) as impersonation-capable instead of pretending to per-user authorization we cannot yet enforce. Once DD-AUTH-07 lands, the gate can become a role check without changing the flow.
 
-**Consequences**: The session behaves as the target everywhere downstream (JWT `sub`, scope, session index) — that is the point. The record keeps `impersonator_*` fields and the real `idp_sub`/`idp_sid`/refresh token, so audit attribution, back-channel logout, and the background refresher keep targeting the real principal's IdP grant; the session is additionally indexed under the impersonator's `{asm}:user_sessions:*` (scored at the absolute cap — rotation only re-scores the target's index) so revoke-by-person against the real principal reaches it, and the real principal may list/revoke it as their own. `/auth/me` exposes `impersonator_email` for the SPA's "viewing as" banner. An unknown target is denied 403 (audited to the durable sink, not just the log), never silently ignored. Two accepted sharp edges, bounded by flag-on environments holding no real users: the Identity lookup is email-only (no tenant memberships until #1687), so a target from another tenant resolves and is paired with the caller's tenant claim; and compromise of any account grants impersonation of any known person. Both are why the default is `false` at every layer.
+**Consequences**: The session behaves as the target everywhere downstream (JWT `sub`, scope, session index) — that is the point. The record keeps `impersonator_*` fields and the real `idp_sub`/`idp_sid`/refresh token, so audit attribution, back-channel logout, and the background refresher keep targeting the real principal's IdP grant; the session is additionally indexed under the impersonator's `{asm}:user_sessions:*` (scored at the absolute cap — rotation only re-scores the target's index) so revoke-by-person against the real principal reaches it, and the real principal may list/revoke it as their own. `/auth/me` exposes `impersonator_email` for the SPA's "viewing as" banner. An unknown target is denied 403 (audited to the durable sink, not just the log), never silently ignored. Only a caller with the `admin` role may use the override. Identity resolves the target only in the tenant of the caller's token, so a person of another tenant does not resolve. An accepted sharp edge remains: compromise of an admin account grants impersonation of any person of that tenant. This is why the default is `false` at every layer.
 
 ### DD-AUTH-10: Single-Slot Session Keyspace (`{asm}:` Hash Tag)
 

@@ -11,6 +11,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::chat::{Ask, ChatError, Proposal, Turn};
 use crate::domain::assistant::DatasetSchemas;
@@ -94,11 +95,12 @@ pub(crate) fn register_routes(
     let chat = OperationBuilder::post("/v1/chat")
         .operation_id("insight_v3_core.chat")
         .summary("Answer a question from the data, or write metric/widget/dashboard definitions")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<ChatRequest>(openapi, "The chat message")
         .json_response(StatusCode::OK, "The model's reply")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)

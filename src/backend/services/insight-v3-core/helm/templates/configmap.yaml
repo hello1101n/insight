@@ -13,6 +13,7 @@ data:
       default:
         console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
         console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
 
     opentelemetry:
       resource:
@@ -35,7 +36,7 @@ data:
           openapi:
             title: "Insight v3 Core API"
             version: "0.1.0"
-            description: "Token-authenticated raw-data ingestion"
+            description: "Raw-data ingestion under a static instance token, and the metric, widget and dashboard definitions the portal's custom pages read. The API Gateway mounts this service at /api/v3."
 
       service-discovery:
         config: {}
@@ -94,6 +95,19 @@ data:
 
       insight-v3-core:
         config:
+          {{- $chQuery := merge (deepCopy (.Values.clickhouseQuery | default dict)) (deepCopy (((.Values.global).clickhouseQuery) | default dict)) }}
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
           external_sources: {{- if not ((.Values.global).externalSources) }} []{{- end }}
             {{- range ((.Values.global).externalSources) }}
             - id: {{ .id | quote }}

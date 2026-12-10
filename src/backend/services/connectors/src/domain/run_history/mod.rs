@@ -56,15 +56,15 @@ fn stored_waits_preserve_current_kinds_alongside_retired_kinds() -> anyhow::Resu
 }
 
 #[derive(Debug)]
-struct RunSnapshot {
-    uid: String,
+pub(crate) struct RunSnapshot {
+    pub(crate) uid: String,
     name: String,
-    connector: String,
-    tenant: String,
-    source: String,
+    pub(crate) connector: String,
+    pub(crate) tenant: String,
+    pub(crate) source: String,
     created_at: DateTime<Utc>,
-    execution: DateTime<Utc>,
-    finished_at: Option<DateTime<Utc>>,
+    pub(crate) execution: DateTime<Utc>,
+    pub(crate) finished_at: Option<DateTime<Utc>>,
     status: Option<&'static str>,
     stages: Vec<StageSnapshot>,
 }

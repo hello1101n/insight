@@ -263,7 +263,6 @@ services:
       # profile isn't active (external MariaDB / ClickHouse modes).
       mariadb: {condition: service_healthy, required: false}
       clickhouse: {condition: service_healthy, required: false}
-      redis: {condition: service_healthy}
       analytics-migrate: {condition: service_completed_successfully}
     environment:
       !!merge <<: *backend-env
@@ -280,7 +279,6 @@ services:
       APP__gears__analytics__config__clickhouse_user: "presentation"
       APP__gears__analytics__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
       APP__gears__analytics__config__identity_url: "http://identity-resolution:8082"
-      APP__gears__analytics__config__redis_url: "redis://redis:6379"
       APP__gears__analytics__config__metric_catalog__periodic_validation_enabled: "${ANALYTICS_PERIODIC_VALIDATION_ENABLED:-true}"
       APP__gears__analytics__config__reports__temp_dir: "/tmp/insight-reports"
       # Explaining a metric with an LLM. Off unless .env.compose turns it on;
@@ -404,8 +402,8 @@ services:
       APP__gears__identity_resolution__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/identity"
       APP__gears__identity_resolution__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
       APP__gears__identity_resolution__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
-      APP__gears__identity_resolution__config__clickhouse_user: "${CLICKHOUSE_USER:-insight}"
-      APP__gears__identity_resolution__config__clickhouse_password: "${CLICKHOUSE_PASSWORD:-insight-local}"
+      APP__gears__identity_resolution__config__clickhouse_user: "insight_identity"
+      APP__gears__identity_resolution__config__clickhouse_password: "${CLICKHOUSE_IDENTITY_PASSWORD:-identity-local}"
       # The tenant this journal is keyed by. The seed already passes it per
       # invocation; the SERVICE needs it too, because a write that has no
       # caller context to infer a tenant from (the login bootstrap) checks the
@@ -471,8 +469,8 @@ services:
       APP__gears__connectors__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/connectors"
       APP__gears__connectors__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
       APP__gears__connectors__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
-      APP__gears__connectors__config__clickhouse_user: "presentation"
-      APP__gears__connectors__config__clickhouse_password: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
+      APP__gears__connectors__config__clickhouse_user: "insight_connectors"
+      APP__gears__connectors__config__clickhouse_password: "${CLICKHOUSE_CONNECTORS_PASSWORD:-connectors-local}"
       APP__gears__connectors__config__identity_url: "http://identity-resolution:8082"
     volumes:
       - ./deploy/compose/connectors-fullauth.yaml:/app/config/insight.yaml:ro
@@ -499,8 +497,8 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
       APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
       APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
-      APP__gears__insight_v3_core__config__clickhouse_user: "${CLICKHOUSE_USER:-insight}"
-      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_PASSWORD:-insight-local}"
+      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
+      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
       APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
       APP__gears__insight_v3_core__config__clickhouse_query_password: "${CLICKHOUSE_V3_READER_PASSWORD:-insight-v3-reader-local}"
       # The metric, widget and dashboard definitions live here.
@@ -538,8 +536,8 @@ services:
       APP__gears__insight_v3_core__config__clickhouse_url: "http://${CLICKHOUSE_HOST:-clickhouse}:${CLICKHOUSE_INTERNAL_HTTP_PORT:-8123}"
       APP__gears__insight_v3_core__config__clickhouse_database: "${CLICKHOUSE_DATABASE:-insight}"
       APP__gears__insight_v3_core__config__identity_database: "${CLICKHOUSE_IDENTITY_DATABASE:-identity}"
-      APP__gears__insight_v3_core__config__clickhouse_user: "${CLICKHOUSE_USER:-insight}"
-      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_PASSWORD:-insight-local}"
+      APP__gears__insight_v3_core__config__clickhouse_user: "insight_v3"
+      APP__gears__insight_v3_core__config__clickhouse_password: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
       # deploy/compose/clickhouse-init.sql provisions this user on a fresh
       # volume only - an older stand needs it created by hand.
       APP__gears__insight_v3_core__config__clickhouse_query_user: "${CLICKHOUSE_V3_READER_USER:-insight_v3_reader}"
@@ -589,6 +587,34 @@ services:
     ports:
       - "127.0.0.1:${INSIGHT_V3_CORE_PORT:-8087}:8086"
 
+  authenticator-migrate:
+    !!merge <<: *backend-common
+    image: ${AUTHENTICATOR_IMAGE:-insight-authenticator:dev}
+    container_name: ${COMPOSE_PROJECT_NAME:-insight}-authenticator-migrate
+    build:
+      context: src/backend
+      dockerfile: Dockerfile
+      target: authenticator
+    depends_on:
+      mariadb: {condition: service_healthy, required: false}
+    environment:
+      APP__gears__authenticator__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/authenticator"
+    volumes:
+      - type: bind
+        source: ./deploy/compose/build/authenticator/authenticator
+        target: /app/authenticator
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./src/backend/services/authenticator/config:/app/config:ro
+    command:
+      - "/app/authenticator" # <watched path — unused, one-shot>
+      - "--"
+      - "/app/authenticator"
+      - "-c"
+      - "/app/config/insight.yaml"
+      - "migrate"
+
   # ── Authenticator (OIDC login + sessions + cookie-to-JWT exchange) ─────
   #
   # The BFF / token-handler service (nginx+auth step 04). Runs the OIDC
@@ -612,9 +638,11 @@ services:
     depends_on:
       redis: {condition: service_healthy}
       identity-resolution: {condition: service_started}
+      authenticator-migrate: {condition: service_completed_successfully}
     environment:
       !!merge <<: *backend-env
       APP__gears__authenticator__config__redis_url: "redis://redis:6379"
+      APP__gears__authenticator__config__database_url: "mysql://${MARIADB_USER:-insight}:${MARIADB_PASSWORD:-insight-local}@${MARIADB_HOST:-mariadb}:${MARIADB_INTERNAL_PORT:-3306}/authenticator"
       APP__gears__authenticator__config__signing_keys_path: "/app/keys"
       APP__gears__authenticator__config__identity_url: "${AUTHENTICATOR_IDENTITY_URL:-http://identity-resolution:8082}"
       # Token `iss` = the TLS discovery front, so downstream verifiers resolve
@@ -644,6 +672,8 @@ services:
       APP__gears__authenticator__config__mcp_oauth__enabled: "${MCP_ENABLED:-false}"
       APP__gears__authenticator__config__mcp_oauth__public_url: "${MCP_PUBLIC_URL:-}"
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"
+      # `POST /auth/token-login` for the UI smoke on a stand with no password form.
+      APP__gears__authenticator__config__token_login_enabled: "${AUTHENTICATOR_TOKEN_LOGIN_ENABLED:-false}"
       # Audit events to the platform topic (step 10.8). Delivery failures are
       # dropped + counted, so a stack without Redpanda still works.
       APP__gears__authenticator__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"
@@ -981,6 +1011,10 @@ services:
       CLICKHOUSE_DATABASE: "${CLICKHOUSE_DATABASE:-insight}"
       # Grant-less `presentation` user's password (#1964), provisioned on seed.
       CLICKHOUSE_PRESENTATION_PASSWORD: "${CLICKHOUSE_PRESENTATION_PASSWORD:-presentation-local}"
+      CLICKHOUSE_CONNECTORS_PASSWORD: "${CLICKHOUSE_CONNECTORS_PASSWORD:-connectors-local}"
+      CLICKHOUSE_V3_PASSWORD: "${CLICKHOUSE_V3_PASSWORD:-v3-local}"
+      CLICKHOUSE_IDENTITY_PASSWORD: "${CLICKHOUSE_IDENTITY_PASSWORD:-identity-local}"
+      CLICKHOUSE_RECONCILE_PASSWORD: "${CLICKHOUSE_RECONCILE_PASSWORD:-reconcile-local}"
       MCP_ENABLED: "${MCP_ENABLED:-false}"
       SQL_API_ENABLED: "${SQL_API_ENABLED:-false}"
       CLICKHOUSE_MCP_PASSWORD: "${CLICKHOUSE_MCP_PASSWORD:-}"

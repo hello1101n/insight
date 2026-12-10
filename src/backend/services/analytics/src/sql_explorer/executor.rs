@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use toolkit_security::SecurityContext;
 use toolkit_security::crypto::hash::Sha256;
 
 use crate::domain::query_gate::validate_mcp_sql;
@@ -121,6 +122,8 @@ impl QueryExecutor {
     }
 
     async fn execute_admitted(&self, sql: &str) -> Result<QuerySqlResult, QueryFailure> {
+        // SAFETY: returns the rows of every tenant in `bronze_*`, `staging`, `silver` and `identity`.
+        // The instance token, an admin MCP token and a personal API token reach this read.
         let mut query = self.client.system_query(sql).fetch_bytes("JSON")?;
 
         let fetch = async {
@@ -153,7 +156,12 @@ impl QueryExecutor {
         })
     }
 
-    pub(crate) async fn query<T, F>(&self, sql: String, encode: F) -> Result<T, QueryFailure>
+    pub(crate) async fn query<T, F>(
+        &self,
+        sql: String,
+        caller: Option<&SecurityContext>,
+        encode: F,
+    ) -> Result<T, QueryFailure>
     where
         T: Send + 'static,
         F: FnOnce(serde_json::Value) -> Result<T, serde_json::Error> + Send + 'static,
@@ -175,11 +183,14 @@ impl QueryExecutor {
 
         let started = Instant::now();
         let query_hash = hex::encode(Sha256::digest(sql.as_bytes()));
+        let person_id = caller.map(|caller| caller.subject_id().to_string());
+        let person_id = person_id.as_deref();
         let result = self.execute_admitted(&sql).await;
         match result {
             Ok(result) => {
                 tracing::info!(
                     query_hash,
+                    person_id,
                     duration_ms = started.elapsed().as_millis(),
                     rows = result.row_count,
                     outcome = "success",
@@ -201,7 +212,7 @@ impl QueryExecutor {
                 }
             }
             Err(error) => {
-                tracing::warn!(query_hash, duration_ms = started.elapsed().as_millis(),
+                tracing::warn!(query_hash, person_id, duration_ms = started.elapsed().as_millis(),
                     %error, outcome = "error", "SQL explorer query failed");
                 Err(error)
             }

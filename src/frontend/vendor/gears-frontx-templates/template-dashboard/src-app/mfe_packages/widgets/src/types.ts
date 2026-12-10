@@ -1,10 +1,10 @@
+import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
+
 /*
  * The render options and data shapes of the catalog widget types this package
  * draws, as the widget catalog FEATURE declares them. The widget type and data
  * type schemas there are normative; these types mirror them.
  */
-
-import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 export interface CartesianSeriesOption {
   name: string;
@@ -17,6 +17,8 @@ export interface CartesianSeriesOption {
   line_style?: 'solid' | 'dashed';
   /** A line or area only: a mark with its value on the lowest and/or highest delivered point; on ties, the first point in axis order. */
   mark_extremes?: 'min' | 'max' | 'both';
+  /** A line, or an area outside a stack group, only: whether this series writes its point labels, in place of the chart's `point_labels`. */
+  point_labels?: 'always' | 'never';
 }
 
 /** A line across the plot at a value: on a value axis a number, on a category x axis a category. */
@@ -29,42 +31,55 @@ export interface ReferenceLineOption {
 
 export type LegendPosition = 'top' | 'right' | 'bottom' | 'left' | 'none';
 
+/** How every data series without an entry of its own in `series` is drawn; each field left out takes its own default. */
+export interface CartesianSeriesDefault {
+  type?: CartesianSeriesOption['type'];
+  y_axis?: CartesianSeriesOption['y_axis'];
+  stack_group?: string;
+}
+
+/** `duration` ticks a duration axis at whole clock steps and ends it at its outer ticks; `auto` keeps the chart's own ticks. */
+export type TickSteps = 'auto' | 'duration';
+
 export interface CartesianRender {
   series?: CartesianSeriesOption[];
-  /** How each data series without an entry in `series` is drawn, on the primary axis; bars without it. */
-  unlisted_type?: CartesianSeriesOption['type'];
-  /** The stack group of each data series without an entry in `series`: such a series draws on the primary axis, stacked in this group. */
-  unlisted_stack_group?: string;
+  series_default?: CartesianSeriesDefault;
   /** The tone of each data series by its name, drawn in place of its palette colour; a series with no tone keeps its palette colour. */
   series_tones?: Tones;
+  /** The colour of each data series by its name, `#RRGGBB`, drawn in place of its tone or palette colour. */
+  series_colors?: Record<string, string>;
   x_axis?: {
     type?: 'category' | 'value' | 'time';
     label?: string;
     /** A value axis only: the format of its numbers, in its ticks, the tooltip, the data view and the text alternative. */
     value_format?: ValueFormat;
     /**
-     * `auto` skips labels that would collide and keeps the first and the last category labelled; `every` labels every
-     * category, thinning out only when they cannot fit. On a category axis either first cuts a level label longer than
-     * its room with an ellipsis.
+     * `auto` skips labels that would collide; `every` does too, except on the level ticks of an upright chart wide enough
+     * for its longest label: there it writes each label whole, and labels every 2nd, 3rd... category where a slot
+     * cannot hold that label.
+     * `all` names every category of a horizontal chart, which grows as tall as its categories need; on a vertical
+     * chart it labels as `auto`.
      */
-    tick_labels?: 'auto' | 'every';
-    /** `auto` turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when none fits, the turn that labels more categories. */
+    tick_labels?: 'auto' | 'every' | 'all';
+    /** `auto` keeps the angle that shows the most of each category label: 0, then -45, then -90, each judged by the characters of the labels it keeps over the bands it names; on a tie the lower axis stays. */
     tick_angle?: 0 | -45 | -90 | 'auto';
+    /** A value axis only: the steps of its ticks, by the rule of `y_axis.tick_steps` on the x numbers and `x_axis.value_format`. */
+    tick_steps?: TickSteps;
   };
-  y_axis?: { type?: 'value' | 'log'; label?: string };
+  y_axis?: { type?: 'value' | 'log'; label?: string; tick_steps?: TickSteps };
   y_axis_secondary?: { type?: 'value' | 'log'; label?: string; unit?: string };
   legend_position?: LegendPosition;
   /** Values written at the bars' ends (below a bar that grows down): `auto` when every bar is wide enough. */
   value_labels?: 'auto' | 'always' | 'never';
   /** What a value label of a stacked bar shows: `segments` (the default) each segment's value, `total` one sum per stack at its end. */
   stack_labels?: 'segments' | 'total';
-  /** Values written over the points of the line and area series, thinned at a regular step; a stacked area writes its stack's total. */
+  /** Values written by the points of the line and area series, thinned at a regular step; a stacked area writes its stack's total. */
   point_labels?: 'always' | 'never';
-  /** The most fraction digits a label on the plot writes for a plain number; the marks, the tooltip and the data view keep the delivered value. */
+  /** The most fraction digits a label on the plot writes for a plain number; the marks, the tooltip, the axes and the data view keep the delivered value. */
   label_decimals?: number;
   /** The largest thickness of a bar in pixels: its width on a vertical chart, its height on a horizontal one. */
   max_bar_width?: number;
-  /** Marks open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  /** Marks open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked mark to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
   /** `horizontal` puts the categories on the vertical axis and the values on the horizontal one; a category x axis only. */
   orientation?: 'vertical' | 'horizontal';
@@ -82,24 +97,42 @@ export interface CartesianPoint {
   size?: number | null;
   /** A scatter point only: what the point is, such as a repository name, shown in the tooltip, the data view and the text alternative. */
   label?: string | null;
+  /** A category x axis only: the name of the x in the tooltip, such as the whole span of a time bucket. The tick keeps the x. */
+  x_label?: string | null;
 }
 
-export interface CartesianData {
+/** A point of the long form: it names the series it belongs to. */
+export interface CartesianLongPoint extends CartesianPoint {
+  series: string | null;
+}
+
+/** The series form: named series, each with its points. */
+export interface CartesianSeriesData {
   series: { name: string | null; points: CartesianPoint[] }[];
 }
+
+/**
+ * The data of a cartesian chart: the series form, or the long form, whose points each name their series. Exactly one
+ * of the two. The widget builds the series of the long form before its checks: the series with an entry of their own
+ * in `render.series` first, in the order of those entries, then the others in the order their names first appear.
+ */
+export type CartesianData = ((CartesianSeriesData & { points?: never }) | { points: CartesianLongPoint[]; series?: never }) & {
+  /** The title of the x axis in place of `x_axis.label`, such as the grain of a time bucket that changes with the range. */
+  x_axis_label?: string | null;
+};
 
 export interface PieRender {
   /** Outer radius, or inner and outer radius, each `<n>%` or `<n>px`. Two items make a donut. */
   radius?: string[];
   legend_position?: LegendPosition;
-  /** Slices open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  /** Slices open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked mark to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
   /** `total` writes the sum of the slice values in the middle of a donut; a donut only. */
   center?: 'none' | 'total';
   /** A short caption under the total; with `center: total` only. */
   center_label?: string;
-  /** What a slice writes on itself: `value`, `share` of the sum, or `none` (the default); a slice too small for it writes nothing. */
-  slice_labels?: 'none' | 'value' | 'share';
+  /** Each legend item and the tooltip also write the slice's share of the sum after its value; the text alternative and the data view get a share column. */
+  legend_share?: boolean;
 }
 
 export interface PieData {
@@ -112,7 +145,10 @@ export interface GridColumn {
   /** Width in pixels; the table is at least the sum of the widths (a floor for a column without one) and scrolls sideways in a narrower cell. With `column_widths: content`, the column's least width. */
   width?: number;
   format?: { notation?: 'standard' | 'compact' };
-  /** The format of the column's numbers, in place of the widget's `value_format`; a progress column takes none. */
+  /**
+   * The value format of this column's numbers (a text or badge cell's number, a sparkline's text alternative); without
+   * it, the widget's `value_format`. A progress column shows a percent and takes none.
+   */
   value_format?: ValueFormat;
   align?: 'start' | 'end' | 'center';
   sortable?: boolean;
@@ -123,6 +159,8 @@ export interface GridColumn {
    * a number from 0 to 1 as a bar with its percent; `sparkline` a list of numbers or nulls as a small line.
    */
   kind?: 'text' | 'badge' | 'progress' | 'sparkline';
+  /** A progress column only: `full` draws a value above 1 as a full bar with its own percent; `fail` (the default) fails the grid's check. */
+  above_one?: 'fail' | 'full';
   /** A badge column only: the tone of each value; a value with no tone draws neutral. */
   tones?: Tones;
 }
@@ -137,6 +175,8 @@ export interface GridRender {
   search?: boolean;
   /** `shared` (the default): the columns share the grid's width and a long value wraps; `content`: each column is as wide as its widest value, on one line. */
   column_widths?: 'shared' | 'content';
+  /** A first column that numbers the shown rows from 1, in the shown order across sorts and pages; not sortable. */
+  row_numbers?: boolean;
 }
 
 /** A grid value drawn as a link through the shared link rule of the widgets. */
@@ -156,7 +196,7 @@ export type GridValue = string | number | null | GridLink | GridTextValue | (num
 
 export interface GridData {
   rows: GridValue[][];
-  /** The row count of the full result when `rows` holds only its first rows; not below the number of rows. */
+  /** The row count of the full result when `rows` holds only its first rows; a whole number not below the number of rows. */
   total_rows?: number | null;
 }
 
@@ -175,18 +215,32 @@ export type Tones = Record<string, Tone>;
 /** The `metric_card` render: an optional caption of the headline value; without it, no caption shows. */
 export interface MetricCardRender {
   value_label?: string;
+  /** How a caption too long for its line draws: `wrap` (when absent) on as many lines as it needs; `truncate` on one line cut with an ellipsis, the full caption on hover. */
+  value_label_overflow?: 'wrap' | 'truncate';
   /** The direction of an improvement, for the trend's colour: `higher` when absent; `neutral` paints no change as better or worse. */
   better?: 'higher' | 'lower' | 'neutral';
-  /** What `reference_value` is, such as last week; under `reference_display: change`, the words after the change, such as since last week. */
+  /** What `reference_value` is, such as last week; required with `reference_display` `change` or `badge`. */
   reference_label?: string;
   /**
-   * How the comparison with `reference_value` reads: `values` (the default) as the reference's name and value with the
-   * difference; `change` as the direction and the change in whole units (points for a percent value), then the name.
+   * How the comparison with `reference_value` reads: `values` (when absent) its name, its value and the difference;
+   * `change` the direction and the change alone (percentage points for a percent value, the relative percent
+   * otherwise), followed by `reference_label`; `badge` the badge of `change` alone, with `reference_label` as its hover
+   * title and the end of its accessible name.
    */
-  reference_display?: 'values' | 'change';
+  reference_display?: 'values' | 'change' | 'badge';
+  /**
+   * Where the trend and a comparison read as a change (`reference_display` `change` or `badge`) stand: `caption` (when
+   * absent) on the line under the headline, with the caption; `headline` after the number and its unit, the caption
+   * alone under them. A comparison read as values stays under the headline.
+   */
+  change_position?: 'caption' | 'headline';
   /** A link at the card's foot. */
   link?: WidgetLink;
-  /** What a null `value` shows: the empty state (`empty`, when absent), or a dash as the headline with the rest of the card (`dash`). */
+  /**
+   * How a null `value` shows: `empty` (when absent) is the empty state; `dash` draws a hyphen as the headline, named by
+   * the empty text for assistive technology, with the caption, the sparkline and the link, and no trend or comparison.
+   * An absent `value` is the empty state either way.
+   */
   null_value?: 'empty' | 'dash';
 }
 
@@ -200,6 +254,8 @@ export interface MetricCardData {
   previous_value?: number | null;
   /** One point per step; a null point is a gap. */
   sparkline?: (number | null)[];
+  /** The name of each sparkline point, such as its day; with it, hovering the sparkline names the point and its value. */
+  sparkline_labels?: string[];
   /** A value to compare with, shown under the headline with the difference. Absent or null shows none. */
   reference_value?: number | null;
 }
@@ -244,12 +300,18 @@ export interface HeatmapRender {
   max_value?: number | null;
   /** Whether to show each cell's value inside the cell. */
   show_cell_values?: boolean;
+  /** `linear` (the default) places a value by its distance from the scale ends; `quantile` by its rank among the delivered values. */
+  color_scale?: 'linear' | 'quantile';
   /** `matrix` (the default) draws x by y categories; `calendar` draws one tile per day, weeks by weekdays. */
   mode?: 'matrix' | 'calendar';
   /** Calendar mode only: the weekday each week column starts on; Monday when absent. */
   week_start?: 'monday' | 'sunday';
-  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  /** Calendar mode only: `alternate` (when absent) names every second weekday beside the rows, `all` names all seven. */
+  weekday_labels?: 'alternate' | 'all';
+  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked mark to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
+  /** With `drill_down`, whether a tile whose value is null opens it too; false keeps such a tile an image. True when absent. */
+  empty_tile_drill_down?: boolean;
 }
 
 export interface HeatmapData {
@@ -258,15 +320,21 @@ export interface HeatmapData {
    * In calendar mode x is a `YYYY-MM-DD` date and y is omitted or null; in matrix mode an omitted y counts as null.
    */
   rows: { x: string | number | null; y?: string | number | null; value: number | null }[];
+  /** Matrix mode only: the x categories to draw first, in this order, also those with no row; the others follow in first appearance. */
+  x_order?: (string | number | null)[];
+  /** Matrix mode only: the y categories to draw first, in this order, also those with no row; the others follow in first appearance. */
+  y_order?: (string | number | null)[];
 }
 
 /** The `markdown_card` render: the CommonMark body to show, with embedded HTML as text. It carries no data. */
 export interface MarkdownCardRender {
-  /** `destructive` writes the body in the destructive colour and makes the card an alert; `default` (when absent) does neither. */
-  tone?: 'default' | 'destructive';
   body: string;
   /** `section` draws each heading of the body as a small uppercase section heading; `default` (when absent) as a title. */
   heading_style?: 'default' | 'section';
+  /** `reading` keeps each paragraph, list and quote to 65 characters wide; `full` (when absent) runs it the cell's width. */
+  text_width?: 'full' | 'reading';
+  /** One of the shared tones: a soft surface and an icon in that tone, and its name read first; neutral when absent. */
+  tone?: Tone;
 }
 
 /** The `progress_list_card` render. */
@@ -310,8 +378,8 @@ export interface FunnelRender {
   show_conversion?: boolean;
   /** `auto` shows a stage's value when it fits the stage's width with its label and conversion, never in a low cell. */
   value_labels?: 'auto' | 'always' | 'never';
-  /** Stages open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
-  drill_down?: boolean | 'host';
+  /** Stages open the data view with the picked row expanded, and a button opens the whole data view. */
+  drill_down?: boolean;
 }
 
 export interface FunnelData {
@@ -326,14 +394,14 @@ export interface RadarRender {
   /** The series draw their area at a low opacity in their tone. Without it, true. */
   fill?: boolean;
   legend_position?: LegendPosition;
-  /** Spokes open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
-  drill_down?: boolean | 'host';
+  /** Spokes open the data view with the picked row expanded, and a button opens the whole data view. */
+  drill_down?: boolean;
 }
 
 export interface RadarData {
   /**
    * The values of the spokes in the long format of the cartesian chart: one point per series value, 3 to 120 of
-   * them. The axes keep their first-seen order (3 to 12 of them), and so do the series (1 to 5, one per palette tone); a null series is
+   * them. The axes keep their first-seen order (3 to 12 of them), and so do the series (1 to 5); a null series is
    * the one unnamed series, and a null value is a gap on that axis.
    */
   points: { axis: string; series: string | null; value: number | null }[];
@@ -349,7 +417,7 @@ export interface TreemapRender {
   value_labels?: 'auto' | 'always' | 'never';
   /** The value as a share of the total beside its value in the tile, in its tooltip, the text alternative and the data view. Without it, false. */
   show_share?: boolean;
-  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
+  /** Tiles open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked mark to the host instead (`PickedMark`). */
   drill_down?: boolean | 'host';
 }
 
@@ -372,8 +440,8 @@ export interface WaterfallRender {
    * `never` nowhere. Without it, auto.
    */
   value_labels?: 'auto' | 'always' | 'never';
-  /** Bars open the data view with the picked row expanded, and a button opens the whole data view; `host` sends the picked row to the host instead (`PickedMark`). */
-  drill_down?: boolean | 'host';
+  /** Bars open the data view with the picked row expanded, and a button opens the whole data view. */
+  drill_down?: boolean;
 }
 
 export interface WaterfallData {

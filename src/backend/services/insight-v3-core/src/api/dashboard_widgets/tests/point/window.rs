@@ -22,6 +22,13 @@ async fn a_bucket_point_reads_one_bucket_of_the_board_range_and_no_more() {
             millis(2026, 9, 7),
         ),
         (
+            "a week that ends after the range",
+            "2026-09-02/2026-11-01",
+            "2026-10-26",
+            millis(2026, 10, 26),
+            millis(2026, 11, 1),
+        ),
+        (
             "a month of all time",
             "inf",
             "2026-09-01",
@@ -47,6 +54,55 @@ async fn a_bucket_point_reads_one_bucket_of_the_board_range_and_no_more() {
             "{case}: {sql}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_bucket_point_of_a_metric_that_pins_its_grain_reads_one_bucket_of_that_grain() {
+    let harness = Harness::new(true).await;
+
+    for widget in ["monthly", "monthly-detailed"] {
+        let asked = json!({
+            "range": "2026-09-02/2026-12-01", "bucket": true, "point": { "x": "2026-10-01" }
+        });
+
+        let (status, body) = harness.drill(widget, &asked).await;
+
+        assert_eq!(status, StatusCode::OK, "{widget}: {body}");
+        let sql = harness.last_read();
+        assert!(
+            sql.contains(&format!(
+                ">= fromUnixTimestamp64Milli({}, 'UTC')",
+                millis(2026, 10, 1)
+            )) && sql.contains(&format!(
+                "< fromUnixTimestamp64Milli({}, 'UTC')",
+                millis(2026, 11, 1)
+            )),
+            "{widget}: a 90-day range charts by week, and the metric pins a month: {sql}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_day_point_reads_its_day_through_a_detail_that_pins_a_month() {
+    let harness = Harness::new(true).await;
+    let asked = json!({
+        "range": "2026-09-01/2026-09-15", "bucket": true, "point": { "x": "2026-09-03 00:00:00" }
+    });
+
+    let (status, body) = harness.drill("daily-detailed-monthly", &asked).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sql = harness.last_read();
+    assert!(
+        sql.contains(&format!(
+            ">= fromUnixTimestamp64Milli({}, 'UTC')",
+            millis(2026, 9, 3)
+        )) && sql.contains(&format!(
+            "< fromUnixTimestamp64Milli({}, 'UTC')",
+            millis(2026, 9, 4)
+        )),
+        "the detail reads the day of the point, which its month holds only in part: {sql}"
+    );
 }
 
 #[tokio::test]

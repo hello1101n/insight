@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::seed::SourceAccountKey;
@@ -15,6 +16,7 @@ pub(crate) const FIXTURE_REASON: &str = "visible-set-live-test";
 pub(crate) const SOURCE_TYPE: &str = "bamboohr";
 
 pub(crate) struct Fixture {
+    url: String,
     pub(crate) db: DatabaseConnection,
     pub(crate) tenant: Uuid,
     pub(crate) source_id: Uuid,
@@ -36,6 +38,7 @@ pub(crate) async fn fixture_or_skip() -> anyhow::Result<Option<Fixture>> {
     };
     Ok(Some(Fixture {
         db: connect_single(&url).await?,
+        url,
         tenant: Uuid::now_v7(),
         source_id: Uuid::now_v7(),
     }))
@@ -44,14 +47,31 @@ pub(crate) async fn fixture_or_skip() -> anyhow::Result<Option<Fixture>> {
 impl Fixture {
     pub(crate) fn in_another_tenant(&self) -> Self {
         Self {
+            url: self.url.clone(),
             db: self.db.clone(),
             tenant: Uuid::now_v7(),
             source_id: self.source_id,
         }
     }
 
+    pub(crate) async fn seed_lock(&self) -> anyhow::Result<super::SeedLockGuard> {
+        super::SeedLockGuard::acquire(&self.url, &self.service_ctx()?, 5)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("seed lock of tenant {} is busy", self.tenant))
+    }
+
+    pub(crate) fn service_ctx(&self) -> anyhow::Result<SecurityContext> {
+        SecurityContext::builder()
+            .subject_id(Uuid::now_v7())
+            .subject_type("service")
+            .subject_tenant_id(self.tenant)
+            .build()
+            .map_err(|e| anyhow::anyhow!("build security context: {e:?}"))
+    }
+
     pub(crate) fn in_another_source_instance(&self) -> Self {
         Self {
+            url: self.url.clone(),
             db: self.db.clone(),
             tenant: self.tenant,
             source_id: Uuid::now_v7(),
@@ -403,7 +423,7 @@ impl Fixture {
     ) -> anyhow::Result<Vec<Uuid>> {
         subchart_repo::visible_targets(
             &self.db,
-            self.tenant,
+            &self.service_ctx()?,
             viewer,
             candidates,
             SOURCE_TYPE,
@@ -428,7 +448,7 @@ impl Fixture {
     ) -> anyhow::Result<bool> {
         subchart_repo::is_target_in_visible_set(
             &self.db,
-            self.tenant,
+            &self.service_ctx()?,
             viewer,
             target,
             SOURCE_TYPE,

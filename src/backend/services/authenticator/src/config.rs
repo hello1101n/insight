@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
-
-const REDACTED_SECRET: &str = "<redacted>";
+use toolkit::bootstrap::AppConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,45 +18,62 @@ pub enum ResolveBy {
     Email,
 }
 
-#[derive(Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostIdpConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: String,
-    pub redirect_uri: String,
-    pub default_tenant_id: String,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret: Option<SecretString>,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret_env: Option<String>,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub redirect_uri: Option<String>,
+    pub tenant_id: Option<uuid::Uuid>,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
 }
 
-impl std::fmt::Debug for HostIdpConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HostIdpConfig")
-            .field("issuer_url", &self.issuer_url)
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED_SECRET)
-            .field("redirect_uri", &self.redirect_uri)
-            .field("default_tenant_id", &self.default_tenant_id)
-            .finish()
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginSource {
+    pub source_type: String,
+    pub external_id_claim: String,
 }
 
-#[derive(Clone, Deserialize)]
+pub type BrokeredIdps = HashMap<uuid::Uuid, HashMap<String, LoginSource>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginSources {
+    Install(LoginSource),
+    PerBrokeredIdp(BrokeredIdps),
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IdpConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: String,
-    pub tenant_claim: String,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub client_secret: Option<SecretString>,
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "tenant_claim")]
+    pub retired_tenant_claim: Option<serde::de::IgnoredAny>,
     pub source_type: String,
     /// The generic OIDC `sub` is NOT the stable directory id for directory-backed
     /// IdPs (Entra: `oid`).
     pub external_id_claim: String,
+    #[serde(deserialize_with = "de_json_map")]
+    pub brokered_idps: BrokeredIdps,
     pub resolve_by: ResolveBy,
     pub provision_on_login: bool,
-    // SAFETY: tenancy shortcut (#1687, #1782): a token with no tenant claim is given this tenant.
-    pub default_tenant_id: String,
-    pub extra_ca_cert_path: String,
-    #[serde(deserialize_with = "de_hosts")]
+    // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
+    #[serde(rename = "default_tenant_id")]
+    pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
+    #[serde(deserialize_with = "empty_as_none")]
+    pub extra_ca_cert_path: Option<String>,
+    #[serde(deserialize_with = "de_json_map")]
     pub hosts: HashMap<String, HostIdpConfig>,
     pub refresh_enabled: bool,
     pub refresh_safety_margin_seconds: u64,
@@ -66,49 +83,20 @@ pub struct IdpConfig {
     pub refresh_due_jitter_seconds: u64,
 }
 
-impl std::fmt::Debug for IdpConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IdpConfig")
-            .field("issuer_url", &self.issuer_url)
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED_SECRET)
-            .field("tenant_claim", &self.tenant_claim)
-            .field("source_type", &self.source_type)
-            .field("external_id_claim", &self.external_id_claim)
-            .field("resolve_by", &self.resolve_by)
-            .field("provision_on_login", &self.provision_on_login)
-            .field("default_tenant_id", &self.default_tenant_id)
-            .field("extra_ca_cert_path", &self.extra_ca_cert_path)
-            .field("hosts", &self.hosts)
-            .field("refresh_enabled", &self.refresh_enabled)
-            .field(
-                "refresh_safety_margin_seconds",
-                &self.refresh_safety_margin_seconds,
-            )
-            .field("refresh_concurrency", &self.refresh_concurrency)
-            .field("no_refresh_token_policy", &self.no_refresh_token_policy)
-            .field("refresher_tick_seconds", &self.refresher_tick_seconds)
-            .field(
-                "refresh_due_jitter_seconds",
-                &self.refresh_due_jitter_seconds,
-            )
-            .finish()
-    }
-}
-
 impl Default for IdpConfig {
     fn default() -> Self {
         Self {
             issuer_url: String::new(),
             client_id: String::new(),
-            client_secret: String::new(),
-            tenant_claim: "tenant_id".to_owned(),
+            client_secret: None,
+            retired_tenant_claim: None,
             source_type: String::new(),
             external_id_claim: "sub".to_owned(),
+            brokered_idps: HashMap::new(),
             resolve_by: ResolveBy::ExternalId,
             provision_on_login: false,
-            default_tenant_id: String::new(),
-            extra_ca_cert_path: String::new(),
+            retired_default_tenant_id: None,
+            extra_ca_cert_path: None,
             hosts: HashMap::new(),
             refresh_enabled: true,
             refresh_safety_margin_seconds: 60,
@@ -117,6 +105,37 @@ impl Default for IdpConfig {
             refresher_tick_seconds: 5,
             refresh_due_jitter_seconds: 30,
         }
+    }
+}
+
+impl IdpConfig {
+    #[must_use]
+    pub fn login_sources(&self) -> LoginSources {
+        if self.brokered_idps.is_empty() {
+            LoginSources::Install(LoginSource {
+                source_type: self.source_type.clone(),
+                external_id_claim: self.external_id_claim.clone(),
+            })
+        } else {
+            LoginSources::PerBrokeredIdp(self.brokered_idps.clone())
+        }
+    }
+
+    /// Retired keys this config still sets; the authenticator ignores their values.
+    pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
+        let host_sets_default_tenant_id = self
+            .hosts
+            .values()
+            .any(|host| host.retired_default_tenant_id.is_some());
+
+        let mut keys = Vec::new();
+        if self.retired_default_tenant_id.is_some() || host_sets_default_tenant_id {
+            keys.push("default_tenant_id");
+        }
+        if self.retired_tenant_claim.is_some() {
+            keys.push("tenant_claim");
+        }
+        keys
     }
 }
 
@@ -233,13 +252,15 @@ pub struct AuthenticatorConfig {
     pub authz_cache_max_age_seconds: u64,
     pub gateway_issuer: String,
     pub jwt_audience: String,
+    pub api_token_lookup_slots: usize,
 
     pub redirect_uri: String,
     #[serde(deserialize_with = "de_list")]
     pub oidc_scopes: Vec<String>,
-    pub default_return_to: String,
+    pub default_return_to: SiteRelativePath,
     pub return_to_prefix: String,
 
+    #[serde(deserialize_with = "de_list")]
     pub csrf_origins: Vec<String>,
     pub janitor_interval_seconds: u64,
     pub rate_limit: RateLimitConfig,
@@ -247,11 +268,14 @@ pub struct AuthenticatorConfig {
     pub backchannel_clock_skew_seconds: u64,
     pub backchannel_token_max_age_seconds: u64,
     pub admin_revoke_roles: Vec<String>,
-    pub override_enabled: bool,
+    #[serde(rename = "override_enabled")]
+    pub dev_impersonation_enabled: bool,
+    pub token_login_enabled: bool,
 
     pub redis_url: String,
     pub signing_keys_path: String,
     pub identity_url: String,
+    pub database_url: SecretString,
 
     pub bind_addr: String,
 
@@ -260,6 +284,33 @@ pub struct AuthenticatorConfig {
     pub service_tokens: ServiceTokensConfig,
 
     pub mcp_oauth: McpOAuthConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SiteRelativePath(String);
+
+impl SiteRelativePath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SiteRelativePath {
+    type Error = &'static str;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        let site_relative = path.starts_with('/')
+            && !path.starts_with("//")
+            && !path.contains('#')
+            && !path.chars().any(char::is_control);
+        if site_relative {
+            Ok(Self(path))
+        } else {
+            Err("default_return_to must be a site-relative path without a fragment")
+        }
+    }
 }
 
 fn de_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -279,20 +330,35 @@ fn de_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Err
     })
 }
 
-fn de_hosts<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<HashMap<String, HostIdpConfig>, D::Error> {
+fn empty_as_none<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: From<String>,
+{
+    let raw = String::deserialize(d)?;
+    Ok((!raw.is_empty()).then(|| T::from(raw)))
+}
+
+fn de_json_map<'de, D, K, T>(d: D) -> Result<HashMap<K, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    K: serde::de::DeserializeOwned + Eq + std::hash::Hash,
+    T: serde::de::DeserializeOwned,
+{
     #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum MapOrStr {
-        Map(HashMap<String, HostIdpConfig>),
+    #[serde(
+        untagged,
+        bound = "K: serde::de::DeserializeOwned + Eq + std::hash::Hash, T: serde::de::DeserializeOwned"
+    )]
+    enum MapOrStr<K, T> {
+        Map(HashMap<K, T>),
         Str(String),
     }
-    match MapOrStr::deserialize(d)? {
+    match MapOrStr::<K, T>::deserialize(d)? {
         MapOrStr::Map(m) => Ok(m),
         MapOrStr::Str(s) if s.trim().is_empty() => Ok(HashMap::new()),
         MapOrStr::Str(s) => serde_json::from_str(&s)
-            .map_err(|e| serde::de::Error::custom(format!("idp.hosts JSON string: {e}"))),
+            .map_err(|e| serde::de::Error::custom(format!("JSON object string: {e}"))),
     }
 }
 
@@ -310,6 +376,7 @@ impl Default for AuthenticatorConfig {
             authz_cache_max_age_seconds: 30,
             gateway_issuer: String::new(),
             jwt_audience: "internal-services".to_owned(),
+            api_token_lookup_slots: 8,
             redirect_uri: String::new(),
             // offline_access omitted: survives-logout token, wrong for a BFF.
             oidc_scopes: vec![
@@ -317,7 +384,7 @@ impl Default for AuthenticatorConfig {
                 "email".to_owned(),
                 "profile".to_owned(),
             ],
-            default_return_to: "/".to_owned(),
+            default_return_to: SiteRelativePath("/".to_owned()),
             return_to_prefix: String::new(),
             csrf_origins: Vec::new(),
             janitor_interval_seconds: 30,
@@ -326,10 +393,12 @@ impl Default for AuthenticatorConfig {
             backchannel_clock_skew_seconds: 60,
             backchannel_token_max_age_seconds: 300,
             admin_revoke_roles: vec!["session_admin".to_owned()],
-            override_enabled: false,
+            dev_impersonation_enabled: false,
+            token_login_enabled: false,
             redis_url: String::new(),
             signing_keys_path: String::new(),
             identity_url: String::new(),
+            database_url: SecretString::default(),
             bind_addr: "0.0.0.0:8083".to_owned(),
             idp: IdpConfig::default(),
             service_tokens: ServiceTokensConfig::default(),
@@ -352,6 +421,7 @@ impl AuthenticatorConfig {
         );
 
         validate_required_fields(self)?;
+        validate_api_tokens(self)?;
 
         anyhow::ensure!(
             !(self.idp.resolve_by == ResolveBy::Email && self.idp.provision_on_login),
@@ -359,22 +429,13 @@ impl AuthenticatorConfig {
              the source-native id the roster observed, so no login provisions in this mode"
         );
 
-        if self.idp.resolve_by == ResolveBy::ExternalId {
-            for (name, value) in [
-                ("idp.source_type", &self.idp.source_type),
-                ("idp.external_id_claim", &self.idp.external_id_claim),
-            ] {
-                anyhow::ensure!(
-                    !value.trim().is_empty(),
-                    "{name} is required (empty) when idp.resolve_by is external_id"
-                );
-            }
-        }
+        validate_login_sources(&self.idp)?;
 
         if self.idp.hosts.is_empty() {
             for (name, value) in [
                 ("idp.issuer_url", &self.idp.issuer_url),
                 ("idp.client_id", &self.idp.client_id),
+                ("redirect_uri", &self.redirect_uri),
             ] {
                 anyhow::ensure!(!value.trim().is_empty(), "{name} is required (empty)");
             }
@@ -396,15 +457,19 @@ impl AuthenticatorConfig {
                     "idp.hosts.{host}.{name} is required (empty)"
                 );
             }
+            anyhow::ensure!(
+                entry.redirect_uri.is_some() || !self.redirect_uri.trim().is_empty(),
+                "idp.hosts.{host}.redirect_uri is required when redirect_uri is empty"
+            );
+            anyhow::ensure!(
+                entry.tenant_id.is_some(),
+                "idp.hosts.{host}.tenant_id is required: the tenant UUID whose users sign in on this host"
+            );
+            anyhow::ensure!(
+                entry.client_secret.is_none() || entry.client_secret_env.is_none(),
+                "idp.hosts.{host}: set client_secret or client_secret_env, not both"
+            );
         }
-
-        anyhow::ensure!(
-            self.default_return_to.starts_with('/')
-                && !self.default_return_to.starts_with("//")
-                && !self.default_return_to.contains('#')
-                && !self.default_return_to.chars().any(char::is_control),
-            "default_return_to must be a site-relative path without a fragment"
-        );
 
         let prefix = &self.return_to_prefix;
         anyhow::ensure!(
@@ -415,7 +480,26 @@ impl AuthenticatorConfig {
 
         validate_service_tokens(&self.service_tokens, &self.bind_addr)?;
         validate_mcp_oauth(&self.mcp_oauth)?;
+        self.api_tokens_database_url()?;
         Ok(())
+    }
+
+    pub fn api_tokens_database_url(&self) -> anyhow::Result<&SecretString> {
+        let raw = self.database_url.expose_secret();
+        anyhow::ensure!(
+            !raw.trim().is_empty(),
+            "database_url is required: the authenticator stores personal API tokens in MariaDB"
+        );
+
+        let url = url::Url::parse(raw)
+            .map_err(|_| anyhow::anyhow!("database_url must be a MySQL URL"))?;
+        anyhow::ensure!(
+            url.scheme() == "mysql"
+                && url.host_str().is_some()
+                && !url.path().trim_matches('/').is_empty(),
+            "database_url must select a MySQL database"
+        );
+        Ok(&self.database_url)
     }
 }
 
@@ -458,15 +542,85 @@ fn validate_service_tokens(st: &ServiceTokensConfig, bind_addr: &str) -> anyhow:
     Ok(())
 }
 
+fn validate_login_sources(idp: &IdpConfig) -> anyhow::Result<()> {
+    if idp.resolve_by == ResolveBy::Email {
+        anyhow::ensure!(
+            idp.brokered_idps.is_empty(),
+            "idp.brokered_idps cannot be used with idp.resolve_by=email — \
+             an email login reads no source type"
+        );
+        return Ok(());
+    }
+
+    match idp.login_sources() {
+        LoginSources::Install(source) => {
+            for (name, value) in [
+                ("idp.source_type", &source.source_type),
+                ("idp.external_id_claim", &source.external_id_claim),
+            ] {
+                anyhow::ensure!(
+                    !value.trim().is_empty(),
+                    "{name} is required (empty) when idp.resolve_by is external_id \
+                     and idp.brokered_idps is empty"
+                );
+            }
+        }
+        LoginSources::PerBrokeredIdp(by_tenant) => {
+            anyhow::ensure!(
+                idp.source_type.trim().is_empty(),
+                "idp.source_type must be empty when idp.brokered_idps is set — \
+                 each brokered IdP names its own source type"
+            );
+            for (tenant, by_alias) in &by_tenant {
+                validate_tenant_idps(tenant, by_alias)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_tenant_idps(
+    tenant: &uuid::Uuid,
+    by_alias: &HashMap<String, LoginSource>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !by_alias.is_empty(),
+        "idp.brokered_idps.{tenant} maps no brokered IdP"
+    );
+    for (alias, source) in by_alias {
+        anyhow::ensure!(
+            !alias.trim().is_empty(),
+            "idp.brokered_idps.{tenant} has an empty alias"
+        );
+        for (name, value) in [
+            ("source_type", &source.source_type),
+            ("external_id_claim", &source.external_id_claim),
+        ] {
+            anyhow::ensure!(
+                !value.trim().is_empty(),
+                "idp.brokered_idps.{tenant}.{alias}.{name} is required (empty)"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_required_fields(config: &AuthenticatorConfig) -> anyhow::Result<()> {
     for (name, value) in [
         ("gateway_issuer", &config.gateway_issuer),
-        ("redirect_uri", &config.redirect_uri),
         ("signing_keys_path", &config.signing_keys_path),
         ("identity_url", &config.identity_url),
     ] {
         anyhow::ensure!(!value.trim().is_empty(), "{name} is required (empty)");
     }
+    Ok(())
+}
+
+fn validate_api_tokens(config: &AuthenticatorConfig) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        config.api_token_lookup_slots > 0,
+        "api_token_lookup_slots must be > 0"
+    );
     Ok(())
 }
 
@@ -512,6 +666,18 @@ fn validate_mcp_oauth(config: &McpOAuthConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn extract_gear_config(app: &AppConfig) -> anyhow::Result<AuthenticatorConfig> {
+    let raw = app
+        .gears
+        .get("authenticator")
+        .and_then(|gear| gear.get("config"))
+        .ok_or_else(|| {
+            anyhow::anyhow!("missing `gears.authenticator.config` section in configuration")
+        })?;
+    serde_json::from_value(raw.clone())
+        .map_err(|_| anyhow::anyhow!("invalid `gears.authenticator.config` configuration"))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -542,8 +708,58 @@ mod tests {
                 source_type: "ms-entra".to_owned(),
                 ..IdpConfig::default()
             },
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
             ..AuthenticatorConfig::default()
         }
+    }
+
+    #[test]
+    fn printed_config_hides_every_secret_field() -> anyhow::Result<()> {
+        use secrecy::ExposeSecret;
+
+        let host = serde_json::json!({
+            "tenant-a.example": {
+                "issuer_url": "https://idp-a.example",
+                "client_id": "client-a",
+                "client_secret": "sentinel-host-client-secret"
+            }
+        });
+        for hosts in [host.clone(), serde_json::Value::String(host.to_string())] {
+            let gear = serde_json::json!({
+                "redis_url": "redis://:sentinel-redis-url@redis:6379",
+                "idp": { "client_secret": "sentinel-client-secret", "hosts": hosts },
+            });
+            let typed: AuthenticatorConfig = serde_json::from_value(gear.clone())?;
+            let secret_fields = [
+                typed.redis_url.as_str(),
+                typed
+                    .idp
+                    .client_secret
+                    .as_ref()
+                    .map_or("", ExposeSecret::expose_secret),
+                typed.idp.hosts["tenant-a.example"]
+                    .client_secret
+                    .as_ref()
+                    .map_or("", ExposeSecret::expose_secret),
+            ];
+            assert!(
+                secret_fields.iter().all(|field| field.contains("sentinel")),
+                "the fixture should fill every secret field: {secret_fields:?}"
+            );
+
+            let mut config = toolkit::bootstrap::AppConfig::default();
+            config.gears.insert(
+                "authenticator".to_owned(),
+                serde_json::json!({ "config": gear }),
+            );
+            let printed = insight_print_config::redacted_yaml(&config)?;
+
+            assert!(
+                !printed.contains("sentinel"),
+                "a secret printed in clear with hosts {hosts}:\n{printed}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -563,6 +779,167 @@ mod tests {
             };
             assert!(cfg.validate().is_err(), "should reject prefix {bad:?}");
         }
+    }
+
+    #[test]
+    fn the_lookup_slots_have_a_default_and_must_be_usable() {
+        assert_eq!(AuthenticatorConfig::default().api_token_lookup_slots, 8);
+
+        let cfg = AuthenticatorConfig {
+            api_token_lookup_slots: 0,
+            ..valid_config()
+        };
+        assert!(cfg.validate().is_err(), "should reject zero slots");
+    }
+
+    #[test]
+    fn database_url_is_a_mysql_url_naming_a_database() {
+        let cfg = AuthenticatorConfig {
+            database_url: SecretString::from("mysql://u:p@mariadb:3306/authenticator"),
+            ..valid_config()
+        };
+        assert!(cfg.validate().is_ok(), "should accept a MySQL URL");
+
+        for bad in [
+            "",
+            "  ",
+            "postgres://u:p@db/authenticator",
+            "mysql://u:p@mariadb:3306",
+            "mysql://u:p@mariadb:3306/",
+            "not a url",
+        ] {
+            let cfg = AuthenticatorConfig {
+                database_url: SecretString::from(bad),
+                ..valid_config()
+            };
+            assert!(cfg.validate().is_err(), "should reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn print_config_redacts_the_database_url() -> anyhow::Result<()> {
+        let mut app = AppConfig::default();
+        app.gears.insert(
+            "authenticator".to_owned(),
+            serde_json::json!({"config": {"database_url": "mysql://u:hunter2@mariadb/authenticator"}}),
+        );
+
+        let yaml = insight_print_config::redacted_yaml(&app)?;
+
+        assert!(!yaml.contains("hunter2"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_config_debug_output_hides_the_database_url() {
+        let cfg = AuthenticatorConfig {
+            database_url: SecretString::from("mysql://u:hunter2@mariadb/authenticator"),
+            ..valid_config()
+        };
+
+        assert!(!format!("{cfg:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_default_tenant_id_still_parses() {
+        for value in ["\"\"", "\"00000000-0000-4000-8000-000000000001\""] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("default_tenant_id: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_default_tenant_id.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_config_secret_from_an_older_release_with_tenant_claim_still_parses() {
+        for value in ["tenant_id", "tid"] {
+            let idp: IdpConfig = serde_yaml::from_str(&format!("tenant_claim: {value}"))
+                .expect("the retired key parses");
+            assert!(
+                idp.retired_tenant_claim.is_some(),
+                "should mark the key: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_retired_key_a_config_still_sets_is_reported() {
+        for (yaml, expected) in [
+            ("source_type: faketest", vec![]),
+            ("default_tenant_id: \"\"", vec!["default_tenant_id"]),
+            (
+                "hosts:\n  a.example:\n    default_tenant_id: \"\"",
+                vec!["default_tenant_id"],
+            ),
+            ("tenant_claim: tid", vec!["tenant_claim"]),
+            (
+                "tenant_claim: tenant_id\ndefault_tenant_id: \"\"",
+                vec!["default_tenant_id", "tenant_claim"],
+            ),
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("parses");
+            assert_eq!(idp.retired_keys(), expected, "wrong keys for: {yaml}");
+        }
+    }
+
+    #[test]
+    fn an_older_hosts_entry_with_default_tenant_id_still_parses() {
+        let native = r#"
+hosts:
+  a.example:
+    issuer_url: https://kc.example/realms/a
+    default_tenant_id: "00000000-0000-4000-8000-000000000001"
+"#;
+        let json_string = r#"
+hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_tenant_id": ""}}'
+"#;
+        for yaml in [native, json_string] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("the retired key parses");
+            assert!(
+                idp.hosts["a.example"].retired_default_tenant_id.is_some(),
+                "should mark the key: {yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_return_to_admits_only_a_site_relative_path_without_a_fragment() {
+        for ok in ["/", "/app?x=1"] {
+            assert!(
+                SiteRelativePath::try_from(ok.to_owned()).is_ok(),
+                "should accept: {ok:?}"
+            );
+        }
+        for bad in ["//evil.example", "/a#b", "https://x", "", "/a\nb"] {
+            assert!(
+                SiteRelativePath::try_from(bad.to_owned()).is_err(),
+                "should reject: {bad:?}"
+            );
+        }
+
+        let refused = serde_yaml::from_str::<AuthenticatorConfig>("default_return_to: //evil");
+        assert!(
+            refused.is_err(),
+            "the config must not load an off-site default"
+        );
+    }
+
+    #[test]
+    fn the_dev_impersonation_switch_keeps_its_operator_key() {
+        let cfg: AuthenticatorConfig =
+            serde_yaml::from_str("override_enabled: true").expect("parses");
+        assert!(cfg.dev_impersonation_enabled);
+        assert!(!AuthenticatorConfig::default().dev_impersonation_enabled);
+    }
+
+    #[test]
+    fn token_login_is_off_unless_the_operator_turns_it_on() {
+        let cfg: AuthenticatorConfig =
+            serde_yaml::from_str("token_login_enabled: true").expect("parses");
+        assert!(cfg.token_login_enabled);
+        assert!(!AuthenticatorConfig::default().token_login_enabled);
     }
 
     #[test]
@@ -634,6 +1011,131 @@ mod tests {
         );
     }
 
+    const TENANT: uuid::Uuid = uuid::Uuid::from_u128(0xa);
+
+    fn brokered(entries: &[(&str, &str, &str)]) -> BrokeredIdps {
+        let by_alias = entries
+            .iter()
+            .map(|(alias, source_type, claim)| {
+                (
+                    (*alias).to_owned(),
+                    LoginSource {
+                        source_type: (*source_type).to_owned(),
+                        external_id_claim: (*claim).to_owned(),
+                    },
+                )
+            })
+            .collect();
+        HashMap::from([(TENANT, by_alias)])
+    }
+
+    #[test]
+    fn brokered_idps_parses_native_map_and_json_string_shapes() {
+        let expected = brokered(&[("entra", "ms-entra", "idp_sub")]);
+        for yaml in [
+            "brokered_idps:\n  00000000-0000-0000-0000-00000000000a:\n    entra:\n      source_type: ms-entra\n      external_id_claim: idp_sub",
+            r#"brokered_idps: '{"00000000-0000-0000-0000-00000000000a": {"entra": {"source_type": "ms-entra", "external_id_claim": "idp_sub"}}}'"#,
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("parses");
+            assert_eq!(idp.brokered_idps, expected, "wrong map for: {yaml}");
+        }
+
+        let idp: IdpConfig = serde_yaml::from_str("brokered_idps: \"\"").expect("empty parses");
+        assert!(idp.brokered_idps.is_empty());
+
+        for bad in [
+            "brokered_idps: '{broken'",
+            r#"brokered_idps: '{"entra": {"source_type": "ms-entra", "external_id_claim": "idp_sub"}}'"#,
+            r#"brokered_idps: '{"00000000-0000-0000-0000-00000000000a": {"entra": {"source_type": "ms-entra"}}}'"#,
+            r#"brokered_idps: '{"00000000-0000-0000-0000-00000000000a": {"entra": {"source_type": "x", "external_id_claim": "y", "tenant": "z"}}}'"#,
+        ] {
+            assert!(
+                serde_yaml::from_str::<IdpConfig>(bad).is_err(),
+                "should reject: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_brokered_idps_map_keeps_the_install_wide_source() {
+        let idp = valid_config().idp;
+        assert_eq!(
+            idp.login_sources(),
+            LoginSources::Install(LoginSource {
+                source_type: "ms-entra".to_owned(),
+                external_id_claim: "sub".to_owned(),
+            })
+        );
+
+        let by_alias = brokered(&[("github", "github", "idp_sub")]);
+        let idp = IdpConfig {
+            source_type: String::new(),
+            brokered_idps: by_alias.clone(),
+            ..idp
+        };
+        assert_eq!(idp.login_sources(), LoginSources::PerBrokeredIdp(by_alias));
+    }
+
+    #[test]
+    fn brokered_idps_are_validated_at_boot() {
+        let per_idp = |source_type: &str, by_alias: &[(&str, &str, &str)]| {
+            let mut cfg = valid_config();
+            cfg.idp.source_type = source_type.to_owned();
+            cfg.idp.brokered_idps = brokered(by_alias);
+            cfg
+        };
+        assert!(
+            per_idp(
+                "",
+                &[
+                    ("entra", "ms-entra", "idp_sub"),
+                    ("github", "github", "idp_sub")
+                ]
+            )
+            .validate()
+            .is_ok(),
+            "a map of complete entries without an install-wide source type is valid"
+        );
+
+        for (case, cfg) in [
+            (
+                "install-wide source type beside the map",
+                per_idp("ms-entra", &[("entra", "ms-entra", "idp_sub")]),
+            ),
+            ("empty alias", per_idp("", &[(" ", "ms-entra", "idp_sub")])),
+            (
+                "empty source type",
+                per_idp("", &[("entra", "", "idp_sub")]),
+            ),
+            ("empty claim", per_idp("", &[("entra", "ms-entra", " ")])),
+            ("tenant without IdPs", per_idp("", &[])),
+            ("email mode", {
+                let mut cfg = per_idp("", &[("entra", "ms-entra", "idp_sub")]);
+                cfg.idp.resolve_by = ResolveBy::Email;
+                cfg
+            }),
+        ] {
+            assert!(cfg.validate().is_err(), "should reject: {case}");
+        }
+    }
+
+    #[test]
+    fn csrf_origins_parse_from_a_list_or_one_env_string() {
+        let expected = vec![
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned(),
+        ];
+        for raw in [
+            serde_json::json!(["https://a.example", "https://b.example"]),
+            serde_json::json!("https://a.example https://b.example"),
+        ] {
+            let cfg: AuthenticatorConfig =
+                serde_json::from_value(serde_json::json!({ "csrf_origins": raw }))
+                    .expect("csrf_origins parses");
+            assert_eq!(cfg.csrf_origins, expected, "for {raw}");
+        }
+    }
+
     #[test]
     fn idp_hosts_parses_native_map_and_json_string_shapes() {
         let yaml = r#"
@@ -655,15 +1157,54 @@ hosts:
 
         let yaml = r#"
 source_type: faketest
-hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id": "client-b"}}'
+hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id": "client-b", "tenant_id": "00000000-0000-4000-8000-00000000000b"}}'
 "#;
         let idp: IdpConfig = serde_yaml::from_str(yaml).expect("JSON-string shape parses");
         assert_eq!(idp.hosts["b.example"].client_id, "client-b");
+        assert_eq!(
+            idp.hosts["b.example"].tenant_id,
+            "00000000-0000-4000-8000-00000000000b".parse().ok()
+        );
 
         let idp: IdpConfig = serde_yaml::from_str("hosts: \"\"").expect("empty string parses");
         assert!(idp.hosts.is_empty());
 
         assert!(serde_yaml::from_str::<IdpConfig>("hosts: '{broken'").is_err());
+    }
+
+    #[test]
+    fn an_empty_optional_idp_value_reads_as_absent() {
+        use secrecy::ExposeSecret;
+
+        for (yaml, expected) in [
+            ("{}", None),
+            ("{ client_secret: '', redirect_uri: '' }", None),
+            ("{ client_secret: x, redirect_uri: x }", Some("x")),
+        ] {
+            let host: HostIdpConfig = serde_yaml::from_str(yaml).expect("host entry parses");
+            let secret = host.client_secret.as_ref().map(ExposeSecret::expose_secret);
+            assert_eq!(secret, expected, "host client_secret for {yaml}");
+            assert_eq!(
+                host.redirect_uri.as_deref(),
+                expected,
+                "redirect_uri for {yaml}"
+            );
+        }
+
+        for (yaml, expected) in [
+            ("{}", None),
+            ("{ client_secret: '', extra_ca_cert_path: '' }", None),
+            ("{ client_secret: x, extra_ca_cert_path: x }", Some("x")),
+        ] {
+            let idp: IdpConfig = serde_yaml::from_str(yaml).expect("idp section parses");
+            let secret = idp.client_secret.as_ref().map(ExposeSecret::expose_secret);
+            assert_eq!(secret, expected, "client_secret for {yaml}");
+            assert_eq!(
+                idp.extra_ca_cert_path.as_deref(),
+                expected,
+                "ca path for {yaml}"
+            );
+        }
     }
 
     #[test]
@@ -675,6 +1216,7 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
         let entry = HostIdpConfig {
             issuer_url: "https://kc.example/realms/a".to_owned(),
             client_id: "client-a".to_owned(),
+            tenant_id: Some(uuid::Uuid::from_u128(0xa)),
             ..HostIdpConfig::default()
         };
         let mut cfg = valid_config();
@@ -686,6 +1228,18 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
             "map replaces the flat client fields"
         );
 
+        cfg.redirect_uri = String::new();
+        assert!(
+            cfg.validate().is_err(),
+            "a host needs a callback of its own or the flat one"
+        );
+        cfg.idp.hosts.get_mut("a.example").unwrap().redirect_uri =
+            Some("https://a.example/auth/callback".to_owned());
+        assert!(
+            cfg.validate().is_ok(),
+            "a host callback replaces the flat redirect_uri"
+        );
+
         let mut cfg = valid_config();
         cfg.idp.hosts = HashMap::from([(
             "a.example".to_owned(),
@@ -695,6 +1249,33 @@ hosts: '{"b.example": {"issuer_url": "https://kc.example/realms/b", "client_id":
             },
         )]);
         assert!(cfg.validate().is_err(), "entry issuer_url required");
+
+        let mut cfg = valid_config();
+        cfg.idp.hosts = HashMap::from([(
+            "a.example".to_owned(),
+            HostIdpConfig {
+                tenant_id: None,
+                ..entry.clone()
+            },
+        )]);
+        assert!(
+            cfg.validate().is_err(),
+            "a host without a tenant would accept a token of any tenant"
+        );
+
+        let mut cfg = valid_config();
+        cfg.idp.hosts = HashMap::from([(
+            "a.example".to_owned(),
+            HostIdpConfig {
+                client_secret: Some(SecretString::from("inline".to_owned())),
+                client_secret_env: Some("TENANT_A_SECRET".to_owned()),
+                ..entry.clone()
+            },
+        )]);
+        assert!(
+            cfg.validate().is_err(),
+            "a host takes its client secret from one source"
+        );
 
         for bad in ["https://a.example", "a.example:8443", "a.example/x", "a b"] {
             let mut cfg = valid_config();

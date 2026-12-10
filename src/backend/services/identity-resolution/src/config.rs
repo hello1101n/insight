@@ -1,3 +1,4 @@
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -15,10 +16,10 @@ impl VisibilityPolicy {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct GearConfig {
-    pub database_url: String,
+    pub database_url: SecretString,
     pub org_chart_source_type: String,
     pub roster_source_type: String,
     pub expand_subordinates: bool,
@@ -26,34 +27,13 @@ pub struct GearConfig {
     pub clickhouse_url: String,
     pub clickhouse_database: String,
     pub clickhouse_user: String,
-    pub clickhouse_password: String,
+    pub clickhouse_password: SecretString,
     pub clickhouse_cluster_mode: bool,
     pub clickhouse_cluster_name: String,
+    pub clickhouse_query: insight_clickhouse::QueryBounds,
     pub tenant_default_id: String,
     pub bootstrap_admin_person_id: String,
     pub visibility_policy: VisibilityPolicy,
-}
-
-impl std::fmt::Debug for GearConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const REDACTED: &str = "<redacted>";
-        f.debug_struct("GearConfig")
-            .field("database_url", &REDACTED)
-            .field("org_chart_source_type", &self.org_chart_source_type)
-            .field("roster_source_type", &self.roster_source_type)
-            .field("expand_subordinates", &self.expand_subordinates)
-            .field("max_depth", &self.max_depth)
-            .field("clickhouse_url", &self.clickhouse_url)
-            .field("clickhouse_database", &self.clickhouse_database)
-            .field("clickhouse_user", &self.clickhouse_user)
-            .field("clickhouse_password", &REDACTED)
-            .field("clickhouse_cluster_mode", &self.clickhouse_cluster_mode)
-            .field("clickhouse_cluster_name", &self.clickhouse_cluster_name)
-            .field("tenant_default_id", &self.tenant_default_id)
-            .field("bootstrap_admin_person_id", &self.bootstrap_admin_person_id)
-            .field("visibility_policy", &self.visibility_policy)
-            .finish()
-    }
 }
 
 impl GearConfig {
@@ -64,12 +44,28 @@ impl GearConfig {
             &self.clickhouse_cluster_name,
         )
     }
+
+    #[must_use]
+    pub fn clickhouse_config(&self) -> insight_clickhouse::Config {
+        let config =
+            insight_clickhouse::Config::new(&self.clickhouse_url, &self.clickhouse_database)
+                .with_query_bounds(self.clickhouse_query)
+                .with_topology(self.topology());
+        if self.clickhouse_user.is_empty() {
+            return config;
+        }
+
+        config.with_auth(
+            &self.clickhouse_user,
+            self.clickhouse_password.expose_secret(),
+        )
+    }
 }
 
 impl Default for GearConfig {
     fn default() -> Self {
         Self {
-            database_url: String::new(),
+            database_url: SecretString::default(),
             org_chart_source_type: "bamboohr".to_owned(),
             roster_source_type: String::new(),
             expand_subordinates: true,
@@ -77,9 +73,10 @@ impl Default for GearConfig {
             clickhouse_url: String::new(),
             clickhouse_database: "identity".to_owned(),
             clickhouse_user: String::new(),
-            clickhouse_password: String::new(),
+            clickhouse_password: SecretString::default(),
             clickhouse_cluster_mode: false,
             clickhouse_cluster_name: String::new(),
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             tenant_default_id: String::new(),
             bootstrap_admin_person_id: String::new(),
             visibility_policy: VisibilityPolicy::OrgChart,
@@ -137,6 +134,23 @@ mod tests {
         let config = config(serde_json::json!({}))?;
 
         assert_eq!(config.topology(), insight_clickhouse::Topology::Standalone);
+        Ok(())
+    }
+
+    #[test]
+    fn the_configured_query_bounds_reach_the_clickhouse_client() -> anyhow::Result<()> {
+        let config = config(serde_json::json!({
+            "clickhouse_query": { "timeout_secs": 300, "max_threads": 2, "max_memory_bytes": 1_073_741_824_u64 },
+        }))?;
+
+        let client = config.clickhouse_config();
+
+        assert_eq!(
+            client.query_timeout,
+            Some(std::time::Duration::from_secs(300))
+        );
+        assert_eq!(client.query_max_threads, Some(2));
+        assert_eq!(client.query_max_memory_bytes, Some(1_073_741_824));
         Ok(())
     }
 

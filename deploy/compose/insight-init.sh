@@ -675,11 +675,15 @@ write_k8s_local() {
   # invalid manifests and break the seal step. Defaults (insight-local /
   # root-local) are safe but we don't want the path to diverge per input.
   yaml_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
-  local mdb_root_esc mdb_pass_esc ch_pass_esc ch_sync_pass
+  local mdb_root_esc mdb_pass_esc ch_pass_esc ch_sync_pass key service_keys=""
   mdb_root_esc=$(yaml_escape "$MARIADB_ROOT_PASSWORD")
   mdb_pass_esc=$(yaml_escape "$MARIADB_PASSWORD")
   ch_pass_esc=$(yaml_escape  "$CLICKHOUSE_PASSWORD")
   ch_sync_pass=$(openssl rand -hex 16)
+  # One password per ClickHouse service user (charts/insight README, service user table).
+  for key in presentation connectors identity reconcile v3 v3-reader; do
+    service_keys+=$(printf '\n    clickhouse-%s-password: "%s"' "$key" "$(openssl rand -hex 16)")
+  done
   (umask 077; cat > "$secrets_store_out" <<EOF
 ##
 ## secrets-store.yaml — local cleartext store consumed by
@@ -733,7 +737,7 @@ insight-local-insight-db-creds: |
     mariadb-root-password: "$mdb_root_esc"
     mariadb-password:      "$mdb_pass_esc"
     clickhouse-password:   "$ch_pass_esc"
-    clickhouse-sync-password: "$ch_sync_pass"
+    clickhouse-sync-password: "$ch_sync_pass"${service_keys}
     redis-password:        "redis-local"
 
 insight-local-insight-v3-core-token: |

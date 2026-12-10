@@ -30,8 +30,9 @@ const initialGap = { '--dashboard-group-gap': gapOf(defaultGridConfig.steps[0]) 
  * Places the cells of a layout that passed the layout checks. A frameless cell (`frame: false`) breaks the cells into
  * groups: each run of framed cells is one ui-kit Grid with the kit's default config, and each frameless cell is a
  * full-width block between them whose height follows its content. Every framed cell is one direct GridItem keyed by
- * its widget id. The DOM keeps the order of `cells`, which is the reading and keyboard order. The Grid picks every span;
- * this component computes none, and never places a larger-view widget.
+ * its widget id, and each Grid is keyed by its place among the Grids, so an edit of a group's first cell keeps the
+ * group's other cells mounted. The DOM keeps the order of `cells`, which is the reading and keyboard order. The Grid
+ * picks every span; this component computes none, and never places a larger-view widget.
  *
  * The space between the groups is the Grid's own gap at the current width: the gap token of the default config's step
  * that the width reaches. The wrapper starts with the smallest step's gap, a layout effect measures the width and writes
@@ -57,9 +58,11 @@ export function DashboardGrid({ layout, renderCell }: { layout: DashboardLayout;
     return () => observer.disconnect();
   }, []);
   const flexible = layout.flexible ?? true;
+  const groups = groupsOf(layout.cells);
+  const grids = groups.filter(Array.isArray);
   return (
     <div ref={groupsElement} className={styles.groups} style={initialGap}>
-      {groupsOf(layout.cells).map((group) => {
+      {groups.map((group) => {
         if (!Array.isArray(group)) return <Fragment key={`frameless:${group.cell.widget.id}`}>{renderCell(group.cell, group.index)}</Fragment>;
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
         const items = group.map(({ cell, index }) => (
@@ -70,7 +73,7 @@ export function DashboardGrid({ layout, renderCell }: { layout: DashboardLayout;
         // @cpt-end:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-cell
         // @cpt-begin:cpt-frontx-dashboard-algo-dashboard-model-place-cells:p2:inst-dm-place-grid
         return (
-          <Grid key={`grid:${group[0].cell.widget.id}`} config={defaultGridConfig} flexible={flexible}>
+          <Grid key={`grid:${grids.indexOf(group)}`} config={defaultGridConfig} flexible={flexible}>
             {items}
           </Grid>
         );

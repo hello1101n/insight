@@ -11,6 +11,7 @@ use toolkit_canonical_errors::CanonicalError;
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::{DefinitionApiError, custom_error};
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind, DefinitionLabel};
@@ -42,12 +43,13 @@ pub(crate) fn register_routes(
     let duplicate = OperationBuilder::post("/v1/dashboards/{id}/duplicate")
         .operation_id("insight_v3_core.dashboards.duplicate")
         .summary("Copy a dashboard under a fresh id as the caller's own, with the caller's folder for it and its tags")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(ParamSpec::path("id").description("The id of the dashboard to copy"))
         .json_request::<DuplicateRequest>(openapi, "The copy's name")
         .json_response(StatusCode::CREATED, "The copy's id")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)

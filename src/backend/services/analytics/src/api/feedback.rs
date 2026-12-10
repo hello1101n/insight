@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::extract::{Extension, Query};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,12 +17,12 @@ use super::error::FeedbackError;
 use super::person_names::{self, PersonName};
 use super::roster_names::{self, Naming, Roster};
 use super::sort_direction::SortDirection;
-use super::{ADMIN_ONLY, AppState, clip, forwarded_authorization, require_admin};
+use super::{ADMIN_ONLY, AppState, clip, require_admin};
 use crate::domain::date_window::{self, Window, WindowError};
 use crate::infra::db::entities::feedback;
 use crate::migration::feedback_schema;
 
-const LIST_LIMIT: u64 = 200;
+const SILENT_LIST_CAP: u64 = 200;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct FeedbackRequest {
@@ -110,9 +111,9 @@ pub async fn list_feedback(
         .map_err(read_error)?;
 
     let senders = senders(&rows);
-    let names = person_names::lookup(&state.ch, &ctx, &senders).await;
-    let roster =
-        roster_names::roster(&state.identity, &senders, forwarded_authorization(&headers)).await;
+    let names = person_names::lookup_or_empty(&state.ch, &ctx, &senders).await;
+    let bearer = Bearer::forwarded(&headers)?;
+    let roster = roster_names::roster(&state.identity, &senders, &bearer).await;
 
     Ok(Json(FeedbackListResponse {
         since: window.since.to_string(),
@@ -136,7 +137,7 @@ fn listing(tenant: Uuid, window: &Window, direction: SortDirection) -> Select<fe
         .filter(feedback::Column::CreatedAt.lt(day_after(window.until)))
         .order_by(feedback::Column::CreatedAt, order.clone())
         .order_by(feedback::Column::Id, order)
-        .limit(LIST_LIMIT)
+        .limit(SILENT_LIST_CAP)
 }
 
 fn to_row(

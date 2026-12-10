@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Empty, EmptyHeader, EmptyTitle, Text, VisuallyHidden } from '@gears-frontx/ui-kit';
 
+import { hasVisibleText } from './links';
 import styles from './widgets.module.css';
 import type { Tone } from './types';
 
@@ -37,13 +38,23 @@ export interface WidgetTexts {
    */
   radial: { name: string; of: string; goal: string; overTarget: string; goalOutside: string };
   /**
-   * A metric_card: the name of its reference when the render gives none, the accessible name of its difference, the
-   * accessible name of the dash a null value shows under `null_value: dash`, and a change of a percent value in points
-   * under `reference_display: change`, such as "-3 pp".
+   * A metric_card reference: its name when the render gives none, and the accessible name of its difference. With
+   * `reference_display` `change`, a change of a percent value in percentage points: `points` as shown (the number comes
+   * formatted and signed), and `pointsSpoken` as a screen reader says it. Both are optional: without `points` the
+   * English `-3.2 pp`; without `pointsSpoken` the host's `points` when it gives one, so two languages never mix, else
+   * the English `-3.2 percentage points`.
    */
-  metric: { reference: string; difference: (reference: string) => string; noValue: string; points: (points: string) => string };
-  /** The pie_chart total, in the text alternative when the render gives no centre caption. */
-  pie: { total: string };
+  metric: {
+    reference: string;
+    difference: (reference: string) => string;
+    points?: (points: string) => string;
+    pointsSpoken?: (points: string) => string;
+  };
+  /**
+   * A pie_chart: the total, in the text alternative when the render gives no centre caption, and the heading of the
+   * share column (with legend_share) in its text alternative and data view.
+   */
+  pie: { total: string; share: string };
   /**
    * A funnel_chart: the heading of the conversion column in its text alternative and data view, and the words after a
    * stage's conversion in its tooltip.
@@ -65,7 +76,7 @@ export interface WidgetTexts {
   /**
    * An activity_feed: the accessible name of its list when the cell gives none, the Show more button that reveals the
    * next page of items, and the name of each shared tone an item's mark stands for, which the row writes in text so the
-   * tone never rides on colour alone.
+   * tone never rides on colour alone. A toned markdown_card reads the same tone names before its body.
    */
   feed: { name: string; showMore: string; tone: Record<Tone, string> };
   /** The accessible note of a link that opens in a new tab. */
@@ -74,18 +85,19 @@ export interface WidgetTexts {
    * The grid: the name of its search box, and its name when the rows are only part of the full result; the text shown
    * when a search keeps no row; the note that the rows are only part of the full result, with the row count shown and
    * the full one; and the text alternative of a sparkline cell, which names its first, last, lowest and highest values.
-   * Every number comes already formatted.
+   * Every number comes already formatted. `searchPartial` and `partial` are optional: without them, or with a blank
+   * `searchPartial`, the grid uses the English defaults.
    */
   grid: {
     search: string;
-    searchPartial: string;
+    searchPartial?: string;
     noMatch: string;
-    partial: (counts: { shown: string; total: string }) => string;
+    partial?: (counts: { shown: string; total: string }) => string;
     sparkline: (values: { first: string; last: string; min: string; max: string }) => string;
   };
 }
 
-export const DEFAULT_WIDGET_TEXTS: WidgetTexts = {
+export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['grid']>; metric: Required<WidgetTexts['metric']> } = {
   empty: 'No data to show',
   cannotBeShown: 'This widget cannot be shown',
   showData: 'Show data',
@@ -99,8 +111,13 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts = {
   ranked: { value: 'Value', secondary: 'Secondary' },
   progress: { of: 'of', goal: 'Goal', goalOutside: 'outside the bar' },
   radial: { name: 'Progress', of: 'of', goal: 'Goal', overTarget: 'over the target', goalOutside: 'outside the ring' },
-  metric: { reference: 'Reference', difference: (reference) => `Difference from ${reference}`, noValue: 'No value', points: (points) => `${points} pp` },
-  pie: { total: 'Total' },
+  metric: {
+    reference: 'Reference',
+    difference: (reference) => `Difference from ${reference}`,
+    points: (points) => `${points} pp`,
+    pointsSpoken: (points) => `${points} percentage points`,
+  },
+  pie: { total: 'Total', share: 'Share' },
   funnel: { conversion: 'Conversion', ofPrevious: 'of the previous stage' },
   radar: { axis: 'Axis' },
   treemap: { group: 'Group', share: 'Share', other: 'Other', ofTotal: 'of the total' },
@@ -109,20 +126,44 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts = {
   link: { newTab: 'opens in a new tab' },
   grid: {
     search: 'Search the table',
-    searchPartial: 'Search only the rows shown',
+    searchPartial: 'Search only the loaded rows',
     noMatch: 'No rows match the search',
-    partial: ({ shown, total }) => `Showing ${shown} of ${total} rows`,
+    partial: ({ shown, total }) => `Loaded ${shown} of ${total} rows`,
     sparkline: ({ first, last, min, max }) => `First ${first}, last ${last}, lowest ${min}, highest ${max}`,
   },
 };
 
-/** The empty state every widget owns: valid data that meets its data type's empty condition, with the cell's text when it gives one. */
+/**
+ * The name a widget gives itself for assistive technology: the first of `names` with a character once its ends are
+ * trimmed, in the order given (the label its renderer passes, the title of its payload, its own text), so a blank or
+ * whitespace-only title falls back to the next one.
+ */
+export function accessibleNameOf(...names: (string | undefined)[]): string {
+  for (const name of names) {
+    const trimmed = name?.trim();
+    if (trimmed) return trimmed;
+  }
+  return '';
+}
+
+/**
+ * The text of a widget's empty state: the host's `empty_text` from the payload as written, or the widget's own
+ * `texts.empty` when there is none or it holds nothing visible (only spaces or invisible characters).
+ */
+export function emptyTextOf(text: string | undefined, texts: WidgetTexts): string {
+  return text !== undefined && hasVisibleText(text) ? text : texts.empty;
+}
+
+/**
+ * The empty state every widget owns: valid data that meets its data type's empty condition. `text` is the payload's
+ * `empty_text`, shown in place of the widget's own text.
+ */
 export function WidgetEmpty({ texts, text }: { texts: WidgetTexts; text?: string }) {
   return (
     // WORKAROUND: The kit caps an Empty at a max-width of 32rem. The empty state fills its cell as every widget does, so no short box stands at the cell's left.
     <Empty className={styles.fill} style={{ maxWidth: 'none' }}>
       <EmptyHeader>
-        <EmptyTitle>{text || texts.empty}</EmptyTitle>
+        <EmptyTitle>{emptyTextOf(text, texts)}</EmptyTitle>
       </EmptyHeader>
     </Empty>
   );

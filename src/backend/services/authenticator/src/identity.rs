@@ -5,14 +5,17 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::jwt::{GatewayClaims, KeyStore};
+use crate::jwt::{GatewayClaims, KeyStore, signable_tenant};
 
 const IDENTITY_REQUEST_TIMEOUT_SECS: u64 = 20;
 const IDENTITY_CONNECT_TIMEOUT_SECS: u64 = 5;
 
 #[derive(Debug, Clone)]
 pub enum ResolveTarget {
-    ExternalId(String),
+    ExternalId {
+        source_type: String,
+        external_id: String,
+    },
     Email(String),
     RosterEmail(String),
 }
@@ -29,6 +32,12 @@ pub struct IdpIdentity {
 pub struct PersonResolution {
     pub person_id: String,
     pub tenant_id: String,
+}
+
+pub(crate) const ADMIN_ROLE: &str = "admin";
+
+pub(crate) fn holds_admin_role(roles: &[String]) -> bool {
+    roles.iter().any(|role| role == ADMIN_ROLE)
 }
 
 #[async_trait]
@@ -53,7 +62,6 @@ pub struct IdentityPersonResolver {
     keystore: Arc<KeyStore>,
     issuer: String,
     audience: String,
-    source_type: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -61,9 +69,12 @@ struct ResolveProfile {
     insight_source_id: Option<Uuid>,
 }
 
-fn provisionable_external_id(target: &ResolveTarget) -> Option<&str> {
+fn provisionable_external_id(target: &ResolveTarget) -> Option<(&str, &str)> {
     match target {
-        ResolveTarget::ExternalId(external_id) => Some(external_id),
+        ResolveTarget::ExternalId {
+            source_type,
+            external_id,
+        } => Some((source_type, external_id)),
         ResolveTarget::Email(_) | ResolveTarget::RosterEmail(_) => None,
     }
 }
@@ -74,7 +85,6 @@ impl IdentityPersonResolver {
         keystore: Arc<KeyStore>,
         issuer: String,
         audience: String,
-        source_type: String,
     ) -> anyhow::Result<Self> {
         let http = insight_http_client::client_builder()?
             .timeout(std::time::Duration::from_secs(
@@ -92,7 +102,6 @@ impl IdentityPersonResolver {
             keystore,
             issuer,
             audience,
-            source_type,
         })
     }
 
@@ -103,12 +112,13 @@ impl IdentityPersonResolver {
             .as_secs();
         let claims = GatewayClaims {
             sub: Uuid::new_v5(&Uuid::NAMESPACE_URL, b"service:authenticator").to_string(),
-            tenant_id: tenant_id.to_owned(),
+            tenant_id: signable_tenant(tenant_id)?,
             roles: vec!["service".to_owned()],
             sub_type: "service".to_owned(),
             sid: "service:authenticator".to_owned(),
             iss: self.issuer.clone(),
             aud: self.audience.clone(),
+            scope: None,
             iat: now,
             exp: now + 60,
             jti: Uuid::now_v7().to_string(),
@@ -146,39 +156,31 @@ impl IdentityPersonResolver {
         let profile: ResolveProfile = resp.json().await.context("decode ResolveProfile")?;
         Ok(profile.insight_source_id.filter(|id| !id.is_nil()))
     }
-
-    fn resolve_request<'a>(
-        &'a self,
-        target: &'a ResolveTarget,
-    ) -> (&'static str, Vec<(&'static str, &'a str)>) {
-        resolve_request(&self.source_type, target)
-    }
 }
 
-fn resolve_request<'a>(
-    source_type: &'a str,
-    target: &'a ResolveTarget,
-) -> (&'static str, Vec<(&'static str, &'a str)>) {
-    {
-        match target {
-            ResolveTarget::ExternalId(external_id) => (
-                "/internal/persons/by-external-id",
-                vec![("source_type", source_type), ("external_id", external_id)],
-            ),
-            ResolveTarget::RosterEmail(email) => {
-                ("/internal/persons/by-roster-email", vec![("email", email)])
-            }
-            ResolveTarget::Email(email) => (
-                "/internal/persons/by-email-override",
-                vec![("email", email)],
-            ),
+fn resolve_request(target: &ResolveTarget) -> (&'static str, Vec<(&'static str, &str)>) {
+    match target {
+        ResolveTarget::ExternalId {
+            source_type,
+            external_id,
+        } => (
+            "/internal/persons/by-external-id",
+            vec![("source_type", source_type), ("external_id", external_id)],
+        ),
+        ResolveTarget::RosterEmail(email) => {
+            ("/internal/persons/by-roster-email", vec![("email", email)])
         }
+        ResolveTarget::Email(email) => (
+            "/internal/persons/by-email-override",
+            vec![("email", email)],
+        ),
     }
 }
 
 impl IdentityPersonResolver {
     async fn provision_person_by_external_id(
         &self,
+        source_type: &str,
         external_id: &str,
         tenant_id: &str,
     ) -> anyhow::Result<Option<Uuid>> {
@@ -192,7 +194,7 @@ impl IdentityPersonResolver {
             .post(&url)
             .bearer_auth(token)
             .json(&serde_json::json!({
-                "source_type": self.source_type,
+                "source_type": source_type,
                 "external_id": external_id,
                 "tenant_id": tenant_id,
             }))
@@ -220,7 +222,7 @@ struct ActiveRolesProfile {
 #[async_trait]
 impl PersonResolver for IdentityPersonResolver {
     async fn resolve(&self, id: &IdpIdentity) -> anyhow::Result<Option<PersonResolution>> {
-        let (path, query) = self.resolve_request(&id.resolve_by);
+        let (path, query) = resolve_request(&id.resolve_by);
         let person_id = self.resolve_query(path, &id.tenant_id, &query).await?;
         let Some(person_id) = person_id else {
             return Ok(None);
@@ -232,11 +234,11 @@ impl PersonResolver for IdentityPersonResolver {
     }
 
     async fn provision(&self, id: &IdpIdentity) -> anyhow::Result<Option<PersonResolution>> {
-        let Some(external_id) = provisionable_external_id(&id.resolve_by) else {
+        let Some((source_type, external_id)) = provisionable_external_id(&id.resolve_by) else {
             return Ok(None);
         };
         let person_id = self
-            .provision_person_by_external_id(external_id, &id.tenant_id)
+            .provision_person_by_external_id(source_type, external_id, &id.tenant_id)
             .await?;
         Ok(person_id.map(|person_id| PersonResolution {
             person_id: person_id.to_string(),
@@ -281,6 +283,13 @@ mod tests {
         }
     }
 
+    fn external_id(source_type: &str, external_id: &str) -> ResolveTarget {
+        ResolveTarget::ExternalId {
+            source_type: source_type.to_owned(),
+            external_id: external_id.to_owned(),
+        }
+    }
+
     fn identity(resolve_by: ResolveTarget) -> IdpIdentity {
         IdpIdentity {
             sub: "subject".to_owned(),
@@ -293,8 +302,8 @@ mod tests {
     #[test]
     fn only_a_login_is_provisionable_never_the_view_as_override() {
         assert_eq!(
-            provisionable_external_id(&ResolveTarget::ExternalId("octocat".to_owned())),
-            Some("octocat"),
+            provisionable_external_id(&external_id("github", "octocat")),
+            Some(("github", "octocat")),
         );
         assert_eq!(
             provisionable_external_id(&ResolveTarget::Email("typo@example.com".to_owned())),
@@ -302,7 +311,7 @@ mod tests {
             "an operator's typed email must never mint the person it names",
         );
         assert_eq!(
-            provisionable_external_id(&ResolveTarget::RosterEmail("ivan@vz.com".to_owned())),
+            provisionable_external_id(&ResolveTarget::RosterEmail("user@example.com".to_owned())),
             None,
             "a login resolved by address cannot mint either — minting needs the \
              source-native id the roster observed, and an address is not it",
@@ -311,32 +320,32 @@ mod tests {
 
     #[test]
     fn each_target_resolves_through_its_own_route() {
-        let login = ResolveTarget::ExternalId("00000000-oid".to_owned());
-        let (path, query) = resolve_request("ms-entra", &login);
+        let login = external_id("ms-entra", "00000000-oid");
+        let (path, query) = resolve_request(&login);
         assert_eq!(path, "/internal/persons/by-external-id");
         assert_eq!(
             query,
             vec![("source_type", "ms-entra"), ("external_id", "00000000-oid")]
         );
 
-        let roster_login = ResolveTarget::RosterEmail("ivan@vz.com".to_owned());
-        let (path, query) = resolve_request("bamboohr", &roster_login);
+        let roster_login = ResolveTarget::RosterEmail("user@example.com".to_owned());
+        let (path, query) = resolve_request(&roster_login);
         assert_eq!(path, "/internal/persons/by-roster-email");
-        assert_eq!(query, vec![("email", "ivan@vz.com")]);
+        assert_eq!(query, vec![("email", "user@example.com")]);
 
-        let override_target = ResolveTarget::Email("ops@vz.com".to_owned());
-        let (path, query) = resolve_request("bamboohr", &override_target);
+        let override_target = ResolveTarget::Email("ops@example.com".to_owned());
+        let (path, query) = resolve_request(&override_target);
         assert_eq!(path, "/internal/persons/by-email-override");
-        assert_eq!(query, vec![("email", "ops@vz.com")]);
+        assert_eq!(query, vec![("email", "ops@example.com")]);
     }
 
     #[test]
     fn no_address_target_carries_the_source_type() {
         for target in [
-            ResolveTarget::RosterEmail("ivan@vz.com".to_owned()),
-            ResolveTarget::Email("ops@vz.com".to_owned()),
+            ResolveTarget::RosterEmail("user@example.com".to_owned()),
+            ResolveTarget::Email("ops@example.com".to_owned()),
         ] {
-            let (_, query) = resolve_request("bamboohr", &target);
+            let (_, query) = resolve_request(&target);
             assert!(
                 query.iter().all(|(k, _)| *k != "source_type"),
                 "{target:?} must not send source_type",
@@ -355,7 +364,7 @@ mod tests {
     #[tokio::test]
     async fn a_resolver_without_minting_power_fails_closed() -> anyhow::Result<()> {
         let provisioned = LookupOnly
-            .provision(&identity(ResolveTarget::ExternalId("octocat".to_owned())))
+            .provision(&identity(external_id("github", "octocat")))
             .await?;
 
         assert!(provisioned.is_none());

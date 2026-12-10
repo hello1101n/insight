@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::auth::McpCaller;
+use super::auth::McpAdministrator;
 use super::tools::{CustomSurfaces, refuse};
 use crate::api::alerts::{
     PREVIEWS_BUSY, notification_response, preview_response, preview_turn, rule_response, shown,
@@ -308,8 +308,8 @@ impl CustomSurfaces {
 fn caller(parts: &Parts) -> Result<&str, CallToolResult> {
     parts
         .extensions
-        .get::<McpCaller>()
-        .map(|McpCaller(subject)| subject.as_str())
+        .get::<McpAdministrator>()
+        .map(|McpAdministrator(subject)| subject.as_str())
         .ok_or_else(|| refuse("only an administrator writes alerts"))
 }
 

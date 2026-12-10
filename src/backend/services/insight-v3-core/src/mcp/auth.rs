@@ -41,7 +41,7 @@ pub(crate) struct McpAccessClaims {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct McpCaller(pub(crate) String);
+pub(crate) struct McpAdministrator(pub(crate) String);
 
 #[derive(Debug)]
 pub(crate) enum AuthFailure {
@@ -251,7 +251,9 @@ pub(crate) async fn authenticate(
 
     match result {
         Ok(claims) => {
-            request.extensions_mut().insert(McpCaller(claims.sub));
+            request
+                .extensions_mut()
+                .insert(McpAdministrator(claims.sub));
             next.run(request).await
         }
         Err(AuthFailure::Unauthorized) => {

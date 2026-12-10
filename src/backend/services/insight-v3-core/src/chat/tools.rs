@@ -62,12 +62,8 @@ fn condition_schema() -> Value {
         "properties": {
             "field": { "type": "string", "description": "A declared field of the dataset." },
             "type": { "enum": ["string", "int", "float"] },
-            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "in"] },
-            "value": {
-                "type": ["string", "number", "boolean", "array"],
-                "items": { "type": ["string", "number", "boolean"] },
-                "description": "One value; for `in`, a non-empty array of values.",
-            },
+            "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
+            "value": { "type": ["string", "number", "boolean"] },
         },
     })
 }
@@ -86,7 +82,7 @@ fn metric_field_schema() -> Value {
                 "description": "The declared field of the dataset this reads. Leave it out only for `count` over the rows.",
             },
             "type": field_type,
-            "agg": { "enum": ["count", "count_distinct", "sum", "avg", "min", "max"] },
+            "agg": { "enum": ["count", "sum", "avg", "min", "max"] },
             "as_name": plain,
             "when": {
                 "type": "array",

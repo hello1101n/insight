@@ -36,6 +36,18 @@ impl Instance {
         })
     }
 
+    pub(crate) fn connector(&self) -> &str {
+        self.connector.as_str()
+    }
+
+    pub(crate) fn source_id(&self) -> &str {
+        self.source_id.as_str()
+    }
+
+    pub(crate) fn matches(&self, connector: &str, source: &str) -> bool {
+        self.connector() == connector && self.source_id() == source
+    }
+
     pub(crate) fn workflow_name(&self, tenant: &str) -> Result<String, Error> {
         let connector = self.connector.as_str();
         let source = self.source_id.as_str();

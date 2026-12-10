@@ -18,23 +18,18 @@ import {
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SectionStanding } from "@/lib/portal/use-person-sections";
+
 import "@/i18n";
 
 const mocks = vi.hoisted(() => ({
   isFlat: false,
-  standings: [] as Array<{
-    id: string;
-    title: string;
-    status: string;
-    phrase: string;
-    hasData: boolean;
-    peersHaveData: boolean;
-    isPending: boolean;
-  }>,
+  standings: [] as SectionStanding[],
   isAdmin: false,
   canSeeOthers: true,
   reachPending: false,
   showPlanned: false,
+  plannedPaths: [] as string[],
   createFolder: vi.fn(),
   renameFolder: vi.fn(),
   deleteFolder: vi.fn(),
@@ -63,6 +58,13 @@ vi.mock("@/lib/portal/use-viewer-reach", () => ({
   }),
 }));
 vi.mock("@/auth", () => ({ useViewer: () => ({ personId: "me@x", email: "me@x" }) }));
+vi.mock("@/lib/portal/nav-policy", async (orig) => {
+  const real = await orig<typeof import("@/lib/portal/nav-policy")>();
+  return {
+    ...real,
+    navPolicy: () => real.parseNavPolicy({ planned: mocks.plannedPaths }),
+  };
+});
 vi.mock("@/lib/portal/portal-store", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   usePortalShowPlanned: () => mocks.showPlanned,
@@ -148,6 +150,7 @@ beforeEach(() => {
   mocks.canSeeOthers = true;
   mocks.reachPending = false;
   mocks.showPlanned = false;
+  mocks.plannedPaths = [];
   mocks.standings = [];
   mocks.createFolder.mockReset().mockResolvedValue({ id: "f3", name: "Hiring" });
   mocks.renameFolder.mockReset().mockResolvedValue({ id: "f1", name: "Core" });
@@ -360,12 +363,33 @@ describe("People pane", () => {
     expect(portalRouter.pathname).toBe("/people/boss%40x/team/roster");
   });
 
-  it("offers a viewer with nobody to look at their own page only", () => {
+  it("offers Metrics view to a viewer with no cohort", async () => {
     mocks.canSeeOthers = false;
     inZone("person");
     pane();
     expect(screen.getByText("Me")).toBeInTheDocument();
+    expect(screen.getByText("Metrics view")).toBeInTheDocument();
     expect(screen.queryByText("My team")).toBeNull();
+    expect(screen.queryByText("Roster · by role")).toBeNull();
+    expect(screen.queryByText("Work profiles")).toBeNull();
+    expect(screen.queryByText("Overview")).toBeNull();
+    expect(screen.queryByText("Roster")).toBeNull();
+
+    await userEvent.click(screen.getByText("Metrics view"));
+
+    expect(portalRouter.pathname).toBe("/people/me%40x/team/metrics");
+  });
+
+  it("keeps the cohort views while the reach answer is in flight", () => {
+    mocks.canSeeOthers = false;
+    mocks.reachPending = true;
+    inZone("person");
+    pane();
+
+    expect(screen.getByText("Metrics view")).toBeInTheDocument();
+    expect(screen.getByText("My team")).toBeInTheDocument();
+    expect(screen.getByText("Roster · by role")).toBeInTheDocument();
+    expect(screen.getByText("Work profiles")).toBeInTheDocument();
   });
 
   it("lists the person's sections under the views", () => {
@@ -406,11 +430,9 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
+        state: "reads",
         status: "bad",
         phrase: "4 of 6 behind peers",
-        hasData: true,
-        peersHaveData: true,
-        isPending: false,
       },
     ];
     pane();
@@ -424,11 +446,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "no comparison",
-        hasData: false,
-        peersHaveData: true,
-        isPending: false,
+        state: "nothing_recorded",
       },
     ];
     pane();
@@ -442,11 +460,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "no comparison",
-        hasData: false,
-        peersHaveData: false,
-        isPending: false,
+        state: "no_data_reaches_us",
       },
     ];
     pane();
@@ -462,11 +476,7 @@ describe("People pane", () => {
       {
         id: "git_output",
         title: "Git output",
-        status: "neutral",
-        phrase: "",
-        hasData: false,
-        peersHaveData: true,
-        isPending: true,
+        state: "pending",
       },
     ];
     pane();
@@ -714,6 +724,28 @@ describe("Home pane", () => {
     mocks.reachPending = true;
     pane();
     expect(screen.queryByText("At a glance")).toBeNull();
+  });
+});
+
+describe("People pane on an install that plans My team", () => {
+  beforeEach(() => {
+    mocks.plannedPaths = ["zone:people/item:roster"];
+  });
+
+  it("leaves My team out and highlights Roster · by role while planned sections are off", () => {
+    inZone("people");
+    pane();
+
+    expect(screen.queryByText("My team")).toBeNull();
+    expect(buttonFor("Roster · by role")).toHaveAttribute("data-active");
+  });
+
+  it("highlights My team while planned sections are on", () => {
+    mocks.showPlanned = true;
+    inZone("people");
+    pane();
+
+    expect(buttonFor("My team")).toHaveAttribute("data-active");
   });
 });
 

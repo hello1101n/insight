@@ -18,6 +18,7 @@
   - [3.7 Deployment Topology](#37-deployment-topology)
   - [3.8 Interactions & Sequences](#38-interactions--sequences)
   - [3.9 Instance resource settings](#39-instance-resource-settings)
+  - [3.10 Starting and cancelling an instance sync](#310-starting-and-cancelling-an-instance-sync)
 - [4. Compose Stand and CI](#4-compose-stand-and-ci)
 - [5. Testing Strategy](#5-testing-strategy)
 - [6. Rollout and Rollback](#6-rollout-and-rollback)
@@ -26,12 +27,13 @@
 
 <!-- /toc -->
 
-The ingestion team owns the `connectors` backend service. The service has two responsibilities.
+The ingestion team owns the `connectors` backend service.
 
 1. It provides connector health, sync history, and ingestion intensity.
 2. It stores the schedule and resource settings of each connector instance.
    The service applies each edit to the instance's CronWorkflow and reads it back.
    Reconcile uses the saved settings each time it renders the CronWorkflow.
+3. It starts and cancels individual instance syncs on behalf of tenant admins.
 
 Moving reconcile itself into the service is **Phase 2**, a separate plan made after schedules ship
 (Section 7). Version 1 depends on none of it.
@@ -83,7 +85,7 @@ database. Version 1 keeps the parts of that work that were sound and changes whe
 3. A saved schedule survives reconcile passes while its instance is configured. A successful orphan sweep deletes requests for instances no Secret names; an instance returning after cleanup starts with the deployment default and revision zero.
 
 **Non-goals for version 1.** Reconcile in Rust, sync history in MariaDB, Grafana changes,
-destructive-operation safety, dbt status, manual sync, credentials, schedule frequency policy. Moving
+destructive-operation safety, dbt status, credentials, schedule frequency policy. Moving
 reconcile into Rust is Phase 2.
 
 **Anti-goals** — version 1 has failed if:
@@ -181,7 +183,7 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | Health and syncs read | `domain/connector_health/` moved from analytics as is: ClickHouse ledger, attention order, caps |
-| Intensity read | `api/ingestion.rs` moved as is: `insight.bronze_insert_events`, 4-permit semaphore, per-query limits `with_query_max_threads(4)`, `with_query_max_memory_bytes(1_610_612_736)` |
+| Intensity read | `api/ingestion.rs`: `insight.bronze_insert_events` through `Client::scoped`, so the caller sees only the rows of its tenant. Every bronze row must carry a tenant, and the dbt `bronze_tenant` guard rejects a NULL one. A row with a NULL tenant counts for no tenant; 4-permit semaphore, per-query limits from `clickhouse_query` (the `insight-clickhouse` defaults are 30 s, 4 threads and 1.5 GiB) |
 | Schedule store and applier | validation, revisions and DTOs from the store branch; the save sequence of Section 3.4 |
 | Account hook | a chart hook that creates the scoped schedule account for the legacy loop and its Secret (Section 3.5) |
 
@@ -419,7 +421,7 @@ retention task runs.
 | Gateway | route `/api/connectors` with `stripPrefix: true`, `timeoutMs: 135000` (as `/api/analytics`, for intensity), always rendered with the service; the compose table has the same route |
 | Replicas | exactly 1 (the render fails otherwise), `strategy: Recreate`; capabilities `[rest]` |
 | Database and passwords | host, port, user and names from `mariadb.*`, `clickhouse.*`, `connectors.databaseName` as Deployment env; passwords by `secretKeyRef` from `mariadb.passwordSecret` and `clickhouse.passwordSecret`; the migrate hook (weight 10) uses the same env; nothing added to `templates/secrets.yaml` or `compose-app-secrets.sh` |
-| RBAC | With cluster integration enabled, Role `<release>-connectors`: `argoproj.io` `cronworkflows` `get`, `list`, `watch`, `patch`. No Secrets, no Workflows, no create or delete. With it disabled, the Role and RoleBinding are absent |
+| RBAC | With cluster integration enabled, Role `<release>-connectors` grants `get`, `list`, `watch`, and `patch` on CronWorkflows, plus `create` on Workflows alongside the same four verbs. The observer lists pods and can get only the configured Airbyte credential Secret. Platform bindings cover the pod and Secret access if Airbyte runs in another namespace. Admission limits Workflow creates and updates by the connectors service account. These resources are absent when cluster integration is disabled |
 | Probes | `/health`; the host reports REST readiness |
 
 Configuration keys (`APP__gears__connectors__config__…`): `database_host`, `database_port`,
@@ -490,8 +492,8 @@ For dbt and identity seed attempts, it records the CPU and memory requests from 
 It reads the dbt query memory limit from `dbt_pod_patch`.
 Under the Lease, the trigger and poll steps list nodes and read pods from the configured namespaces.
 The steps use the trigger account for Kubernetes capacity reads and Workflow updates.
-The admission policy limits the trigger account to launch annotations on its own Workflow.
-The chart creates the policy and its `Deny` binding when it renders the ingestion templates.
+The admission policy limits the trigger account to launch annotations on its own Workflow and to the creation of the capacity Lease.
+The chart creates the policy and its `Deny` binding when it renders the ingestion templates and `clusterResources.create` is `true`.
 The cluster must serve `ValidatingAdmissionPolicy` and `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`.
 The trigger or poll step records a capacity wait when no schedulable node can fit the estimated pod now.
 A young Pending Airbyte job can also hold the queue. The age limit defaults to 30 minutes.
@@ -534,6 +536,32 @@ The Bronze step shows one line per withdrawn job. The line shows whether the syn
 If the wait closes without a new job, the line shows only the cancellation for lack of capacity.
 The history strip, table, and count include each withdrawn job as part of its run. A withdrawal does not mark its run as failed.
 If the page has no readable run history, it uses the job history. That view counts cancelled jobs as failed, including withdrawn jobs.
+
+### 3.10 Starting and cancelling an instance sync
+
+The portal asks for confirmation before either action. Both operations require an admin whose
+authenticated tenant matches the installation. Each operation addresses one connector and source.
+
+`POST /v1/connectors/{connector}/{source_id}/syncs` takes a UUID in `Idempotency-Key`. A retry
+returns the same Workflow's sync ID while the Workflow exists. The service takes the instance lock
+used by schedule edits and reconcile, verifies the configured instance and CronWorkflow, and
+rejects a paused schedule or an active run. It submits a namespaced `ingestion-pipeline` Workflow
+with the instance parameters and the same connection mutex as a scheduled run. The pipeline can
+coalesce a scheduled run after a qualifying manual run succeeds.
+
+The `<release>-connectors` service account may create Workflows in its namespace only with the
+local `ingestion-pipeline` reference and the chart's expected Workflow service account. The
+ValidatingAdmissionPolicy limits arguments to the pipeline's instance selectors and resource
+settings. It rejects inline templates and other spec overrides. For existing Workflows, the policy
+limits this account's updates to suspension, termination, and the observer's stop annotations.
+
+`POST /v1/connectors/{connector}/{source_id}/syncs/{sync_id}/cancel` takes the execution start
+timestamp. The service checks the run's tenant, instance, UID, and execution before applying a
+resource-version-guarded patch. A queued Workflow terminates immediately. A started Workflow is
+suspended while the observer checks the launch receipt and, when there is a confirmed Airbyte job,
+stops that job and waits for Airbyte to confirm. If confirmation is still pending ten minutes after
+the initial request, the observer terminates the Workflow and records a failed run with Bronze
+reason `airbyte_cancellation_timeout`. An unconfirmed Airbyte job may still be running.
 
 ## 4. Compose Stand and CI
 
@@ -653,5 +681,5 @@ rendering (§3.4); status from the live CronWorkflow only (§3.1); separate path
 descriptions are mounted); the remaining findings concern the reconcile port and are carried into
 Phase 2 (§7).
 
-**Not built in version 1.** Reconcile in Rust and everything in Section 7; dbt status; manual sync;
+**Not built in version 1.** Reconcile in Rust and everything in Section 7; dbt status;
 credentials; schedule frequency policy.

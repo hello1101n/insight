@@ -53,18 +53,17 @@ PROBE_DBS = (*CONTRACT_DBS, "person")
 # Append-only: SELECT + INSERT, but no CREATE — its DDL comes from migrations.
 USAGE_DB = "product_usage"
 
-# Read-only: SELECT and nothing else. Its writer is the reconcile loop, which
-# authenticates as the ingestion admin, so the query path never needs INSERT.
+# Read-only: SELECT and nothing else. The reconcile sweep writes it as its own
+# user, so the query path never needs INSERT.
 HISTORY_DB = "ingestion_history"
 
 PROBE_USER = "pres_role_probe"
 PROBE_PASSWORD = "probe"
 
 # The persistent grant-less user provision-presentation-access.sh creates and
-# that analytics connects as (#1964). Alphanumeric to satisfy the script's
-# quote/`;` guard.
+# that analytics connects as (#1964).
 PRES_USER = "presentation"
-PRES_PASSWORD = "presTest1964"
+PRES_PASSWORD = "pres';\\Test1964"
 
 
 def _query(sql: str, *, user: str, password: str) -> tuple[bool, str]:
@@ -166,9 +165,10 @@ def test_presentation_is_create_insert_only(probe) -> None:
         "DROP TABLE presentation.scratch",
         "TRUNCATE TABLE presentation.scratch",
         "ALTER TABLE presentation.scratch ADD COLUMN y UInt8",
+        "CREATE DATABASE IF NOT EXISTS presentation",
     ):
         ok, resp = probe(sql)
-        assert not ok, f"presentation must reject destructive DDL: {sql!r}"
+        assert not ok, f"presentation must reject database DDL and destructive DDL: {sql!r}"
         assert "ACCESS_DENIED" in resp, resp
 
 
@@ -290,3 +290,19 @@ def test_provisioned_user_presentation_is_create_insert_only(presentation_user) 
         ok, resp = presentation_user(sql)
         assert not ok, f"presentation must reject destructive DDL: {sql!r}"
         assert "ACCESS_DENIED" in resp, resp
+
+
+def test_a_bronze_database_added_after_the_deploy_is_readable_and_read_only(presentation_user: QueryFn) -> None:
+    """A connector added between deploys must not break the ingestion-intensity
+    view, whose merge() resolves through the caller's grants."""
+    db = "bronze_added_later"
+    assert _admin(f"CREATE DATABASE IF NOT EXISTS {db}")[0]
+    assert _admin(f"CREATE TABLE IF NOT EXISTS {db}.events (x UInt8) ENGINE=MergeTree ORDER BY x")[0]
+    try:
+        ok, resp = presentation_user(f"SELECT count() FROM {db}.events")
+        assert ok, f"a bronze database created after provisioning should be readable: {resp}"
+        ok, resp = presentation_user(f"INSERT INTO {db}.events VALUES (1)")
+        assert not ok, "bronze must stay read-only"
+        assert "ACCESS_DENIED" in resp, resp
+    finally:
+        _admin(f"DROP DATABASE IF EXISTS {db}")

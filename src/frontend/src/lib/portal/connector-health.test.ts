@@ -11,7 +11,6 @@ import {
   describeAge,
   describeConnector,
   describeDuration,
-  describeInstance,
   describeRecording,
   describeSchedule,
   describeSync,
@@ -102,25 +101,6 @@ function row(over: Partial<ConnectorHealth> = {}): ConnectorHealth {
 }
 
 describe("which installation of a connector a row is", () => {
-  it("names both halves, because a source id is unique only within a tenant", () => {
-    expect(
-      describeInstance({ tenant_id: "acme", source_id: "claude-team-second" })
-    ).toBe("acme / claude-team-second");
-  });
-
-  it("prints absence as absence rather than naming an instance nobody recorded", () => {
-    expect(describeInstance({})).toBe(UNMEASURED);
-    expect(describeInstance({ tenant_id: null, source_id: null })).toBe(
-      UNMEASURED
-    );
-  });
-
-  it("does not hide the half it does have", () => {
-    expect(describeInstance({ tenant_id: "acme" })).toBe(
-      `acme / ${UNMEASURED}`
-    );
-  });
-
   it("keys two installations of one connector apart", () => {
     const first = instanceKey({
       connector: "claude-team",

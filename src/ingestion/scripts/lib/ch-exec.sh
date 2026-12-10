@@ -19,6 +19,10 @@
 #                      system.columns states it, empty if absent, failure if
 #                      the probe did not run.
 #   ch_scalar        — one numeric answer of a SELECT, or failure.
+#   ch_string_literal — `ch_string_literal <value>`; the value as a quoted SQL
+#                      string literal, safe to splice into one statement.
+#   ch_identifier    — `ch_identifier <name>`; the name as a backquoted SQL
+#                      identifier.
 #   ch_cluster_mode  — succeeds where the install declared itself clustered.
 #
 # Required env:
@@ -129,6 +133,24 @@ ch_scalar() {
   value="$(printf '%s' "$1" | _ch_http_query | tr -d '[:space:]')" || return 1
   [[ "${value}" =~ ^[0-9]+$ ]] || return 1
   printf '%s' "${value}"
+}
+
+# INVARIANT: the literal can hold `;`, so send it as one statement, never
+# through run_ch.
+# WORKAROUND: the quote and its escape are variables — bash 3.2 and 5 read a
+# backslash-escaped quote in a substitution differently.
+ch_string_literal() {
+  local quote="'" escaped_quote="\\'"
+  local value="${1//\\/\\\\}"
+  value="${value//$quote/$escaped_quote}"
+  printf "'%s'" "${value}"
+}
+
+ch_identifier() {
+  local tick='`' escaped_tick='\`'
+  local name="${1//\\/\\\\}"
+  name="${name//$tick/$escaped_tick}"
+  printf '`%s`' "${name}"
 }
 
 # The rows of a SELECT, as the query's FORMAT spells them. Fails when the

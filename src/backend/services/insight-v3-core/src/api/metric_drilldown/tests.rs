@@ -98,6 +98,7 @@ impl TestHarness {
 
     async fn page(&self, name: &str, asked: serde_json::Value) -> (StatusCode, serde_json::Value) {
         let request = Request::builder()
+            .header("authorization", "Bearer synthetic-token")
             .method("POST")
             .uri(format!("/v1/metrics/{name}/drilldown"))
             .header("content-type", "application/json")
@@ -449,6 +450,42 @@ async fn a_column_read_as_a_duration_names_its_unit_beside_its_percent() -> R {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_column_carries_its_field_label_and_the_currency_of_its_money() -> R {
+    let (url, _seen) = upstream().await;
+    let harness = TestHarness::new(&url);
+    harness
+        .store(
+            "spend_per_day",
+            json!({
+                "dataset": "commits",
+                "fields": [
+                    { "field": "day", "type": "string", "as_name": "day", "label": "Day" },
+                    {
+                        "field": "lines", "type": "int", "agg": "sum", "as_name": "total",
+                        "money": { "currency": "EUR" }
+                    }
+                ],
+                "group_by": ["day"]
+            }),
+        )
+        .await;
+
+    let (status, body) = harness.page("spend_per_day", json!({ "limit": 2 })).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["columns"][0]["label"], json!("Day"), "{body}");
+    assert_eq!(body["columns"][0].get("currency"), None, "{body}");
+    assert_eq!(
+        body["columns"][1]["label"],
+        json!("total"),
+        "a column with no label is named by its key: {body}"
+    );
+    assert_eq!(body["columns"][1]["currency"], json!("EUR"), "{body}");
+
+    Ok(())
+}
+
 const NO_ENGINE: &[u8] = b"\x01\x06engine\x06String";
 const NO_UUID: &[u8] = b"\x01\x04uuid\x06String";
 
@@ -604,6 +641,31 @@ async fn a_grouped_row_has_no_link_and_its_read_carries_no_keys() -> R {
     );
     let sql = last_read(&seen);
     assert!(!sql.contains("__drilldown_carried_"), "{sql}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_page_that_comes_back_exactly_full_is_the_last_one() -> R {
+    let (url, _) = upstream().await;
+    let harness = TestHarness::new(&url);
+    harness.store("lines_per_day", lines_per_day()).await;
+    let (_, first) = harness.page("lines_per_day", json!({ "limit": 1 })).await;
+    assert!(first["next_cursor"].is_string(), "{first}");
+
+    let (status, body) = harness
+        .page(
+            "lines_per_day",
+            json!({ "limit": 1, "cursor": first["next_cursor"] }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["rows"],
+        json!([{ "values": { "day": "2026-09-03", "total": 1 } }])
+    );
+    assert!(body["next_cursor"].is_null(), "{body}");
 
     Ok(())
 }

@@ -1,12 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { http, HttpResponse } from "msw";
-import { expect } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import type { CSSProperties } from "react";
 
 import { BASE, type FolderList } from "@/api/custom-client";
-import { SidebarProvider } from "@gears-frontx/ui-kit";
+import { SidebarProvider, SidebarTrigger } from "@gears-frontx/ui-kit";
 import { handlers } from "@/mocks/handlers";
-import { expectHorizontallyContained } from "@/test/storybook/layout";
+import {
+  expectHorizontallyContained,
+  expectReachableByScrolling,
+} from "@/test/storybook/layout";
 
 import { ShellSidebar } from "./portal-layout";
 
@@ -80,5 +83,28 @@ export const TestALongRowTitleTruncatesInsideThePane: Story = {
       element === pane ? "Context pane" : (element.textContent ?? "")
     );
     await expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  },
+};
+
+export const TestThePhoneDrawerScrollsToItsLastRow: Story = {
+  tags: ["test"],
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  decorators: [
+    (Story) => (
+      <>
+        <SidebarTrigger />
+        <Story />
+      </>
+    ),
+  ],
+  play: async ({ canvas }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Toggle Sidebar" })
+    );
+    const drawer = await within(document.body).findByRole("dialog");
+    await within(drawer).findByText("Quarterly");
+    const lastRow = [...drawer.querySelectorAll("a, button")].at(-1)!;
+
+    expectReachableByScrolling(drawer, lastRow, lastRow.textContent ?? "");
   },
 };

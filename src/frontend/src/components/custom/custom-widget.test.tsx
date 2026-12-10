@@ -173,7 +173,6 @@ vi.mock("recharts", async (importOriginal) => {
 
 import { CustomApiError, type Widget } from "@/api/custom-client";
 import { chartColor } from "@/lib/chart-palette";
-import { formatMetricValue } from "@/lib/format";
 import { wrapper } from "@/test/alerts";
 
 import { CustomWidget } from "./custom-widget";
@@ -199,6 +198,29 @@ describe("<CustomWidget>", () => {
       screen.getByRole("columnheader", { name: "day" })
     ).toBeInTheDocument();
     expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("renders a table with sparkline and progress columns as its plain rows", () => {
+    render(
+      <CustomWidget
+        widget={{
+          type: "table",
+          metric: "m",
+          columns: [
+            "day",
+            { column: "lines", show: "sparkline" },
+            { column: "lines", show: "progress", of: 100 },
+          ],
+        }}
+        result={result}
+      />
+    );
+
+    expect(
+      screen.getByRole("columnheader", { name: "lines" })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("says the widget type is unknown for a type it does not draw", () => {
@@ -305,6 +327,41 @@ describe("<CustomWidget>", () => {
       { day: "2026-09-01", lines: 59 },
       { day: "2026-09-02", lines: 12 },
     ]);
+  });
+
+  it("draws the first of several y columns, and no period before, as this renderer draws one column", () => {
+    const activity = {
+      columns: ["day", "lines", "reviews"],
+      rows: [["2026-09-01", 59, 3]],
+    };
+    const { unmount } = render(
+      <CustomWidget
+        widget={{ type: "bar", metric: "m", x: "day", y: ["lines", "reviews"] }}
+        result={activity}
+      />
+    );
+
+    expect(screen.getAllByTestId("bar").map((bar) => bar.dataset.key)).toEqual([
+      "lines",
+    ]);
+    unmount();
+
+    render(
+      <CustomWidget
+        widget={{
+          type: "line",
+          metric: "m",
+          x: "day",
+          y: "lines",
+          compare: true,
+        }}
+        result={activity}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId("line").map((line) => line.dataset.key)
+    ).toEqual(["lines"]);
   });
 
   it("shows the service's refusal in place of the content", () => {
@@ -618,6 +675,29 @@ describe("<CustomWidget>", () => {
 
     expect(screen.getByTestId("custom-stat")).toHaveTextContent("7");
     expect(screen.getByTestId("custom-stat")).not.toHaveTextContent("lines");
+  });
+
+  it("shows the dash, not the range total, for a stat of the last period", () => {
+    render(
+      <CustomWidget
+        widget={{
+          type: "stat",
+          metric: "m",
+          value: "lines",
+          label: "Lines",
+          value_of: "last_period",
+          compare: {},
+        }}
+        result={{ columns: ["lines"], rows: [[24887]] }}
+        previous={{ columns: ["lines"], rows: [[20000]] }}
+      />
+    );
+
+    expect(screen.getByTestId("custom-stat")).toHaveTextContent("—");
+    expect(screen.getByTestId("custom-stat")).not.toHaveTextContent("24,887");
+    expect(
+      screen.queryByText(/since the previous period/)
+    ).not.toBeInTheDocument();
   });
 
   it("renders a pie widget as slices of its value", () => {
@@ -1212,7 +1292,7 @@ describe("<CustomWidget> new types", () => {
 });
 
 describe("<CustomWidget> durations", () => {
-  it("writes an hours stat as the built-in metrics do, never in days", () => {
+  it("writes an hours stat in hours at most, as a FrontX board does, never in days", () => {
     render(
       <CustomWidget
         widget={{ type: "stat", metric: "m", value: "lead" }}
@@ -1220,9 +1300,7 @@ describe("<CustomWidget> durations", () => {
       />
     );
 
-    expect(
-      screen.getByText(formatMetricValue(52, "decimal", "h"))
-    ).toBeInTheDocument();
+    expect(screen.getByText("52h")).toBeInTheDocument();
   });
 
   it("writes each duration cell of a table, and leaves the other numbers", () => {

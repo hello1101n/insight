@@ -14,6 +14,7 @@ data:
       default:
         console_level: {{ ((((.Values.global).observability).logs).level) | default "info" }}
         console_format: {{ ((((.Values.global).observability).logs).format) | default "json" }}
+        file: ""
 
     opentelemetry:
       resource:
@@ -118,6 +119,19 @@ data:
           airbyte_placement: {{ .Values.airbytePlacement | toJson }}
           airbyte_reader: {{ .Values.runHistory.airbyteReader | toJson }}
           history_runs_per_instance: {{ .Values.runHistory.runsPerInstance | int64 }}
+          {{- $chQuery := merge (deepCopy (.Values.clickhouseQuery | default dict)) (deepCopy (((.Values.global).clickhouseQuery) | default dict)) }}
+          {{- with $chQuery }}
+          clickhouse_query:
+            {{- if hasKey . "timeoutSecs" }}
+            timeout_secs: {{ .timeoutSecs | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxThreads" }}
+            max_threads: {{ .maxThreads | int64 }}
+            {{- end }}
+            {{- if hasKey . "maxMemoryBytes" }}
+            max_memory_bytes: {{ .maxMemoryBytes | int64 }}
+            {{- end }}
+          {{- end }}
           airbyte_namespace: {{ .Values.runHistory.airbyteNamespace | default .Release.Namespace | quote }}
           {{- if .Values.cluster.enabled }}
           tenant_id: {{ required "tenantId is required" .Values.tenantId | quote }}

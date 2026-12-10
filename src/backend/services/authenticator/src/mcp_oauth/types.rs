@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use url::Url;
+use uuid::Uuid;
 
 pub const MCP_SCOPE: &str = "mcp:query";
 pub const MCP_AUTHOR_SCOPE: &str = "mcp:author";
@@ -108,7 +109,7 @@ pub struct RefreshGrant {
     pub client_id: String,
     pub grant_id: String,
     pub person_id: String,
-    pub tenant_id: String,
+    pub tenant_id: Uuid,
     pub resource: String,
     pub scope: String,
     pub expires_at: u64,

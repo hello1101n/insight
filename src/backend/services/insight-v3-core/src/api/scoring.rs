@@ -2,10 +2,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use authenticator_sdk::Bearer;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Extension, Query};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::NaiveDate;
 use serde::Deserialize;
@@ -15,6 +16,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
@@ -74,8 +76,8 @@ impl ScoringService {
         Ok(Self { client, context })
     }
 
-    async fn bearer(&self) -> Result<String, CanonicalError> {
-        self.client.bearer(&self.context).await
+    async fn bearer(&self) -> Result<Bearer, CanonicalError> {
+        Bearer::service(&self.client, &self.context).await
     }
 }
 
@@ -152,7 +154,7 @@ pub(crate) fn register_routes(
     let read = OperationBuilder::get("/v1/scoring")
         .operation_id("insight_v3_core.scoring.read")
         .summary("Read the latest scoring run for the people the caller can see")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(
             ParamSpec::query("person")
@@ -162,6 +164,7 @@ pub(crate) fn register_routes(
             StatusCode::OK,
             "The latest run: a list, or one person's score when `person` is set",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -172,9 +175,10 @@ pub(crate) fn register_routes(
     let config = OperationBuilder::get("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config")
         .summary("Read the latest scoring config, or the built-in default when none is saved")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(StatusCode::OK, "The config and its version")
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .handler(read_config)
@@ -184,11 +188,12 @@ pub(crate) fn register_routes(
     let save = OperationBuilder::put("/v1/scoring/config")
         .operation_id("insight_v3_core.scoring.config.put")
         .summary("Save a new scoring config version. Older versions stay as they were")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<ScoringConfig>(openapi, "The scoring config")
         .json_response(StatusCode::OK, "The new version number")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .handler(save_config)
@@ -198,7 +203,7 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/scoring/runs")
         .operation_id("insight_v3_core.scoring.runs")
         .summary("Calculate a new scoring run for a window. Earlier runs stay as they were")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<RecalculateRequest>(openapi, "The window and an optional config version")
         .json_response(
@@ -206,6 +211,7 @@ pub(crate) fn register_routes(
             "The new run id and how many people were scored",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -514,11 +520,10 @@ async fn read_scores(
             .iter()
             .any(|item| item.id == person.to_string());
         if !in_run {
-            let header = HeaderValue::from_str(forwarded(&headers)?)
-                .map_err(|_| ScoringApiError::forbidden("the caller could not be identified"))?;
+            let bearer = Bearer::forwarded(&headers)?;
             let allowed = state
                 .identity()
-                .visible(&header, &[person])
+                .visible(&bearer, &[person])
                 .await
                 .map_err(|error| identity_error(&error))?;
             if !allowed.contains(&person) {
@@ -611,10 +616,10 @@ async fn readings(
     if let Some(PresetReadings { now, prior }) = state.preset_scores() {
         return Ok((now, prior));
     }
-    let authorization = service_authorization(state).await?;
+    let bearer = service_bearer(state).await?;
     let roster = state
         .identity()
-        .tenant_people(Some(&authorization))
+        .tenant_people(&bearer)
         .await
         .map_err(|error| identity_error(&error))?;
     let people: Vec<RosterPerson> = roster
@@ -630,7 +635,7 @@ async fn readings(
         caller,
         config,
         WindowRead {
-            authorization: &authorization,
+            bearer: &bearer,
             roster: &people,
             ids: &ids,
             from,
@@ -645,7 +650,7 @@ async fn readings(
                 caller,
                 config,
                 WindowRead {
-                    authorization: &authorization,
+                    bearer: &bearer,
                     roster: &people,
                     ids: &ids,
                     from,
@@ -660,7 +665,7 @@ async fn readings(
 }
 
 struct WindowRead<'a> {
-    authorization: &'a str,
+    bearer: &'a Bearer,
     roster: &'a [RosterPerson],
     ids: &'a [PersonId],
     from: &'a str,
@@ -676,7 +681,7 @@ async fn read_window(
     let (builtin, personal) = referenced_metrics(config);
     let mut values = read_builtin(
         state,
-        window.authorization,
+        window.bearer,
         &builtin,
         &scored_builtin_keys(config),
         window.ids,
@@ -703,7 +708,7 @@ fn scored_builtin_keys(config: &ScoringConfig) -> HashSet<String> {
 
 async fn read_builtin(
     state: &AppState,
-    authorization: &str,
+    bearer: &Bearer,
     keys: &[String],
     scored: &HashSet<String>,
     people: &[PersonId],
@@ -739,7 +744,7 @@ async fn read_builtin(
     for body in factor_requests(keys, people, from, &inclusive_to) {
         let response = http
             .post(format!("{base}/v1/metric-results"))
-            .header(axum::http::header::AUTHORIZATION, authorization)
+            .header(axum::http::header::AUTHORIZATION, bearer.header_value())
             .json(&body)
             .send()
             .await
@@ -989,11 +994,10 @@ async fn visible_ids(
     }
     ids.sort_unstable();
     ids.dedup();
-    let header = HeaderValue::from_str(forwarded(headers)?)
-        .map_err(|_| ScoringApiError::forbidden("the caller could not be identified"))?;
+    let bearer = Bearer::forwarded(headers)?;
     state
         .identity()
-        .visible(&header, &ids)
+        .visible(&bearer, &ids)
         .await
         .map_err(|error| identity_error(&error))
 }
@@ -1153,7 +1157,7 @@ fn analytics_detail(status: u16, body: &str) -> String {
     }
 }
 
-async fn service_authorization(state: &AppState) -> Result<String, CanonicalError> {
+async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
     let Some(service) = state.scoring_service() else {
         tracing::error!("scoring has no service credential, so it cannot read the tenant");
         return Err(CanonicalError::internal(
@@ -1165,11 +1169,6 @@ async fn service_authorization(state: &AppState) -> Result<String, CanonicalErro
         tracing::error!(%error, "the scoring service token was not issued");
         ScoringApiError::internal()
     })
-}
-
-fn forwarded(headers: &HeaderMap) -> Result<&str, CanonicalError> {
-    super::forwarded_authorization(headers)
-        .ok_or_else(|| ScoringApiError::forbidden("the caller could not be identified"))
 }
 
 async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, CanonicalError> {

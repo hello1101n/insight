@@ -76,10 +76,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "authenticator-sdk",
  "axum",
  "base64 0.23.1",
  "cf-gears-api-gateway",
  "cf-gears-authn-resolver",
+ "cf-gears-authn-resolver-sdk",
  "cf-gears-authz-resolver",
  "cf-gears-grpc-hub",
  "cf-gears-oidc-authn-plugin",
@@ -105,10 +107,10 @@ dependencies = [
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
+ "insight-print-config",
  "jsonwebtoken",
  "opentelemetry 0.32.0",
  "p256",
- "redis",
  "reqwest 0.12.28",
  "rmcp",
  "rust_xlsxwriter",
@@ -506,6 +508,7 @@ dependencies = [
  "cf-gears-tenant-resolver",
  "cf-gears-toolkit",
  "cf-gears-toolkit-canonical-errors",
+ "cf-gears-toolkit-odata",
  "cf-gears-toolkit-security",
  "cf-gears-types-registry",
  "chrono",
@@ -514,18 +517,25 @@ dependencies = [
  "insight-http-client",
  "insight-http-metrics",
  "insight-log-context",
+ "insight-migration",
  "insight-openapi",
+ "insight-print-config",
  "jsonwebtoken",
  "openidconnect",
  "opentelemetry 0.32.0",
  "p256",
+ "pbkdf2",
  "rand 0.10.3",
  "rdkafka",
  "redis",
  "reqwest 0.12.28",
+ "sea-orm",
+ "sea-orm-migration",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -1623,6 +1633,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "utoipa",
  "uuid",
 ]
 
@@ -2020,6 +2031,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "authenticator-sdk",
  "axum",
  "bigdecimal",
  "cf-gears-api-gateway",
@@ -2046,6 +2058,7 @@ dependencies = [
  "insight-log-context",
  "insight-migration",
  "insight-openapi",
+ "insight-print-config",
  "k8s-openapi",
  "kube",
  "reqwest 0.12.28",
@@ -3716,6 +3729,7 @@ dependencies = [
  "opentelemetry_sdk 0.32.1",
  "sea-orm",
  "sea-orm-migration",
+ "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3873,6 +3887,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "utoipa",
+]
+
+[[package]]
+name = "insight-print-config"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5048,6 +5072,16 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
+name = "pbkdf2"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+dependencies = [
+ "digest 0.10.7",
+ "hmac 0.12.1",
+]
 
 [[package]]
 name = "pear"

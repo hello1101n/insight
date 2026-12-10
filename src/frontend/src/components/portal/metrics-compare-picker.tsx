@@ -20,15 +20,7 @@ import { TEXT_EYEBROW } from "@/lib/type-scale";
 
 type PickerMode = "people" | "team";
 
-export function MetricsComparePicker({
-  people,
-  teams,
-  picked,
-  onCompare,
-  team = null,
-  onCompareTeam,
-  align = "end",
-}: {
+interface MetricsComparePickerProps {
   people: readonly MembersGridMember[];
   teams: readonly CompareTeam[];
   picked: readonly string[];
@@ -36,7 +28,22 @@ export function MetricsComparePicker({
   team?: string | null;
   onCompareTeam: (teamId: string) => void;
   align?: "start" | "end";
-}) {
+}
+
+export function MetricsComparePicker({ people, ...rest }: MetricsComparePickerProps) {
+  if (people.length < 2) return null;
+  return <MetricsComparePickerPanel people={people} {...rest} />;
+}
+
+function MetricsComparePickerPanel({
+  people,
+  teams,
+  picked,
+  onCompare,
+  team = null,
+  onCompareTeam,
+  align = "end",
+}: MetricsComparePickerProps) {
   const { t } = useTranslation();
   const idPrefix = useId();
   const [open, setOpen] = useState(false);
@@ -90,6 +97,7 @@ export function MetricsComparePicker({
       <PopoverContent align={align} className="w-80">
         <ToggleGroup
           spacing={0}
+          variant="outline"
           value={[mode]}
           onValueChange={(values) => {
             const next = Array.isArray(values) ? values[0] : values;
@@ -97,10 +105,10 @@ export function MetricsComparePicker({
           }}
           className="w-full"
         >
-          <ToggleGroupItem value="people" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="people" className="flex-1">
             {t("metrics_view.mode_people")}
           </ToggleGroupItem>
-          <ToggleGroupItem value="team" className="flex-1 aria-pressed:bg-selection-subtle">
+          <ToggleGroupItem value="team" className="flex-1">
             {t("metrics_view.mode_team_time")}
           </ToggleGroupItem>
         </ToggleGroup>

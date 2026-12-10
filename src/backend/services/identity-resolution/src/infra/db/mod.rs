@@ -1,5 +1,6 @@
 pub mod bootstrap;
 pub mod entities;
+mod lock_retry;
 pub mod ops_repo;
 pub mod people_listing;
 pub mod people_repo;
@@ -24,19 +25,32 @@ mod employee_id_map_live_tests;
 #[cfg(test)]
 mod login_binding_live_tests;
 #[cfg(test)]
+mod login_lookup_live_tests;
+#[cfg(test)]
 mod org_chart_rebuild_live_tests;
+#[cfg(test)]
+mod org_chart_skip_live_tests;
+#[cfg(test)]
+mod people_listing_live_tests;
 #[cfg(test)]
 mod person_listing_live_tests;
 #[cfg(test)]
 mod person_roles_live_tests;
 #[cfg(test)]
+mod persons_append_only_tests;
+#[cfg(test)]
 mod profile_resolve_live_tests;
+#[cfg(test)]
+mod roles_live_tests;
 #[cfg(test)]
 mod roster_email_live_tests;
 #[cfg(test)]
 mod roster_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;
+#[cfg(test)]
+mod tenant_isolation_live_tests;
+pub(crate) mod tenant_scope;
 #[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]
@@ -83,16 +97,17 @@ const SEED_LOCK_PREFIX: &str = "persons-seed:";
 /// `GET_LOCK` lock server-side when its session ends.
 pub struct SeedLockGuard {
     conn: DatabaseConnection,
-    tenant_id: uuid::Uuid,
+    tenant_id: tenant_scope::Tenant,
 }
 
 impl SeedLockGuard {
     pub async fn acquire(
         database_url: &str,
-        tenant_id: uuid::Uuid,
+        ctx: &toolkit_security::SecurityContext,
         wait_secs: u32,
     ) -> anyhow::Result<Option<Self>> {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        let tenant_id = tenant_scope::tenant_of(ctx)?;
         let conn = connect_single(database_url).await?;
         // SAFETY: CAST so the column type is deterministic — the lock builtins
         // are typed per expression by the server, and an uncast result can
@@ -115,6 +130,10 @@ impl SeedLockGuard {
         } else {
             Ok(None)
         }
+    }
+
+    pub(crate) fn tenant(&self) -> tenant_scope::Tenant {
+        self.tenant_id
     }
 
     pub async fn release(self) {

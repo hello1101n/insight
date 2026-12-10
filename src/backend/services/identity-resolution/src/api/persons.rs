@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use super::AppState;
 use super::error::PersonSearchError;
-use super::gate::require_admin;
-use super::listing::{self, CursorRejected};
+use super::gate::Operator;
+use super::listing::{self, CursorKind, CursorRejected, PageLimit};
 use super::resolution::PersonSummaryResponse;
 use crate::domain::person_card;
 use crate::infra::db::person_listing::{self, After, PersonListRow};
@@ -24,7 +24,7 @@ const MAX_LIMIT: u64 = 100;
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
     pub q: Option<String>,
-    pub limit: Option<i64>,
+    pub limit: PageLimit,
     pub cursor: Option<String>,
 }
 
@@ -35,7 +35,7 @@ struct PageKey {
 }
 
 impl listing::PagePosition for PageKey {
-    const KIND: &'static str = "persons";
+    const KIND: CursorKind = CursorKind::Persons;
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -50,13 +50,13 @@ impl toolkit::api::api_dto::ResponseApiDto for PersonListResponse {}
 pub async fn search_persons(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
+    _: Extension<Operator>,
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    require_admin(&state.db, &ctx).await?;
     let tenant = ctx.subject_tenant_id();
 
     let terms = search_terms(params.q.as_deref())?;
-    let limit = listing::clamp_limit(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    let limit = params.limit.clamp(DEFAULT_LIMIT, MAX_LIMIT);
     let (named, values) = listing::partition_person_terms(&terms);
 
     let query = terms.join(" ");
@@ -65,18 +65,18 @@ pub async fn search_persons(
     let rows = if listing::person_terms_name_nobody(&terms, &named, &values) {
         Vec::new()
     } else {
-        page_of_persons(&state, tenant, &values, &named, resume.as_ref(), limit).await?
+        page_of_persons(&state, &ctx, &values, &named, resume.as_ref(), limit).await?
     };
 
     let (rows, next_cursor) = cut_to_page(rows, limit, tenant, &query)?;
-    let items = hydrate(&state, tenant, &rows).await?;
+    let items = hydrate(&state, &ctx, &rows).await?;
 
     Ok(Json(PersonListResponse { items, next_cursor }))
 }
 
 async fn page_of_persons(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     values: &[String],
     named: &[Uuid],
     resume: Option<&PageKey>,
@@ -89,7 +89,7 @@ async fn page_of_persons(
 
     person_listing::list_persons(
         &state.db,
-        tenant,
+        ctx,
         values,
         named,
         person_listing::Restrict {
@@ -121,11 +121,11 @@ fn cut_to_page(
 
 async fn hydrate(
     state: &AppState,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     rows: &[PersonListRow],
 ) -> Result<Vec<PersonSummaryResponse>, CanonicalError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.person_id).collect();
-    let cards = persons_repo::person_cards(&state.db, tenant, &ids)
+    let cards = persons_repo::person_cards(&state.db, ctx, &ids)
         .await
         .map_err(|e| read_err(&e))?;
 
@@ -134,7 +134,7 @@ async fn hydrate(
         .map(PersonSummaryResponse::from)
         .collect();
 
-    super::resolution::mark_provisional(state, tenant, &mut items).await?;
+    super::resolution::mark_provisional(state, ctx, &mut items).await?;
     Ok(items)
 }
 

@@ -89,6 +89,10 @@ credentials:
   # DB password on each reconcile.
   deploymentMode: helm # helm | gitops
   autoGenerate: true
+# false: the chart renders no cluster-scoped objects. Install them outside the
+# chart (README, "Cluster-scoped objects") or ingestion does not work.
+clusterResources:
+  create: true
 # ─── Global values ────────────────────────────────────────────────────────
 # Everything under `global:` is visible to all subcharts automatically.
 # IMPORTANT: bitnami charts read `global.imageRegistry` and rewrite all
@@ -129,6 +133,14 @@ global:
   #     webBaseUrl: https://github.example.com
   # An entry that is not valid stops both services at startup.
   externalSources: []
+  # Bounds of each ClickHouse query that analytics, connectors,
+  # identity-resolution and insight-v3-core send: timeoutSecs, maxThreads,
+  # maxMemoryBytes. A key left out keeps the default of the insight-clickhouse
+  # library (30 s, 4 threads, 1.5 GiB). A service's own clickhouseQuery wins.
+  # Example:
+  #   clickhouseQuery:
+  #     maxMemoryBytes: 3221225472
+  clickhouseQuery: {}
   security:
     # bitnami charts check that the image belongs to their "secure images"
     # list. We use bitnamilegacy (see mariadb.image / redis.image) so we
@@ -226,14 +238,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.03.12.44-0bace09" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.09.15.06-d2ed3f2" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.03.12.44-0bace09" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.09.15.06-d2ed3f2" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -373,8 +385,11 @@ clickhouse:
   createDatabases: true
   # When true (default), create-databases.sh also provisions the roles and
   # grant-less users that read those databases (presentation, grafana, the
-  # MCP explorer and the custom assistant's reader), from both Jobs that run
-  # it. Set false where access is the operator's: a cluster whose ClickHouse
+  # MCP explorer and the custom assistant's reader), and one user for each
+  # service (insight_connectors, insight_identity, insight_reconcile,
+  # insight_v3), from both Jobs that run it. Each service logs in as its own
+  # user; only the hooks log in as `username`.
+  # Set false where access is the operator's: a cluster whose ClickHouse
   # stores access entities locally (no `<replicated>` user directory) cannot
   # take them from one deploy, so the operator creates them on every replica
   # and this release creates, grants and revokes nothing. The topology guard
@@ -471,6 +486,8 @@ gateway:
       # Target listener on the Gateway (e.g. https). Empty = all listeners.
       sectionName: ""
     host: ""
+    # More hostnames, e.g. "*.insight.example" for one host per tenant.
+    hosts: []
 # ─── Authenticator (OIDC login + Redis sessions + gateway-JWT mint) ─────────
 authenticator:
   replicaCount: 1
@@ -484,6 +501,17 @@ authenticator:
   # Leaf config (redis/identity/gateway_issuer/idp/redirect) is composed by the
   # umbrella into `insight-authenticator-config` (templates/secrets.yaml).
   existingSecret: "insight-authenticator-config"
+  # Host map of `tenants` (templates/authenticator-hosts.yaml).
+  # The chart renders it in GitOps mode too.
+  hostsConfigMap: "insight-authenticator-hosts"
+  # One entry per tenant whose clientSecretEnv is not the default. Read the
+  # value from the Secret that holds that variable for keycloakConfig:
+  #   - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+  #     valueFrom:
+  #       secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+  extraEnv: []
+  databaseName: authenticator
+  migrateEnvSecret: "insight-authenticator-migrate-env"
   # ES256 signing keys (current.pem PKCS#8). NOT auto-generated — supplied as a
   # sealed/BYO Secret with key `current.pem` (local: sealed under
   # environments/local/sealed-secrets/insight/).
@@ -500,7 +528,7 @@ authenticator:
   # OIDC upstream + browser callback, folded into insight-authenticator-config.
   # Values may be Helm templates (rendered with `tpl`); local points at Keycloak.
   oidc:
-    issuerUrl: "" # the IdP issuer (local: the in-stack Keycloak realm URL)
+    issuerUrl: "" # the tenant realm of the bundled Keycloak, e.g. https://<host>/kc/realms/<realm>
     clientId: "insight-authenticator"
     clientSecret: ""
     redirectUri: "" # browser-facing callback, through the gateway edge
@@ -544,12 +572,13 @@ authenticator:
     resolveBy: external_id
     # The identity-resolution source_type this IdP is seeded under (e.g.
     # "ms-entra") — the login-bootstrap person lookup is scoped to it. Required
-    # when resolveBy is external_id (an empty value fails config validation at
-    # boot); unread when resolveBy is email.
+    # when resolveBy is external_id and no identity provider in `tenants` sets
+    # sourceType (an empty value fails config validation at boot); unread when
+    # resolveBy is email.
     sourceType: ""
     # id_token claim carrying the IdP's stable external user id for
     # sourceType (e.g. Entra's "oid"). Defaults to "sub". Unread when
-    # resolveBy is email.
+    # resolveBy is email or an identity provider in `tenants` sets sourceType.
     externalIdClaim: "sub"
     # Provision a person on first successful login instead of refusing one the
     # journal has no binding for yet.
@@ -568,9 +597,14 @@ authenticator:
   # minted for that person instead of the authenticated one. Dev/demo
   # environments ONLY — MUST stay false anywhere real users log in.
   overrideEnabled: false
+  # Serve `POST /auth/token-login`: a personal API token of an admin buys a
+  # session cookie for the host of its tenant. For stand smoke tests where the
+  # tenant realm has no password form. Off: the route does not exist.
+  tokenLoginEnabled: false
 # ─── keycloak ────────────────────────────────────────────────────────────────
 # The stack's Keycloak (identity broker, ADR-0003): start, MariaDB-backed,
-# admin from a Secret; realm content via keycloakConfig only.
+# admin from a Secret; realm content via keycloakConfig only. REQUIRED: the
+# broker is the only sign-in path, and insight.validate refuses deploy=false.
 keycloak:
   deploy: false
   image:
@@ -604,7 +638,8 @@ keycloak:
 # ─── keycloakConfig (broker realms as code — ADR-0003, EPIC #2193) ──────────
 # Hook Job applying the env's versioned realm YAML (pre-created ConfigMap from
 # the gitops `keycloak-broker-realms` target) with keycloak-config-cli on every
-# deploy. Independent of `keycloak.deploy`.
+# deploy. REQUIRED: the realm's IdP mappers stamp the tenant_id claim, and
+# insight.validate refuses enabled=false.
 keycloakConfig:
   enabled: false
   image:
@@ -635,13 +670,72 @@ keycloakConfig:
   # always contains. Local adds ',/config/*.json' for the generated realm.
   filesLocations: "/config/*.yaml"
   # Pre-created realms ConfigMap (empty = <release>-keycloak-config-realms).
+  # Set filesLocations to "" when `tenants` holds all the realms of the install.
   realmsConfigMap: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 500m, memory: 512Mi}
+# ─── Tenants ──────────────────────────────────────────────────────────────
+# One entry per tenant (#4455, #4384). The chart renders one Keycloak realm per
+# tenant: the insight claim scope, the insight-authenticator client and the
+# identity providers below. Each provider pins tenantId as the tenant_id claim.
+# Keycloak serves the realm on https://<host><path of keycloak.hostname>, and
+# the login page lists every provider of the tenant. Put each provider secret
+# in `config` as a $(env:VAR) placeholder only.
+# The authenticator gets one host per tenant (#4456): the Host of the sign-in
+# selects the realm, and a token of another tenant gets no session. Put each
+# host in gateway.route and keycloak.route (host or hosts).
+# When this list is not empty, the keycloakConfig Job sets no INSIGHT_TENANT_ID:
+# an env realm file that names it fails the upgrade hook. To move a one-realm
+# install, see "Move a one-realm install to tenants" in deploy/gitops/README.md.
+# sourceType and externalIdClaim of a provider: the identity-resolution source
+# type and the id_token claim a login through it is looked up by. Set them on
+# every provider of every tenant, or on none. With them, leave
+# authenticator.oidc.sourceType empty. A login with no alias (a user of the
+# realm itself) is refused in this mode.
+# admins: the first admins of the tenant. idp is a provider alias of this
+# tenant. externalId is the value of the idpSubClaim of that provider for the
+# person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
+# looked up by that value. Not active yet: the chart checks the list, and no
+# component reads it.
+# The chart refuses keycloakConfig.tenants and authenticator.oidc.brokeredIdps:
+# move them here.
+#   - realm: acme
+#     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+#     host: acme.insight.example
+#     displayName: Acme
+#     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
+#     identityProviders:
+#       - alias: entra
+#         displayName: Microsoft Entra ID
+#         providerId: oidc
+#         idpSubClaim: oid          # stamped as idp_sub; default sub, for github the profile id
+#         trustEmail: false         # default false: true links one e-mail across providers
+#         sourceType: ms-entra      # identity-resolution source type of the login
+#         externalIdClaim: idp_sub  # id_token claim with the external ID
+#         config:                   # Keycloak provider settings, as is
+#           issuer: https://login.microsoftonline.com/<tid>/v2.0
+#           # Keycloak does not read the discovery document: copy these from it.
+#           authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+#           tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+#           jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+#           useJwksUrl: "true"
+#           validateSignature: "true"
+#           clientId: $(env:ACME_ENTRA_CLIENT_ID)
+#           clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+#     admins:
+#       - idp: entra
+#         externalId: 3f2a1b4c-0000-4000-8000-000000000000  # the oid of the admin (idpSubClaim: oid)
+tenants: []
 # ─── Analytics ────────────────────────────────────────────────────────────
 analytics:
   replicaCount: 2
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: presentation
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-presentation-password
   image:
     repository: ghcr.io/hello1101n/insight-analytics
     tag: "" # MUST be set (e.g. "0.1.0")
@@ -677,6 +771,11 @@ analytics:
     # own: every explanation is paid for by this key, and the SPA offers no
     # place to paste a personal one.
     apiKey: ""
+    # A Secret with `token-encryption-key` and, optionally, `api-key`. When set,
+    # the pod reads both keys from it, and the two values above are ignored.
+    # The GitOps path requires it. To move an install to it, seal the current
+    # `tokenEncryptionKey`: a new key makes every stored key unreadable.
+    credentialsSecret: ""
     # Restrict asking for an explanation to admins. On by default, because
     # the common setup is a stand key and then every call spends the
     # deployment's own money. Off for a stand where people bring their own.
@@ -710,6 +809,12 @@ analytics:
 # raw-data envelope; callers do not define ClickHouse columns or types.
 insightV3Core:
   replicaCount: 2
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: insight_v3
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-v3-password
   image:
     repository: ghcr.io/hello1101n/insight-v3-core
     tag: ""
@@ -872,6 +977,12 @@ gitCliProxy:
         values: []
 identityResolution:
   deploy: true
+  # The service's own ClickHouse user (bootstrap-db/provision-service-users.sh).
+  # The pod reads the password by secretKeyRef, so a change rolls the pods.
+  clickhouseLogin:
+    user: insight_identity
+    passwordSecret: insight-db-creds
+    passwordKey: clickhouse-identity-password
   replicaCount: 1
   visibilityPolicy: "org_chart"
   image:
@@ -969,6 +1080,7 @@ frontend:
     # toggled by the viewer's "Show planned sections" switch. A path in both
     # lists is hidden.
     planned:
+      - "zone:people/item:roster"
       - "zone:people/item:scoring"
   metricsView:
     # INVARIANT: An empty list uses built-in defaults. URL and saved picks take precedence.

@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use authenticator_sdk::Bearer;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, Path};
-use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use chrono::{SecondsFormat, Utc};
@@ -14,6 +15,7 @@ use toolkit_canonical_errors::{CanonicalError, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::dashboard_widgets::{
     MAX_CONCURRENT_WIDGET_RUNS, WIDGET_RUN_ACQUIRE_TIMEOUT_SECS, run_slot,
 };
@@ -86,12 +88,13 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/personal-metrics")
         .operation_id("insight_v3_core.personal_metrics.list")
         .summary("List the personal metrics the caller sees, with who shared each and when")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_response(
             StatusCode::OK,
             "Each metric's id, label, unit, format, direction, description, calculation and sharer",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -104,7 +107,7 @@ pub(crate) fn register_routes(
         .summary(
             "Read personal metrics the caller sees for each person and team asked for, over a period",
         )
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .json_request::<values::ValuesRequest>(openapi, "The metrics, persons, teams and period")
         .json_response(
@@ -114,6 +117,7 @@ pub(crate) fn register_routes(
              with a `detail` for an administrator",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -128,7 +132,7 @@ pub(crate) fn register_routes(
         .summary(
             "Read the rows behind one person's value of a personal metric the caller sees, newest first, one page at a time",
         )
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(ParamSpec::path("id").description("Metric id"))
         .json_request::<RecordsRequest>(openapi, "The person, the period and the cursor to the next page")
@@ -139,6 +143,7 @@ pub(crate) fn register_routes(
              when a column holds it",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -166,12 +171,8 @@ async fn list_metrics(
         .iter()
         .filter_map(|listed| listed.shown.shared_by.as_ref())
         .map(|grant| Owner::Person(grant.granted_by));
-    let names = owner_names(
-        &state,
-        crate::api::forwarded_authorization(&headers),
-        sharers,
-    )
-    .await;
+    let bearer = Bearer::forwarded(&headers)?;
+    let names = owner_names(&state, &bearer, sharers).await;
 
     let metrics: Vec<Value> = listed
         .iter()
@@ -257,13 +258,11 @@ async fn require_visible(
     persons: &[PersonId],
     field: &str,
 ) -> Result<(), CanonicalError> {
-    let Some(authorization) = headers.get(AUTHORIZATION) else {
-        return Err(unidentified());
-    };
+    let bearer = Bearer::forwarded(headers)?;
 
     let visible = state
         .identity()
-        .visible(authorization, persons)
+        .visible(&bearer, persons)
         .await
         .map_err(|error| {
             if matches!(error, IdentityError::Refused(400)) {
@@ -358,7 +357,7 @@ fn listed_json(listed: &Listed, names: &HashMap<PersonId, String>) -> Value {
         })
     });
 
-    json!({
+    let mut shown = json!({
         "id": personal_metric.id,
         "label": personal_metric.name,
         "unit": personal_metric.settings.unit,
@@ -367,7 +366,12 @@ fn listed_json(listed: &Listed, names: &HashMap<PersonId, String>) -> Value {
         "description": personal_metric.settings.description,
         "calculation": listed.calculation,
         "shared_by": shared_by,
-    })
+    });
+    if let Some(level) = listed.level {
+        shown["p"] = json!(level);
+    }
+
+    shown
 }
 
 fn invalid(field: &str, detail: String) -> CanonicalError {

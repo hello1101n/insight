@@ -1,4 +1,5 @@
 import type { DashboardRequest, ServedAnswer } from '../contract';
+import { CANNOT_SHOW, firstLineOf } from './register';
 import { loadWidgetParts, withWidgetParts } from './served';
 
 /*
@@ -49,14 +50,15 @@ export function isSameOriginPath(path: string, origin: string): boolean {
   }
 }
 
-/** Runs `run` with an abort signal that fires after `ms`; a late answer is a timeout failure. */
+/** Runs `run` with an abort signal that fires after `ms`, its reason the timeout failure; a late answer is that failure. */
 export async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, ms: number = REQUEST_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      controller.abort();
-      reject(new RequestFailure(`no answer within ${ms} ms`));
+      const failure = new RequestFailure(`no answer within ${ms} ms`);
+      controller.abort(failure);
+      reject(failure);
     }, ms);
   });
   try {
@@ -114,7 +116,7 @@ export function fetchHost({ fileUrl, widgetList, origin = globalThis.location?.o
       // A binding request does not follow a redirect: following it would send the query, with the host's values, to wherever the redirect points.
       response = await fetch(new URL(path, origin), binding ? { ...init, redirect: 'manual' } : init);
     } catch (error) {
-      throw new RequestFailure(`network error: ${String(error)}`);
+      throw new RequestFailure(`network error: ${firstLineOf(error, CANNOT_SHOW)}`);
     }
     if (binding && (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399))) throw new RequestFailure(`${quoted} redirected`);
     // A second guard: with no redirect followed, only a service worker can answer from another address.

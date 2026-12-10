@@ -47,6 +47,24 @@ describe("<MetricSummary>", () => {
     expect(screen.getByText("actor eq ann")).toBeInTheDocument();
   });
 
+  it("names the level of each percentile, so p50 and p85 of one field differ", () => {
+    render(
+      <MetricSummary
+        definition={{
+          dataset: "pull_requests",
+          fields: [
+            { field: "cycle_hours", type: "float", agg: "percentile", p: 0.5, as_name: "median" },
+            { field: "cycle_hours", type: "float", agg: "percentile", p: 0.85, as_name: "slow" },
+          ],
+        }}
+      />
+    );
+
+    expect(
+      screen.getByText("p50(cycle_hours) as median, p85(cycle_hours) as slow")
+    ).toBeInTheDocument();
+  });
+
   it("names the warehouse table a metric reads, with its columns and JSON keys", () => {
     render(
       <MetricSummary
@@ -125,6 +143,19 @@ describe("<WidgetSummary> of each kind", () => {
       { type: "funnel", metric: "m-1", stages: ["opened", "merged"] },
       "Stages",
       "opened, merged",
+    ],
+    [
+      {
+        type: "table",
+        metric: "m-1",
+        columns: [
+          "team",
+          { column: "commits", show: "sparkline" },
+          { column: "used", show: "progress", of: "bought" },
+        ],
+      },
+      "Columns",
+      "team, commits as a sparkline, used as progress of bought",
     ],
     [
       {

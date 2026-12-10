@@ -12,11 +12,13 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+authenticator-sdk = { workspace = true }
 insight-clickhouse = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
+insight-print-config = { workspace = true }
 insight-migration = { workspace = true }
 clickhouse = { workspace = true }
 
@@ -29,6 +31,7 @@ sea-orm-migration = { workspace = true }
 toolkit = { workspace = true, features = ["bootstrap"] }
 toolkit-security = { workspace = true }
 toolkit-canonical-errors = { workspace = true }
+authn-resolver-sdk = { workspace = true }
 
 api_gateway = { workspace = true }
 authn-resolver = { workspace = true }
@@ -43,7 +46,6 @@ types_registry = { workspace = true }
 reqwest = { workspace = true }
 insight-http-client = { workspace = true }
 jsonwebtoken = { workspace = true }
-redis = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -72,6 +74,7 @@ opentelemetry = { workspace = true }
 clap = { workspace = true }
 
 [dev-dependencies]
+authenticator-sdk = { workspace = true, features = ["test-util"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }

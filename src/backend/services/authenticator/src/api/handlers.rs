@@ -15,16 +15,22 @@ use uuid::Uuid;
 
 use crate::api::AppState;
 use crate::api::error::{OidcError, SessionError};
-use crate::audit::AuditEvent;
+use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
+use crate::config::SiteRelativePath;
 use crate::cookie;
 use crate::identity::PersonResolution;
-use crate::jwt::GatewayClaims;
-use crate::session::{LoginState, NewSession, SessionRecord};
+use crate::jwt::{GatewayClaims, signable_tenant};
+use crate::session::{Impersonator, LoginState, NewSession, SessionRecord};
 
+// INVARIANT: below REQUEST_TIMEOUT_MS in src/frontend/src/auth/refresh.ts, as the cookie rotates before this wait.
 const ROLES_CONVERGE_BUDGET_SECS: u64 = 3;
+const VIEW_AS_ROLE: &str = "admin";
 const JWT_TRAVEL_MARGIN_SECONDS: u64 = 60;
+const MAX_LOGGED_IDP_ERROR_CHARS: usize = 200;
+pub(super) const MAX_HOST_CHARS: usize = 255;
+const MAX_EMAIL_CHARS: usize = 254;
 
-static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
+pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -48,7 +54,7 @@ pub async fn login(
         Some(return_to) if is_mcp_oauth_return(return_to) => return_to.to_owned(),
         candidate => sanitize_return_to(
             candidate,
-            &state.cfg.default_return_to,
+            state.cfg.default_return_to.as_str(),
             &state.cfg.return_to_prefix,
         ),
     };
@@ -58,7 +64,7 @@ pub async fn login(
         .as_deref()
         .map(sanitize_override_email)
     {
-        Some(email) if !email.is_empty() && state.cfg.override_enabled => email,
+        Some(email) if !email.is_empty() && state.cfg.dev_impersonation_enabled => email,
         Some(email) if !email.is_empty() => {
             tracing::warn!(
                 target: "audit",
@@ -126,7 +132,29 @@ pub struct CallbackParams {
     error_description: Option<String>,
 }
 
-fn login_error_redirect(default_return_to: &str, reason: &str) -> Response {
+#[derive(Debug, Clone, Copy)]
+enum LoginError {
+    IdpError,
+    InvalidCallback,
+    StateExpired,
+    AccessDenied,
+    ExchangeFailed,
+}
+
+impl LoginError {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::IdpError => "idp_error",
+            Self::InvalidCallback => "invalid_callback",
+            Self::StateExpired => "state_expired",
+            Self::AccessDenied => "access_denied",
+            Self::ExchangeFailed => "exchange_failed",
+        }
+    }
+}
+
+fn login_error_redirect(default_return_to: &SiteRelativePath, error: LoginError) -> Response {
+    let default_return_to = default_return_to.as_str();
     let sep = if default_return_to.contains('?') {
         '&'
     } else {
@@ -136,7 +164,7 @@ fn login_error_redirect(default_return_to: &str, reason: &str) -> Response {
         StatusCode::FOUND,
         vec![(
             LOCATION.clone(),
-            format!("{default_return_to}{sep}auth_error={reason}"),
+            format!("{default_return_to}{sep}auth_error={}", error.as_str()),
         )],
         Body::empty(),
     )
@@ -151,17 +179,16 @@ pub async fn callback(
     Query(params): Query<CallbackParams>,
 ) -> Response {
     if let Some(err) = params.error {
-        let sanitize =
-            |v: &str| -> String { v.chars().filter(|c| !c.is_control()).take(200).collect() };
+        let description = params.error_description.as_deref().unwrap_or("");
         tracing::warn!(
-            error = %sanitize(&err),
-            error_description = %sanitize(params.error_description.as_deref().unwrap_or("")),
+            error = %sanitize_for_log(&err, MAX_LOGGED_IDP_ERROR_CHARS),
+            error_description = %sanitize_for_log(description, MAX_LOGGED_IDP_ERROR_CHARS),
             "IdP reported an error at /auth/callback"
         );
-        return login_error_redirect(&state.cfg.default_return_to, "idp_error");
+        return login_error_redirect(&state.cfg.default_return_to, LoginError::IdpError);
     }
     let (Some(code), Some(oidc_state)) = (params.code, params.state) else {
-        return login_error_redirect(&state.cfg.default_return_to, "invalid_callback");
+        return login_error_redirect(&state.cfg.default_return_to, LoginError::InvalidCallback);
     };
 
     if !rate_limit_or_open(&state, "callback", &oidc_state, {
@@ -178,7 +205,7 @@ pub async fn callback(
     let login_state = match state.sessions.take_login_state(&oidc_state).await {
         Ok(Some(ls)) => ls,
         Ok(None) => {
-            return login_error_redirect(&state.cfg.default_return_to, "state_expired");
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::StateExpired);
         }
         Err(e) => return internal_problem("login_state_take", &e),
     };
@@ -190,7 +217,7 @@ pub async fn callback(
             issuer = %login_state.issuer,
             "callback denied: login state names an issuer that is no longer configured"
         );
-        return login_error_redirect(&state.cfg.default_return_to, "access_denied");
+        return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
     };
 
     let mut idp = match oidc
@@ -198,32 +225,48 @@ pub async fn callback(
         .await
     {
         Ok(idp) => idp,
-        Err(e) => {
+        Err(crate::oidc::ExchangeError::Exchange(e)) => {
             tracing::warn!(
                 error = format!("{e:#}"),
                 "oidc code exchange / id_token validation failed"
             );
-            return login_error_redirect(&state.cfg.default_return_to, "exchange_failed");
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::ExchangeFailed);
+        }
+        Err(crate::oidc::ExchangeError::UnresolvableLogin(e)) => {
+            tracing::warn!(
+                target: "audit",
+                event = "login_denied_unresolvable_login",
+                error = format!("{e:#}"),
+                "Login denied: the id_token names no IdP or external id that this install resolves."
+            );
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
     };
 
-    let Ok(tenant_id) = Uuid::parse_str(idp.identity.tenant_id.trim()) else {
+    let Some(tenant_id) = crate::oidc::login_tenant(&idp.identity.tenant_id) else {
         tracing::warn!(
             target: "audit",
             event = "login_denied_invalid_tenant",
             idp_sub = %idp.identity.sub,
-            "login denied: id_token tenant is missing or not a UUID, and no default_tenant_id is set"
+            "Login denied: the id_token tenant claim is missing or is not a UUID."
         );
-        return login_error_redirect(&state.cfg.default_return_to, "access_denied");
+        return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
     };
     idp.identity.tenant_id = tenant_id.to_string();
 
-    if let Some(old_token) = cookie::read(&jar)
-        && let Ok(Some((old_sid, _))) = state.sessions.resolve_by_token(&old_token).await
-    {
-        let _ = state.sessions.revoke_session(&old_sid).await;
-        tracing::info!(session_id = %old_sid, "session-fixation guard: revoked presented session");
+    let callback_host_client = state.oidc.for_host(&request_host(&headers));
+    if let Err(denial) = crate::host_binding::check(
+        oidc.issuer(),
+        callback_host_client
+            .as_deref()
+            .map(crate::oidc::OidcClient::issuer),
+        oidc.host_tenant(),
+        tenant_id,
+    ) {
+        return login_denied_host_binding(&state, &headers, &idp, denial);
     }
+
+    revoke_presented_session(&state, &jar, "oidc").await;
 
     let resolved = match state.resolver.resolve(&idp.identity).await {
         Ok(Some(p)) => Ok(Some(p)),
@@ -244,8 +287,8 @@ pub async fn callback(
             );
             let client = ClientInfo::from_headers(&headers);
             state.audit.emit(AuditEvent {
-                action: "login",
-                outcome: "failure",
+                action: AuditAction::Login,
+                outcome: AuditOutcome::Failure,
                 tenant_id: idp.identity.tenant_id.clone(),
                 actor_person_id: String::new(),
                 actor_ip: client.ip,
@@ -258,7 +301,7 @@ pub async fn callback(
                     "idp_sub": idp.identity.sub,
                 }),
             });
-            return login_error_redirect(&state.cfg.default_return_to, "access_denied");
+            return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
         Err(e) => return internal_problem("person_resolution", &e),
     };
@@ -271,18 +314,22 @@ pub async fn callback(
         };
 
     let return_to = login_state.return_to.clone();
-    match mint_and_store_session(&state, &idp, &identity, &client).await {
+    match mint_and_store_session(&state, Some(&idp), &identity, &client).await {
         Ok((session_id, token)) => {
             let mut details = serde_json::json!({ "idp_sub": idp.identity.sub });
-            if !identity.impersonator_email.is_empty() {
+            if identity
+                .impersonator
+                .as_ref()
+                .is_some_and(|impersonator| !impersonator.email.is_empty())
+            {
                 details["override"] = serde_json::json!({
                     "person_id": identity.person_id,
                     "email": identity.email,
                 });
             }
             state.audit.emit(AuditEvent {
-                action: "login",
-                outcome: "success",
+                action: AuditAction::Login,
+                outcome: AuditOutcome::Success,
                 tenant_id: identity.tenant_id.clone(),
                 actor_person_id: resolution.person_id.clone(),
                 actor_ip: client.ip,
@@ -311,7 +358,7 @@ pub async fn callback(
     }
 }
 
-fn request_host(headers: &axum::http::HeaderMap) -> String {
+pub(super) fn request_host(headers: &axum::http::HeaderMap) -> String {
     headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -324,7 +371,7 @@ fn login_denied_unknown_host(
     headers: &axum::http::HeaderMap,
     host: &str,
 ) -> Response {
-    let host: String = host.chars().filter(|c| !c.is_control()).take(255).collect();
+    let host = sanitize_for_log(host, MAX_HOST_CHARS);
     tracing::warn!(
         target: "audit",
         event = "login_denied_unknown_host",
@@ -333,8 +380,8 @@ fn login_denied_unknown_host(
     );
     let client = ClientInfo::from_headers(headers);
     state.audit.emit(AuditEvent {
-        action: "login",
-        outcome: "failure",
+        action: AuditAction::Login,
+        outcome: AuditOutcome::Failure,
         tenant_id: String::new(),
         actor_person_id: String::new(),
         actor_ip: client.ip,
@@ -350,13 +397,48 @@ fn login_denied_unknown_host(
         .into_response()
 }
 
-struct ClientInfo {
-    user_agent: String,
-    ip: String,
+fn login_denied_host_binding(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    idp: &crate::oidc::AuthenticatedIdp,
+    denial: crate::host_binding::HostBindingDenial,
+) -> Response {
+    let host = sanitize_for_log(&request_host(headers), MAX_HOST_CHARS);
+    tracing::warn!(
+        target: "audit",
+        event = "login_denied_host_binding",
+        reason = denial.reason(),
+        host,
+        idp_sub = %idp.identity.sub,
+        "Login denied: the callback Host or its tenant does not match the sign-in."
+    );
+    let client = ClientInfo::from_headers(headers);
+    state.audit.emit(AuditEvent {
+        action: AuditAction::Login,
+        outcome: AuditOutcome::Failure,
+        tenant_id: idp.identity.tenant_id.clone(),
+        actor_person_id: String::new(),
+        actor_ip: client.ip,
+        actor_user_agent: client.user_agent,
+        correlation_id: correlation_id(headers),
+        resource_type: "session",
+        resource_id: String::new(),
+        details: serde_json::json!({
+            "reason": denial.reason(),
+            "host": host,
+            "idp_sub": idp.identity.sub,
+        }),
+    });
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
+}
+
+pub(super) struct ClientInfo {
+    pub(super) user_agent: String,
+    pub(super) ip: String,
 }
 
 impl ClientInfo {
-    fn from_headers(headers: &axum::http::HeaderMap) -> Self {
+    pub(super) fn from_headers(headers: &axum::http::HeaderMap) -> Self {
         let header = |name: &str| {
             headers
                 .get(name)
@@ -365,17 +447,26 @@ impl ClientInfo {
         };
         let mut user_agent = header("user-agent").to_owned();
         user_agent.truncate(256);
-        let ip = header("x-forwarded-for")
-            .rsplit(',')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        Self { user_agent, ip }
+        Self {
+            user_agent,
+            ip: gateway_observed_client_ip(headers),
+        }
     }
 }
 
-fn correlation_id(headers: &axum::http::HeaderMap) -> String {
+fn gateway_observed_client_ip(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .rsplit(',')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+pub(crate) fn correlation_id(headers: &axum::http::HeaderMap) -> String {
     headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
@@ -384,8 +475,8 @@ fn correlation_id(headers: &axum::http::HeaderMap) -> String {
 }
 
 fn session_audit(
-    action: &'static str,
-    outcome: &'static str,
+    action: AuditAction,
+    outcome: AuditOutcome,
     record: &SessionRecord,
     resource_id: &str,
     correlation_id: String,
@@ -405,12 +496,11 @@ fn session_audit(
     }
 }
 
-struct SessionIdentity {
-    person_id: String,
-    email: String,
-    tenant_id: String,
-    impersonator_person_id: String,
-    impersonator_email: String,
+pub(super) struct SessionIdentity {
+    pub(super) person_id: String,
+    pub(super) email: String,
+    pub(super) tenant_id: String,
+    pub(super) impersonator: Option<Impersonator>,
 }
 
 async fn resolve_override(
@@ -422,18 +512,38 @@ async fn resolve_override(
     headers: &axum::http::HeaderMap,
 ) -> Result<SessionIdentity, Box<Response>> {
     let target_email = login_state.override_email.trim();
-    if target_email.is_empty() || !state.cfg.override_enabled {
+    if target_email.is_empty() || !state.cfg.dev_impersonation_enabled {
         return Ok(SessionIdentity {
             person_id: resolution.person_id.clone(),
             email: idp.identity.email.clone(),
             tenant_id: resolution.tenant_id.clone(),
-            impersonator_person_id: String::new(),
-            impersonator_email: String::new(),
+            impersonator: None,
         });
     }
 
-    // SAFETY: tenancy shortcut (#1687): the target resolves by email in any tenant and joins the caller's
-    // tenant. Safe only where overrides are enabled (dev/demo); fix once memberships resolve.
+    let caller_roles = state
+        .resolver
+        .active_roles(&resolution.person_id, &resolution.tenant_id)
+        .await
+        .map_err(|e| Box::new(internal_problem("view_as_roles", &e)))?;
+    if !may_view_as(&caller_roles) {
+        tracing::warn!(
+            target: "audit",
+            event = "login_override_not_admin",
+            impersonator_person_id = %resolution.person_id,
+            "view-as override denied: the caller has no admin role"
+        );
+        return Err(Box::new(deny_override(
+            state,
+            idp,
+            resolution,
+            client,
+            headers,
+            "override_not_admin",
+            target_email,
+        )));
+    }
+
     let target = crate::identity::IdpIdentity {
         sub: String::new(),
         email: target_email.to_owned(),
@@ -453,8 +563,10 @@ async fn resolve_override(
                 person_id: t.person_id,
                 email: target_email.to_owned(),
                 tenant_id: t.tenant_id,
-                impersonator_person_id: resolution.person_id.clone(),
-                impersonator_email: idp.identity.email.clone(),
+                impersonator: Some(Impersonator {
+                    person_id: resolution.person_id.clone(),
+                    email: idp.identity.email.clone(),
+                }),
             })
         }
         Ok(None) => {
@@ -464,33 +576,67 @@ async fn resolve_override(
                 impersonator_person_id = %resolution.person_id,
                 "view-as override denied: no matching person in Identity"
             );
-            state.audit.emit(AuditEvent {
-                action: "login",
-                outcome: "failure",
-                tenant_id: idp.identity.tenant_id.clone(),
-                actor_person_id: resolution.person_id.clone(),
-                actor_ip: client.ip.clone(),
-                actor_user_agent: client.user_agent.clone(),
-                correlation_id: correlation_id(headers),
-                resource_type: "session",
-                resource_id: String::new(),
-                details: serde_json::json!({
-                    "reason": "override_unknown_person",
-                    "override_email": target_email,
-                }),
-            });
-            Err(Box::new(login_error_redirect(
-                &state.cfg.default_return_to,
-                "access_denied",
+            Err(Box::new(deny_override(
+                state,
+                idp,
+                resolution,
+                client,
+                headers,
+                "override_unknown_person",
+                target_email,
             )))
         }
         Err(e) => Err(Box::new(internal_problem("person_resolution", &e))),
     }
 }
 
-async fn mint_and_store_session(
+fn may_view_as(caller_roles: &[String]) -> bool {
+    caller_roles.iter().any(|role| role == VIEW_AS_ROLE)
+}
+
+fn deny_override(
     state: &AppState,
     idp: &crate::oidc::AuthenticatedIdp,
+    resolution: &PersonResolution,
+    client: &ClientInfo,
+    headers: &axum::http::HeaderMap,
+    reason: &'static str,
+    target_email: &str,
+) -> Response {
+    state.audit.emit(AuditEvent {
+        action: AuditAction::Login,
+        outcome: AuditOutcome::Failure,
+        tenant_id: idp.identity.tenant_id.clone(),
+        actor_person_id: resolution.person_id.clone(),
+        actor_ip: client.ip.clone(),
+        actor_user_agent: client.user_agent.clone(),
+        correlation_id: correlation_id(headers),
+        resource_type: "session",
+        resource_id: String::new(),
+        details: serde_json::json!({
+            "reason": reason,
+            "override_email": target_email,
+        }),
+    });
+    login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
+}
+
+pub(super) async fn revoke_presented_session(
+    state: &AppState,
+    jar: &CookieJar,
+    method: &'static str,
+) {
+    if let Some(old_token) = cookie::read(jar)
+        && let Ok(Some((old_sid, _))) = state.sessions.resolve_by_token(&old_token).await
+    {
+        let _ = state.sessions.revoke_session(&old_sid).await;
+        tracing::info!(session_id = %old_sid, method, "session-fixation guard: revoked presented session");
+    }
+}
+
+pub(super) async fn mint_and_store_session(
+    state: &AppState,
+    idp: Option<&crate::oidc::AuthenticatedIdp>,
     identity: &SessionIdentity,
     client: &ClientInfo,
 ) -> anyhow::Result<(String, String)> {
@@ -498,10 +644,12 @@ async fn mint_and_store_session(
     let cfg = &state.cfg;
     let expires_at = now + cfg.session_ttl_seconds;
     let mut absolute_expires_at = now + cfg.session_absolute_lifetime_seconds;
+    let refresh_token = idp.and_then(|idp| idp.refresh_token.clone());
+    let expires_in = idp.and_then(|idp| idp.expires_in);
 
-    if idp.refresh_token.is_none()
+    if refresh_token.is_none()
         && cfg.idp.no_refresh_token_policy == crate::config::NoRefreshTokenPolicy::Strict
-        && let Some(ttl) = idp.expires_in
+        && let Some(ttl) = expires_in
     {
         absolute_expires_at = absolute_expires_at.min(now + ttl);
         tracing::debug!(
@@ -520,20 +668,22 @@ async fn mint_and_store_session(
     let exp = (now + cfg.jwt_ttl_seconds).min(absolute_expires_at);
     let claims = GatewayClaims {
         sub: identity.person_id.clone(),
-        tenant_id: identity.tenant_id.clone(),
+        tenant_id: signable_tenant(&identity.tenant_id)
+            .with_context(|| format!("gateway JWT for sub={}", identity.person_id))?,
         roles: roles.clone(),
         sub_type: "user".to_owned(),
         sid: session_id.clone(),
         iss: cfg.gateway_issuer.clone(),
         aud: cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
     };
     let jwt = state.keystore.sign(&claims)?;
 
-    let refresh_due_at = if cfg.idp.refresh_enabled && idp.refresh_token.is_some() {
-        idp.expires_in.map(|ttl| {
+    let refresh_due_at = if cfg.idp.refresh_enabled && refresh_token.is_some() {
+        expires_in.map(|ttl| {
             let base = now + ttl.saturating_sub(cfg.idp.refresh_safety_margin_seconds);
             base.saturating_add_signed(jitter_seconds(cfg.idp.refresh_due_jitter_seconds))
         })
@@ -546,12 +696,12 @@ async fn mint_and_store_session(
         email: identity.email.clone(),
         tenant_id: identity.tenant_id.clone(),
         roles,
-        idp_iss: idp.issuer.clone(),
-        idp_sub: idp.identity.sub.clone(),
-        idp_sid: idp.idp_sid.clone(),
-        id_token: idp.id_token.clone(),
-        idp_refresh_token: idp.refresh_token.clone(),
-        idp_access_expires_at: idp.expires_in.map(|ttl| now + ttl),
+        idp_iss: idp.map(|idp| idp.issuer.clone()).unwrap_or_default(),
+        idp_sub: idp.map(|idp| idp.identity.sub.clone()).unwrap_or_default(),
+        idp_sid: idp.and_then(|idp| idp.idp_sid.clone()),
+        id_token: idp.map(|idp| idp.id_token.clone()).unwrap_or_default(),
+        idp_refresh_token: refresh_token,
+        idp_access_expires_at: expires_in.map(|ttl| now + ttl),
         created_at: now,
         expires_at,
         absolute_expires_at,
@@ -559,8 +709,7 @@ async fn mint_and_store_session(
         ip: client.ip.clone(),
         csrf_token,
         current_token: token.clone(),
-        impersonator_person_id: identity.impersonator_person_id.clone(),
-        impersonator_email: identity.impersonator_email.clone(),
+        impersonator: identity.impersonator.clone(),
     };
 
     state
@@ -596,23 +745,84 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
     }
 }
 
+pub async fn api_token_authz(
+    Extension(state): Extension<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let authorization = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+
+    crate::api_tokens::exchange::respond(
+        &crate::api_tokens::exchange::ExchangeEnv {
+            db: &state.api_tokens_db,
+            slots: &state.api_token_lookup_slots,
+            keystore: &state.keystore,
+            cfg: &state.cfg,
+            resolver: state.resolver.as_ref(),
+        },
+        authorization,
+        chrono::Utc::now(),
+    )
+    .await
+}
+
+#[derive(Debug)]
+struct LiveSession {
+    token: String,
+    session_id: String,
+    record: SessionRecord,
+}
+
+#[derive(Debug)]
+enum NoLiveSession {
+    Absent,
+    StoreUnavailable(anyhow::Error),
+}
+
+impl NoLiveSession {
+    fn response(self) -> Response {
+        match self {
+            Self::Absent => unauthenticated(),
+            Self::StoreUnavailable(e) => internal_problem("session_store", &e),
+        }
+    }
+}
+
+async fn resolve_live_session(
+    state: &AppState,
+    jar: &CookieJar,
+    now: u64,
+) -> Result<LiveSession, NoLiveSession> {
+    let token = cookie::read(jar).ok_or(NoLiveSession::Absent)?;
+    let (session_id, record) = state
+        .sessions
+        .resolve_by_token(&token)
+        .await
+        .map_err(NoLiveSession::StoreUnavailable)?
+        .ok_or(NoLiveSession::Absent)?;
+    if record.has_expired(now) {
+        return Err(NoLiveSession::Absent);
+    }
+    Ok(LiveSession {
+        token,
+        session_id,
+        record,
+    })
+}
+
 pub async fn authz(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let Some(token) = cookie::read(&jar) else {
-        return unauthenticated();
-    };
-    let resolved = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return unauthenticated(),
-        Err(e) => {
+    let now = now_secs();
+    let LiveSession {
+        session_id, record, ..
+    } = match resolve_live_session(&state, &jar, now).await {
+        Ok(live) => live,
+        Err(NoLiveSession::StoreUnavailable(e)) => {
             tracing::warn!(error = %e, "authz: session store unavailable");
             return internal_problem("session_store", &e);
         }
+        Err(NoLiveSession::Absent) => return unauthenticated(),
     };
-    let (session_id, record) = resolved;
-    let now = now_secs();
-    if record.expires_at <= now || record.absolute_expires_at <= now {
-        return unauthenticated();
-    }
 
     let jwt = match state.sessions.get_linked_jwt(&session_id).await {
         Ok(Some(jwt)) => jwt,
@@ -646,12 +856,14 @@ async fn reissue_jwt(
     let exp = (now + state.cfg.jwt_ttl_seconds).min(record.absolute_expires_at);
     let claims = GatewayClaims {
         sub: record.person_id.clone(),
-        tenant_id: record.tenant_id.clone(),
+        tenant_id: signable_tenant(&record.tenant_id)
+            .with_context(|| format!("gateway JWT for sub={}", record.person_id))?,
         roles: record.roles.clone(),
         sub_type: "user".to_owned(),
         sid: session_id.to_owned(),
         iss: state.cfg.gateway_issuer.clone(),
         aud: state.cfg.jwt_audience.clone(),
+        scope: None,
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
@@ -707,18 +919,10 @@ pub async fn jwks(Extension(state): Extension<Arc<AppState>>) -> Response {
 }
 
 pub async fn me(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let Some(token) = cookie::read(&jar) else {
-        return unauthenticated();
+    let record = match resolve_live_session(&state, &jar, now_secs()).await {
+        Ok(live) => live.record,
+        Err(no_session) => return no_session.response(),
     };
-    let (_, record) = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return unauthenticated(),
-        Err(e) => return internal_problem("session_store", &e),
-    };
-    let now = now_secs();
-    if record.expires_at <= now || record.absolute_expires_at <= now {
-        return unauthenticated();
-    }
 
     let refresh_at = refresh_at_for(&state.cfg, record.expires_at);
 
@@ -731,25 +935,19 @@ pub async fn me(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> R
         "refresh_at": refresh_at,
         "csrf_token": record.csrf_token,
     });
-    if !record.impersonator_email.is_empty() {
-        body["impersonator_email"] = serde_json::Value::String(record.impersonator_email.clone());
+    if let Some(impersonator) = &record.impersonator
+        && !impersonator.email.is_empty()
+    {
+        body["impersonator_email"] = serde_json::Value::String(impersonator.email.clone());
     }
     json_ok(body.to_string())
 }
 
 pub async fn csrf(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let Some(token) = cookie::read(&jar) else {
-        return unauthenticated();
+    let record = match resolve_live_session(&state, &jar, now_secs()).await {
+        Ok(live) => live.record,
+        Err(no_session) => return no_session.response(),
     };
-    let (_, record) = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return unauthenticated(),
-        Err(e) => return internal_problem("session_store", &e),
-    };
-    let now = now_secs();
-    if record.expires_at <= now || record.absolute_expires_at <= now {
-        return unauthenticated();
-    }
     json_ok(serde_json::json!({ "csrf_token": record.csrf_token }).to_string())
 }
 
@@ -758,18 +956,16 @@ pub async fn refresh(
     jar: CookieJar,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let Some(token) = cookie::read(&jar) else {
-        return unauthenticated_clear_cookie(jar);
-    };
-    let (session_id, record) = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return unauthenticated_clear_cookie(jar),
-        Err(e) => return internal_problem("session_store", &e),
-    };
     let now = now_secs();
-    if record.expires_at <= now || record.absolute_expires_at <= now {
-        return unauthenticated_clear_cookie(jar);
-    }
+    let LiveSession {
+        token,
+        session_id,
+        record,
+    } = match resolve_live_session(&state, &jar, now).await {
+        Ok(live) => live,
+        Err(NoLiveSession::Absent) => return unauthenticated_clear_cookie(jar),
+        Err(store_unavailable) => return store_unavailable.response(),
+    };
     if Uuid::parse_str(&record.tenant_id).is_err() {
         return revoke_invalid_tenant_session(&state, jar, &session_id).await;
     }
@@ -852,8 +1048,8 @@ pub async fn refresh(
 
     tracing::debug!(session_id = %session_id, expires_at = new_expires_at, "session refreshed (credential rotated)");
     state.audit.emit(session_audit(
-        "session_refresh",
-        "success",
+        AuditAction::SessionRefresh,
+        AuditOutcome::Success,
         &record,
         &session_id,
         correlation_id(&headers),
@@ -911,16 +1107,17 @@ pub async fn logout(
         let _ = state.sessions.revoke_session(&session_id).await;
         tracing::info!(session_id = %session_id, "logout: session revoked");
         state.audit.emit(session_audit(
-            "logout",
-            "success",
+            AuditAction::Logout,
+            AuditOutcome::Success,
             &record,
             &session_id,
             correlation_id(&headers),
             serde_json::json!({}),
         ));
-        if let Some(oidc) = state.oidc.for_stored_issuer(&record.idp_iss)
+        if !record.id_token.is_empty()
+            && let Some(oidc) = state.oidc.for_stored_issuer(&record.idp_iss)
             && let Some(url) = oidc
-                .rp_logout_url(&record.id_token, &state.cfg.default_return_to)
+                .rp_logout_url(&record.id_token, state.cfg.default_return_to.as_str())
                 .await
         {
             rp_logout_url = serde_json::Value::String(url);
@@ -938,18 +1135,15 @@ pub async fn logout(
 }
 
 pub async fn sessions_list(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -> Response {
-    let Some(token) = cookie::read(&jar) else {
-        return unauthenticated();
-    };
-    let (current_id, record) = match state.sessions.resolve_by_token(&token).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return unauthenticated(),
-        Err(e) => return internal_problem("session_store", &e),
-    };
     let now = now_secs();
-    if record.expires_at <= now || record.absolute_expires_at <= now {
-        return unauthenticated();
-    }
+    let LiveSession {
+        session_id: current_id,
+        record,
+        ..
+    } = match resolve_live_session(&state, &jar, now).await {
+        Ok(live) => live,
+        Err(no_session) => return no_session.response(),
+    };
 
     let sessions = match state
         .sessions
@@ -995,7 +1189,10 @@ pub async fn sessions_revoke_one(
         Err(e) => return internal_problem("session_load", &e),
     };
     let owned = target.as_ref().is_some_and(|t| {
-        t.person_id == record.person_id || t.impersonator_person_id == record.person_id
+        t.person_id == record.person_id
+            || t.impersonator
+                .as_ref()
+                .is_some_and(|impersonator| impersonator.person_id == record.person_id)
     });
     if !owned {
         return not_found(&target_id);
@@ -1012,8 +1209,8 @@ pub async fn sessions_revoke_one(
         "session revoked"
     );
     state.audit.emit(session_audit(
-        "session_revoke",
-        "success",
+        AuditAction::SessionRevoke,
+        AuditOutcome::Success,
         &record,
         &target_id,
         correlation_id(&headers),
@@ -1058,8 +1255,8 @@ pub async fn sessions_revoke_all(
         "all sessions revoked"
     );
     state.audit.emit(session_audit(
-        "session_revoke",
-        "success",
+        AuditAction::SessionRevoke,
+        AuditOutcome::Success,
         &record,
         &record.person_id.clone(),
         correlation_id(&headers),
@@ -1111,8 +1308,8 @@ pub async fn admin_revoke_user_sessions(
                 "all sessions revoked (admin)"
             );
             state.audit.emit(AuditEvent {
-                action: "session_revoke",
-                outcome: "success",
+                action: AuditAction::SessionRevoke,
+                outcome: AuditOutcome::Success,
                 tenant_id: ctx.subject_tenant_id().to_string(),
                 actor_person_id: ctx.subject_id().to_string(),
                 actor_ip: String::new(),
@@ -1238,8 +1435,8 @@ pub async fn back_channel_logout(
                 "back-channel logout processed"
             );
             state.audit.emit(AuditEvent {
-                action: "back_channel_logout",
-                outcome: "success",
+                action: AuditAction::BackChannelLogout,
+                outcome: AuditOutcome::Success,
                 tenant_id: String::new(),
                 actor_person_id: String::new(),
                 actor_ip: String::new(),
@@ -1386,11 +1583,14 @@ fn is_safe_return_to(p: &str, prefix: &str) -> bool {
 
 #[must_use]
 pub fn sanitize_override_email(candidate: &str) -> String {
-    candidate
-        .trim()
+    sanitize_for_log(candidate.trim(), MAX_EMAIL_CHARS)
+}
+
+pub(super) fn sanitize_for_log(value: &str, max_chars: usize) -> String {
+    value
         .chars()
         .filter(|c| !c.is_control())
-        .take(254)
+        .take(max_chars)
         .collect()
 }
 
@@ -1413,13 +1613,16 @@ fn jitter_seconds(window: u64) -> i64 {
 }
 
 fn jwt_exp(jwt: &str) -> Option<u64> {
-    let payload_b64 = jwt.split('.').nth(1)?;
-    let bytes = B64.decode(payload_b64).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value.get("exp")?.as_u64()
+    crate::oidc::unverified_jwt_payload(jwt)?
+        .get("exp")?
+        .as_u64()
 }
 
-fn build_response(status: StatusCode, headers: Vec<(HeaderName, String)>, body: Body) -> Response {
+pub(crate) fn build_response(
+    status: StatusCode,
+    headers: Vec<(HeaderName, String)>,
+    body: Body,
+) -> Response {
     let mut resp = Response::new(body);
     *resp.status_mut() = status;
     let h = resp.headers_mut();
@@ -1439,7 +1642,7 @@ fn json_ok(body: String) -> Response {
     )
 }
 
-fn unauthenticated() -> Response {
+pub(super) fn unauthenticated() -> Response {
     build_response(
         StatusCode::UNAUTHORIZED,
         vec![
@@ -1494,7 +1697,7 @@ fn unauthenticated_clear_cookie(jar: CookieJar) -> Response {
     (jar, unauthenticated()).into_response()
 }
 
-fn internal_problem(context: &str, err: &anyhow::Error) -> Response {
+pub(super) fn internal_problem(context: &str, err: &anyhow::Error) -> Response {
     // `?` (Debug) logs the full anyhow chain; Display (`%`) shows only the outer context.
     tracing::error!(context, error = ?err, "authenticator internal error");
     toolkit_canonical_errors::CanonicalError::internal(format!("{context}: {err}"))
@@ -1510,6 +1713,19 @@ mod tenant_isolation_tests;
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_admin_may_view_as_another_person() {
+        for (case, roles, expected) in [
+            ("admin", vec!["user", "admin"], true),
+            ("user only", vec!["user"], false),
+            ("no grants", vec![], false),
+            ("similar name", vec!["admins", "Admin"], false),
+        ] {
+            let roles: Vec<String> = roles.into_iter().map(str::to_owned).collect();
+            assert_eq!(may_view_as(&roles), expected, "wrong answer for: {case}");
+        }
+    }
 
     #[test]
     fn identity_grants_win_and_everything_else_is_the_default_roles() {
@@ -1665,6 +1881,10 @@ mod tests {
         assert_eq!(jwt_exp(&token), Some(4_000_000_000));
     }
 
+    fn site_path(path: &str) -> SiteRelativePath {
+        SiteRelativePath::try_from(path.to_owned()).unwrap()
+    }
+
     fn location_of(resp: &Response) -> String {
         resp.headers()
             .get(LOCATION)
@@ -1675,14 +1895,14 @@ mod tests {
 
     #[test]
     fn login_error_redirect_bounces_into_the_spa() {
-        let resp = login_error_redirect("/", "state_expired");
+        let resp = login_error_redirect(&site_path("/"), LoginError::StateExpired);
         assert_eq!(resp.status(), StatusCode::FOUND);
         assert_eq!(location_of(&resp), "/?auth_error=state_expired");
     }
 
     #[test]
     fn login_error_redirect_appends_to_an_existing_query() {
-        let resp = login_error_redirect("/app?tab=home", "access_denied");
+        let resp = login_error_redirect(&site_path("/app?tab=home"), LoginError::AccessDenied);
         assert_eq!(location_of(&resp), "/app?tab=home&auth_error=access_denied");
     }
 }

@@ -108,15 +108,18 @@ fn a_filter_compares_the_declared_field_and_binds_its_value() {
 }
 
 #[test]
-fn an_in_filter_over_a_declared_field_binds_one_placeholder_per_value() {
+fn a_date_filter_reads_the_bound_moment_as_leniently_as_the_record_s_own() {
     let mut body = lines_per_author();
     body["filters"] =
-        json!([{ "field": "author", "type": "string", "op": "in", "value": ["ada", "grace"] }]);
+        json!([{ "field": "merged", "type": "string", "op": "gte", "value": "2026-09-01" }]);
 
     let sql = compiled(body, &Window::legacy());
 
     assert!(
-        sql.contains("JSONExtract(raw_data, 'author', 'Nullable(String)') IN (?, ?)"),
+        sql.contains(
+            "parseDateTime64BestEffortOrNull(JSONExtract(raw_data, 'merged', 'Nullable(String)'), 3, 'UTC') \
+             >= parseDateTime64BestEffortOrNull(?, 3, 'UTC')"
+        ),
         "{sql}"
     );
 }

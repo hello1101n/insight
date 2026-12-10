@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+use super::tenant_scope::{NoTenant, Tenant, tenant_of};
 use crate::config::VisibilityPolicy;
 
+use super::person_listing::label_sql;
 use super::sql_named::{BindError, bind_named, named_clauses, named_list};
-use super::visible_set_sql::CURRENT_VISIBLE_SET_CTE;
+use super::visible_set_sql::{AsOf, WildcardArm, visible_set_cte};
 
 const ORDER_KEY_CHARS: usize = 255;
 
@@ -24,6 +27,8 @@ pub(crate) enum PeopleListingError {
     InvalidAttributes(#[from] serde_json::Error),
     #[error("people listing query does not bind")]
     Bind(#[from] BindError),
+    #[error(transparent)]
+    NoTenant(#[from] NoTenant),
 }
 
 impl From<sea_orm::TryGetError> for PeopleListingError {
@@ -85,9 +90,10 @@ pub struct ListQuery<'a> {
 
 pub async fn list_persons(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     query: ListQuery<'_>,
 ) -> Result<Vec<PersonListRow>, PeopleListingError> {
+    let tenant_id = tenant_of(ctx)?;
     let (sql, values) = build_query(tenant_id, query)?;
     let statement = Statement::from_sql_and_values(DbBackend::MySql, &sql, values);
 
@@ -116,7 +122,10 @@ fn visible_scope(visible_to: Option<VisibleTo<'_>>) -> VisibleScopeSql {
 
     VisibleScopeSql {
         recursive: "RECURSIVE ",
-        cte: format!(",\n{CURRENT_VISIBLE_SET_CTE}"),
+        cte: format!(
+            ",\n{}",
+            visible_set_cte(AsOf::Now, WildcardArm::EveryTenantPerson)
+        ),
         filter: " AND EXISTS (SELECT 1 FROM visible_set vs WHERE vs.person_id = p.person_id)",
         manager_gate: " AND (p.person_id = @viewer_person_id OR EXISTS (\
              SELECT 1 FROM visible_set vs WHERE vs.person_id = p.manager_person_id\
@@ -129,9 +138,9 @@ fn visible_scope(visible_to: Option<VisibleTo<'_>>) -> VisibleScopeSql {
     }
 }
 
-fn build_query(tenant_id: Uuid, query: ListQuery<'_>) -> Result<(String, Vec<Value>), BindError> {
+fn build_query(tenant_id: Tenant, query: ListQuery<'_>) -> Result<(String, Vec<Value>), BindError> {
     let mut params = vec![
-        ("tenant_id".to_owned(), bytes(tenant_id)),
+        ("tenant_id".to_owned(), tenant_id.into()),
         (
             "org_chart_source_type".to_owned(),
             query.org_chart_source_type.into(),
@@ -157,6 +166,7 @@ fn build_query(tenant_id: Uuid, query: ListQuery<'_>) -> Result<(String, Vec<Val
         params.push(("after_person_id".to_owned(), bytes(after.person_id)));
     }
 
+    let label = label_sql("p.");
     let sql = format!(
         r"
         WITH {recursive}ranked_managers AS (
@@ -188,15 +198,7 @@ fn build_query(tenant_id: Uuid, query: ListQuery<'_>) -> Result<(String, Vec<Val
                    ) AS display_name,
                    p.first_name,
                    p.last_name,
-                   COALESCE(
-                       NULLIF(TRIM(p.display_name), ''),
-                       NULLIF(TRIM(CONCAT_WS(' ',
-                           NULLIF(TRIM(p.first_name), ''),
-                           NULLIF(TRIM(p.last_name), '')
-                       )), ''),
-                       NULLIF(TRIM(p.username), ''),
-                       NULLIF(TRIM(p.email), '')
-                   ) AS label
+                   {label} AS label
             FROM people p
             LEFT JOIN ranked_managers oc
               ON  oc.child_person_id = p.person_id
@@ -244,9 +246,11 @@ fn narrowing_filters(query: ListQuery<'_>) -> (String, Vec<(String, Value)>) {
         query.terms.iter().map(|term| like_pattern(term).into()),
         |name| {
             format!(
-                " AND (p.display_name LIKE @{name} ESCAPE '!' OR p.first_name LIKE @{name} ESCAPE '!' \
-                 OR p.last_name LIKE @{name} ESCAPE '!' OR p.username LIKE @{name} ESCAPE '!' \
-                 OR p.email LIKE @{name} ESCAPE '!')"
+                " AND (CONCAT(' ', p.display_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.first_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.last_name) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.username) LIKE @{name} ESCAPE '!' \
+                 OR CONCAT(' ', p.email) LIKE @{name} ESCAPE '!')"
             )
         },
     );
@@ -273,7 +277,7 @@ fn like_pattern(term: &str) -> String {
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_");
-    format!("%{escaped}%")
+    format!("% {escaped}%")
 }
 
 fn rows_from(rows: Vec<QueryResult>) -> Result<Vec<PersonListRow>, PeopleListingError> {
@@ -311,7 +315,7 @@ mod tests {
         after: Option<After<'_>>,
     ) -> Result<(String, Vec<Value>), BindError> {
         build_query(
-            Uuid::from_u128(1),
+            Tenant::for_test(Uuid::from_u128(1)),
             ListQuery {
                 org_chart_source_type: "directory",
                 terms,
@@ -345,7 +349,7 @@ mod tests {
     fn people_asked_for_by_id_widen_into_one_any_of_match() -> R {
         let any_of = [Uuid::from_u128(2), Uuid::from_u128(3), Uuid::from_u128(4)];
         let (sql, values) = build_query(
-            Uuid::from_u128(1),
+            Tenant::for_test(Uuid::from_u128(1)),
             ListQuery {
                 org_chart_source_type: "directory",
                 terms: &[],
@@ -370,10 +374,13 @@ mod tests {
         let (sql, values) = query(&terms, &[person_id], Restrict::UNRESTRICTED, None)?;
 
         assert!(sql.contains("p.person_id = ?"));
-        assert_eq!(sql.matches("p.display_name LIKE ?").count(), terms.len());
+        assert_eq!(
+            sql.matches("CONCAT(' ', p.display_name) LIKE ?").count(),
+            terms.len()
+        );
         assert_eq!(sql.matches('?').count(), values.len());
-        assert!(values.contains(&Value::from("%50!%%".to_owned())));
-        assert!(values.contains(&Value::from("%name!_with!_underscore%".to_owned())));
+        assert!(values.contains(&Value::from("% 50!%%".to_owned())));
+        assert!(values.contains(&Value::from("% name!_with!_underscore%".to_owned())));
         Ok(())
     }
 

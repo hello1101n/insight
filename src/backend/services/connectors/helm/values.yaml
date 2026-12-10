@@ -1,6 +1,8 @@
 replicaCount: 1
 cluster:
   enabled: true
+  clusterResources: true
+  workflowServiceAccount: argo-workflow
 infraFromUmbrella: false
 podAnnotations: {}
 image:
@@ -55,3 +57,8 @@ runHistory:
   runsPerInstance: 100
   airbyteNamespace: ""
   airbyteReader: {}
+
+# Bounds of each ClickHouse query: timeoutSecs, maxThreads, maxMemoryBytes.
+# A key left out keeps the default of the insight-clickhouse library
+# (30 s, 4 threads, 1.5 GiB). These keys override global.clickhouseQuery.
+clickhouseQuery: {}

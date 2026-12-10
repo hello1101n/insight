@@ -3,9 +3,11 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement, TransactionTrait,
     Value,
 };
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use super::sql_named::bind_named;
+use super::tenant_scope::tenant_of;
 
 const COLUMNS: &str = "person_role_id, insight_tenant_id, person_id, role_id, \
      valid_from, valid_to, author_person_id, reason, created_at";
@@ -45,9 +47,10 @@ fn row_to_person_role(r: &sea_orm::QueryResult) -> anyhow::Result<PersonRole> {
 
 pub async fn get_by_id(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_role_id: Uuid,
 ) -> anyhow::Result<Option<PersonRole>> {
+    let tenant_id = tenant_of(ctx)?;
     let sql = format!(
         "SELECT {COLUMNS} FROM person_roles \
          WHERE insight_tenant_id = ? AND person_role_id = ? LIMIT 1"
@@ -69,12 +72,13 @@ pub async fn get_by_id(
 
 pub async fn list(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     filter_person: Option<Uuid>,
     filter_role: Option<Uuid>,
     active_only: bool,
     limit: u64,
 ) -> anyhow::Result<Vec<PersonRole>> {
+    let tenant_id = tenant_of(ctx)?;
     let mut sql = format!("SELECT {COLUMNS} FROM person_roles WHERE insight_tenant_id = ?");
     let mut params: Vec<Value> = vec![tenant_id.as_bytes().to_vec().into()];
     if let Some(p) = filter_person {
@@ -101,24 +105,34 @@ pub async fn list(
     rows.iter().map(row_to_person_role).collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grant {
+    Granted,
+    UnknownRole,
+}
+
 #[expect(clippy::too_many_arguments)] // mirrors the columns of one assignment row
 pub async fn insert(
     db: &DatabaseConnection,
     person_role_id: Uuid,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_id: Uuid,
     role_id: Uuid,
     valid_from: Option<DateTime>,
     author_person_id: Uuid,
     reason: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Grant> {
     const SQL: &str = r"
         INSERT INTO person_roles
             (person_role_id, insight_tenant_id, person_id, role_id,
              valid_from, valid_to, author_person_id, reason)
-        VALUES
-            (?, ?, ?, ?, IFNULL(?, UTC_TIMESTAMP(6)), NULL, ?, ?)
+        SELECT ?, ?, ?, r.role_id, IFNULL(?, UTC_TIMESTAMP(6)), NULL, ?, ?
+        FROM roles r
+        WHERE r.role_id = ?
+          AND (r.insight_tenant_id IS NULL OR r.insight_tenant_id = ?)
     ";
+
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -126,19 +140,24 @@ pub async fn insert(
             person_role_id.as_bytes().to_vec().into(),
             tenant_id.as_bytes().to_vec().into(),
             person_id.as_bytes().to_vec().into(),
-            role_id.as_bytes().to_vec().into(),
             valid_from.into(),
             author_person_id.as_bytes().to_vec().into(),
             reason.into(),
+            role_id.as_bytes().to_vec().into(),
+            tenant_id.into(),
         ],
     );
-    db.execute_raw(stmt).await?;
-    Ok(())
+    let inserted = db.execute_raw(stmt).await?.rows_affected();
+    Ok(if inserted == 0 {
+        Grant::UnknownRole
+    } else {
+        Grant::Granted
+    })
 }
 
 pub async fn soft_delete(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    ctx: &SecurityContext,
     person_role_id: Uuid,
     reason: Option<&str>,
 ) -> anyhow::Result<u64> {
@@ -150,6 +169,8 @@ pub async fn soft_delete(
           AND person_role_id    = ?
           AND valid_to IS NULL
     ";
+
+    let tenant_id = tenant_of(ctx)?;
     let stmt = Statement::from_sql_and_values(
         DbBackend::MySql,
         SQL,
@@ -164,6 +185,7 @@ pub async fn soft_delete(
 
 pub async fn try_soft_delete_protecting_last_admin(
     db: &DatabaseConnection,
+    ctx: &SecurityContext,
     person_role_id: Uuid,
     admin_role_id: Uuid,
     reason: Option<&str>,
@@ -171,10 +193,7 @@ pub async fn try_soft_delete_protecting_last_admin(
     const LOCK_SQL: &str = r"
         SELECT COUNT(*)
         FROM person_roles
-        WHERE insight_tenant_id = (
-                SELECT insight_tenant_id FROM person_roles
-                WHERE person_role_id = @person_role_id
-              )
+        WHERE insight_tenant_id = @tenant_id
           AND role_id  = @admin_role_id
           AND valid_to IS NULL
         FOR UPDATE
@@ -193,7 +212,8 @@ pub async fn try_soft_delete_protecting_last_admin(
                       AND adm.valid_to IS NULL
                 ) AS active_admin_cnt
             FROM person_roles AS pr
-            WHERE pr.person_role_id = @person_role_id
+            WHERE pr.person_role_id    = @person_role_id
+              AND pr.insight_tenant_id = @tenant_id
               AND pr.valid_to IS NULL
         ) AS row_with_count
           ON row_with_count.person_role_id = target.person_role_id
@@ -205,10 +225,11 @@ pub async fn try_soft_delete_protecting_last_admin(
               OR row_with_count.active_admin_cnt > 1
           )
     ";
+    let tenant = ("tenant_id", tenant_of(ctx)?.into());
     let admin = ("admin_role_id", admin_role_id.as_bytes().to_vec().into());
     let target = ("person_role_id", person_role_id.as_bytes().to_vec().into());
-    let (lock_sql, lock_values) = bind_named(LOCK_SQL, &[admin.clone(), target.clone()])?;
-    let (sql, values) = bind_named(SQL, &[admin, target, ("reason", reason.into())])?;
+    let (lock_sql, lock_values) = bind_named(LOCK_SQL, &[tenant.clone(), admin.clone()])?;
+    let (sql, values) = bind_named(SQL, &[tenant, admin, target, ("reason", reason.into())])?;
 
     let txn = db
         .begin_with_config(Some(IsolationLevel::RepeatableRead), None)

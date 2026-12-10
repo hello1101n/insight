@@ -3,16 +3,16 @@ import { Text } from '@gears-frontx/ui-kit';
 import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, textOf, nonFiniteProblemOf } from '../format';
-import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { HeatmapData, HeatmapRender } from '../types';
 import { ChartShell } from '../chart/ChartShell';
 import type { ValuesTable } from '../chart/DataView';
 import { dayOf } from '../time';
 import styles from '../widgets.module.css';
 
-/** From this much of the scale up, a tile's fill is dark enough for its value to read in the foreground over it. */
+/** From this percent of the kit colour up (the floor included), a tile's fill is dark enough for its value to read in the foreground over it. */
 const STRONG_FROM = 60;
-// INVARIANT: the scale legend starts at this mix too (--heat-floor), so its low end matches the lowest tile.
+/** The percent of the kit colour the lowest value mixes; the scale legend starts at it too (--heat-floor). */
 const FLOOR_MIX = 20;
 /** The least room between two x labels of a matrix that names only every second (or third, ...) column. */
 const LABEL_SPACE = 4;
@@ -109,6 +109,9 @@ export function checkHeatmap(render: HeatmapRender, data?: HeatmapData): string 
   if (min_value !== null && min_value !== undefined && max_value !== null && max_value !== undefined && min_value > max_value)
     return `heatmap: min_value ${min_value} is greater than max_value ${max_value}`;
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-min-max
+  // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-quantile
+  if (render.color_scale === 'quantile' && (min_value != null || max_value != null)) return 'heatmap: min_value and max_value apply only to a linear color_scale';
+  // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-quantile
   const calendar = render.mode === 'calendar';
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-week-start
   if (!calendar && render.week_start !== undefined) return `heatmap: week_start applies only in calendar mode, and the mode is ${render.mode ?? 'matrix'}`;
@@ -121,7 +124,24 @@ export function checkHeatmap(render: HeatmapRender, data?: HeatmapData): string 
     }
   }
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-calendar-rows
+  // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-order
+  if (calendar && (data?.x_order !== undefined || data?.y_order !== undefined)) return 'heatmap: x_order and y_order apply only in matrix mode';
+  // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-heatmap-checks:p2:inst-wc-heat-order
   return null;
+}
+
+/** Each distinct value's place on a quantile scale, from 0 for the lowest to 1 for the highest; a single value is at 1. */
+function rankPlacesOf(values: number[]) {
+  const distinct = [...new Set(values)].sort((a, b) => a - b);
+  const last = distinct.length - 1;
+  return new Map(distinct.map((value, rank) => [value, last > 0 ? rank / last : 1] as const));
+}
+
+/** The categories in draw order: the listed ones in list order, then the other delivered ones in their first appearance, each once. */
+function categoriesOf(listed: HeatmapData['x_order'], delivered: (string | number | null)[]) {
+  const seen = new Map<string, string | number | null>();
+  for (const value of [...(listed ?? []), ...delivered]) if (!seen.has(keyOf(value))) seen.set(keyOf(value), value);
+  return [...seen.values()];
 }
 
 /** One drawn tile: where it stands, its name, its value, and the delivered row it shows. */
@@ -140,7 +160,7 @@ interface Tile {
  * categories; calendar mode draws one tile per day, a column per week and a row per weekday, with the
  * months above the columns. Colour is never the only signal: every tile names its place and value,
  * and the delivered values stand in a visually hidden table. With drill_down the tiles are buttons
- * that open the data view with their row picked.
+ * that open the data view with their row picked, and with drill_down host buttons that send their row to the host.
  */
 export function Heatmap({
   payload,
@@ -160,7 +180,7 @@ export function Heatmap({
 }) {
   const { render, data, value_format } = payload;
   const pick = render.drill_down === 'host' ? sendPick : undefined;
-  const label = labelProp ?? payload.title ?? texts.chart;
+  const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   // Calendar mode measures its box as it is laid out: whether it scrolls sideways, and which values fit their tiles.
   const [calendarBox, setCalendarBox] = useState<HTMLDivElement | null>(null);
   const [calendarScrolls, setCalendarScrolls] = useState(false);
@@ -222,8 +242,11 @@ export function Heatmap({
   // 0; otherwise a value at or above the point is at 1 (all delivered values equal, or only max_value set) and one
   // below it at 0.
   const onlyMin = render.min_value != null && render.max_value == null;
+  // A quantile scale places a value by its rank among the distinct delivered values, so one outlier does not push
+  // every other value to the floor. One distinct value is at 1, as on a linear scale of one point.
+  const ranks = render.color_scale === 'quantile' ? rankPlacesOf(delivered) : null;
   const placeOf = (value: number) =>
-    halfSpan > 0 ? Math.min(1, Math.max(0, (value / 2 - scaleMin / 2) / halfSpan)) : !onlyMin && value >= scaleMax ? 1 : 0;
+    ranks ? (ranks.get(value) ?? 0) : halfSpan > 0 ? Math.min(1, Math.max(0, (value / 2 - scaleMin / 2) / halfSpan)) : !onlyMin && value >= scaleMax ? 1 : 0;
   const mixOf = (value: number) => Math.round(FLOOR_MIX + (100 - FLOOR_MIX) * placeOf(value));
   const shown = (value: number | null) => formatValue(value, value_format, locale);
 
@@ -246,8 +269,9 @@ export function Heatmap({
       style: mix === null ? at : ({ ...at, '--heat-mix': `${mix}%` } as CSSProperties),
     };
     const content = render.show_cell_values === true && value !== null ? <span data-heat-value="">{shown(value)}</span> : null;
-    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on.
-    if (onPick && row !== null)
+    // A tile with no delivered row has nothing to open: it stays an image even with drill-down on, as a tile with no
+    // value does under empty_tile_drill_down false.
+    if (onPick && row !== null && (value !== null || render.empty_tile_drill_down !== false))
       return (
         <button key={key} type="button" {...common} className={`${common.className} ${styles.heatButton}`} onClick={() => onPick(row)}>
           {content}
@@ -259,20 +283,6 @@ export function Heatmap({
       </span>
     );
   };
-
-  // The colour scale, with its ends as numbers.
-  const legend =
-    Number.isFinite(scaleMin) && Number.isFinite(scaleMax) && halfSpan >= 0 ? (
-      <div className={styles.heatLegend}>
-        <Text typography="micro" tone="muted" render={<span />}>
-          {shown(scaleMin)}
-        </Text>
-        <span className={styles.heatScale} style={{ '--heat-floor': `${FLOOR_MIX}%` } as CSSProperties} aria-hidden="true" />
-        <Text typography="micro" tone="muted" render={<span />}>
-          {shown(scaleMax)}
-        </Text>
-      </div>
-    ) : null;
 
   let draw: (onPick: ((row: number) => void) | undefined) => ReactNode;
   if (calendar) {
@@ -292,7 +302,7 @@ export function Heatmap({
       >
         <div
           className={render.show_cell_values === true ? `${styles.heatGrid} ${styles.heatCalendar} ${styles.heatValues}` : `${styles.heatGrid} ${styles.heatCalendar}`}
-          style={{ '--heat-weeks': layout.weeks, gridTemplateColumns: `var(--heat-day-label) repeat(${layout.weeks}, var(--heat-tile-inline))` } as CSSProperties}
+          style={{ '--heat-weeks': layout.weeks, gridTemplateColumns: `var(--heat-day-label) repeat(${layout.weeks}, var(--heat-tile))` } as CSSProperties}
         >
           {/* The month labels stand over the first week of each month, each as wide as the weeks up to the next one. */}
           <span aria-hidden="true" />
@@ -310,8 +320,8 @@ export function Heatmap({
           ))}
           {layout.weekdays.map((weekday, line) => (
             <Text key={weekday} typography="micro" tone="muted" render={<span />} className={styles.heatRowAxis} style={{ gridColumn: 1, gridRow: line + 2 }}>
-              {/* Every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as the tiles are too low for seven labels. */}
-              {(line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
+              {/* Without weekday_labels all, every second weekday is named (Monday, Wednesday, Friday, and Sunday when it ends the week), as low tiles have no room for seven labels. */}
+              {render.weekday_labels === 'all' || (line + (render.week_start === 'sunday' ? 0 : 1)) % 2 === 1 ? weekday : null}
             </Text>
           ))}
           {/* The tiles week by week, so the page order, the Tab order and a screen reader follow the dates; the grid places each. */}
@@ -334,7 +344,6 @@ export function Heatmap({
             ),
           )}
         </div>
-        {legend}
       </div>
       {render.x_axis_label !== undefined ? (
         <Text typography="meta" tone="muted" render={<span />} className={`${styles.heatTitle} ${styles.heatTitleX}`}>
@@ -344,10 +353,11 @@ export function Heatmap({
       </>
     );
   } else {
-    // The categories keep the order of their first appearance in the delivered rows. A combination the
-    // rows did not deliver, and a null value, leaves its tile empty. An omitted y is a null y.
-    const xs = [...new Set(rows.map((row) => row.x))];
-    const ys = [...new Set(rows.map((row) => row.y ?? null))];
+    // The categories that x_order and y_order list come first, in list order, and the others keep the order of their
+    // first appearance in the delivered rows. A combination the rows did not deliver, and a null value, leaves its tile
+    // empty. An omitted y is a null y.
+    const xs = categoriesOf(data.x_order, rows.map((row) => row.x));
+    const ys = categoriesOf(data.y_order, rows.map((row) => row.y ?? null));
     if (xs.length * ys.length > MAX_HEATMAP_TILES) return <WidgetCannotBeShown texts={texts} problem={`heatmap: ${xs.length} x ${ys.length} tiles is over the ${MAX_HEATMAP_TILES} tile limit`} />;
     // The last delivered row of a pair sets its tile, and is the row its tile picks.
     const rowAt = new Map(rows.map((row, index) => [tileKey(row.x, row.y ?? null), index] as const));
@@ -425,6 +435,20 @@ export function Heatmap({
     );
   }
 
+  // The colour scale, with its ends as numbers.
+  const legend =
+    Number.isFinite(scaleMin) && Number.isFinite(scaleMax) && halfSpan >= 0 ? (
+      <div className={styles.heatLegend}>
+        <Text typography="micro" tone="muted" render={<span />}>
+          {shown(scaleMin)}
+        </Text>
+        <span className={styles.heatScale} style={{ '--heat-floor': `${FLOOR_MIX}%` } as CSSProperties} aria-hidden="true" />
+        <Text typography="micro" tone="muted" render={<span />}>
+          {shown(scaleMax)}
+        </Text>
+      </div>
+    ) : null;
+
   return (
     <div className={styles.heat} role="figure" aria-label={label}>
       {render.drill_down === true || pick ? (
@@ -440,14 +464,14 @@ export function Heatmap({
           draw={(onPick) => (
             <div className={styles.heatBody}>
               {draw(onPick)}
-              {calendar ? null : legend}
+              {legend}
             </div>
           )}
         />
       ) : (
         <>
           {draw(undefined)}
-          {calendar ? null : legend}
+          {legend}
         </>
       )}
       {/* A text alternative of the delivered values, in delivered order. */}

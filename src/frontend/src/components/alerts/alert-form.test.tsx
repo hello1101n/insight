@@ -277,6 +277,9 @@ describe("NewAlertPage", { timeout: 20_000 }, () => {
       items: [metricListed("m-1", "Lines per day")],
       total: 1,
     });
+    vi.mocked(customClient.fetchMetric).mockResolvedValue(
+      storedMetric({ ...PRS_OPEN, name: "Lines per day" })
+    );
     vi.mocked(alertsClient.createAlert).mockResolvedValue(ALERT);
 
     render(<NewAlertPage />, { wrapper });
@@ -803,6 +806,50 @@ describe("NewAlertPage", { timeout: 20_000 }, () => {
       );
     }
   );
+
+  it("starts a test over by the type a dataset declares, not the metric's own", async () => {
+    vi.mocked(customClient.fetchMetrics).mockResolvedValue({
+      items: listed(["prs-open", "prs-declared"]),
+      total: 2,
+    });
+    vi.mocked(customClient.fetchMetric).mockImplementation(async (id) =>
+      storedMetric(
+        id === "id-prs-declared"
+          ? {
+              definition: {
+                dataset: "prs",
+                fields: [
+                  { field: "total", type: "int", agg: "max", as_name: "total" },
+                ],
+              },
+            }
+          : PRS_OPEN
+      )
+    );
+    vi.mocked(customClient.fetchDataset).mockResolvedValue({
+      name: "prs",
+      declaration: {
+        title: "PRs",
+        fields: [{ name: "total", path: "total", type: "string" }],
+      },
+    } as unknown as Awaited<ReturnType<typeof customClient.fetchDataset>>);
+    vi.mocked(alertsClient.fetchAlert).mockResolvedValue(ALERT);
+
+    render(<EditAlertPage id="a1" />, { wrapper });
+    await screen.findByLabelText("Value");
+    await userEvent.type(screen.getByLabelText("Metric"), "prs");
+    await userEvent.click(
+      await screen.findByRole("option", { name: "prs-declared" })
+    );
+    await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+
+    await waitFor(() =>
+      expect(shownJson().condition).toEqual({
+        rows: "one",
+        where: { column: "total", op: "==", value: "" },
+      })
+    );
+  });
 
   it("shows no window and no condition before a metric is picked", async () => {
     render(<NewAlertPage />, { wrapper });

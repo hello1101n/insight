@@ -9,8 +9,6 @@ use axum::routing::get;
 use axum::{Extension, Form, Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use p256::elliptic_curve::Generate as _;
-use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
 use redis::AsyncCommands as _;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -19,13 +17,7 @@ use uuid::Uuid;
 use crate::api::AppState;
 use crate::audit::AuditEmitter;
 use crate::config::AuthenticatorConfig;
-use crate::identity::IdentityPersonResolver;
-use crate::issuers::IssuerSelector;
-use crate::jwt::KeyStore;
-use crate::local_client::LocalClient;
-use crate::mcp_oauth::McpOAuthStore;
-use crate::service_token::ServiceRegistry;
-use crate::session::{SessionManager, SessionRecord};
+use crate::session::SessionRecord;
 
 use super::super::types::{
     AuthorizationCodeGrant, GRANT_LIFETIME_SECONDS, RefreshGrant, RevocationRequest, TokenRequest,
@@ -39,11 +31,23 @@ fn grant(expires_at: u64) -> RefreshGrant {
         client_id: Uuid::now_v7().to_string(),
         grant_id: Uuid::now_v7().to_string(),
         person_id: Uuid::from_u128(1).to_string(),
-        tenant_id: Uuid::from_u128(2).to_string(),
+        tenant_id: Uuid::from_u128(2),
         resource: "https://example.com/mcp".to_owned(),
         scope: "mcp:query".to_owned(),
         expires_at,
     }
+}
+
+#[test]
+fn a_stored_grant_whose_tenant_is_not_a_uuid_never_loads() -> R {
+    let mut stored = serde_json::to_value(grant(100))?;
+    stored["tenant_id"] = json!("tenant-1");
+
+    assert!(
+        serde_json::from_value::<RefreshGrant>(stored).is_err(),
+        "a refresh must stop at loading the grant, before it rotates the token"
+    );
+    Ok(())
 }
 
 #[test]
@@ -93,27 +97,7 @@ async fn state(redis_url: &str, identity_url: &str) -> Result<Arc<AppState>, Box
     let mut cfg = AuthenticatorConfig::default();
     cfg.mcp_oauth.enabled = true;
     cfg.mcp_oauth.public_url = "https://example.com".to_owned();
-    let pem = p256::SecretKey::generate().to_pkcs8_pem(LineEnding::LF)?;
-    let keystore = Arc::new(KeyStore::from_pem_for_test(&pem)?);
-    let sessions = SessionManager::connect(redis_url).await?;
-    let resolver = Arc::new(IdentityPersonResolver::new(
-        identity_url,
-        keystore.clone(),
-        cfg.gateway_issuer.clone(),
-        cfg.jwt_audience.clone(),
-        cfg.idp.source_type.clone(),
-    )?);
-    Ok(Arc::new(AppState {
-        oidc: IssuerSelector::build(&cfg)?,
-        service_registry: ServiceRegistry::build(&cfg.service_tokens)?,
-        authn_client: Arc::new(LocalClient::new(sessions.clone())),
-        mcp_oauth: McpOAuthStore::connect(redis_url).await?,
-        cfg,
-        sessions,
-        keystore,
-        resolver,
-        audit: AuditEmitter::disabled(),
-    }))
+    AppState::for_test(redis_url, identity_url, cfg, AuditEmitter::disabled(), None).await
 }
 
 #[tokio::test]
@@ -160,7 +144,7 @@ async fn refresh_survives_absent_browser_session_but_enforces_grant_and_admin_ac
     let payload = access_token.split('.').nth(1).ok_or("missing claims")?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?;
     assert_eq!(claims["sub"], stored.person_id);
-    assert_eq!(claims["tenant_id"], stored.tenant_id);
+    assert_eq!(claims["tenant_id"], stored.tenant_id.to_string());
     assert_eq!(claims["sid"], stored.grant_id);
     assert_eq!(
         claims["exp"].as_u64().ok_or("exp")? - claims["iat"].as_u64().ok_or("iat")?,
@@ -219,7 +203,7 @@ async fn refresh_survives_absent_browser_session_but_enforces_grant_and_admin_ac
         "invalid_grant"
     );
 
-    assert_expired_and_legacy_rejected(&state, &redis_url, &stored).await?;
+    assert_expired_legacy_and_unreadable_grants_rejected(&state, &redis_url, &stored).await?;
     assert_access_expiry_capped(&state).await?;
     server.abort();
     Ok(())
@@ -262,7 +246,7 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
     let record = SessionRecord {
         person_id: original.person_id.clone(),
         email: "user@example.com".to_owned(),
-        tenant_id: original.tenant_id.clone(),
+        tenant_id: original.tenant_id.to_string(),
         roles: vec!["admin".to_owned()],
         idp_iss: String::new(),
         idp_sub: String::new(),
@@ -277,8 +261,7 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
         ip: String::new(),
         csrf_token: String::new(),
         current_token: String::new(),
-        impersonator_person_id: String::new(),
-        impersonator_email: String::new(),
+        impersonator: None,
     };
     let code = AuthorizationCodeGrant {
         client_id: original.client_id.clone(),
@@ -308,7 +291,38 @@ async fn initial_grant(state: &Arc<AppState>) -> Result<(RefreshGrant, String), 
     Ok((stored, old_token.to_owned()))
 }
 
-async fn assert_expired_and_legacy_rejected(
+async fn assert_unreadable_grant_is_deleted(
+    state: &Arc<AppState>,
+    redis_url: &str,
+    stored: &RefreshGrant,
+) -> R {
+    let unreadable_token = Uuid::now_v7().to_string();
+    let mut unreadable = serde_json::to_value(stored)?;
+    unreadable["tenant_id"] = json!("tenant-1");
+    let mut redis = redis::Client::open(redis_url)?
+        .get_multiplexed_async_connection()
+        .await?;
+    let key = format!("{{mcp_oauth}}:v2:refresh:{}", token_hash(&unreadable_token));
+    redis
+        .set_ex::<_, _, ()>(&key, unreadable.to_string(), 60)
+        .await?;
+
+    assert_eq!(
+        body(
+            refresh(state, stored, &unreadable_token).await,
+            StatusCode::BAD_REQUEST
+        )
+        .await?["error"],
+        "invalid_grant"
+    );
+    assert!(
+        !redis.exists::<_, bool>(&key).await?,
+        "a grant that does not parse should be deleted"
+    );
+    Ok(())
+}
+
+async fn assert_expired_legacy_and_unreadable_grants_rejected(
     state: &Arc<AppState>,
     redis_url: &str,
     stored: &RefreshGrant,
@@ -353,5 +367,6 @@ async fn assert_expired_and_legacy_rejected(
         "invalid_grant"
     );
     redis.del::<_, ()>(&legacy_key).await?;
-    Ok(())
+
+    assert_unreadable_grant_is_deleted(state, redis_url, stored).await
 }

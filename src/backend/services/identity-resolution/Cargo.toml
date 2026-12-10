@@ -38,6 +38,7 @@ axum = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
+secrecy = { workspace = true }
 
 sea-orm = { workspace = true }
 sea-orm-migration = { workspace = true }
@@ -65,4 +66,5 @@ utoipa = { workspace = true, features = ["chrono", "uuid"] }
 
 [dev-dependencies]
 insight-log-context = { workspace = true, features = ["test-support"] }
+insight-clickhouse = { workspace = true, features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }

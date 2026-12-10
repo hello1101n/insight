@@ -23,15 +23,16 @@ import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dash
 
 import { formatValue, nonFiniteProblemOf } from '../format';
 import { SafeLink, hasVisibleText } from '../links';
-import { DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import { ToneBadge } from '../tones';
 import type { GridColumn, GridData, GridRender, GridValue } from '../types';
 import styles from '../widgets.module.css';
 import { useAriaSort } from './useAriaSort';
 import { useDataVersion } from './useDataVersion';
-import { DEFAULT_PAGE_SIZES, checkGrid, formatOf, isLink, isSortable, pinnedCount, searchRows, shownTextOf, sortRows } from './gridModel';
+import { DEFAULT_PAGE_SIZES, checkGrid, isLink, isSortable, pinnedCount, searchRows, shownTextOf, sortRows, valueFormatOf } from './gridModel';
 
-type RowItem = { id: number; row: GridValue[] };
+// `number` is the row's place in the shown order, from 1, which the row number column writes.
+type RowItem = { id: number; row: GridValue[]; number: number };
 
 // The kit takes stricter column ids than a column key allows (no `a__b` or `total_`), so the grid gives it its own, by position.
 const columnId = (index: number) => `col_${index}`;
@@ -40,13 +41,17 @@ const indexOfColumnId = (id: string) => (/^col_\d+$/.test(id) ? Number(id.slice(
 // The width a column without its own width keeps before the grid scrolls sideways.
 const FLEXIBLE_COLUMN_FLOOR = 160;
 
+// The row number column: its kit id, and a width that holds three digits.
+const ROW_NUMBER_ID = 'rownumber';
+const ROW_NUMBER_WIDTH = 56;
+
 /**
  * The table's width floor: every column's own width, or the flexible floor.
  * The kit's fixed layout sizes columns from the first header row, where a column
  * group has no width, so without this floor a group's columns shrink to their
  * group title and their values break apart; with it the table scrolls sideways instead.
  */
-const tableFloorOf = (columns: GridColumn[]) => columns.reduce((sum, column) => sum + (column.width ?? FLEXIBLE_COLUMN_FLOOR), 0);
+const tableFloorOf = (render: GridRender) => render.columns.reduce((sum, column) => sum + (column.width ?? FLEXIBLE_COLUMN_FLOOR), render.row_numbers ? ROW_NUMBER_WIDTH : 0);
 type Order = DataGridLoadContext['order'];
 
 const ROW_COLORS = {
@@ -76,7 +81,8 @@ interface SearchApi extends DataGridPluginApi {
 /** The search box: a named search field in the grid's toolbar, its query applied as it is typed. */
 function SearchBox() {
   const texts = useContext(GridTexts);
-  const name = useContext(GridNote) === null ? texts.grid.search : texts.grid.searchPartial;
+  const partial = texts.grid.searchPartial?.trim() ? texts.grid.searchPartial : DEFAULT_WIDGET_TEXTS.grid.searchPartial;
+  const name = useContext(GridNote) === null ? texts.grid.search : partial;
   const search = useDataGrid().getPlugin<SearchApi>('gridSearch')!;
   const [value, setValue] = useState(search.query);
   return (
@@ -115,7 +121,7 @@ const GridSearchPlugin = createDataGridPlugin<RowItem, 'gridSearch', Record<stri
 /** The note that the rows are only part of the full result, in the kit's muted text; none once the rows are the whole result again, as a kit plugin stays registered. */
 function PartialNote() {
   const note = useContext(GridNote);
-  return note === null ? null : <Text tone="muted">{note}</Text>;
+  return note === null ? null : <Text typography="meta" tone="muted">{note}</Text>;
 }
 
 /** The note, a kit plugin: in the grid's toolbar, after the search box, so it stays in view through a search. */
@@ -161,12 +167,12 @@ function CellText({ value, column, valueFormat, locale, texts }: { value: GridVa
   );
 }
 
-/** A progress cell: a bar filled by the value, 0 to 1, with its percent as text, which carries the value; null is an empty cell. */
+/** A progress cell: a bar filled by the value, full from 1, with its percent as text, which carries the value; null is an empty cell. */
 function ProgressCell({ value, locale }: { value: GridValue; locale: string }) {
   if (typeof value !== 'number') return null;
   return (
     <span className={styles.gridProgress}>
-      <Progress value={value * 100} className={styles.gridProgressBar} aria-hidden />
+      <Progress value={Math.min(value, 1) * 100} className={styles.gridProgressBar} aria-hidden />
       <span className={styles.gridProgressText}>{formatValue(value, { value_type: 'percent' }, locale)}</span>
     </span>
   );
@@ -233,7 +239,7 @@ export function GridWidget({
   container?: HTMLElement | ShadowRoot | null;
 }) {
   const { render, data, value_format } = payload;
-  const label = labelProp ?? payload.title ?? texts.table;
+  const label = accessibleNameOf(labelProp, payload.title, texts.table);
   const name = `grid-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [order, setOrder] = useState<Order>(undefined);
@@ -246,19 +252,25 @@ export function GridWidget({
   const sizes = useMemo(() => (render.page_sizes?.length ? render.page_sizes : DEFAULT_PAGE_SIZES), [render]);
   const keys = useMemo(() => render.columns.map((column) => column.key), [render]);
   const colorAt = render.row_color === undefined ? -1 : keys.indexOf(render.row_color);
+  // With no floor variable the kit's own floor, max-content, keeps every value of a content-sized column on one line.
+  const fitContent = render.column_widths === 'content';
 
   const columns = useMemo(() => {
     const pinned = pinnedCount(render);
+    const classOf = (item: RowItem, align: GridColumn['align']) => {
+      const color = colorAt >= 0 ? rowColorOf(item.row[colorAt] ?? null) : null;
+      return [align === 'end' ? styles.alignEnd : align === 'center' ? styles.alignCenter : '', color ? styles[`row-${color}`] : ''].join(' ').trim() || undefined;
+    };
     const columnOf = (column: GridColumn, index: number): DataGridTableColumn<RowItem> => ({
       id: columnId(index),
       label: column.title ?? column.key,
-      width: column.width,
+      // In content mode the width is the column's least width only: as a preferred width the kit's auto table would
+      // honour it over the content, and a wider value would not widen the column.
+      width: fitContent ? undefined : column.width,
+      minWidth: fitContent ? column.width : undefined,
       sticky: index < pinned,
       cellOverflow: column.overflow === 'truncate' ? 'nowrap' : 'wrap',
-      getClassName: (item) => {
-        const color = colorAt >= 0 ? rowColorOf(item.row[colorAt] ?? null) : null;
-        return [column.align === 'end' ? styles.alignEnd : column.align === 'center' ? styles.alignCenter : '', color ? styles[`row-${color}`] : ''].join(' ').trim() || undefined;
-      },
+      getClassName: (item) => classOf(item, column.align),
       render: (item) => {
         const color = index === 0 && colorAt >= 0 ? rowColorOf(item.row[colorAt] ?? null) : null;
         const Icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }> | null = color ? ROW_COLORS[color].icon : null;
@@ -273,7 +285,7 @@ export function GridWidget({
             {column.kind === 'progress' ? (
               <ProgressCell value={item.row[index] ?? null} locale={locale} />
             ) : column.kind === 'sparkline' ? (
-              <SparklineCell value={item.row[index] ?? null} valueFormat={formatOf(column, value_format)} locale={locale} texts={texts} />
+              <SparklineCell value={item.row[index] ?? null} valueFormat={valueFormatOf(column, value_format)} locale={locale} texts={texts} />
             ) : (
               <CellText value={item.row[index] ?? null} column={column} valueFormat={value_format} locale={locale} texts={texts} />
             )}
@@ -281,7 +293,17 @@ export function GridWidget({
         );
       },
     });
-    const result: (DataGridTableColumn<RowItem> | DataGridTableGroup<RowItem>)[] = [];
+    const rowNumbers: DataGridTableColumn<RowItem> = {
+      id: ROW_NUMBER_ID,
+      label: '#',
+      // A width in content mode too: as a least width alone it would take a share of the spare width.
+      width: ROW_NUMBER_WIDTH,
+      sticky: pinned > 0,
+      cellOverflow: 'nowrap',
+      getClassName: (item) => classOf(item, 'end'),
+      render: (item) => item.number,
+    };
+    const result: (DataGridTableColumn<RowItem> | DataGridTableGroup<RowItem>)[] = render.row_numbers ? [rowNumbers] : [];
     const placed = new Set<string>();
     render.columns.forEach((column, index) => {
       if (placed.has(column.key)) return;
@@ -302,7 +324,7 @@ export function GridWidget({
   const load = useCallback(
     async (context: DataGridLoadContext) => {
       // @cpt-begin:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-search-do
-      const all: RowItem[] = rows.map((row, index) => ({ id: index + 1, row }));
+      const all: RowItem[] = rows.map((row, index) => ({ id: index + 1, row, number: 0 }));
       const query = (context.filters?.[SEARCH_KEY] as { value?: unknown } | undefined)?.value;
       const items = typeof query === 'string' ? searchRows(all, (item) => item.row, query, render.columns, value_format, locale) : all;
       // @cpt-end:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-search-do
@@ -323,7 +345,7 @@ export function GridWidget({
       // @cpt-begin:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-page-do
       const limit = context.pagination?.limit ?? sizes[0];
       const start = ((context.pagination?.page ?? 1) - 1) * limit;
-      return { results: sorted.slice(start, start + limit), total: sorted.length };
+      return { results: sorted.slice(start, start + limit).map((item, offset) => ({ ...item, number: start + offset + 1 })), total: sorted.length };
       // @cpt-end:cpt-frontx-dashboard-flow-widget-catalog-grid-sort-page:p1:inst-wc-page-do
     },
     [rows, locale, sizes, render, value_format],
@@ -340,20 +362,18 @@ export function GridWidget({
 
   if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
   if (rows.length === 0) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
-  const excluded = render.columns.flatMap((column, index) => (isSortable(column) ? [] : [columnId(index)]));
+  const excluded = [...(render.row_numbers ? [ROW_NUMBER_ID] : []), ...render.columns.flatMap((column, index) => (isSortable(column) ? [] : [columnId(index)]))];
   const total = data?.total_rows ?? 0;
-  const note = total > rows.length ? texts.grid.partial({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale) }) : null;
-  // INVARIANT: with no floor variable the kit's own floor, max-content, keeps every value of a content-sized column on one line.
-  const fitContent = render.column_widths === 'content';
+  const note = total > rows.length ? (texts.grid.partial ?? DEFAULT_WIDGET_TEXTS.grid.partial)({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale) }) : null;
   return (
-    <div ref={setRoot} className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
-      {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. */}
+    <div ref={setRoot} className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render)}px` } as CSSProperties)}>
+      {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. The kit's slot store never unregisters a slot, so the note going away needs its own remount, or the toolbar keeps the note's empty slot and its gap. */}
       <GridTexts.Provider value={texts}>
         <GridNote.Provider value={note}>
-          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}`} name={name} label={label} load={load} columns={columns} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
+          <DataGrid<RowItem> key={`${dataVersion}:${sizes.join(',')}:${render.search ? 'search' : ''}:${note !== null}`} name={name} label={label} load={load} columns={columns} persistent="memory" tableLayout={fitContent ? 'auto' : 'fixed'} stickyHeader portalContainer={container ?? undefined}>
             {render.search ? <GridSearchPlugin /> : null}
             {note === null ? null : <GridNotePlugin />}
-            {/* WORKAROUND: the kit's autoHide also hides one page of a larger size, which would leave the viewer no way back to a smaller one. */}
+            {/* No pager while every delivered row fits the smallest page size. The flag is not the kit's own single-page rule: that rule also hides the pager when a larger page size shows every row, which would leave the viewer no way back to a smaller one. */}
             <DataGridPaginationPlugin defaultLimit={sizes[0]} limits={sizes} autoHide={rows.length <= Math.min(...sizes)} />
             <DataGridOrderPlugin excludedColumns={excluded} />
             <DataGridEmptyStatePlugin component={NoMatch} />

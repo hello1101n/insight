@@ -73,17 +73,6 @@
   font-size: var(--text-micro-size);
 }
 
-/* A pie slice's value or share on the slice: body text contrast, with a card halo over any slice colour. */
-.pieSliceLabel {
-  fill: var(--foreground);
-  paint-order: stroke;
-  stroke: var(--card);
-  stroke-linejoin: round;
-  stroke-width: 3px;
-  font-size: var(--text-micro-size);
-  font-variant-numeric: tabular-nums;
-}
-
 /* An axis title from x_axis.label, y_axis.label or y_axis_secondary.label, in the tick colour. */
 .axisTitle {
   fill: var(--muted-foreground);
@@ -257,6 +246,28 @@
 /* The headline's unit word wraps under the number when the card is too narrow for both; a unit wider than the card breaks inside it rather than being clipped. */
 .metricUnit {
   overflow-wrap: anywhere;
+}
+
+/* Under change_position headline: the number and its change badges share a line, and a badge wraps under the number in a card too narrow for both. */
+.metricHeadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+
+/* A caption under value_label_overflow truncate: one line, ended in an ellipsis. Its line may be narrower than the
+   caption, or the grid of the head would widen its column to the whole caption and clip it with no ellipsis. */
+.metricCaptionTruncated {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metricMetaTruncated {
+  min-inline-size: 0;
 }
 
 .metricMeta {
@@ -499,7 +510,8 @@
 
 /* A heatmap: the tile grid with its categories and axis titles, the colour scale under it, and the
    values table for assistive technology. No chart library: a tile mixes the kit chart colour over
-   the card surface by its value's place on the scale, which reaches the tile as --heat-mix. */
+   the card surface by its value's place on the scale, from the floor of 20% at the low end to all of it at the high
+   end, so the lowest value never looks like an empty tile. The percent reaches the tile as --heat-mix. */
 .heat {
   display: flex;
   flex: 1;
@@ -618,22 +630,16 @@
   outline-offset: 1px;
 }
 
-/* Calendar mode. The box takes the room the cell leaves and measures it: a tile is as tall as the room each weekday row
-   has in the box's height, after the month row and the colour scale, and as wide as the room each week has in its
-   width; never taller than wide, at most twice as wide as tall, and at least 4px each way. The weekday labels take a
-   fixed column so the arithmetic holds. The calendar and its scale stand centred in the box, the scale under the
-   calendar's end. When even 4px tiles are too wide, the box scrolls sideways inside the cell from the calendar's
-   start; it never scrolls up and down, so a wheel over it still scrolls the page. It is never lower than the month
-   row, seven 4px tiles with their gaps and the scale, so a low cell keeps the whole calendar in view and scrolls the
-   cell instead of cutting it. */
+/* Calendar mode. The box takes the room the cell leaves and measures it: a tile is the largest square
+   that lets every week fit the box's width and the month row and seven weekdays fit its height, at
+   least 4px and at most 1.25rem (2rem with the values in the tiles, so a value has room when the box
+   has it). The weekday labels take a fixed column so the arithmetic holds. When even 4px tiles are
+   too wide, the box scrolls sideways inside the cell; it never scrolls up and down, so a wheel over it
+   still scrolls the page. It is never lower than the month row and seven 4px tiles with their gaps, so a
+   low cell keeps the whole calendar in view and scrolls the cell instead of cutting it. */
 .heatCalendarBox {
-  --heat-legend-room: calc(var(--text-micro-line-height) + var(--space-2));
-  display: grid;
   flex: 1;
-  grid-template-columns: max-content;
-  place-content: safe center;
-  gap: var(--space-2);
-  min-block-size: calc(1rem + 7 * (4px + 2px) + var(--heat-legend-room));
+  min-block-size: calc(1rem + 7 * (4px + 2px));
   min-inline-size: 0;
   container-type: size;
   overflow-x: auto;
@@ -647,16 +653,23 @@
 
 .heatCalendar {
   --heat-day-label: 2rem;
-  --heat-week-room: calc((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px);
-  --heat-day-room: calc((100cqb - 1rem - var(--heat-legend-room)) / 7 - 2px);
-  --heat-tile-block: max(4px, min(var(--heat-day-room), var(--heat-week-room)));
-  --heat-tile-inline: max(4px, min(var(--heat-week-room), 2 * var(--heat-tile-block)));
-  grid-template-rows: 1rem repeat(7, var(--heat-tile-block));
+  --heat-tile-max: 1.25rem;
+  --heat-tile: clamp(
+    4px,
+    min((100cqi - var(--heat-day-label)) / var(--heat-weeks) - 2px, (100cqb - 1rem) / 7 - 2px),
+    var(--heat-tile-max)
+  );
+  grid-template-rows: 1rem repeat(7, var(--heat-tile));
+  justify-content: start;
 }
 
 .heatCalendar .heatCell {
   min-inline-size: 0;
   border-radius: 2px;
+}
+
+.heatCalendar.heatValues {
+  --heat-tile-max: 2rem;
 }
 
 .heatCalendar .heatRowAxis {
@@ -693,9 +706,8 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-/* A markdown card: the body's CommonMark, styled with the kit's text tokens. Each block other than a heading runs in
-   lines of at most 65 characters, a reading width, however wide its cell. A heading runs the full width. The markup
-   comes from markdown-it, so these selectors carry it. */
+/* A markdown card: the body's CommonMark, styled with the kit's text tokens. The markup comes from
+   markdown-it, so these selectors carry it. */
 .markdown {
   flex: 1;
   min-block-size: 0;
@@ -705,7 +717,11 @@
   line-height: var(--text-body-line-height);
 }
 
-.markdown > :not(h1, h2, h3, h4, h5, h6) {
+/* With text_width reading, each text block (a paragraph, a list, a quote) runs in lines of at most 65 characters, a
+   reading width, from the start of the cell however wide it is. A heading, a code block, a rule and a paragraph that
+   holds an image keep the card's width, and a table keeps its own width: they are not running text, and a table or a
+   code block cut to the reading width would scroll where the cell has room. */
+.markdown.markdownReading > :is(p:not(:has(img)), ul, ol, blockquote) {
   max-inline-size: 65ch;
 }
 
@@ -715,12 +731,6 @@
 
 .markdown > :last-child {
   margin-block-end: 0;
-}
-
-/* A note that something is wrong: the body and its headings in the kit's destructive colour. */
-.markdown.markdownDestructive,
-.markdown.markdownDestructive :is(h1, h2, h3, h4, h5, h6) {
-  color: var(--destructive);
 }
 
 .markdown p {
@@ -810,6 +820,49 @@
 .markdown img {
   max-inline-size: 100%;
   border-radius: var(--radius-sm);
+}
+
+/* A toned markdown card: a soft surface in its tone (the tokens of the grid row meanings) around a leading icon in the
+   tone colour (the feed marks' classes) and the body. The tone sets only the surface and the icon, never the body's
+   colour or a heading's look, so it combines with heading_style and text_width whatever the rule order. The body
+   scrolls inside the surface as an untoned card scrolls inside the cell. */
+.markdownTone {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  align-items: flex-start;
+  min-block-size: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.markdownTone > .markdown {
+  align-self: stretch;
+  min-inline-size: 0;
+}
+
+/* The icon keeps the height of one body line, so it stands beside the first line of the body. */
+.markdownMark {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  block-size: var(--text-body-line-height);
+}
+
+.markdownTone-success {
+  background: var(--success-soft);
+}
+
+.markdownTone-warning {
+  background: var(--warning-soft);
+}
+
+.markdownTone-danger {
+  background: var(--danger-soft);
+}
+
+.markdownTone-info {
+  background: var(--info-soft);
 }
 
 /* The total in a donut's hole: the headline weight in the text colour, its caption muted. */

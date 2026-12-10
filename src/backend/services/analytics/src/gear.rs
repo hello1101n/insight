@@ -1,6 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use authn_resolver_sdk::AuthNResolverClient;
+use secrecy::ExposeSecret as _;
 use toolkit::api::OpenApiRegistry;
 use toolkit::{Gear, GearCtx, RestApiCapability};
 
@@ -9,12 +11,10 @@ use insight_external_sources::ExternalSourceRegistry;
 use crate::config::GearConfig;
 use crate::{api, infra};
 
-const CH_QUERY_MAX_THREADS: u32 = 4;
-const CH_QUERY_MAX_MEMORY_BYTES: u64 = 1_536 * 1024 * 1024;
-
 #[toolkit::gear(
     name = "analytics",
-    capabilities = [rest]
+    capabilities = [rest],
+    deps = [authn_resolver]
 )]
 pub struct AnalyticsApiGear {
     state: OnceLock<Arc<api::AppState>>,
@@ -54,10 +54,9 @@ impl Gear for AnalyticsApiGear {
 
         let mut ch_config =
             insight_clickhouse::Config::new(&cfg.clickhouse_url, &cfg.clickhouse_database)
-                .with_query_max_threads(CH_QUERY_MAX_THREADS)
-                .with_query_max_memory_bytes(CH_QUERY_MAX_MEMORY_BYTES);
+                .with_query_bounds(cfg.clickhouse_query);
         if let (Some(user), Some(password)) = (&cfg.clickhouse_user, &cfg.clickhouse_password) {
-            ch_config = ch_config.with_auth(user, password);
+            ch_config = ch_config.with_auth(user, password.expose_secret());
         }
         let ch = insight_clickhouse::Client::new(ch_config);
 
@@ -92,6 +91,8 @@ impl Gear for AnalyticsApiGear {
             ai_calls,
             report_generations,
             report_artifacts,
+            drilldown_queries: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_QUERIES)),
+            drilldown_exports: Arc::new(tokio::sync::Semaphore::new(api::MAX_CONCURRENT_EXPORTS)),
             config: cfg,
             external_links,
         };
@@ -103,6 +104,7 @@ impl Gear for AnalyticsApiGear {
         crate::sql_explorer::start(
             &mcp,
             &sql_api,
+            ctx.client_hub().get::<dyn AuthNResolverClient>()?,
             &mcp_clickhouse_url,
             &mcp_clickhouse_database,
             ctx.cancellation_token().child_token(),
@@ -149,6 +151,7 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
             crate::migration::Migrator::up(&db, None).await?;
             tracing::info!("migrations applied");
 
+            // INVARIANT: migrate only, never at boot: an older image would disable newer builtins.
             crate::domain::metric_definitions::reconcile_builtin_definitions(&db).await?;
 
             infra::db::check_probe::assert_required_checks(&db).await?;

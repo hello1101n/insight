@@ -30,6 +30,7 @@ pub(crate) struct GearConfig {
     pub(crate) query_log_cluster: String,
     pub(crate) clickhouse_user: String,
     pub(crate) clickhouse_password: SecretString,
+    pub(crate) clickhouse_query: insight_clickhouse::QueryBounds,
     pub(crate) identity_url: String,
     pub(crate) cluster: ClusterConfig,
     pub(crate) namespace: String,
@@ -55,6 +56,7 @@ impl Default for GearConfig {
             query_log_cluster: String::new(),
             clickhouse_user: String::new(),
             clickhouse_password: SecretString::default(),
+            clickhouse_query: insight_clickhouse::QueryBounds::default(),
             identity_url: String::new(),
             cluster: ClusterConfig::default(),
             namespace: String::new(),
@@ -167,23 +169,6 @@ pub(crate) fn extract_gear_config(app: &AppConfig) -> anyhow::Result<GearConfig>
         })?;
     serde_json::from_value(raw.clone())
         .map_err(|_| anyhow::anyhow!("invalid `gears.connectors.config` configuration"))
-}
-
-pub(crate) fn redacted_yaml(config: &AppConfig) -> anyhow::Result<String> {
-    let mut redacted = config.clone();
-    if let Some(config) = redacted
-        .gears
-        .get_mut("connectors")
-        .and_then(|gear| gear.get_mut("config"))
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        for key in ["database_url", "database_password", "clickhouse_password"] {
-            if let Some(secret) = config.get_mut(key) {
-                *secret = serde_json::Value::String("<redacted>".to_owned());
-            }
-        }
-    }
-    redacted.to_yaml()
 }
 
 #[cfg(test)]

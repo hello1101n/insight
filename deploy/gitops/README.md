@@ -274,12 +274,16 @@ make system     ENV=<new>
 make deploy     ENV=<new>           # protected envs need CONFIRM=yes-deploy-<new>
 ```
 
-Every env runs a real OIDC login — the chart has no auth-off toggle,
-and `local` wires the in-stack Keycloak subchart as its issuer. For
-production or staging envs, configure an OIDC IdP (Okta, Entra, Auth0,
-Keycloak, …) and seal a corresponding `insight-oidc` Secret — see
-[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template)
-for the seven required keys.
+Every env runs a real OIDC login — the chart has no auth-off toggle.
+The authenticator signs in only through the in-stack Keycloak broker,
+and the chart refuses to render unless `keycloak.deploy` and
+`keycloakConfig.enabled` are both `true`. To use an upstream identity
+provider (Okta, Entra, GitHub, …), register it in the env's broker realm
+(next section). Do not point `authenticator.oidc.issuerUrl` at the
+upstream provider: its tokens carry no `tenant_id`, and the
+authenticator refuses them. Seal the authenticator's client secret of the broker realm in an
+`insight-oidc` Secret — see
+[`environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template`](environments/local/sealed-secrets/insight/insight-oidc-sealedsecret.yaml.template).
 
 ## Keycloak broker realms as code
 
@@ -298,47 +302,197 @@ or from other existing Secrets via `keycloakConfig.extraEnv`. Never put
 placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
-The tenant is pinned per environment, and the realm never holds its
-value. The chart sets the keycloak-config Job's `INSIGHT_TENANT_ID` from
-`authenticator.oidc.defaultTenantId` (e.g.
-`0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f`); config-cli substitutes it into
-each IdP's `hardcoded-attribute-idp-mapper`, written literally as
-`$(env:INSIGHT_TENANT_ID)`. A UUID typed into the mapper instead stops
-following the chart value, and the token tenant drifts from the one
-identity and analytics check. The tenant is never derived from upstream
-claims, so an IdP swap or upstream drift cannot change it. Canonical
-realm shape to copy:
-[`environments/local/keycloak/realms/insight-broker.yaml`](environments/local/keycloak/realms/insight-broker.yaml).
-
-Every IdP registration carries the same two mappers — the tenant pin
-and the upstream-id stamp (a customer with several IdPs pins the same
-tenant on each; an IdP's own tenancy assertions are never consulted):
+Each tenant has its own Keycloak realm (#4455). Declare the tenants in
+the top-level `tenants` value of the env values (#4384): realm name,
+tenant UUID, host, identity providers and first admins. The chart
+renders each realm into the
+`<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
+it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
+when the env has no realm files of its own.
 
 ```yaml
-identityProviderMappers:
-  - name: tenant-id
-    identityProviderAlias: <alias>
-    identityProviderMapper: hardcoded-attribute-idp-mapper
-    config:
-      syncMode: FORCE
-      attribute: tenant_id
-      attribute.value: $(env:INSIGHT_TENANT_ID)
-  - name: idp-sub
-    identityProviderAlias: <alias>
-    identityProviderMapper: oidc-user-attribute-idp-mapper
-    config:
-      syncMode: FORCE
-      claim: <upstream stable id claim, e.g. Entra oid>
-      user.attribute: idp_sub
+tenants:
+  - realm: acme
+    tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+    host: acme.insight.example
+    identityProviders:
+      - alias: entra
+        providerId: oidc
+        idpSubClaim: oid
+        sourceType: ms-entra          # optional: see "Source type of each provider"
+        externalIdClaim: idp_sub
+        config:
+          # from the discovery document of the provider; Keycloak does not resolve them
+          issuer: https://login.microsoftonline.com/<tid>/v2.0
+          authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+          jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+          useJwksUrl: "true"
+          validateSignature: "true"
+          clientId: $(env:ACME_ENTRA_CLIENT_ID)
+          clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+          defaultScope: openid email profile
+    admins:
+      - idp: entra
+        externalId: 3f2a1b4c-0000-4000-8000-000000000000   # the oid of the admin: the idpSubClaim above
 ```
 
-CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py` — a
-contract test, not an audit of deployed realms: it statically checks
-every committed realm file (each registration has exactly one tenant
-pin and an `idp_sub` stamp; no group carries a `tenant_id` attribute)
-and imports the canonical realm into a throwaway Keycloak to assert
-token behavior (fail closed without the pin, pin emitted verbatim as a
-single string, tenant-bearing groups inert).
+The rendered realm of a tenant:
+
+- pins `tenantId` as the `tenant_id` claim on each identity provider,
+  with a `hardcoded-attribute-idp-mapper`, and stamps `idp_sub` from
+  `idpSubClaim`. The tenant never comes from upstream claims. A `github`
+  provider stamps the field `id` of the GitHub profile by default.
+- stamps the alias of the provider as `idp_sub_alias` on each sign-in,
+  so a token pairs `idp_sub` with the provider that wrote it.
+- serves its issuer on the tenant host: the realm attribute
+  `frontendUrl` is `https://<host>` plus the path of `keycloak.hostname`.
+  Keycloak 26 uses it for that realm instead of `KC_HOSTNAME`.
+- lists all its identity providers on the login page. No flow redirects
+  to one default provider.
+- keeps its own users. One e-mail in the providers of two tenants gives
+  two Keycloak users, and the tenant of each user does not change.
+- reads the secret of its `insight-authenticator` client from
+  `clientSecretEnv` (default `INSIGHT_AUTHENTICATOR_CLIENT_SECRET`), so
+  each tenant host can have its own client secret. The authenticator
+  reads the same variable. Add it to `authenticator.extraEnv` with
+  `valueFrom.secretKeyRef`, else the render fails. Other tenants use
+  `authenticator.oidc.clientSecret`.
+- does not link accounts by e-mail. `trustEmail` is `false` unless the
+  provider entry sets it. With `true`, one e-mail in two providers of the
+  tenant becomes one user, and `idp_sub` changes at each sign-in.
+
+The chart refuses `keycloakConfig.tenants` and
+`authenticator.oidc.brokeredIdps`. Move them to `tenants`.
+
+`admins` names the first admins of the tenant. `idp` is the alias of a
+provider of the same tenant. `externalId` is the value of the
+`idpSubClaim` of that provider for the person, because the login is
+looked up by that value. In Entra ID, `sub` and the object ID (`oid`) are
+different values. Quote a numeric value, for example a GitHub user ID.
+The list is not active yet: the chart checks it, and no component reads it.
+
+### Source type of each provider
+
+A tenant with more than one identity provider sets `sourceType` and
+`externalIdClaim` on each provider. The authenticator looks up a login by
+the source type of its tenant and provider alias. The realm stamps the
+alias as the `idp_alias` claim. Then:
+
+- set the two fields on every provider of every tenant, or on none;
+- leave `authenticator.oidc.sourceType` empty;
+- use `resolveBy: external_id`.
+
+A login without an alias, for example a user of the realm itself, is
+refused. Without the fields, every login uses
+`authenticator.oidc.sourceType` and `externalIdClaim`.
+
+An install without `tenants` keeps one realm from the env
+realm files. The Job then sets `INSIGHT_TENANT_ID` from
+`authenticator.oidc.defaultTenantId` for those files. With tenants, the
+Job does not set it.
+
+### One host per tenant
+
+Each tenant signs in on its own host (#4456). With
+`tenants`, the chart gives the authenticator one entry in
+`idp.hosts` for each tenant:
+
+- the issuer `https://<host><path of keycloak.hostname>/realms/<realm>`;
+- the client `insight-authenticator` and the callback
+  `https://<host>/auth/callback`;
+- the tenant UUID.
+
+The authenticator then applies these rules:
+
+1. The Host of `/auth/login` selects the realm. A host that is not in the
+   map gets `403`.
+2. The callback must arrive on the host of the sign-in. Else the sign-in
+   gets no session.
+3. The `tenant_id` of the token must be the tenant of the host. Else the
+   sign-in gets no session, and the audit log records
+   `login_denied_host_binding` with the reason `tenant_mismatch`.
+
+The chart puts the host map and the CSRF origins in the ConfigMap
+`insight-authenticator-hosts`. It renders this ConfigMap in GitOps mode
+too, so `compose-app-secrets.sh` does not write these keys. The map holds
+no secret. A tenant with its own `clientSecretEnv` gets
+`client_secret_env` in its entry. The authenticator reads the client
+secret from that variable:
+
+```yaml
+authenticator:
+  extraEnv:
+    - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+```
+
+The authenticator reads the discovery document of each issuer, so each
+tenant host must resolve inside the cluster too.
+`authenticator.oidc.issuerUrl` and `redirectUri` are not used with
+tenants, and they can be empty. The chart adds `https://<host>` of each tenant
+to the CSRF origins of the authenticator. The authenticator accepts the
+origin of a tenant host only on that host. Tenant hosts share one site, so
+`SameSite` does not stop a page of one tenant that posts to another.
+
+Serve all tenant hosts on the routes and on the TLS listener:
+
+```yaml
+gateway:
+  route:
+    hosts: ["*.insight.example"]
+keycloak:
+  route:
+    hosts: ["*.insight.example"]
+```
+
+The render fails when a tenant host is not a hostname of
+`gateway.route` or `keycloak.route`. A route without hostnames serves all
+hosts. The shared Gateway is not part of the chart. Give its `https`
+listener a certificate for `*.insight.example`, for example a cert-manager
+`Certificate` with that DNS name. A wildcard certificate needs a DNS-01
+issuer. Add a DNS record for `*.insight.example` that points to the
+Gateway.
+
+### Move a one-realm install to tenants
+
+Do these steps in one change. If you skip one, the upgrade hook fails or
+the users lose their accounts.
+
+1. Add the tenant to `tenants` with `realm: insight-broker`.
+   The realm name keeps the Keycloak users, the issuer and the redirect
+   URI that the upstream provider has registered.
+2. Set `host` to the host of the install. The upstream redirect URI
+   `https://<host>/kc/realms/insight-broker/broker/<alias>/endpoint`
+   then does not change.
+3. Keep the alias of each provider.
+4. Set `keycloakConfig.filesLocations: ""` and remove the env realm file.
+   With tenants, the Job does not set `INSIGHT_TENANT_ID`, so a realm
+   file that names it fails the import.
+5. Put each provider secret in `insight-keycloak-config` under the name
+   that its `$(env:...)` placeholder in `config` uses.
+6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
+   authenticator now selects the realm by host and ignores
+   `authenticator.oidc.issuerUrl`.
+
+The rendered realm sets `browserFlow: browser`. A custom browser flow of
+the old realm, for example one that redirects to a default provider, stays
+in Keycloak but is not used.
+
+CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py`. The
+guard does these checks:
+
+1. It checks every committed realm file and the realms the chart renders
+   from `deploy/compose/keycloak/tests/two-tenants.values.yaml`. Each
+   realm declares one UUID tenant in `attributes.insightTenantId`. Each
+   identity provider pins that tenant. No mapper takes the tenant from
+   upstream claims, and no flow redirects to one provider.
+2. It confirms that the check refuses broken realms, for example an
+   identity provider that pins another tenant or no tenant.
+3. It imports the two tenant realms into a throwaway Keycloak with one
+   upstream provider. Then it signs in one e-mail to tenant A, tenant B
+   and tenant A again, and asserts one user per realm with its own tenant.
 
 ## Secret management
 
@@ -367,6 +521,31 @@ Kubernetes Secret manifest (YAML or JSON; kubeseal accepts both).
 Exit non-zero on lookup failure.
 
 Per-service key shapes are in [`system/<svc>/SECRETS.md`](system/).
+
+### AI assist keys
+
+The analytics AI assist is off by default. To turn it on, do these steps:
+
+1. Seal an `insight-ai-assist` Secret with the key `token-encryption-key`.
+   If the install already has an encryption key, use that key.
+   Generate a new key (`openssl rand -base64 32`) only when you turn AI assist on for the first time.
+2. Optional: add the key `api-key` to the same Secret. This is one Anthropic key for the stand.
+3. Add `{ name: insight-ai-assist, enabled: true }` to `secrets.services` in the inventory.
+4. In `environments/<env>/values.yaml`, set `analytics.aiAssist.enabled: true`
+   and `analytics.aiAssist.credentialsSecret: insight-ai-assist`.
+   Set `adminOnly` and `model` there too, if the defaults do not apply.
+
+`scripts/compose-app-secrets.sh` writes `enabled`, `admin_only` and `model`
+into `insight-analytics-config`, with the same defaults as the chart. The
+analytics pod reads the two keys from `insight-ai-assist` by `secretKeyRef`.
+The script stops with an error when the Secret is missing, or when its
+`token-encryption-key` is not base64 of 32 bytes. A change to `enabled`,
+`adminOnly`, `model` or `credentialsSecret` restarts the analytics pods.
+
+Do not replace a `token-encryption-key` that is in use. Analytics then
+cannot read the API keys that people stored, and each person must paste
+theirs again. Do not put `tokenEncryptionKey` or
+`apiKey` in `values.yaml`. The script stops with an error when it finds them there.
 
 ### Sealed-secret templates in this directory
 

@@ -1,11 +1,11 @@
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Polygon, Radar, RadarChart as RechartsRadarChart, useChartHeight, useChartWidth, usePlotArea, type Coordinate } from 'recharts';
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@gears-frontx/ui-kit';
-import type { PickedMark, RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
+import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import { formatValue, nonFiniteProblemOf, textOf } from '../format';
-import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { RadarData, RadarRender } from '../types';
-import { PALETTE, legendOf } from './legend';
+import { legendOf, seriesColor } from './legend';
 import { ChartShell } from './ChartShell';
 import { PlotTooltipContent } from './tooltip';
 import { FILL, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
@@ -17,8 +17,7 @@ import styles from '../widgets.module.css';
 /** The bounds the widget checks itself, as the data type cannot count the distinct axes and series of the long format. */
 const MIN_AXES = 3;
 const MAX_AXES = 12;
-// One series per --chart-N token, the first five steps of the palette: polygons overlap by design, so no two series may
-// share a colour.
+// Five series at most: polygons overlap by design, so more would hide each other.
 const MAX_SERIES = 5;
 
 // The area of a series, over its stroke of the same tone, when `fill` keeps it.
@@ -34,11 +33,10 @@ const CHART_MARGIN = 5;
 const TICK_SIZE = 8;
 // A label above or under the circle ends one tick text line out of its vertex, its box starting 5 px out.
 const LABEL_REACH = 5 + TICK_TEXT_HEIGHT;
-// The kit legend pads its entries 12 px on the side that faces the plot; a label above or under the circle may reach
-// into that padding. The 12 px is the padding measured in the browser for the pinned ui-kit 0.5.0
-// (widgets/package.json), not a spacing the kit promises: a change of the kit's legend spacing must measure it again.
+// The legend padding the kit applies on the side that faces the plot; a label above or under the circle may reach
+// into that padding. It is not a spacing the kit promises: re-check it on a kit change.
 // Beside the circle it may not, on purpose: the label's width there is a coarse per-character estimate, and the
-// browser measure shows a side legend counted from the chart centre to the plot edge with no padding.
+// side legend is counted from the chart centre to the plot edge with no padding.
 const LEGEND_PADDING = 12;
 // The room a label keeps clear of an edge or a legend.
 const FIT_MARGIN = 2;
@@ -141,19 +139,15 @@ export function RadarChart({
   texts = DEFAULT_WIDGET_TEXTS,
   label: labelProp,
   container,
-  pick: sendPick,
 }: {
   payload: RenderWidgetPayload<RadarRender, RadarData>;
   locale?: string;
   texts?: WidgetTexts;
   label?: string;
   container?: HTMLElement | ShadowRoot | null;
-  /** Sends a picked mark to the host; used only when `drill_down` is `host`. */
-  pick?: (mark: PickedMark) => void;
 }) {
   const { render, data, value_format } = payload;
-  const pick = render.drill_down === 'host' ? sendPick : undefined;
-  const label = labelProp ?? payload.title ?? texts.chart;
+  const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   const [measure, { width, height }] = useElementSize();
   if (!data) return <WidgetCannotBeShown texts={texts} problem="radar_chart: no data" />;
   const nonFinite = nonFiniteProblemOf('radar_chart', payload);
@@ -173,7 +167,7 @@ export function RadarChart({
   const byAxis = new Map(rows.map((row) => [row.axis, row]));
   for (const point of data.points) byAxis.get(point.axis)![`s${names.findIndex((name) => name === point.series)}`] = point.value;
 
-  const config: ChartConfig = Object.fromEntries(names.map((name, index) => [`s${index}`, { label: name ?? texts.columns.series, color: PALETTE[index % PALETTE.length] }]));
+  const config: ChartConfig = Object.fromEntries(names.map((name, index) => [`s${index}`, { label: name ?? texts.columns.series, color: seriesColor(index) }]));
   const table: ValuesTable = {
     columns: [texts.radar.axis, ...names.map((name) => name ?? texts.columns.series)],
     rows: rows.map(({ axis, ...values }) => [axis, ...names.map((_, index) => values[`s${index}`] ?? null)]),
@@ -190,7 +184,6 @@ export function RadarChart({
     <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
       <ChartShell
         drillDown={render.drill_down === true}
-        pick={pick}
         laidOut={isLaidOut({ width, height })}
         table={table}
         label={texts.dataOf(label)}

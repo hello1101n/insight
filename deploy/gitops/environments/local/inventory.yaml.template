@@ -78,3 +78,5 @@ secrets:
     # config-cli login + realm placeholder values (ADR-0003 broker realms).
     # Off until keycloakConfig.enabled=true in the umbrella values.
     - { name: insight-keycloak-config,           enabled: false }
+    # AI assist keys. Off until analytics.aiAssist.enabled=true in the env values.
+    - { name: insight-ai-assist,                 enabled: false }

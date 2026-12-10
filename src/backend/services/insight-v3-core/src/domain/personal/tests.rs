@@ -146,6 +146,19 @@ fn settings_need_an_aggregated_number() {
 }
 
 #[test]
+fn a_personal_value_cannot_read_the_last_value() {
+    let declaration = reviews();
+    let last = per_reviewer(
+        &json!({ "field": "comments", "type": "int", "agg": "last", "as_name": "latest" }),
+    );
+
+    assert_eq!(
+        settings("reviewer", "latest").check(&last, Some(&declaration)),
+        Err(SettingsError::LastValue("latest".to_owned()))
+    );
+}
+
+#[test]
 fn a_ratio_field_is_calculation_ratio() {
     let ratio = |percent: bool| {
         query(json!({
@@ -217,6 +230,18 @@ fn each_aggregate_is_its_own_calculation() {
             "{agg}"
         );
     }
+}
+
+#[test]
+fn a_percentile_is_its_own_calculation() {
+    let metric = per_reviewer(&json!({
+        "field": "comments", "type": "int", "agg": "percentile", "p": 0.5, "as_name": "comments"
+    }));
+
+    assert_eq!(
+        settings("reviewer", "comments").check(&metric, Some(&reviews())),
+        Ok(Calculation::Percentile)
+    );
 }
 
 #[test]

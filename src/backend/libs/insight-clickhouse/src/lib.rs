@@ -4,12 +4,13 @@ mod coordination;
 pub mod ddl;
 pub mod error;
 pub mod missing_relation;
+mod probe;
 pub mod scope;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod topology;
 
-pub use config::Config;
+pub use config::{Config, QueryBounds};
 pub use consistency::ReplicaNotInQuorum;
 pub use coordination::{DDL_TASK_TIMEOUT, InactiveReplicasPending, Unfinished};
 pub use ddl::{Ddl, TableSpec};
@@ -17,6 +18,8 @@ pub use error::Error;
 pub use missing_relation::MissingRelation;
 pub use scope::{Scoped, ScopedQuery, check_scoped_read};
 pub use topology::Topology;
+
+use std::num::NonZeroU64;
 
 use clickhouse::Client as ChClient;
 use toolkit_security::SecurityContext;
@@ -81,6 +84,17 @@ impl Client {
             q = q.with_setting("max_memory_usage", max_memory_bytes.to_string());
         }
         q
+    }
+
+    /// Returns an unscoped read of system tables for a background poll. It
+    /// fails when a replica it names is unreachable, and the server stops it
+    /// after `limit_secs`. Wait on it for longer than `limit_secs`.
+    pub fn system_probe(&self, sql: &str, limit_secs: NonZeroU64) -> clickhouse::query::Query {
+        let mut query = self.system_query(sql);
+        for (name, value) in probe::settings(limit_secs) {
+            query = query.with_setting(name, value);
+        }
+        query
     }
 
     /// Returns an unscoped query whose answer includes every row a
@@ -250,7 +264,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn new_applies_auth_credentials() {
@@ -268,38 +281,6 @@ mod tests {
         let client = Client::new(Config::new("http://ch:8123", "insight"));
         assert!(client.config().user.is_none());
         assert!(client.config().password.is_none());
-    }
-
-    #[test]
-    fn query_with_timeout_builds_a_handle() {
-        let client = Client::new(Config::new("http://localhost:8123", "insight"));
-        let _q = client.system_query("SELECT 1");
-    }
-
-    #[test]
-    fn query_without_timeout_skips_the_option() {
-        let client =
-            Client::new(Config::new("http://localhost:8123", "insight").without_query_timeout());
-        let _q = client.system_query("SELECT 1");
-    }
-
-    #[test]
-    fn query_honours_a_custom_timeout() {
-        let client = Client::new(
-            Config::new("http://localhost:8123", "insight")
-                .with_query_timeout(Duration::from_secs(5)),
-        );
-        let _q = client.system_query("SELECT 1");
-    }
-
-    #[test]
-    fn query_applies_thread_and_memory_bounds() {
-        let client = Client::new(
-            Config::new("http://localhost:8123", "insight")
-                .with_query_max_threads(4)
-                .with_query_max_memory_bytes(1_610_612_736),
-        );
-        let _q = client.system_query("SELECT 1");
     }
 
     #[test]
@@ -475,6 +456,83 @@ mod tests {
             received[0].pair("log_comment"),
             Some("insight:sync=example:stage=example")
         );
+        Ok(())
+    }
+
+    async fn bounds_sent(
+        config: impl FnOnce(&str) -> Config,
+    ) -> Result<[Option<String>; 3], Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::start().await?;
+        let client = Client::new(config(capture.url()));
+
+        client
+            .system_query("SELECT id FROM t")
+            .fetch_all::<IdRow>()
+            .await?;
+
+        let received = capture.received();
+        let [query] = received.as_slice() else {
+            return Err(format!("expected one request, got {}", received.len()).into());
+        };
+        Ok(["max_execution_time", "max_threads", "max_memory_usage"]
+            .map(|name| query.pair(name).map(str::to_owned)))
+    }
+
+    #[tokio::test]
+    async fn every_query_carries_the_default_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let sent = bounds_sent(|url| Config::new(url, "insight")).await?;
+
+        assert_eq!(
+            sent,
+            [Some("30"), Some("4"), Some("1610612736")].map(|v| v.map(str::to_owned))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn every_query_carries_the_configured_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let bounds: QueryBounds = serde_json::from_value(serde_json::json!({
+            "timeout_secs": 300,
+            "max_threads": 2,
+            "max_memory_bytes": 1_073_741_824_u64,
+        }))?;
+
+        let sent = bounds_sent(|url| Config::new(url, "insight").with_query_bounds(bounds)).await?;
+
+        assert_eq!(
+            sent,
+            [Some("300"), Some("2"), Some("1073741824")].map(|v| v.map(str::to_owned))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_profile_bounded_client_sends_no_setting() -> Result<(), Box<dyn std::error::Error>> {
+        let sent = bounds_sent(|url| Config::new(url, "insight").without_query_bounds()).await?;
+
+        assert_eq!(sent, [None, None, None]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_probe_stops_at_its_own_limit_and_fails_without_a_replica()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let capture = test_support::Capture::start().await?;
+        let client = Client::new(Config::new(capture.url(), "insight"));
+
+        client
+            .system_probe("SELECT id FROM t", NonZeroU64::MIN)
+            .fetch_all::<IdRow>()
+            .await?;
+
+        let received = capture.received();
+        let [probe] = received.as_slice() else {
+            return Err(format!("expected one request, got {}", received.len()).into());
+        };
+        assert_eq!(probe.pair("max_execution_time"), Some("1"));
+        assert_eq!(probe.pair("skip_unavailable_shards"), Some("0"));
+        assert_eq!(probe.pair("max_threads"), Some("4"));
+        assert_eq!(probe.pair("max_memory_usage"), Some("1610612736"));
         Ok(())
     }
 

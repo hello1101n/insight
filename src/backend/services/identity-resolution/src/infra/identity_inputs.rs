@@ -5,12 +5,14 @@ use clickhouse::Row;
 use insight_clickhouse::{Client, Config};
 use sea_orm::prelude::DateTime;
 use serde::Deserialize;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 const READ_TIMEOUT: Duration = Duration::from_mins(5);
 
 use crate::domain::seed::IdentityInputRow;
 use crate::domain::seed_service::IdentityInputsReader;
+use crate::infra::db::tenant_scope::tenant_of;
 
 /// `toString` of a `Nullable` column stays `Nullable`, which the strict decoder rejects
 /// against a `String` field, hence `ifNull`. Aliases differ from the column names: a
@@ -60,26 +62,29 @@ impl ClickHouseIdentityInputsReader {
     }
 
     #[must_use]
-    pub fn connect(url: &str, database: &str, user: &str, password: &str) -> Self {
-        let mut config = Config::new(url, database).with_query_timeout(READ_TIMEOUT);
-        if !user.is_empty() {
-            config = config.with_auth(user, password);
-        }
-        Self::new(super::tag_seed_queries(Client::new(config)))
+    pub fn connect(config: Config) -> Self {
+        let client = Client::new(config.with_query_timeout(READ_TIMEOUT));
+        Self::new(super::tag_seed_queries(client))
     }
 }
 
 #[async_trait]
 impl IdentityInputsReader for ClickHouseIdentityInputsReader {
-    async fn stream(&self, tenant_id: Uuid) -> anyhow::Result<Vec<IdentityInputRow>> {
-        let rows: Vec<InputRow> = self
-            .client
-            .system_query(STREAM_SQL)
-            .bind(tenant_id.to_string())
-            .fetch_all()
-            .await?;
+    async fn stream(&self, ctx: &SecurityContext) -> anyhow::Result<Vec<IdentityInputRow>> {
+        let tenant_id = tenant_of(ctx)?;
+        let mut query = self.client.system_query(STREAM_SQL);
+        if let Some(bytes) = external_sort_bytes(self.client.config()) {
+            query = query.with_setting("max_bytes_before_external_sort", bytes.to_string());
+        }
+        let rows: Vec<InputRow> = query.bind(tenant_id.to_string()).fetch_all().await?;
         rows.into_iter().map(map_row).collect()
     }
+}
+
+/// The seed sorts every row of a tenant in one query. Past half of the memory
+/// cap the sort spills to disk, so a large tenant does not hit the cap.
+fn external_sort_bytes(config: &Config) -> Option<u64> {
+    config.query_max_memory_bytes.map(|cap| cap / 2)
 }
 
 fn map_row(r: InputRow) -> anyhow::Result<IdentityInputRow> {
@@ -111,7 +116,30 @@ fn parse_ch_datetime(s: &str) -> anyhow::Result<DateTime> {
 
 #[cfg(test)]
 mod tests {
+    use insight_clickhouse::test_support::Capture;
+
     use super::*;
+
+    #[tokio::test]
+    async fn the_seed_sort_spills_to_disk_before_the_memory_cap() -> anyhow::Result<()> {
+        let capture = Capture::start().await?;
+        let reader =
+            ClickHouseIdentityInputsReader::connect(Config::new(capture.url(), "identity"));
+        let ctx = crate::domain::job_context::job_ctx(Uuid::now_v7())?;
+
+        reader.stream(&ctx).await?;
+
+        let received = capture.received();
+        let [query] = received.as_slice() else {
+            anyhow::bail!("expected one request, got {}", received.len());
+        };
+        assert_eq!(query.pair("max_memory_usage"), Some("1610612736"));
+        assert_eq!(
+            query.pair("max_bytes_before_external_sort"),
+            Some("805306368")
+        );
+        Ok(())
+    }
 
     #[test]
     fn stream_sql_reads_one_tenant() {

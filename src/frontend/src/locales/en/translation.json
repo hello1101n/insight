@@ -690,6 +690,79 @@
     "sent": "Thanks — your feedback was sent.",
     "failed": "Could not send your feedback. Try again."
   },
+  "api_tokens": {
+    "title": "API tokens",
+    "subtitle": "Personal tokens for scripts, notebooks and agents. A token acts as you. Today a token opens the SQL API only.",
+    "create_token": "Create token",
+    "list": {
+      "load_failed": "Tokens could not be loaded",
+      "load_more": "Load more",
+      "empty_title": "No tokens to show",
+      "empty_description": "Create a token to call the SQL API from a script or an agent. You can create as many tokens as you need, each with its own name.",
+      "name": "Name",
+      "token": "Token",
+      "status": "Status",
+      "expires": "Expires",
+      "actions": "Actions",
+      "actions_named": "Actions for {{label}}",
+      "created_on": "Created {{date}}",
+      "revoke": "Revoke token…"
+    },
+    "status": {
+      "active": "Active",
+      "expiring": "Expires in {{count}} d",
+      "expired": "Expired"
+    },
+    "reason": {
+      "no_longer_needed": "No longer needed",
+      "superseded": "Replaced by a new token",
+      "key_compromise": "Token leaked or compromised"
+    },
+    "revoke": {
+      "title": "Revoke “{{label}}”?",
+      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 30 seconds. You cannot undo this.",
+      "reason": "Reason",
+      "reason_placeholder": "Choose a reason",
+      "confirm": "Revoke",
+      "cancel": "Cancel",
+      "failed": "The token could not be revoked"
+    },
+    "create": {
+      "title": "Create an API token",
+      "description": "The token belongs to you and acts with your access. You see the token one time, immediately after you create it.",
+      "name": "Name",
+      "name_placeholder": "e.g. Laptop — weekly report script",
+      "name_hint": "Say where the token lives. Then you can find it later and revoke it.",
+      "expires": "Expires",
+      "expires_placeholder": "Choose a lifetime",
+      "expires_hint": "Required. The longest lifetime is one year.",
+      "expires_on": "The token stops working on {{date}}.",
+      "lifetime_7": "7 days",
+      "lifetime_30": "30 days",
+      "lifetime_90": "90 days",
+      "lifetime_180": "180 days",
+      "lifetime_365": "1 year (maximum)",
+      "lifetime_custom": "Custom date…",
+      "custom_date": "Expiry date",
+      "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
+      "scope_title": "What the token can do",
+      "scope_body": "The token calls <code>POST /api/sql/query</code> as you, with the same SQL access as the instance token. It cannot open the portal or manage tokens. Whoever holds the token acts as you.",
+      "failed": "The token could not be created",
+      "cancel": "Cancel",
+      "submit": "Create token"
+    },
+    "shown": {
+      "title": "Copy your new token",
+      "description": "“{{label}}” works until {{date}}.",
+      "once_title": "You see this token only once",
+      "once_body": "Insight keeps only a hash of the token. If you lose the token, revoke it and create a new one.",
+      "token": "New token",
+      "try_it": "Try it",
+      "copy_failed": "The browser blocked the clipboard. Select the token and copy it by hand.",
+      "done": "Done",
+      "copy_and_close": "Copy to clipboard and close"
+    }
+  },
   "worth_a_look": {
     "title": "Worth a look",
     "overview_title": "Overview · Worth a look",
@@ -771,6 +844,7 @@
       "identities": "Identities · roles & taxonomy",
       "access": "Access",
       "group_mgmt": "Group management",
+      "api_tokens": "API tokens",
       "ingestion": "Ingestion",
       "ai_assistant": "AI assistant config",
       "platform_usage": "Platform usage",
@@ -895,7 +969,24 @@
     "no_longer_configured": "no longer configured",
     "never_synced": "never synced",
     "so_far": "{{duration}} so far",
+    "actions": {
+      "column": "Actions",
+      "start": "Sync now",
+      "starting": "Starting…",
+      "cancel": "Cancel sync",
+      "confirm_start": "Start sync now?",
+      "confirm_cancel": "Cancel this sync?",
+      "start_description": "Start a sync outside the schedule for {{connector}} / {{source}}.",
+      "cancel_description": "Stop the current sync for {{connector}} / {{source}}.",
+      "changed": "The connection or run state changed. Close this dialog and check the row.",
+      "resume_to_start": "Resume the schedule to start a sync.",
+      "unavailable": "This connection is unavailable for sync.",
+      "start_failed": "Could not start the sync.",
+      "cancel_failed": "Could not cancel the sync."
+    },
     "runs": {
+      "cancelling": "Cancelling",
+      "coalesced": "Skipped",
       "running": "Running",
       "running_step": "{{step}} · Running",
       "queued": "Queued",
@@ -945,6 +1036,7 @@
         "clickhouse_server_memory_pressure": "ClickHouse ran out of available server memory",
         "workflow_not_found": "The sync record could not be found",
         "wait_timeout": "Waited over 6 hours",
+        "airbyte_cancellation_timeout": "Airbyte did not confirm cancellation within 10 minutes",
         "unknown_identifier": "A calculation refers to an unknown field",
         "query_error": "A calculation could not be completed"
       },
@@ -1067,6 +1159,7 @@
     "no_next_run": "No next run: the recorded expressions never run.",
     "empty_never_read": "No connector has been recorded yet. This page reports what has been read from the data mover, and nothing has been read.",
     "empty_recorded": "The data mover was read and reported no connector. Nothing here says a connector is missing — only that none was recorded.",
+    "empty_tenant": "No connectors are available.",
     "history": {
       "succeeded_share": "{{percent}}% succeeded",
       "succeeded_counts": "{{succeeded}} of {{total}} finished syncs succeeded, {{failed}} failed",
@@ -1230,6 +1323,7 @@
     "people_count": "{{count}} people",
     "exit_compare": "Exit compare",
     "about_metric": "About {{label}}",
+    "metric_how": "How it is calculated",
     "shared_by": "Shared by {{name}}, {{date}}",
     "direction": {
       "higher_is_better": "Higher is better",
@@ -1273,6 +1367,7 @@
     "org_relative": "org-relative · {{period}}",
     "of_100": "of 100",
     "person_title": "Work profile · {{name}}",
+    "open_records": "Records behind {{label}}",
     "rank_column": "Rank",
     "loading": "Loading scores.",
     "load_failed": "The scores could not be loaded.",

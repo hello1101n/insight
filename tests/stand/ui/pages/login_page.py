@@ -6,7 +6,7 @@ from urllib.parse import urljoin
 
 from playwright.sync_api import APIResponse, Locator, Page
 
-from ..login import password_form_url
+from ..login import TOKEN_LOGIN_PATH, password_form_url
 
 
 class LoginPage:
@@ -33,3 +33,17 @@ class LoginPage:
     def open_password_form(self, location: str, base_url: str) -> None:
         target = password_form_url(urljoin(base_url, location))
         self.page.goto(target, wait_until="domcontentloaded")
+
+    def sign_in_with_token(self, token: str) -> APIResponse:
+        """Set the session cookie in this browser context; no IdP page opens."""
+        return self.page.request.post(
+            TOKEN_LOGIN_PATH, headers={"Authorization": f"Bearer {token}"}, max_redirects=0
+        )
+
+    def session_person_id(self) -> str:
+        """The person the session cookie of this browser context belongs to."""
+        response = self.page.request.get("/auth/me")
+        assert response.status == 200, (
+            f"/auth/me must answer a fresh session, got {response.status}"
+        )
+        return str(response.json()["user"])

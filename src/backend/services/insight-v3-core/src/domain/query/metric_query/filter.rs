@@ -1,17 +1,20 @@
-use serde::Deserialize;
+use serde::ser::SerializeSeq as _;
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::MetricQueryError;
 use super::field::{FieldType, Source};
 use super::over::Over;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
-use crate::domain::kinds::dataset::read::Form;
+use crate::domain::kinds::dataset::read::{Form, lenient_datetime};
 
-const MAX_IN_VALUES: usize = 100;
+const MAX_LISTED_VALUES: usize = 1000;
 
-fn placeholder(declared: DeclaredType) -> &'static str {
+fn placeholder(declared: DeclaredType) -> String {
     match declared {
-        DeclaredType::Datetime => "parseDateTime64BestEffortOrNull(?, 3, 'UTC')",
-        DeclaredType::String | DeclaredType::Int | DeclaredType::Float | DeclaredType::Bool => "?",
+        DeclaredType::Datetime => lenient_datetime("?"),
+        DeclaredType::String | DeclaredType::Int | DeclaredType::Float | DeclaredType::Bool => {
+            "?".to_owned()
+        }
     }
 }
 
@@ -51,106 +54,110 @@ impl Filter {
         &self,
         over: Option<Over<'_>>,
         qualifier: Option<&str>,
-    ) -> Result<(String, Vec<FilterBind>), MetricQueryError> {
+    ) -> Result<(String, FilterBind), MetricQueryError> {
         if let Some(over) = over {
-            let read = over.read_as(self.declared.as_deref(), "a filter", qualifier, Form::Raw)?;
+            let read = over.read_as(
+                self.declared.as_deref(),
+                "a filter",
+                qualifier,
+                Form::Recorded,
+            )?;
             let declared = over.type_of(self.declared.as_deref(), "a filter")?;
             let named = self.declared.as_deref().unwrap_or("a filter");
-            let bound = self
-                .operands(named)?
-                .iter()
-                .map(|value| declared_bind(value, declared, named))
-                .collect::<Result<Vec<_>, _>>()?;
+            let bound = self.declared_bind(declared, named)?;
 
-            return Ok((
-                self.comparison(&read, placeholder(declared), bound.len()),
-                bound,
-            ));
+            return Ok((self.compare(&read, &placeholder(declared)), bound));
         }
 
         let source = self.source()?;
         let read = source.sql(self.r#type, qualifier)?;
-        let bound = self
-            .operands(source.name())?
-            .iter()
-            .map(|value| self.bind_value(value, source))
-            .collect::<Result<Vec<_>, _>>()?;
+        let bound = self.bind(source)?;
 
-        Ok((self.comparison(&read, "?", bound.len()), bound))
+        Ok((self.compare(&read, "?"), bound))
     }
 
-    fn operands(&self, named: &str) -> Result<&[serde_json::Value], MetricQueryError> {
-        match self.op {
-            FilterOp::In => match self.value.as_array() {
-                Some(list) if !list.is_empty() && list.len() <= MAX_IN_VALUES => Ok(list),
-                Some(_) | None => Err(MetricQueryError::FilterValue(named.to_owned())),
-            },
-            FilterOp::Eq
-            | FilterOp::Ne
-            | FilterOp::Gt
-            | FilterOp::Gte
-            | FilterOp::Lt
-            | FilterOp::Lte => Ok(std::slice::from_ref(&self.value)),
-        }
+    pub(super) fn compare(&self, read: &str, placeholder: &str) -> String {
+        let operator = match self.op {
+            // INVARIANT: ClickHouse converts each listed value to the type of `read` and drops
+            // a value it cannot hold exactly, so a list of one value keeps the rows of `eq`.
+            FilterOp::In => "IN",
+            FilterOp::Eq => "=",
+            FilterOp::Ne => "!=",
+            FilterOp::Gt => ">",
+            FilterOp::Gte => ">=",
+            FilterOp::Lt => "<",
+            FilterOp::Lte => "<=",
+        };
+
+        format!("{read} {operator} {placeholder}")
     }
 
-    fn comparison(&self, read: &str, placeholder: &str, operands: usize) -> String {
-        let operator = self.op.sql();
-
-        match self.op {
-            FilterOp::In => {
-                let list = vec![placeholder; operands].join(", ");
-                format!("{read} {operator} ({list})")
-            }
-            FilterOp::Eq
-            | FilterOp::Ne
-            | FilterOp::Gt
-            | FilterOp::Gte
-            | FilterOp::Lt
-            | FilterOp::Lte => format!("{read} {operator} {placeholder}"),
-        }
-    }
-
-    pub(super) fn bind_scalar(&self, source: Source<'_>) -> Result<FilterBind, MetricQueryError> {
-        match self.op {
-            FilterOp::In => Err(MetricQueryError::FilterValue(source.name().to_owned())),
-            FilterOp::Eq
-            | FilterOp::Ne
-            | FilterOp::Gt
-            | FilterOp::Gte
-            | FilterOp::Lt
-            | FilterOp::Lte => self.bind_value(&self.value, source),
-        }
-    }
-
-    fn bind_value(
+    fn declared_bind(
         &self,
-        value: &serde_json::Value,
-        source: Source<'_>,
+        declared: DeclaredType,
+        named: &str,
     ) -> Result<FilterBind, MetricQueryError> {
-        match self.r#type {
-            FieldType::String => value.as_str().map(|v| FilterBind::Str(v.to_owned())),
-            FieldType::Int => value.as_i64().map(FilterBind::Int),
-            FieldType::Float => value.as_f64().map(FilterBind::Float),
+        let refused = || MetricQueryError::FilterValue(named.to_owned());
+        let listed = self.op == FilterOp::In;
+        let read = match declared {
+            DeclaredType::String => Read::Str,
+            DeclaredType::Int => Read::Int,
+            DeclaredType::Float => Read::Float,
+            DeclaredType::Datetime if !listed => Read::Str,
+            DeclaredType::Bool if !listed => {
+                return self
+                    .value
+                    .as_bool()
+                    .map(FilterBind::Bool)
+                    .ok_or_else(refused);
+            }
+            DeclaredType::Datetime | DeclaredType::Bool => return Err(refused()),
+        };
+
+        self.bound(read).ok_or_else(refused)
+    }
+
+    pub(super) fn bind(&self, source: Source<'_>) -> Result<FilterBind, MetricQueryError> {
+        let read = match self.r#type {
+            FieldType::String => Read::Str,
+            FieldType::Int => Read::Int,
+            FieldType::Float => Read::Float,
+        };
+
+        self.bound(read)
+            .ok_or_else(|| MetricQueryError::FilterValue(source.name().to_owned()))
+    }
+
+    fn bound(&self, read: Read) -> Option<FilterBind> {
+        if self.op != FilterOp::In {
+            return read.one(&self.value);
         }
-        .ok_or_else(|| MetricQueryError::FilterValue(source.name().to_owned()))
+
+        let listed = self.value.as_array()?;
+        if listed.is_empty() || listed.len() > MAX_LISTED_VALUES {
+            return None;
+        }
+        let values: Option<Vec<FilterBind>> = listed.iter().map(|value| read.one(value)).collect();
+
+        values.map(FilterBind::List)
     }
 }
 
-fn declared_bind(
-    value: &serde_json::Value,
-    declared: DeclaredType,
-    named: &str,
-) -> Result<FilterBind, MetricQueryError> {
-    match declared {
-        DeclaredType::String | DeclaredType::Datetime => {
-            value.as_str().map(|v| FilterBind::Str(v.to_owned()))
+#[derive(Debug, Clone, Copy)]
+enum Read {
+    Str,
+    Int,
+    Float,
+}
+
+impl Read {
+    fn one(self, value: &serde_json::Value) -> Option<FilterBind> {
+        match self {
+            Self::Str => value.as_str().map(|v| FilterBind::Str(v.to_owned())),
+            Self::Int => value.as_i64().map(FilterBind::Int),
+            Self::Float => value.as_f64().map(FilterBind::Float),
         }
-        DeclaredType::Int => value.as_i64().map(FilterBind::Int),
-        DeclaredType::Float => value.as_f64().map(FilterBind::Float),
-        DeclaredType::Bool => value.as_bool().map(FilterBind::Bool),
     }
-    .ok_or_else(|| MetricQueryError::FilterValue(named.to_owned()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -165,26 +172,13 @@ pub(super) enum FilterOp {
     In,
 }
 
-impl FilterOp {
-    pub(super) fn sql(self) -> &'static str {
-        match self {
-            Self::Eq => "=",
-            Self::Ne => "!=",
-            Self::Gt => ">",
-            Self::Gte => ">=",
-            Self::Lt => "<",
-            Self::Lte => "<=",
-            Self::In => "IN",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) enum FilterBind {
     Str(String),
     Int(i64),
     Float(f64),
     Bool(bool),
+    List(Vec<FilterBind>),
 }
 
 impl FilterBind {
@@ -195,6 +189,10 @@ impl FilterBind {
             Self::Int(value) => value.to_string(),
             Self::Float(value) => value.to_string(),
             Self::Bool(value) => value.to_string(),
+            Self::List(values) => {
+                let shown: Vec<String> = values.iter().map(Self::as_display_string).collect();
+                format!("[{}]", shown.join(", "))
+            }
         }
     }
 
@@ -204,7 +202,27 @@ impl FilterBind {
             Self::Int(value) => query.bind(value),
             Self::Float(value) => query.bind(value),
             Self::Bool(value) => query.bind(u8::from(*value)),
+            Self::List(values) => query.bind(Listed(values)),
         }
+    }
+}
+
+// INVARIANT: the driver writes a sequence as an array literal, which `IN` reads.
+struct Listed<'a>(&'a [FilterBind]);
+
+impl Serialize for Listed<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+        for value in self.0 {
+            match value {
+                FilterBind::Str(text) => sequence.serialize_element(text)?,
+                FilterBind::Int(whole) => sequence.serialize_element(whole)?,
+                FilterBind::Float(number) => sequence.serialize_element(number)?,
+                FilterBind::Bool(flag) => sequence.serialize_element(&u8::from(*flag))?,
+                FilterBind::List(inner) => sequence.serialize_element(&Listed(inner))?,
+            }
+        }
+        sequence.end()
     }
 }
 

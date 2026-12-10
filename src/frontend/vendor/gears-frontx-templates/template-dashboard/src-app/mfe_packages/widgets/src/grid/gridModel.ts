@@ -38,6 +38,7 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-kinds
   for (const column of render.columns) {
     if (column.tones !== undefined && column.kind !== 'badge') return `grid: column ${column.key} has tones but is not a badge column`;
+    if (column.above_one !== undefined && column.kind !== 'progress') return `grid: column ${column.key} has above_one but is not a progress column`;
     if (column.kind === 'sparkline' && column.sortable === true) return `grid: sparkline column ${column.key} is marked sortable`;
   }
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-kinds
@@ -48,13 +49,14 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-positions
 
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-total-rows
+  if (typeof data.total_rows === 'number' && !Number.isInteger(data.total_rows)) return 'grid: total_rows is not a whole number';
   if (typeof data.total_rows === 'number' && data.total_rows < data.rows.length) return 'grid: total_rows is below the number of rows';
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-total-rows
 
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-grid-checks:p2:inst-wc-grid-values
   for (let row = 0; row < data.rows.length; row++) {
     for (let index = 0; index < keys.length; index++) {
-      const problem = valueProblemOf(render.columns[index].kind ?? 'text', data.rows[row][index]);
+      const problem = valueProblemOf(render.columns[index], data.rows[row][index]);
       if (problem) return `grid: row ${row} column ${keys[index]} ${problem}`;
     }
   }
@@ -63,32 +65,33 @@ export function checkGrid(render: GridRender, data: GridData): string | null {
 }
 
 /** Why a value does not fit its column's kind, or null; the text never names the value, which is delivered data. */
-function valueProblemOf(kind: NonNullable<GridColumn['kind']>, value: GridValue): string | null {
+function valueProblemOf({ kind = 'text', above_one }: GridColumn, value: GridValue): string | null {
   if (value === null) return null;
   if (kind === 'sparkline') return Array.isArray(value) ? null : 'holds a value that is not a list';
   if (Array.isArray(value)) return 'holds a list outside a sparkline column';
   if (kind !== 'progress') return null;
   if (typeof value !== 'number') return 'holds a progress value that is not a number';
   // Written as the range it must be in, so NaN, which compares false, fails it too.
+  if (above_one === 'full') return value >= 0 ? null : 'holds a progress value below 0';
   return value >= 0 && value <= 1 ? null : 'holds a progress value outside 0 to 1';
 }
 
 /** Whether a header click sorts by the column: a sparkline column never sorts, any other unless `sortable` is false. */
 export const isSortable = (column: GridColumn) => column.kind !== 'sparkline' && column.sortable !== false;
 
-/** The format of a column's numbers: the column's own `value_format`, or the widget's when the column has none. */
-export const formatOf = (column: GridColumn, widgetFormat: ValueFormat | undefined): ValueFormat | undefined => column.value_format ?? widgetFormat;
+/** The value format of a column: its own `value_format`, or the widget's for a column without one. */
+export const valueFormatOf = (column: GridColumn, widgetFormat: ValueFormat | undefined): ValueFormat | undefined => column.value_format ?? widgetFormat;
 
 /**
- * The text a cell shows, which the search matches: a link's text, the text of a value shown as text, a number formatted
- * by the column's notation and its format (`formatOf`), a progress value as its percent (neither format applies), a
- * string as it is; a sparkline shows none.
+ * The text a cell shows, which the search matches: a link's text, the text of a value shown as text, a number
+ * formatted by the column's value format (its own, or the widget's) and its notation, a progress value as its percent
+ * (neither format applies), a string as it is; a sparkline shows none.
  */
 export function shownTextOf(value: GridValue, column: GridColumn, valueFormat: ValueFormat | undefined, locale: string): string {
   if (column.kind === 'sparkline') return '';
   if (column.kind === 'progress') return typeof value === 'number' ? formatValue(value, { value_type: 'percent' }, locale) : '';
   if (isLink(value) || isTextValue(value)) return value.text;
-  if (typeof value === 'number') return formatValue(value, formatOf(column, valueFormat), locale, column.format?.notation);
+  if (typeof value === 'number') return formatValue(value, valueFormatOf(column, valueFormat), locale, column.format?.notation);
   return typeof value === 'string' ? value : '';
 }
 

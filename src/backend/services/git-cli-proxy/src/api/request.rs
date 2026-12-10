@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 
 use crate::engine::key::CacheKey;
 use crate::engine::page::PageToken;
+use crate::engine::read::commits::SHA256_HEX_LEN;
 use crate::engine::runner::GitCredentials;
 use crate::engine::url::{CloneUrl, CloneUrlError, CloneUrlPolicy};
 
@@ -23,7 +24,7 @@ const MAX_PATCH_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_PATCH_BYTES: usize = 1024 * 1024;
 
 const MIN_SHA_PREFIX: usize = 7;
-const MAX_SHA_PREFIX: usize = 64;
+const MAX_SHA_PREFIX: usize = SHA256_HEX_LEN;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaFilter {
@@ -50,12 +51,6 @@ impl ShaFilter {
             }
         }
         Ok(Self { prefixes })
-    }
-
-    #[must_use]
-    pub fn matches(&self, sha: &str) -> bool {
-        let sha = sha.to_ascii_lowercase();
-        self.prefixes.iter().any(|prefix| sha.starts_with(prefix))
     }
 
     #[must_use]
@@ -392,12 +387,11 @@ mod tests {
         else {
             panic!("a comma-separated list must parse")
         };
-        assert!(
-            filter.matches("abc1234def"),
-            "prefix match, case-insensitive"
+        assert_eq!(
+            filter.prefixes(),
+            ["abc1234", "def5678901234567890123456789012345678901"],
+            "prefixes are kept lowercase, the way git prints an object id"
         );
-        assert!(filter.matches("DEF5678901234567890123456789012345678901"));
-        assert!(!filter.matches("999999999"), "unrelated sha must not match");
     }
 
     #[test]

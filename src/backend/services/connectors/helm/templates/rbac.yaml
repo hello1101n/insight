@@ -12,7 +12,7 @@ rules:
     verbs: [get, list, watch, patch]
   - apiGroups: [argoproj.io]
     resources: [workflows]
-    verbs: [list, watch, patch]
+    verbs: [get, list, watch, create, patch]
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
@@ -39,6 +39,10 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "insight-connectors.fullname" . }}
+{{- if .Values.cluster.clusterResources }}
+---
+{{ include "insight-connectors.workflowAdmission" . }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if not .Values.infraFromUmbrella }}

@@ -71,6 +71,8 @@ if [[ -n "$clickhouse_user" || -n "$clickhouse_password" ]]; then
   app_env+=(
     "APP__gears__insight_v3_core__config__clickhouse_user=$clickhouse_user"
     "APP__gears__insight_v3_core__config__clickhouse_password=$clickhouse_password"
+    "APP__gears__insight_v3_core__config__clickhouse_query_user=$clickhouse_user"
+    "APP__gears__insight_v3_core__config__clickhouse_query_password=$clickhouse_password"
   )
   clickhouse_curl+=(--user "$clickhouse_user:$clickhouse_password")
 fi
@@ -139,7 +141,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header 'content-type: application/json' \
   --data-binary "$declaration" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
-expect_equal "403" "$status" "declaring a dataset with no caller"
+expect_equal "401" "$status" "declaring a dataset with no caller"
 
 status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --output /dev/null --write-out '%{http_code}' \
@@ -148,7 +150,7 @@ status="$(curl --silent --connect-timeout 2 --max-time 10 \
   --header "x-insight-token: $token" \
   --data-binary "$declaration" \
   "http://127.0.0.1:$port/v1/datasets/$dataset_name")"
-expect_equal "403" "$status" "declaring a dataset with the ingest token alone"
+expect_equal "401" "$status" "declaring a dataset with the ingest token alone"
 
 for _ in 1 2; do
   status="$(curl --silent --connect-timeout 2 --max-time 10 \

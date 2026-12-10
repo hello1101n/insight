@@ -1,15 +1,17 @@
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::config::GearConfig;
+use crate::domain::job_context::job_ctx;
 use crate::domain::roster::RosterSource;
+use crate::domain::seed::Author;
 use crate::domain::seed_service::{IdentityInputsReader, SeedSummary, seed_from_rows};
 use crate::infra::db::{self, ops_repo, seed_repo};
 use crate::infra::identity_inputs::ClickHouseIdentityInputsReader;
 use crate::infra::metrics;
-
-pub const SYSTEM_AUTHOR: Uuid = Uuid::nil();
 
 pub const LINK_BY_EMAIL_MODE: &str = "link-by-email";
 
@@ -49,7 +51,7 @@ pub async fn run(
     }
     // One run seeds one tenant, the configured one; several tenants are seeded
     // by one run each. The reader returns only that tenant's identity inputs.
-    let db = db::connect(&config.database_url).await?;
+    let db = db::connect(config.database_url.expose_secret()).await?;
     db::assert_schema_compatible(&db).await?;
 
     let distinct = seed_repo::distinct_tenants(&db, 2).await?;
@@ -64,20 +66,26 @@ pub async fn run(
              from the persons log; configure it explicitly to silence this"
         );
     }
+    let ctx = job_ctx(tenant)?;
+    // INVARIANT: held across run_locked; LockBusy means the holder did not cover this run, so it never counts as done.
     let Some(lock) =
-        db::SeedLockGuard::acquire(&config.database_url, tenant, LOCK_WAIT_SECS).await?
+        db::SeedLockGuard::acquire(config.database_url.expose_secret(), &ctx, LOCK_WAIT_SECS)
+            .await?
     else {
         return Err(SeedRunError::LockBusy);
     };
 
-    let result = tokio::time::timeout(RUN_TIMEOUT, run_locked(&db, config, tenant, mode, force))
-        .await
-        .unwrap_or_else(|_| {
-            Err(SeedRunError::Failed(anyhow::anyhow!(
-                "persons-seed run timed out after {}s inside the lock-held critical section",
-                RUN_TIMEOUT.as_secs()
-            )))
-        });
+    let result = tokio::time::timeout(
+        RUN_TIMEOUT,
+        run_locked(&db, &lock, config, &ctx, mode, force),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(SeedRunError::Failed(anyhow::anyhow!(
+            "persons-seed run timed out after {}s inside the lock-held critical section",
+            RUN_TIMEOUT.as_secs()
+        )))
+    });
 
     lock.release().await;
     result
@@ -85,8 +93,9 @@ pub async fn run(
 
 async fn run_locked(
     db: &sea_orm::DatabaseConnection,
+    lock: &db::SeedLockGuard,
     config: &GearConfig,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     mode: &str,
     force: bool,
 ) -> Result<SeedSummary, SeedRunError> {
@@ -104,16 +113,22 @@ async fn run_locked(
         db,
         operation_id,
         ops_repo::PERSONS_SEED_OP,
-        tenant,
-        SYSTEM_AUTHOR,
+        ctx,
+        Author::System.wire_id(),
         Some(&request_json),
     )
     .await?;
     ops_repo::try_start(db, operation_id).await?;
-    tracing::info!(%operation_id, %tenant, mode, force, "persons-seed: cli run started");
+    tracing::info!(
+        %operation_id,
+        tenant = %ctx.subject_tenant_id(),
+        mode,
+        force,
+        "persons-seed: cli run started"
+    );
 
     let started = std::time::Instant::now();
-    let seed_result = guarded_seed(db, config, tenant, force).await;
+    let seed_result = guarded_seed(db, lock, config, ctx, force).await;
     let run_outcome = match &seed_result {
         Ok(_) => metrics::RunOutcome::Success,
         Err(_) => metrics::RunOutcome::Error,
@@ -159,17 +174,14 @@ fn roster_source(config: &GearConfig) -> Option<RosterSource> {
 
 async fn guarded_seed(
     db: &sea_orm::DatabaseConnection,
+    lock: &db::SeedLockGuard,
     config: &GearConfig,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     force: bool,
 ) -> Result<SeedSummary, SeedRunError> {
-    let reader = ClickHouseIdentityInputsReader::connect(
-        &config.clickhouse_url,
-        &config.clickhouse_database,
-        &config.clickhouse_user,
-        &config.clickhouse_password,
-    );
-    let store = seed_repo::MariaDbSeedStore::new(db);
+    let tenant = ctx.subject_tenant_id();
+    let reader = ClickHouseIdentityInputsReader::connect(config.clickhouse_config());
+    let store = seed_repo::MariaDbSeedStore::new(db, lock);
     let roster = roster_source(config);
     if let Some(roster) = roster.as_ref() {
         tracing::info!(
@@ -181,12 +193,12 @@ async fn guarded_seed(
     }
 
     let run = async {
-        let other = seed_repo::other_tenant_only(db, tenant).await?;
+        let other = seed_repo::other_tenant_only(db, ctx).await?;
         if let Err(msg) = tenant_guard(tenant, other, force) {
             return Err(SeedRunError::WrongTenant(msg));
         }
 
-        let rows = reader.stream(tenant).await?;
+        let rows = reader.stream(ctx).await?;
         tracing::info!(input_rows = rows.len(), "persons-seed: input streamed");
 
         if let Err(msg) = input_guards(rows.len(), tenant, force) {
@@ -196,8 +208,8 @@ async fn guarded_seed(
         seed_from_rows(
             rows,
             &store,
-            tenant,
-            SYSTEM_AUTHOR,
+            ctx,
+            Author::System.wire_id(),
             roster.as_ref(),
             Uuid::now_v7,
         )

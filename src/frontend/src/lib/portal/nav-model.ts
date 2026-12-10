@@ -12,6 +12,7 @@ import {
   Filter,
   Database,
   Fingerprint,
+  KeyRound,
   GitPullRequest,
   LayoutGrid,
   Layers,
@@ -317,13 +318,30 @@ const FLAT_PEOPLE_ITEMS: PeopleItems = [
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
+const COHORT_PEOPLE_ITEM_IDS: ReadonlySet<string> = new Set([
+  "roster",
+  "employees",
+  "scoring",
+]);
+
+export interface PeopleItemGates {
+  canSeeOthers: boolean;
+}
+
 export function peopleItemsFor(
   isFlat: boolean,
-  policy: InstanceNavPolicy = navPolicy()
+  policy: InstanceNavPolicy = navPolicy(),
+  gates: PeopleItemGates = { canSeeOthers: true },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
+  // INVARIANT: roster, employees and scoring are the cohort views.
+  // Metrics view stays when the viewer cannot see other people.
   return items
-    .filter((item) => !itemHidden("people", item.id, policy))
+    .filter(
+      (item) =>
+        (gates.canSeeOthers || !COHORT_PEOPLE_ITEM_IDS.has(item.id)) &&
+        !itemHidden("people", item.id, policy),
+    )
     .map((item) => withConfigReadiness("people", item, policy));
 }
 
@@ -345,6 +363,18 @@ export function manageGroupsFor(
       )
       .map((item) => withConfigReadiness("manage", item, policy)),
   })).filter((group) => group.items.length > 0);
+}
+
+export function teamViewItem(
+  item: string | null,
+  showPlanned: boolean,
+  policy: InstanceNavPolicy = navPolicy(),
+): string | null {
+  const resolved = resolveZoneItem("people", item, policy);
+  if (resolved == null || showPlanned || !itemPlanned("people", resolved, policy)) {
+    return resolved;
+  }
+  return resolveZoneItem("people", null, policy);
 }
 
 export function manageLandingItem(
@@ -381,6 +411,7 @@ export const MANAGE_GROUPS: readonly PaneGroup[] = [
         icon: Fingerprint,
         adminOnly: true,
       },
+      { id: "api-tokens", label: { key: "nav.items.api_tokens" }, icon: KeyRound, adminOnly: true },
       { id: "access", label: { key: "nav.items.access" }, icon: Lock, unbuilt: true },
       { id: "group-mgmt", label: { key: "nav.items.group_mgmt" }, icon: Users, unbuilt: true },
     ],

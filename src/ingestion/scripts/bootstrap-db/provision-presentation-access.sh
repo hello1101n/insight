@@ -16,58 +16,23 @@ if ! printf 'CREATE ROLE IF NOT EXISTS presentation_ro' | _ch_http_query >/dev/n
 fi
 
 run_ch < "$SCRIPT_DIR/presentation-role.sql"
+# Gold lives in the app database, which the operator names.
+if [[ -n "${CLICKHOUSE_DATABASE:-}" ]]; then
+  printf 'GRANT SELECT ON %s.* TO presentation_ro' "$(ch_identifier "${CLICKHOUSE_DATABASE}")" | _ch_http_query >/dev/null
+fi
 echo "  presentation_ro role ready"
 
-# Bronze read for the ingestion-intensity ops view
-# (src/ingestion/gold/bronze_insert_events.sql). Enumerated rather than static
-# DDL for two reasons: bronze databases are created per connector, and
-# ClickHouse has no wildcard-database grant. Re-runs on every deploy, so a
-# connector added since the last one becomes readable at the next.
-#
-# The view is `merge(REGEXP('^bronze_'), '.*')`, whose table set resolves
-# through the CALLER's grants — an ungranted database is not skipped, it makes
-# the regexp match nothing and the query fails outright
-# (CANNOT_EXTRACT_TABLE_STRUCTURE). So this grant is what makes the surface work
-# at all, not an optimisation.
-#
-# Widening the read-only contract is deliberate and bounded: query_gate.rs
-# refuses any caller-authored SQL that names a `bronze_` database, so the
-# broadened grant serves this one server-side view and not the public query path.
-bronze_databases="$(printf "SELECT name FROM system.databases WHERE name LIKE 'bronze\\_%%' ORDER BY name FORMAT TSV" | _ch_http_query || true)"
-if [[ -z "${bronze_databases}" ]]; then
-  echo "  NOTE: no bronze_* databases yet; ingestion intensity stays empty until a connector lands"
-else
-  bronze_count=0
-  while IFS= read -r bronze_db; do
-    [[ -z "${bronze_db}" ]] && continue
-    # Backticked: a database name is an identifier, and the enumeration comes
-    # from system.databases rather than from any caller.
-    printf 'GRANT SELECT ON `%s`.* TO presentation_ro' "${bronze_db}" | _ch_http_query >/dev/null
-    bronze_count=$((bronze_count + 1))
-  done <<< "${bronze_databases}"
-  echo "  presentation_ro can read ${bronze_count} bronze database(s)"
-fi
-
 if [[ -z "${CLICKHOUSE_PRESENTATION_PASSWORD:-}" ]]; then
-  echo "  NOTE: CLICKHOUSE_PRESENTATION_PASSWORD unset; role only (analytics stays on admin)"
+  echo "  NOTE: CLICKHOUSE_PRESENTATION_PASSWORD unset; role only (no presentation user)"
   exit 0
 fi
 
-# The password rides the SQL body (run_ch splits on `;`), so reject chars that
-# could break or inject past the `IDENTIFIED BY '...'` literal. Auto-gen is
-# alphanumeric; this only trips a hand-set BYO password.
-case "${CLICKHOUSE_PRESENTATION_PASSWORD}" in
-  *"'"* | *"\\"* | *";"*)
-    echo "  WARN: CLICKHOUSE_PRESENTATION_PASSWORD has a quote/backslash/semicolon; skipping user (use alphanumeric)"
-    exit 0
-    ;;
-esac
-
 # Grant-less user: every privilege comes via presentation_ro. ALTER converges
 # the password on warm clusters (rotation-safe).
+password="$(ch_string_literal "${CLICKHOUSE_PRESENTATION_PASSWORD}")"
+printf 'CREATE USER IF NOT EXISTS presentation IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
+printf 'ALTER USER presentation IDENTIFIED BY %s' "${password}" | _ch_http_query >&2
 run_ch <<SQL
-CREATE USER IF NOT EXISTS presentation IDENTIFIED BY '${CLICKHOUSE_PRESENTATION_PASSWORD}';
-ALTER USER presentation IDENTIFIED BY '${CLICKHOUSE_PRESENTATION_PASSWORD}';
 GRANT presentation_ro TO presentation;
 ALTER USER presentation DEFAULT ROLE presentation_ro;
 SQL

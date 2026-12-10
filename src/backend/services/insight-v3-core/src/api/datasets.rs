@@ -12,6 +12,7 @@ use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::tags::tags_in;
 use crate::domain::dataset_lifecycle::{Broken, DatasetChangeError, Removal};
@@ -159,12 +160,13 @@ pub(crate) fn register_routes(
     let put = OperationBuilder::put("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.put")
         .summary("Declare a dataset, or replace its declaration")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .json_request::<serde_json::Value>(openapi, "The declaration")
         .json_response(StatusCode::OK, "The stored declaration")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -177,11 +179,12 @@ pub(crate) fn register_routes(
     let get = OperationBuilder::get("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.get")
         .summary("Read a dataset's declaration")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .json_response(StatusCode::OK, "The stored declaration")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -193,11 +196,12 @@ pub(crate) fn register_routes(
     let delete = OperationBuilder::delete("/v1/datasets/{name}")
         .operation_id("insight_v3_core.datasets.delete")
         .summary("Take a dataset away, with the records it holds")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param)
         .no_content_response(StatusCode::NO_CONTENT, "The dataset is gone")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_409(openapi)
@@ -210,7 +214,7 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/datasets")
         .operation_id("insight_v3_core.datasets.list")
         .summary("List the datasets a reader may open, or the ones matching ?q=")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(query_param(
             "q",
@@ -228,6 +232,7 @@ pub(crate) fn register_routes(
             "One page of names, each with its title, field count and last change, and how many match",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)
@@ -351,7 +356,7 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let records = OperationBuilder::get("/v1/datasets/{name}/records")
         .operation_id("insight_v3_core.datasets.records")
         .summary("One page of the records a dataset holds")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param.clone())
         .param(query_param(
@@ -375,6 +380,7 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
             "This page of records, and how many the dataset holds",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -386,11 +392,12 @@ fn register_reads(router: Router, openapi: &dyn OpenApiRegistry, state: &Arc<App
     let dependents = OperationBuilder::get("/v1/datasets/{name}/dependents")
         .operation_id("insight_v3_core.datasets.dependents")
         .summary("Every metric that reads this dataset")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(name_param)
         .json_response(StatusCode::OK, "The metric names")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
         .error_504(openapi)

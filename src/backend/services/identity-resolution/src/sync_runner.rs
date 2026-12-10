@@ -1,16 +1,18 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use secrecy::ExposeSecret;
+use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::config::GearConfig;
+use crate::domain::seed::Author;
 use crate::domain::sync_service::{
     LayoutChange, SyncError, SyncJournal, TenantReport, TenantResult, publish_layout, sync_tenants,
     tenants_to_sync,
 };
 use crate::infra::db::{self, ops_repo, persons_log_repo::MariaDbPersonsLogReader};
 use crate::infra::identity_persons::ClickHouseIdentityPersonsWriter;
-use crate::seed_runner::SYSTEM_AUTHOR;
 
 const TENANT_TIMEOUT: Duration = Duration::from_mins(15);
 
@@ -46,10 +48,13 @@ pub struct RunReport {
 }
 
 pub async fn run(config: &GearConfig, force: bool) -> Result<RunReport, SyncRunError> {
-    let db = db::connect(&config.database_url).await?;
+    let db = db::connect(config.database_url.expose_secret()).await?;
     db::assert_schema_compatible(&db).await?;
 
-    let Some(lock) = db::SyncLockGuard::acquire(&config.database_url, LOCK_WAIT_SECS).await? else {
+    // INVARIANT: held across run_locked; waiting is safe because each tenant's quiescence re-check covers rows the holder left.
+    let Some(lock) =
+        db::SyncLockGuard::acquire(config.database_url.expose_secret(), LOCK_WAIT_SECS).await?
+    else {
         return Err(SyncRunError::LockBusy);
     };
 
@@ -72,12 +77,7 @@ async fn run_locked(
     }
 
     let reader = MariaDbPersonsLogReader::new(db);
-    let writer = ClickHouseIdentityPersonsWriter::connect(
-        &config.clickhouse_url,
-        &config.clickhouse_user,
-        &config.clickhouse_password,
-        config.topology(),
-    );
+    let writer = ClickHouseIdentityPersonsWriter::connect(config.clickhouse_config());
     let now = || chrono::Utc::now().naive_utc();
 
     let tenants = tenants_to_sync(&reader, force).await?;
@@ -179,14 +179,15 @@ struct OpsJournal<'a> {
 
 #[async_trait]
 impl SyncJournal for OpsJournal<'_> {
-    async fn open(&self, tenant: Uuid) -> anyhow::Result<Uuid> {
+    async fn open(&self, ctx: &SecurityContext) -> anyhow::Result<Uuid> {
+        let tenant = ctx.subject_tenant_id();
         let operation_id = Uuid::now_v7();
         ops_repo::enqueue(
             self.db,
             operation_id,
             ops_repo::PERSONS_SYNC_OP,
-            tenant,
-            SYSTEM_AUTHOR,
+            ctx,
+            Author::System.wire_id(),
             Some(&self.request_json),
         )
         .await?;
@@ -195,7 +196,8 @@ impl SyncJournal for OpsJournal<'_> {
         Ok(operation_id)
     }
 
-    async fn close(&self, operation_id: Uuid, tenant: Uuid, result: &TenantResult) {
+    async fn close(&self, operation_id: Uuid, ctx: &SecurityContext, result: &TenantResult) {
+        let tenant = ctx.subject_tenant_id();
         let recorded = match result {
             TenantResult::Synced(outcome) => {
                 tracing::info!(%operation_id, %tenant, ?outcome, "persons-sync: tenant completed");

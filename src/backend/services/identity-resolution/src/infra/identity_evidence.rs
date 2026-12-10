@@ -1,15 +1,12 @@
-use std::time::Duration;
-
 use clickhouse::Row;
-use insight_clickhouse::{Client, Config, MissingRelation};
+use insight_clickhouse::{Client, MissingRelation};
 use serde::Deserialize;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
 use crate::domain::review_queue::AccountDescription;
 use crate::domain::seed::{MAX_VALUE_ID_CHARS, SourceAccountKey};
-
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::infra::db::tenant_scope::tenant_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountEvidence {
@@ -163,15 +160,6 @@ pub struct AfterAccount<'a> {
     pub source_type: &'a str,
     pub source_id: &'a str,
     pub account_id: &'a str,
-}
-
-#[must_use]
-pub fn evidence_client(url: &str, database: &str, user: &str, password: &str) -> Client {
-    let mut config = Config::new(url, database).with_query_timeout(READ_TIMEOUT);
-    if !user.is_empty() {
-        config = config.with_auth(user, password);
-    }
-    Client::new(config)
 }
 
 pub struct ClickHouseEvidenceReader {
@@ -441,12 +429,13 @@ impl ClickHouseEvidenceReader {
 
 pub async fn observed_account(
     client: &Client,
-    tenant: Uuid,
+    ctx: &SecurityContext,
     source_type: &str,
     account_id: &str,
 ) -> anyhow::Result<Option<ObservedAccount>> {
-    // SAFETY: the caller is a service, not the tenant. The tenant is the
-    // provisioning tenant that `login_bootstrap::provisioning_tenant` checked.
+    let tenant = tenant_of(ctx)?;
+    // SAFETY: the caller is a service, not the tenant. The tenant of its context is
+    // the provisioning tenant that `login_bootstrap::provisioning_tenant` checked.
     let row: Result<Option<ObservedRow>, _> = client
         .system_query(OBSERVED_ACCOUNT_SQL)
         .bind(tenant.to_string())
@@ -500,7 +489,10 @@ mod tests {
 
     #[test]
     fn every_scoped_evidence_read_is_one_the_tenant_scope_accepts() -> anyhow::Result<()> {
-        let client = Client::new(Config::new("http://localhost:8123", "identity"));
+        let client = Client::new(insight_clickhouse::Config::new(
+            "http://localhost:8123",
+            "identity",
+        ));
         let ctx = SecurityContext::builder()
             .subject_id(Uuid::from_u128(1))
             .subject_tenant_id(Uuid::from_u128(2))

@@ -11,6 +11,7 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::AppState;
+use super::AuthenticatedOutsideToolkit as _;
 use super::definitions::custom_error;
 use super::errors::ApiErrors;
 use super::{metric_drilldown, metric_run};
@@ -132,12 +133,6 @@ fn unidentified() -> CanonicalError {
         .create()
 }
 
-fn denied() -> CanonicalError {
-    DashboardWidgetApiError::permission_denied()
-        .with_reason(crate::api::ADMIN_ONLY)
-        .create()
-}
-
 fn ids(dashboard: &str, widget: &str) -> Result<(DefinitionId, DefinitionId), CanonicalError> {
     let dashboard = DefinitionId::parse(dashboard)
         .map_err(|_| DashboardWidgetApiError::malformed_id(DefinitionKind::Dashboard, dashboard))?;
@@ -158,13 +153,14 @@ pub(crate) fn register_routes(
     let list = OperationBuilder::get("/v1/dashboards/{id}/widgets")
         .operation_id("insight_v3_core.dashboards.widgets.list")
         .summary("Read the widgets a dashboard the caller sees draws, in its order")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .json_response(
             StatusCode::OK,
-            "Each widget's id, name and body, and the clock, percent columns and duration units of the metric it draws",
+            "Each widget's id, name and body, the clock, percent columns, duration units, column labels, the currency of each money column, the grain, the `top` and whether a measure orders the rows of the metric it draws, the clock of its detail metric, and whether its drilldown has records to show",
         )
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
@@ -176,12 +172,13 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/run")
         .operation_id("insight_v3_core.dashboards.widgets.run")
         .summary("Run the metric a widget of a dashboard the caller sees draws")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .param(widget())
         .json_response(StatusCode::OK, "Query result")
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -194,7 +191,7 @@ pub(crate) fn register_routes(
     let drilldown = OperationBuilder::post("/v1/dashboards/{id}/widgets/{widget_id}/drilldown")
         .operation_id("insight_v3_core.dashboards.widgets.drilldown")
         .summary("Read the rows behind a widget of a dashboard, one ordered page at a time: its detail metric, else the metric it draws")
-        .anonymous()
+        .authenticated_by_handler()
         .exposed()
         .param(dashboard())
         .param(widget())
@@ -207,6 +204,7 @@ pub(crate) fn register_routes(
             "One page of rows, the cursor to the next, and the roles of the mark that narrowed it",
         )
         .error_400(openapi)
+        .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_429(openapi)
@@ -247,17 +245,20 @@ async fn run_widget(
 
     let (dashboard, widget) = ids(&id, &widget)?;
     let requested = metric_run::window(body)?;
-    let metric = state
+    let drawn = state
         .surfaces(caller)
         .drawn_metric(&dashboard, &widget, Reading::Drawn)
         .await
-        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?
-        .metric;
+        .map_err(|error| readying_error(caller, &dashboard, &widget, error))?;
 
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent widget runs at MAX_CONCURRENT_WIDGET_RUNS.
     let _permit = widget_run_slot(&state).await?;
-    match state.metric_runs().run(&metric, &requested).await {
+    let run = state
+        .metric_runs()
+        .run_within(&drawn.metric, &requested, drawn.rows)
+        .await;
+    match run {
         Ok(result) => Ok(Json(result).into_response()),
         Err(error) if caller.is_administrator() => Err(metric_run::run_error(error)),
         Err(error) => {
@@ -278,16 +279,27 @@ async fn drill_widget(
     headers: axum::http::HeaderMap,
     body: Result<Option<Json<Value>>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = crate::api::require_admin(&state, &headers, denied).await?;
+    let caller = crate::api::caller(&state, &headers, unidentified).await?;
 
     let (dashboard, widget) = ids(&id, &widget)?;
-    let drawn = state
-        .surfaces(caller)
+    let surfaces = state.surfaces(caller);
+    let readying = |error| readying_error(caller, &dashboard, &widget, error);
+    let drawn = surfaces
         .drawn_metric(&dashboard, &widget, Reading::Drilled)
         .await
-        .map_err(custom_error)?;
+        .map_err(&readying)?;
+    // INVARIANT: a point names a bucket of the metric the widget draws, so the grain of that metric reads it.
+    let shown = surfaces
+        .drawn_metric(&dashboard, &widget, Reading::Drawn)
+        .await
+        .map_err(&readying)?;
+    let grain = state
+        .metric_runs()
+        .grain_of(&shown.metric)
+        .await
+        .map_err(&readying)?;
 
-    metric_drilldown::read_page(&state, &drawn.metric, body, &drawn.roles).await
+    metric_drilldown::read_page(&state, caller, &drawn.metric, body, &drawn.roles, grain).await
 }
 
 #[cfg(test)]

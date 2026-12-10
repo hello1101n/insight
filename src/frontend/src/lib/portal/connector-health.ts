@@ -4,7 +4,6 @@ import type {
   AppliedSchedule,
   ConnectorHealth,
   ConnectorHealthSummary,
-  ConnectorInstance,
   ConnectorInstanceRef,
   SyncFact,
   SyncStatus,
@@ -279,13 +278,6 @@ export function describeAge(ageInMs: number): string {
 }
 
 export const UNMEASURED = "—";
-
-export function describeInstance(row: ConnectorInstance): string {
-  const tenant = row.tenant_id ?? "";
-  const source = row.source_id ?? "";
-  if (tenant === "" && source === "") return UNMEASURED;
-  return `${tenant === "" ? UNMEASURED : tenant} / ${source === "" ? UNMEASURED : source}`;
-}
 
 export function instanceKey(row: ConnectorInstanceRef): string {
   return [row.connector, row.tenant_id ?? "", row.source_id ?? ""]
