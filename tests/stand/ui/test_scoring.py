@@ -43,6 +43,7 @@ pytestmark = [
 ]
 
 RUNS = v3_path("/v1/scoring/runs")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept?", "Oct", "Nov", "Dec")
 
 
 def _publish(admin: PersonaSession) -> None:
@@ -61,11 +62,10 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     with_year = not start.year == last.year == datetime.now().astimezone().year
 
     def part(day: date) -> str:
-        month = "Sept?" if day.month == 9 else day.strftime("%b")
         year = f" {day.year}" if with_year else ""
-        return f"{day.day} {month}{year}"
+        return f"{day.day} {MONTHS[day.month - 1]}{year}"
 
-    return re.compile(f"{part(start)} \u2013 {part(last)}")
+    return re.compile(f"(?<!\\d){part(start)} \u2013 {part(last)}")
 
 
 def test_the_list_opens_a_profile_and_the_records_drawer(
