@@ -289,7 +289,7 @@ The run row and the role row changes of the run are stored in one transaction. A
 
 #### Upgrade from the scoring of one formula
 
-The migration `m20261209_000015_scoring_roles` drops the tables `scoring_config_version` and `scoring_run` and copies no row. The saved formula and the stored runs of the previous scoring are removed. The roles IC and Manager start with their default formulas. The first run after the upgrade has no previous score.
+The migration `m20261209_000015_scoring_roles` drops the tables `scoring_config_version` and `scoring_run` and copies no row. The saved formula and the stored runs of the previous scoring are removed. The roles IC and Manager start with their default formulas. No run is stored after the upgrade, so the first main row of a person has `valid_from` NULL. The first run calculates the previous score from its comparison window and gives the change.
 
 ### 3.8 Deployment Topology
 
