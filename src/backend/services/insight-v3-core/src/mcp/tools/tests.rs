@@ -2711,3 +2711,88 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     extra["not_a_field"] = json!(true);
     assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
 }
+
+mod person_role_rows {
+    use chrono::NaiveDate;
+
+    use super::*;
+
+    const PERSON: &str = "probe-person";
+
+    fn day(year: i32, month: u32, date: u32) -> NaiveDate {
+        let Some(day) = NaiveDate::from_ymd_opt(year, month, date) else {
+            panic!("a valid date");
+        };
+        day
+    }
+
+    fn who(person_id: &str) -> Parameters<PersonRef> {
+        Parameters(PersonRef {
+            person_id: person_id.to_owned(),
+        })
+    }
+
+    async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
+        let Ok(created) = surfaces.state().scoring().create_role(name, None).await else {
+            panic!("a role is created");
+        };
+        created.id
+    }
+
+    #[tokio::test]
+    async fn listing_a_persons_role_rows_needs_an_administrator() {
+        let surfaces = surfaces();
+
+        let refused = surfaces.list_person_roles(parts(None), who(PERSON)).await;
+
+        assert_refused(&refused, "only an administrator");
+    }
+
+    #[tokio::test]
+    async fn the_role_rows_of_a_person_show_role_kind_source_and_dates() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let reviewer = role(&surfaces, "Reviewer").await;
+        let scoring = surfaces.state().scoring();
+        let _ = scoring
+            .set_main(PERSON, Some(analyst), day(2026, 3, 2))
+            .await;
+        let _ = scoring
+            .add_additional(PERSON, reviewer, day(2026, 3, 9))
+            .await;
+        let _ = scoring
+            .set_main("other-person", Some(reviewer), day(2026, 3, 2))
+            .await;
+
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+
+        let Some(rows) = listed["rows"].as_array() else {
+            panic!("rows is an array: {listed}");
+        };
+        assert_eq!(rows.len(), 2, "{listed}");
+        assert_eq!(rows[0]["role_id"], json!(analyst));
+        assert_eq!(rows[0]["role_name"], "Analyst");
+        assert_eq!(rows[0]["kind"], "main");
+        assert_eq!(rows[0]["source"], "admin");
+        assert!(rows[0]["valid_from"].is_null());
+        assert!(rows[0]["valid_to"].is_null());
+        assert_eq!(rows[1]["role_name"], "Reviewer");
+        assert_eq!(rows[1]["kind"], "additional");
+        assert_eq!(rows[1]["valid_from"], "2026-03-09");
+    }
+
+    #[tokio::test]
+    async fn a_person_with_no_rows_lists_none() {
+        let listed = assert_accepted(
+            &surfaces()
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(listed["rows"], json!([]));
+    }
+}

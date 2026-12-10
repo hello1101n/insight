@@ -1538,6 +1538,47 @@ impl CustomSurfaces {
     }
 
     #[tool(
+        name = "list_person_roles",
+        description = "Lists every role row of one person, open and closed: the role id and name, the kind (main or additional), the source (admin, rule or default), valid_from and valid_to. A row with no role is an administrator choice of no main role. Only an administrator can call this."
+    )]
+    async fn list_person_roles(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRef>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person_id = body.person_id.trim();
+        let (rows, roles) = match tokio::try_join!(
+            self.state.scoring().assignments(),
+            self.state.scoring().list_roles()
+        ) {
+            Ok(read) => read,
+            Err(error) => return scoring_refusal(&error),
+        };
+        let rows = rows
+            .iter()
+            .filter(|row| row.person_id == person_id)
+            .map(|row| {
+                let name = row
+                    .role_id
+                    .and_then(|id| roles.iter().find(|role| role.id == id))
+                    .map(|role| role.name.as_str());
+                json!({
+                    "role_id": row.role_id,
+                    "role_name": name,
+                    "kind": row.kind,
+                    "source": row.source,
+                    "valid_from": row.valid_from,
+                    "valid_to": row.valid_to,
+                })
+            })
+            .collect::<Vec<_>>();
+        CallToolResult::structured(json!({ "rows": rows }))
+    }
+
+    #[tool(
         name = "add_person_additional_role",
         description = "Gives one person an additional role. The person keeps their main role. A person is a peer of a role when they have a main role and they hold that role as main or additional. A second add of the same open role does nothing. Only an administrator can call this."
     )]
@@ -1688,6 +1729,12 @@ struct PersonMain {
     person_id: String,
     /// Null clears the main role. An administrator value wins over the rule.
     role_id: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PersonRef {
+    /// The person whose role rows are read or changed.
+    person_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

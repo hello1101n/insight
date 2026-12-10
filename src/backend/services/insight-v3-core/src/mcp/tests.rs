@@ -294,6 +294,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "list_definitions",
             "list_folders",
             "list_metric_grants",
+            "list_person_roles",
             "list_roles",
             "list_scoring_configs",
             "list_tables",
