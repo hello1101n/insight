@@ -158,6 +158,13 @@ It can also create cluster-wide admission policies and bindings.
 A leaked CI token could block writes across the test cluster through an admission policy.
 This risk is accepted for the test cluster.
 
+The CI token can create any Service in the insight namespace.
+That Service can use type LoadBalancer, NodePort, or ExternalName.
+That Service can set externalIPs.
+The token can patch the selector of each named chart Service.
+The KSV-0056 waiver hides this check for this file.
+This Service write risk is accepted for the test cluster.
+
 **Must be `yes`** — the deploy and seed stages genuinely need these:
 
 | Check | Why the deploy needs it |
