@@ -189,16 +189,13 @@ pub(crate) fn after_role_deleted(
     lose_main.sort();
     lose_main.dedup();
     for person_id in lose_main {
-        let first = !next
-            .iter()
-            .any(|row| row.person_id == person_id && row.kind == RoleKind::Main);
         next.push(PersonRole {
             id: Uuid::now_v7(),
             person_id,
             role_id: None,
             kind: RoleKind::Main,
             source: RoleSource::Admin,
-            valid_from: if first { None } else { Some(on) },
+            valid_from: Some(on),
             valid_to: None,
         });
     }
