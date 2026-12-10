@@ -586,3 +586,40 @@ def test_a_token_without_the_sql_scope_is_refused_on_the_sql_api(
         assert _v3_boards(api_client, token.token).status_code == 200
     finally:
         _release(client, token.token_id)
+
+
+RAW_DATA: Final[str] = v3_path("/v1/raw-data")
+
+
+def _raw_record(client: ApiClient, token: str) -> ApiResponse:
+    return client.post(
+        RAW_DATA,
+        json_body={"dataset": scratch.scratch_name("absent-dataset"), "raw_data": {"n": 1}},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.security
+@pytest.mark.parametrize(
+    ("scopes", "status"),
+    [
+        ((TokenScope.v3_data_write,), 404),
+        ((TokenScope.v3_api,), 403),
+    ],
+    ids=["data-write-reaches-the-ingest", "api-only-is-refused"],
+)
+def test_only_a_token_with_the_data_write_scope_reaches_the_raw_data_ingest(
+    admin_operator_session: PersonaSession,
+    api_client: ApiClient,
+    scopes: tuple[TokenScope, ...],
+    status: int,
+) -> None:
+    client = admin_operator_session.client
+    token = _create(client, scratch.scratch_name("api-token"), scopes=scopes)
+    try:
+        problem = _problem(_raw_record(api_client, token.token), status, f"raw data with {scopes}")
+        if status == 403:
+            assert problem.context.get("reason") == "insufficient_scope", problem.context
+    finally:
+        _release(client, token.token_id)

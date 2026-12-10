@@ -37,6 +37,8 @@ TBD
 
 Ingest authenticates with a static per-instance token, sent in an `X-Insight-Token` header, instead of the platform OIDC path.
 
+A request without `X-Insight-Token` can also carry the gateway token of an administrator in `Authorization`. The gateway gives that token to a session or to a personal API token that holds `v3:data-write`. The service asks identity for the role of the caller and refuses a caller who is not an administrator with 403. A request that carries `X-Insight-Token` uses only that token.
+
 ### Consequences
 
 * TBD

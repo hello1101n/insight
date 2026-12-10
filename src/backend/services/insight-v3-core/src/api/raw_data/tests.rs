@@ -74,6 +74,10 @@ async fn a_ready_dataset(url: &str, table: &str) -> crate::api::Datasets {
 }
 
 fn state(mock: &Mock, datasets: crate::api::Datasets) -> Arc<AppState> {
+    state_as(mock, datasets, true)
+}
+
+fn state_as(mock: &Mock, datasets: crate::api::Datasets, is_admin: bool) -> Arc<AppState> {
     let url = mock.url();
     let definitions = Arc::new(MemoryDefinitions::new());
     Arc::new(AppState::new(
@@ -83,7 +87,7 @@ fn state(mock: &Mock, datasets: crate::api::Datasets) -> Arc<AppState> {
         ),
         definitions.clone(),
         ChatClient::keyless(),
-        crate::store::identity::IdentityClient::fixed(true),
+        crate::store::identity::IdentityClient::fixed(is_admin),
         datasets,
         crate::store::catalog::Catalog::fixed(Vec::new()),
     ))
@@ -104,6 +108,30 @@ fn with_datasets(mock: &Mock, datasets: crate::api::Datasets) -> Router {
         state(mock, datasets),
         IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
     )
+}
+
+async fn app_as(mock: &Mock, is_admin: bool) -> Router {
+    let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
+    let openapi = OpenApiRegistryImpl::new();
+
+    register_routes(
+        Router::new(),
+        &openapi,
+        state_as(mock, datasets, is_admin),
+        IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned())),
+    )
+}
+
+fn with_bearer(mut request: Request<Body>) -> Request<Body> {
+    request.headers_mut().insert(
+        axum::http::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer synthetic-gateway-token"),
+    );
+    request
+}
+
+fn record_body() -> Body {
+    Body::from(r#"{"dataset":"synthetic_events","raw_data":{"n":1}}"#)
 }
 
 fn post(body: Body, token: Option<&str>) -> Request<Body> {
@@ -202,6 +230,55 @@ async fn authorized_request_commits_the_insert_before_returning_no_content() {
     assert_eq!(rows[0].table_name, "synthetic_events");
     assert_eq!(rows[0].raw_data, r#"[1,{"nested":true}]"#);
     assert!(rows[0].received_at <= Utc::now());
+}
+
+#[tokio::test]
+async fn the_bearer_of_an_administrator_stores_a_record_without_the_instance_token() {
+    let mock = Mock::new();
+    let recording = mock.add(handlers::record::<CapturedRawDataRow>());
+
+    let response = app_as(&mock, true)
+        .await
+        .oneshot(with_bearer(post(record_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+    let rows: Vec<CapturedRawDataRow> = recording.collect().await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(rows.len(), 1, "the administrator's record should be stored");
+}
+
+#[tokio::test]
+async fn the_bearer_of_a_member_is_refused_before_clickhouse() {
+    let mock = Mock::new();
+
+    let response = app_as(&mock, false)
+        .await
+        .oneshot(with_bearer(post(record_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        response.headers().get(CACHE_CONTROL),
+        Some(&HeaderValue::from_static("no-store"))
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_instance_token_is_refused_even_beside_an_administrator_bearer() {
+    let mock = Mock::new();
+
+    let response = app_as(&mock, true)
+        .await
+        .oneshot(with_bearer(post(
+            record_body(),
+            Some("wrong-token-0123456789abcdefghijk"),
+        )))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -348,8 +425,9 @@ async fn openapi_documents_the_instance_token_and_timeout_response() {
     assert!(parameters.iter().any(|parameter| {
         parameter["name"] == "X-Insight-Token"
             && parameter["in"] == "header"
-            && parameter["required"] == true
+            && parameter["required"] == false
     }));
+    assert!(operation["responses"].get("403").is_some());
     assert!(operation["responses"].get("504").is_some());
 }
 

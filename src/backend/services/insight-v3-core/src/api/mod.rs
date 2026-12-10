@@ -64,7 +64,7 @@ where
     }
 
     // SAFETY: toolkit auth is off, so `admission::protect` must wrap the route; it refuses a
-    // request without a valid ingest token.
+    // request without a valid ingest token or the bearer of an administrator.
     fn authenticated_by_ingest_token(self) -> Self::Authenticated {
         self.anonymous()
     }
