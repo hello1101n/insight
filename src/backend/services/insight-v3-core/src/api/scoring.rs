@@ -424,10 +424,9 @@ pub(crate) async fn run_calculation_on(
         .map_err(|error| store_error(&error))?;
     let run_published = state
         .scoring()
-        .latest_run()
+        .has_run()
         .await
-        .map_err(|error| store_error(&error))?
-        .is_some();
+        .map_err(|error| store_error(&error))?;
     let fields = role_fields(state, &caller, &readings.roster, &rule).await?;
     let prepared =
         crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {

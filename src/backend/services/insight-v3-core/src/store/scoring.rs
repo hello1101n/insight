@@ -66,6 +66,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError>;
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
+    async fn has_run(&self) -> Result<bool, StoreError>;
     async fn delete_role(
         &self,
         role_id: uuid::Uuid,
@@ -231,6 +232,10 @@ impl ScoringStore for MemoryScoring {
 
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
         Ok(self.lock().runs.last().cloned())
+    }
+
+    async fn has_run(&self) -> Result<bool, StoreError> {
+        Ok(!self.lock().runs.is_empty())
     }
 
     async fn delete_role(
@@ -520,6 +525,10 @@ impl ScoringStore for MariaScoring {
         row.map(run_of).transpose()
     }
 
+    async fn has_run(&self) -> Result<bool, StoreError> {
+        run_exists(&self.db).await
+    }
+
     async fn delete_role(
         &self,
         role_id: uuid::Uuid,
@@ -581,10 +590,10 @@ impl ScoringStore for MariaScoring {
         role_id: Option<uuid::Uuid>,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        let run_published = self.latest_run().await?.is_some();
-
-        self.mutate(|catalog| catalog.set_main(person_id, role_id, on, run_published))
-            .await
+        self.mutate_with_runs(|catalog, run_published| {
+            catalog.set_main(person_id, role_id, on, run_published)
+        })
+        .await
     }
 
     async fn add_additional(
@@ -624,10 +633,20 @@ impl MariaScoring {
         &self,
         change: impl FnOnce(&mut crate::store::scoring_catalog::Catalog) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
+        self.mutate_with_runs(|catalog, _| change(catalog)).await
+    }
+
+    async fn mutate_with_runs<T>(
+        &self,
+        change: impl FnOnce(&mut crate::store::scoring_catalog::Catalog, bool) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
         let transaction = self.db.begin().await.map_err(failed)?;
         lock_rows(&transaction).await?;
+        let run_published = run_exists(&transaction).await?;
         let mut catalog = load_catalog(&transaction).await?;
-        let result = change(&mut catalog)?;
+
+        let result = change(&mut catalog, run_published)?;
+
         save_catalog(&transaction, &catalog).await?;
         transaction.commit().await.map_err(failed)?;
         Ok(result)
@@ -705,6 +724,18 @@ async fn lock_rows(conn: &impl ConnectionTrait) -> Result<(), StoreError> {
         .map_err(failed)?;
     }
     Ok(())
+}
+
+async fn run_exists(conn: &impl ConnectionTrait) -> Result<bool, StoreError> {
+    let found = conn
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::MySql,
+            "SELECT 1 FROM scoring_role_run LIMIT 1".to_owned(),
+        ))
+        .await
+        .map_err(failed)?;
+
+    Ok(found.is_some())
 }
 
 async fn load_catalog(
@@ -1016,6 +1047,27 @@ mod tests {
         assert_eq!(latest.map(|run| run.id), Some("run-2".to_owned()));
     }
 
+    #[tokio::test]
+    async fn the_store_has_a_run_only_once_one_is_stored() {
+        let store = MemoryScoring::default();
+        let before = store
+            .has_run()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        store
+            .insert_run("run-1", &json!({"n": 1}), "admin")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let after = store
+            .has_run()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(!before);
+        assert!(after);
+    }
+
     fn day(year: i32, month: u32, day_of_month: u32) -> chrono::NaiveDate {
         chrono::NaiveDate::from_ymd_opt(year, month, day_of_month)
             .unwrap_or_else(|| panic!("date {year}-{month}-{day_of_month}"))
@@ -1242,5 +1294,43 @@ mod tests {
         if previous_default == Some(created.id) {
             assert_eq!(rule.default_role_id, None);
         }
+    }
+
+    #[tokio::test]
+    async fn a_main_role_set_after_a_stored_run_starts_on_its_date() {
+        let Some(db) = crate::live_mariadb::database_or_skip().await else {
+            return;
+        };
+        let _turn = crate::live_mariadb::TURN.lock().await;
+        let store = super::MariaScoring::new(db);
+        let role = store
+            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let person = uuid::Uuid::now_v7().to_string();
+
+        store
+            .insert_run(
+                &crate::live_mariadb::unique("run"),
+                &json!({"n": 1}),
+                "admin",
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .set_main(&person, Some(role.id), day(2026, 2, 1))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let has_run = store
+            .has_run()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let rows = store.assignments().await.unwrap_or_default();
+        assert!(has_run);
+        assert_eq!(
+            open_main(&rows, &person)[0].valid_from,
+            Some(day(2026, 2, 1))
+        );
     }
 }
