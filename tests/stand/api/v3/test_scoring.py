@@ -7,7 +7,10 @@ from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
 
 from .scoring_admin import mcp_consent, scoring_admin
 
-pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead")
+pytestmark = [
+    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead"),
+]
 
 SCORING = v3_path("/v1/scoring")
 CONFIG = v3_path("/v1/scoring/config")

@@ -33,7 +33,12 @@ pytestmark = pytest.mark.security
 _METHODS_WITHOUT_BODY = frozenset({"GET", "DELETE"})
 
 
-@pytest.mark.parametrize("operation", ALL_OPERATIONS, ids=lambda op: op.label)
+def _sweep_case(operation: Operation) -> object:
+    marks = [pytest.mark.requires_custom_catalogue] if operation.service == "v3" else []
+    return pytest.param(operation, id=operation.label, marks=marks)
+
+
+@pytest.mark.parametrize("operation", [_sweep_case(op) for op in ALL_OPERATIONS])
 def test_operation_is_refused_without_a_session(
     api_client: ApiClient, operation: Operation
 ) -> None:
