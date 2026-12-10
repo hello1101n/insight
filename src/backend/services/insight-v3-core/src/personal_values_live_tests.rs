@@ -758,6 +758,7 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     let page = |cursor: Option<String>| Records {
         person: person(1),
         window: september_week(),
+        search: None,
         cursor,
         limit: 2,
     };
@@ -780,6 +781,61 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     assert!(first.next_cursor.is_some());
     assert_eq!(times(&second), ["2026-09-02 10:00:00"]);
     assert_eq!(second.next_cursor, None);
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn a_record_search_keeps_the_rows_that_hold_the_text_in_a_shown_column() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    stand
+        .observe(&[(1, "alice", "lines", 20, "main", "2026-09-06 10:00:00")])
+        .await;
+    let body = stand.body_by(
+        json!({
+            "column": "author_email", "type": "string", "as_name": "author", "person": "email"
+        }),
+        &lines(),
+    );
+    let state = stand.state("lines_merged", &body).await;
+    let held = PersonalMetric {
+        id: "lines_merged".to_owned(),
+        name: "Lines merged".to_owned(),
+        settings: personal_metric("lines"),
+        body,
+    };
+    let found = |search: &str, limit: usize, cursor: Option<String>| Records {
+        person: person(1),
+        window: september_week(),
+        search: Some(search.to_owned()),
+        cursor,
+        limit,
+    };
+    let read = async |asked: Records| {
+        state
+            .drilldowns()
+            .records(&held, &asked)
+            .await
+            .unwrap_or_else(|error| panic!("the page reads: {error}"))
+    };
+
+    let by_clock = read(found("09-03", 10, None)).await;
+    let by_name = read(found("ALICE", 2, None)).await;
+    let by_name_next = read(found("ALICE", 2, by_name.next_cursor.clone())).await;
+    let by_nothing = read(found("no such text", 10, None)).await;
+
+    assert_eq!(times(&by_clock), ["2026-09-03 10:00:00"]);
+    assert_eq!(by_clock.next_cursor, None);
+    assert_eq!(
+        times(&by_name),
+        ["2026-09-06 10:00:00", "2026-09-03 10:00:00"]
+    );
+    assert_eq!(times(&by_name_next), ["2026-09-02 10:00:00"]);
+    assert_eq!(by_name_next.next_cursor, None);
+    assert!(by_nothing.rows.is_empty());
 
     stand.drop_database().await;
 }

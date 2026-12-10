@@ -4,7 +4,9 @@ use sea_orm::DatabaseConnection;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
-use super::profile::{BatchProfilesRequest, BatchProfilesResponse, assemble_batch_profile};
+use super::profile::{
+    BatchProfilesRequest, BatchProfilesResponse, assemble_batch_profile, observations_from_source,
+};
 use crate::config::VisibilityPolicy;
 use crate::infra::db::persons_repo::BatchProfileReadError;
 use crate::infra::db::{persons_repo, subchart_repo};
@@ -50,7 +52,20 @@ pub async fn resolve_batch_profiles(
         .filter(|person_id| visible.contains(person_id) && existing.contains(person_id))
         .collect::<Vec<_>>();
 
+    let source = request
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
     let observations = persons_repo::current_profile_observations(db, ctx, &person_ids).await?;
+    let observations = match source.as_deref() {
+        Some(source) => observations
+            .into_iter()
+            .map(|(person_id, rows)| (person_id, observations_from_source(rows, source)))
+            .collect(),
+        None => observations,
+    };
     let parents = persons_repo::current_parents_for_children(db, ctx, &person_ids).await?;
     let mut supervisors = HashMap::new();
     for edge in parents {

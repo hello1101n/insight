@@ -20,7 +20,7 @@ use super::query::time_window::{Grain, Window, WindowRequest};
 use super::record_link::{RecordLinks, RecordRelation};
 use super::surfaces::CustomError;
 
-pub(crate) use cursor::CursorError;
+pub(crate) use cursor::{CursorError, Sealed, fingerprint, open, seal};
 pub(crate) use point::{Point, PointError};
 pub(crate) use records::Records;
 
@@ -160,6 +160,7 @@ impl<'a> Drilldowns<'a> {
             limit: asked.limit,
             relation: prepared.relation,
             narrowing,
+            search: None,
         })
         .await
     }
@@ -176,6 +177,7 @@ struct Ordered<'o> {
     limit: usize,
     relation: Option<RecordRelation>,
     narrowing: point::Narrowing,
+    search: Option<&'o str>,
 }
 
 impl Drilldowns<'_> {
@@ -191,6 +193,7 @@ impl Drilldowns<'_> {
             limit,
             relation,
             narrowing,
+            search,
         } = read;
         if let Some(taken) = columns
             .iter()
@@ -213,6 +216,7 @@ impl Drilldowns<'_> {
             compiled,
             &order,
             &narrowing.equalities,
+            search,
             resume.as_ref(),
             limit,
             &columns,

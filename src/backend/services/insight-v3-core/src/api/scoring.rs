@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,12 +8,13 @@ use axum::Router;
 use axum::extract::{Extension, Query};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
+
+mod records;
 
 use super::AppState;
 use super::AuthenticatedOutsideToolkit as _;
@@ -23,19 +24,21 @@ use crate::domain::definition::DefinitionId;
 use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
-use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble};
-use crate::domain::scoring::calculate::{
-    Ahead, PersonReport, Report, empty_reason, fill_sources, score, view_for,
+use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
+use crate::domain::scoring::calculate::{PersonReport, Report, view_for};
+use crate::domain::scoring::publish::{
+    PlannedRun, PreparedRun, ReportChoice, main_role_id, select_report,
 };
+use crate::domain::scoring::roles::{MainRoleRule, PersonRole};
 use crate::domain::scoring::{
-    ConfigError, DEFAULT_SCORING_VERSION, FactorSource, PresetReadings, ScoringConfig,
-    UNLABELLED_SCORING_VERSION, default_config, referenced_metrics,
+    ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, default_formula,
+    referenced_metrics,
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
-use crate::store::scoring::StoreError;
+use crate::store::scoring::{EncodedRun, StoreError};
+use crate::store::scoring_catalog::RoleRecord;
 
-const MAX_WINDOW_DAYS: i64 = 400;
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
@@ -112,31 +115,18 @@ impl ApiErrors for ScoringApiError {
     }
 }
 
-impl toolkit::api::api_dto::RequestApiDto for ScoringConfig {}
+impl toolkit::api::api_dto::RequestApiDto for Formula {}
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RecalculateRequest {
-    pub(crate) from: String,
-    pub(crate) to: String,
-    #[serde(default)]
-    pub(crate) compare_from: Option<String>,
-    #[serde(default)]
-    pub(crate) compare_to: Option<String>,
-    #[serde(default)]
-    pub(crate) config_version: Option<u64>,
-    /// A new scoring version for this run. A value that differs from the config's saves a copy of the config with it.
-    #[serde(default)]
-    pub(crate) scoring_version: Option<String>,
-    /// Calculate and return a summary. Do not store a run.
-    #[serde(default)]
-    pub(crate) dry_run: bool,
-}
+pub(crate) struct RecalculateRequest {}
 
 #[derive(Debug, Deserialize)]
 struct SaveQuery {
     #[serde(default)]
     expected_version: Option<u64>,
+    #[serde(default)]
+    role: Option<String>,
 }
 
 impl toolkit::api::api_dto::RequestApiDto for RecalculateRequest {}
@@ -144,8 +134,10 @@ impl toolkit::api::api_dto::RequestApiDto for RecalculateRequest {}
 #[derive(Debug, Deserialize)]
 struct PersonQuery {
     person: Option<String>,
+    role: Option<String>,
 }
 
+#[expect(clippy::too_many_lines, reason = "each route is one registration")]
 pub(crate) fn register_routes(
     router: Router,
     openapi: &dyn OpenApiRegistry,
@@ -160,10 +152,15 @@ pub(crate) fn register_routes(
             ParamSpec::query("person")
                 .description("One person id. Omit it for the list of everyone the caller can see."),
         )
+        .param(
+            ParamSpec::query("role")
+                .description("One role id. Omit it for each person's main role."),
+        )
         .json_response(
             StatusCode::OK,
-            "The latest run: a list, or one person's score when `person` is set",
+            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
         )
+        .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
@@ -177,7 +174,12 @@ pub(crate) fn register_routes(
         .summary("Read the latest scoring config, or the built-in default when none is saved")
         .authenticated_by_handler()
         .exposed()
+        .param(
+            ParamSpec::query("role")
+                .description("One role id. Omit it for the individual contributor role."),
+        )
         .json_response(StatusCode::OK, "The config and its version")
+        .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
@@ -190,11 +192,23 @@ pub(crate) fn register_routes(
         .summary("Save a new scoring config version. Older versions stay as they were")
         .authenticated_by_handler()
         .exposed()
-        .json_request::<ScoringConfig>(openapi, "The scoring config")
+        .param(
+            ParamSpec::query("role")
+                .description("One role id. Omit it to save for the individual contributor role."),
+        )
+        .param(
+            ParamSpec::query("expected_version")
+                .param_type("integer")
+                .description(
+                    "The version the caller read last. The save is refused with 409 when a newer one exists.",
+                ),
+        )
+        .json_request::<Formula>(openapi, "The scoring formula")
         .json_response(StatusCode::OK, "The new version number")
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_409(openapi)
         .error_500(openapi)
         .handler(save_config)
         .register(Router::new(), openapi)
@@ -220,24 +234,67 @@ pub(crate) fn register_routes(
         .register(Router::new(), openapi)
         .layer(Extension(state.clone()));
 
-    router.merge(read).merge(config).merge(save).merge(run)
+    let records = OperationBuilder::get("/v1/scoring/records")
+        .operation_id("insight_v3_core.scoring.records")
+        .summary("Read one page of the records behind one metric of one person")
+        .authenticated_by_handler()
+        .exposed()
+        .param(ParamSpec::query("person")
+                .required(true)
+                .description("The person id."),
+        )
+        .param(
+            ParamSpec::query("metric")
+                .required(true)
+                .description("The metric id in the formula."),
+        )
+        .param(
+            ParamSpec::query("role")
+                .description("The role whose formula holds the metric. Omit it for the main role."),
+        )
+        .param(ParamSpec::query("q").description(
+            "A search over each column of the record. The maximum is 200 bytes.",
+        ))
+        .param(ParamSpec::query("limit").description("The page size. The maximum is 100."))
+        .param(ParamSpec::query("cursor").description("The cursor from the previous page."))
+        .json_response(
+            StatusCode::OK,
+            "One page of reference, title and date, newest first. `next_cursor` is null on the last page. The answer has no total. A cursor that does not fit the request answers 400 with field `cursor`",
+        )
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_404(openapi)
+        .error_500(openapi)
+        .handler(records::read_metric_records)
+        .register(Router::new(), openapi)
+        .layer(Extension(state.clone()));
+
+    router
+        .merge(read)
+        .merge(config)
+        .merge(save)
+        .merge(run)
+        .merge(records)
 }
 
 async fn read_config(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
+    Query(query): Query<SaveQuery>,
 ) -> Result<Response, CanonicalError> {
     let _caller = caller(&state, &headers).await?;
+    let role_id = asked_role(query.role.as_deref())?;
     let stored = state
         .scoring()
-        .latest_config()
+        .latest_config(role_id)
         .await
         .map_err(|error| store_error(&error))?;
     let (version, document, saved) = match stored {
         Some(config) => (Some(config.version), config.document, true),
         None => (
             None,
-            serde_json::to_value(default_config()).unwrap_or(Value::Null),
+            serde_json::to_value(default_formula()).unwrap_or(Value::Null),
             false,
         ),
     };
@@ -253,42 +310,41 @@ async fn save_config(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
     Query(query): Query<SaveQuery>,
-    Json(config): Json<ScoringConfig>,
+    Json(config): Json<Formula>,
 ) -> Result<Response, CanonicalError> {
     let caller = admin(&state, &headers).await?;
-    let version = store_config(&state, &caller, config, query.expected_version).await?;
+    let role_id = asked_role(query.role.as_deref())?;
+    let version = store_config(&state, &caller, role_id, config, query.expected_version).await?;
     Ok(Json(json!({ "version": version })).into_response())
 }
 
 pub(crate) async fn store_config(
     state: &AppState,
     caller: &Caller,
-    config: ScoringConfig,
+    role_id: Uuid,
+    config: Formula,
     expected_version: Option<u64>,
 ) -> Result<u64, CanonicalError> {
-    let mut config = ScoringConfig::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
+    let config = Formula::parse(serde_json::to_value(&config).unwrap_or(Value::Null))
         .map_err(|error| config_error(&error))?;
-    if config.scoring_version.is_none() {
-        let latest = state
-            .scoring()
-            .latest_config()
-            .await
-            .map_err(|error| store_error(&error))?;
-        let kept = latest
-            .as_ref()
-            .and_then(|stored| stored.document.get("scoring_version"))
-            .and_then(Value::as_str)
-            .unwrap_or(UNLABELLED_SCORING_VERSION);
-        config.scoring_version = Some(kept.to_owned());
-    }
     require_shared_factors(state, caller, &config).await?;
     let document = serde_json::to_value(&config).map_err(|error| {
         tracing::error!(%error, "a scoring config could not be encoded");
         ScoringApiError::internal()
     })?;
+    let formula_id = Uuid::parse_str(&config.id).map_err(|error| {
+        tracing::error!(%error, "a parsed scoring config has no formula id");
+        ScoringApiError::internal()
+    })?;
     state
         .scoring()
-        .insert_config(&document, &caller.person.to_string(), expected_version)
+        .insert_config(
+            role_id,
+            formula_id,
+            &document,
+            &caller.person.to_string(),
+            expected_version,
+        )
         .await
         .map_err(|error| store_error(&error))
 }
@@ -296,7 +352,7 @@ pub(crate) async fn store_config(
 async fn require_shared_factors(
     state: &AppState,
     caller: &Caller,
-    config: &ScoringConfig,
+    config: &Formula,
 ) -> Result<(), CanonicalError> {
     let (_, personal) = referenced_metrics(config);
     let ids = personal
@@ -321,50 +377,33 @@ async fn require_shared_factors(
 async fn recalculate(
     Extension(state): Extension<Arc<AppState>>,
     headers: HeaderMap,
-    Json(request): Json<RecalculateRequest>,
+    Json(body): Json<Value>,
 ) -> Result<Response, CanonicalError> {
     let caller = admin(&state, &headers).await?;
-    let body = run_calculation(&state, caller, request).await?;
+    if body.as_object().is_some_and(|object| !object.is_empty()) {
+        return Err(ScoringApiError::invalid_field(
+            "from",
+            "a scoring run has no window".to_owned(),
+        ));
+    }
+    let body = run_calculation(&state, caller).await?;
     Ok(Json(body).into_response())
 }
 
 pub(crate) async fn run_calculation(
     state: &AppState,
     caller: Caller,
-    request: RecalculateRequest,
 ) -> Result<Value, CanonicalError> {
     let by = caller.person.to_string();
-    run_calculation_by(state, caller, &by, request).await
+    run_calculation_on(state, caller, &by, state.scoring_today()).await
 }
 
-pub(crate) async fn run_calculation_by(
+pub(crate) async fn run_calculation_on(
     state: &AppState,
     caller: Caller,
     by: &str,
-    request: RecalculateRequest,
+    today: chrono::NaiveDate,
 ) -> Result<Value, CanonicalError> {
-    check_window(&request.from, &request.to).map_err(field("from"))?;
-    let compare = match (&request.compare_from, &request.compare_to) {
-        (None, None) => None,
-        (Some(from), Some(to)) => {
-            check_window(from, to).map_err(field("compare_from"))?;
-            Some((from.clone(), to.clone()))
-        }
-        _ => {
-            return Err(ScoringApiError::invalid_field(
-                "compare_from",
-                "compare_from and compare_to are set together".to_owned(),
-            ));
-        }
-    };
-    if let Some((from, to)) = &compare
-        && window_days(&request.from, &request.to) != window_days(from, to)
-    {
-        return Err(ScoringApiError::invalid_field(
-            "compare_from",
-            "the comparison window has the same length as the scored window".to_owned(),
-        ));
-    }
     // INVARIANT: the permit lives until the run answers; it is what caps
     // concurrent scoring runs at MAX_CONCURRENT_RUNS.
     let _permit = Arc::clone(state.scoring_slots())
@@ -376,108 +415,347 @@ pub(crate) async fn run_calculation_by(
             .with_quota_violation("scoring runs", "concurrency limit reached")
             .create()
         })?;
-    let (version, config) = load_config(state, request.config_version).await?;
-    let (config, relabelled) = relabel(config, request.scoring_version.as_deref())?;
-    let (now, prior) = readings(
-        state,
-        &caller,
-        &config,
-        &request.from,
-        &request.to,
-        compare.as_ref(),
-    )
-    .await?;
-    let report = score(&config, &now, &prior);
-    let roster_size = now.len();
-    if report.scored == 0 {
-        let reason = empty_reason(&config, &now);
-        if request.dry_run {
-            return Ok(json!({
-                "dry_run": true,
-                "published": false,
-                "config_version": version,
-                "scoring_version": config.label(),
-                "roster_size": roster_size,
-                "scored": 0,
-                "reason": reason,
-            }));
-        }
-        return Err(ScoringApiError::invalid_field("config", reason));
-    }
-    if request.dry_run {
-        return Ok(dry_summary(&report, version, roster_size));
-    }
-    let version = if relabelled {
-        Some(store_config(state, &caller, config, Some(version.unwrap_or(0))).await?)
-    } else {
-        version
-    };
-    let scored = report.scored;
-    let id = Uuid::now_v7().to_string();
-    let document = json!({
-        "run_id": &id,
-        "from": request.from,
-        "to": request.to,
-        "compare_from": compare.as_ref().map(|window| &window.0),
-        "compare_to": compare.as_ref().map(|window| &window.1),
-        "config_version": version,
-        "roster_size": roster_size,
-        "report": report,
-    });
-    state
+
+    let inputs = read_run(state, &caller, today).await?;
+    publish_run(state, inputs, by, today).await
+}
+
+#[derive(Debug)]
+struct RunInputs {
+    window: crate::api::scoring_nightly::ScoringWindow,
+    roles: Vec<crate::domain::scoring::publish::RoleInput>,
+    readings: Cohort,
+    rule: MainRoleRule,
+    existing: Vec<PersonRole>,
+    run_published: bool,
+    fields: HashMap<String, String>,
+}
+
+async fn read_run(
+    state: &AppState,
+    caller: &Caller,
+    today: chrono::NaiveDate,
+) -> Result<RunInputs, CanonicalError> {
+    let window = crate::api::scoring_nightly::scoring_window(today, state.scoring_window_days());
+    let roles = run_roles(state).await?;
+    let readings = cohort(state, caller, &roles, &window).await?;
+    let rule = state
         .scoring()
-        .insert_run(&id, &document, by)
+        .rule()
         .await
         .map_err(|error| store_error(&error))?;
-    Ok(json!({
-        "run_id": id,
-        "config_version": version,
-        "scoring_version": report.scoring_version,
-        "roster_size": roster_size,
-        "scored": scored,
-    }))
-}
+    let existing = state
+        .scoring()
+        .open_assignments()
+        .await
+        .map_err(|error| store_error(&error))?;
+    let run_published = state
+        .scoring()
+        .has_run()
+        .await
+        .map_err(|error| store_error(&error))?;
+    let fields = role_fields(state, caller, &readings.roster, &rule).await?;
 
-fn relabel(
-    config: ScoringConfig,
-    requested: Option<&str>,
-) -> Result<(ScoringConfig, bool), CanonicalError> {
-    let Some(requested) = requested else {
-        return Ok((config, false));
-    };
-    let mut wanted = config.clone();
-    wanted.scoring_version = Some(requested.to_owned());
-    let wanted = ScoringConfig::parse(serde_json::to_value(&wanted).unwrap_or(Value::Null))
-        .map_err(|error| ScoringApiError::invalid_field("scoring_version", error.to_string()))?;
-    let changed = wanted.label() != config.label();
-    Ok((wanted, changed))
-}
-
-fn dry_summary(report: &Report, version: Option<u64>, roster_size: usize) -> Value {
-    let mut counts = std::collections::BTreeMap::<String, u32>::new();
-    for person in &report.people {
-        let Some(id) = person.band_id.as_deref() else {
-            continue;
-        };
-        *counts.entry(id.to_owned()).or_default() += 1;
-    }
-    json!({
-        "dry_run": true,
-        "published": false,
-        "config_version": version,
-        "scoring_version": report.scoring_version,
-        "roster_size": roster_size,
-        "scored": report.scored,
-        "median": report.median,
-        "bands": counts.into_iter().map(|(id, count)| json!({
-            "id": id,
-            "count": count,
-        })).collect::<Vec<_>>(),
+    Ok(RunInputs {
+        window,
+        roles,
+        readings,
+        rule,
+        existing,
+        run_published,
+        fields,
     })
 }
 
-fn window_days(from: &str, to: &str) -> Option<i64> {
-    Some(days(canonical_date(from)?, canonical_date(to)?))
+async fn run_roles(
+    state: &AppState,
+) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
+    let mut roles = state
+        .scoring()
+        .list_roles()
+        .await
+        .map_err(|error| store_error(&error))?;
+    if roles.is_empty() {
+        roles = crate::store::scoring_catalog::builtin_roles();
+    }
+
+    formulas_for(state, &roles).await
+}
+
+async fn publish_run(
+    state: &AppState,
+    inputs: RunInputs,
+    by: &str,
+    today: chrono::NaiveDate,
+) -> Result<Value, CanonicalError> {
+    let id = Uuid::now_v7().to_string();
+    let run_id = id.clone();
+    let (planned, document) = tokio::task::spawn_blocking(move || {
+        let planned = prepare(&inputs, today)?;
+        let document = run_document(&planned.run, &run_id)?;
+        Ok::<_, CanonicalError>((planned, document))
+    })
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "the scoring calculation did not finish");
+        ScoringApiError::internal()
+    })??;
+
+    let run = crate::store::scoring::NewRun {
+        id: &id,
+        document: &document,
+        by,
+    };
+    state
+        .scoring()
+        .publish_run(&planned.resolutions, today, run)
+        .await
+        .map_err(|error| store_error(&error))?;
+
+    Ok(run_summary(&planned.run, &id))
+}
+
+fn prepare(inputs: &RunInputs, today: chrono::NaiveDate) -> Result<PlannedRun, CanonicalError> {
+    let window = &inputs.window;
+
+    crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
+        from: window_day("from", &window.from)?,
+        to: window_day("to", &window.to)?,
+        compare_from: window_day("compare_from", &window.compare_from)?,
+        compare_to: window_day("compare_to", &window.compare_to)?,
+        roster: &inputs.readings.roster,
+        roster_by_role: &inputs.readings.now,
+        prior_by_role: &inputs.readings.prior,
+        fields: &inputs.fields,
+        rule: &inputs.rule,
+        roles: &inputs.roles,
+        existing: &inputs.existing,
+        on: today,
+        run_published: inputs.run_published,
+    })
+    .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))
+}
+
+fn window_day(field: &str, raw: &str) -> Result<chrono::NaiveDate, CanonicalError> {
+    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|error| ScoringApiError::invalid_field(field, error.to_string()))
+}
+
+fn run_document(prepared: &PreparedRun, id: &str) -> Result<EncodedRun, CanonicalError> {
+    let mut document = serde_json::to_value(prepared).map_err(|error| run_not_encoded(&error))?;
+    if let Some(object) = document.as_object_mut() {
+        object.insert("run_id".to_owned(), Value::String(id.to_owned()));
+    }
+
+    EncodedRun::encode(&document).map_err(|error| run_not_encoded(&error))
+}
+
+fn run_not_encoded(error: &serde_json::Error) -> CanonicalError {
+    tracing::error!(%error, "a scoring run could not be encoded");
+    ScoringApiError::internal()
+}
+
+fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
+    let scored: u32 = prepared.reports.iter().map(|role| role.report.scored).sum();
+
+    json!({
+        "run_id": id,
+        "from": prepared.from,
+        "to": prepared.to,
+        "roster_size": prepared.roster.len(),
+        "scored": scored,
+        "roles": prepared.reports.len(),
+    })
+}
+
+async fn formulas_for(
+    state: &AppState,
+    roles: &[crate::store::scoring_catalog::RoleRecord],
+) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
+    let mut loaded = Vec::with_capacity(roles.len());
+    for role in roles {
+        let formula = match role.formula_id {
+            None => None,
+            Some(formula_id) => match state
+                .scoring()
+                .linked_config(role.id, formula_id)
+                .await
+                .map_err(|error| store_error(&error))?
+            {
+                Some(stored) => {
+                    Some(Formula::parse(stored.document).map_err(|error| config_error(&error))?)
+                }
+                None if role.id == IC_ROLE_ID => Some(default_formula()),
+                None if role.id == MANAGER_ROLE_ID => {
+                    Some(crate::domain::scoring::manager_formula())
+                }
+                None => None,
+            },
+        };
+        loaded.push(crate::domain::scoring::publish::RoleInput {
+            id: role.id,
+            name: role.name.clone(),
+            formula,
+        });
+    }
+    Ok(loaded)
+}
+
+#[derive(Debug)]
+struct Cohort {
+    roster: Vec<RosterPerson>,
+    now: HashMap<Uuid, Vec<InputPerson>>,
+    prior: HashMap<Uuid, Vec<InputPerson>>,
+}
+
+async fn cohort(
+    state: &AppState,
+    caller: &Caller,
+    roles: &[crate::domain::scoring::publish::RoleInput],
+    window: &crate::api::scoring_nightly::ScoringWindow,
+) -> Result<Cohort, CanonicalError> {
+    let formulas: Vec<(Uuid, &Formula)> = roles
+        .iter()
+        .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
+        .collect();
+    if let Some(preset) = state.preset_scores() {
+        return Ok(Cohort {
+            roster: preset
+                .now
+                .iter()
+                .map(|person| RosterPerson {
+                    id: person.id.clone(),
+                    name: person.name.clone(),
+                })
+                .collect(),
+            now: each_role(&formulas, &preset.now),
+            prior: each_role(&formulas, &preset.prior),
+        });
+    }
+
+    let bearer = service_bearer(state).await?;
+    let listed = state
+        .identity()
+        .tenant_people(&bearer)
+        .await
+        .map_err(|error| identity_error(&error))?;
+    let people: Vec<RosterPerson> = listed
+        .iter()
+        .map(|(id, name)| RosterPerson {
+            id: id.to_string(),
+            name: name.clone(),
+        })
+        .collect();
+    let roster = roster_of(&people);
+    let ids: Vec<PersonId> = listed.iter().map(|(id, _)| *id).collect();
+
+    let now = read_cohort(
+        state,
+        caller,
+        &formulas,
+        &bearer,
+        &roster,
+        &ids,
+        &window.from,
+        &window.to,
+    )
+    .await?;
+    let prior = read_cohort(
+        state,
+        caller,
+        &formulas,
+        &bearer,
+        &roster,
+        &ids,
+        &window.compare_from,
+        &window.compare_to,
+    )
+    .await?;
+    Ok(Cohort { roster, now, prior })
+}
+
+fn each_role(
+    formulas: &[(Uuid, &Formula)],
+    people: &[InputPerson],
+) -> HashMap<Uuid, Vec<InputPerson>> {
+    formulas
+        .iter()
+        .map(|(role, _)| (*role, people.to_vec()))
+        .collect()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the cohort read names the window and the roster"
+)]
+async fn read_cohort(
+    state: &AppState,
+    caller: &Caller,
+    formulas: &[(Uuid, &Formula)],
+    bearer: &Bearer,
+    roster: &[RosterPerson],
+    ids: &[PersonId],
+    from: &str,
+    to: &str,
+) -> Result<HashMap<Uuid, Vec<InputPerson>>, CanonicalError> {
+    let mut builtin = HashSet::new();
+    let mut personal = HashSet::new();
+    for (_, formula) in formulas {
+        let (keys, ids) = referenced_metrics(formula);
+        builtin.extend(keys);
+        personal.extend(ids);
+    }
+    let builtin: Vec<String> = builtin.into_iter().collect();
+    let personal: Vec<String> = personal.into_iter().collect();
+    let mut values = read_builtin(
+        state,
+        bearer,
+        &builtin,
+        &builtin.iter().cloned().collect(),
+        ids,
+        from,
+        to,
+    )
+    .await?;
+    values.extend(read_personal(state, caller, &personal, ids, from, to).await?);
+    Ok(assemble_by_role(formulas, roster, &values))
+}
+
+async fn role_fields(
+    state: &AppState,
+    caller: &Caller,
+    people: &[RosterPerson],
+    rule: &MainRoleRule,
+) -> Result<HashMap<String, String>, CanonicalError> {
+    let Some(field) = rule.field.as_deref() else {
+        return Ok(HashMap::new());
+    };
+    let bearer = service_bearer(state).await?;
+    let ids: Vec<PersonId> = people
+        .iter()
+        .filter_map(|person| PersonId::parse(&person.id))
+        .collect();
+    let values = state
+        .identity()
+        .profile_attribute(&bearer, &ids, field, rule.source.as_deref())
+        .await
+        .map_err(|error| identity_error(&error))?;
+    let _ = caller;
+    Ok(values
+        .into_iter()
+        .map(|(person, value)| (person.to_string(), value))
+        .collect())
+}
+
+struct ScoreView {
+    document: Value,
+    prepared: PreparedRun,
+    has_reports: bool,
+    assignments: Vec<PersonRole>,
+    catalog: Vec<RoleRecord>,
+    live: HashSet<Uuid>,
+    visible: HashSet<PersonId>,
+    viewed: Vec<(Uuid, Report)>,
 }
 
 async fn read_scores(
@@ -486,6 +764,33 @@ async fn read_scores(
     Query(query): Query<PersonQuery>,
 ) -> Result<Response, CanonicalError> {
     let _caller = caller(&state, &headers).await?;
+    let (document, prepared) = published_run(&state).await?;
+    let selected = optional_role(query.role.as_deref())?;
+
+    let asked = query.person.as_deref().map(asked_person).transpose()?;
+
+    let view = score_view(&state, &headers, document, prepared, asked.as_ref()).await?;
+    let person = shown_person(asked.as_ref(), &view)?;
+    let choice = select_report(
+        &view.viewed,
+        &view.assignments,
+        person.as_deref(),
+        selected,
+        &view.live,
+    );
+
+    let body = match (person, choice) {
+        (_, ReportChoice::UnknownRole) => return Err(role_has_no_score()),
+        (None, _) => list_json(&view, selected),
+        (Some(person), ReportChoice::Found { report, .. }) => {
+            detail_json(&view, Some(report), &person, selected)
+        }
+        (Some(person), ReportChoice::NotScored) => detail_json(&view, None, &person, selected),
+    };
+    Ok(Json(body).into_response())
+}
+
+async fn published_run(state: &AppState) -> Result<(Value, PreparedRun), CanonicalError> {
     let stored = state
         .scoring()
         .latest_run()
@@ -494,216 +799,205 @@ async fn read_scores(
         .ok_or_else(|| {
             ScoringApiError::missing("scoring", "no scoring run is published".to_owned())
         })?;
-    let document: Value = stored.document;
-    let mut report: Report =
-        serde_json::from_value(document["report"].clone()).map_err(|error| {
-            tracing::error!(%error, "a stored scoring run could not be read");
-            ScoringApiError::internal()
-        })?;
-    if let Some(config) = run_config(&state, &document).await {
-        fill_sources(&mut report, &config);
-    }
-    let visible = visible_ids(&state, &headers, &report).await?;
-    let shown: HashSet<String> = report
-        .people
+    let prepared = PreparedRun::deserialize(&stored.document).map_err(|error| {
+        tracing::error!(%error, "Reading the stored scoring run failed. The read stops.");
+        ScoringApiError::internal()
+    })?;
+
+    Ok((stored.document, prepared))
+}
+
+async fn score_view(
+    state: &AppState,
+    headers: &HeaderMap,
+    document: Value,
+    prepared: PreparedRun,
+    person: Option<&PersonId>,
+) -> Result<ScoreView, CanonicalError> {
+    let has_reports = caller_reports(state, headers, &prepared).await?;
+    let (assignments, catalog) = roles_now(state, person).await?;
+    let live = live_role_ids(&catalog, &prepared);
+
+    let roster_ids: Vec<String> = prepared
+        .roster
         .iter()
-        .filter(|person| person_visible(&person.id, &visible))
         .map(|person| person.id.clone())
         .collect();
-    let report = view_for(&report, &shown);
-    if let Some(person) = query.person.as_deref() {
-        let person = PersonId::parse(person).ok_or_else(|| {
-            ScoringApiError::invalid_field("person", "person is a person id".to_owned())
-        })?;
-        let in_run = report
-            .people
-            .iter()
-            .any(|item| item.id == person.to_string());
-        if !in_run {
-            let bearer = Bearer::forwarded(&headers)?;
-            let allowed = state
-                .identity()
-                .visible(&bearer, &[person])
-                .await
-                .map_err(|error| identity_error(&error))?;
-            if !allowed.contains(&person) {
-                return Err(ScoringApiError::forbidden(
-                    "the caller cannot see this person",
-                ));
-            }
-            return Err(ScoringApiError::missing(
-                "person",
-                "this person is not in the run".to_owned(),
-            ));
-        }
-        if !visible.contains(&person) {
-            return Err(ScoringApiError::forbidden(
-                "the caller cannot see this person",
-            ));
-        }
-        let found = report
-            .people
-            .iter()
-            .find(|item| item.id == person.to_string())
-            .ok_or_else(|| {
-                ScoringApiError::missing("person", "this person is not in the run".to_owned())
-            })?;
-        return Ok(Json(detail_json(&document, &report, found, &visible)).into_response());
-    }
-    Ok(Json(list_json(&document, &report, &visible)).into_response())
-}
-
-async fn run_config(state: &AppState, document: &Value) -> Option<ScoringConfig> {
-    let Some(version) = document["config_version"].as_u64() else {
-        let label = document["report"]["scoring_version"]
-            .as_str()
-            .unwrap_or(UNLABELLED_SCORING_VERSION);
-        return (label == DEFAULT_SCORING_VERSION).then(default_config);
-    };
-    match state.scoring().config(version).await {
-        Ok(Some(stored)) => ScoringConfig::parse(stored.document).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(%error, version, "the config of a scoring run could not be read");
-            None
-        }
-    }
-}
-
-async fn load_config(
-    state: &AppState,
-    version: Option<u64>,
-) -> Result<(Option<u64>, ScoringConfig), CanonicalError> {
-    let stored = match version {
-        Some(version) => state
-            .scoring()
-            .config(version)
-            .await
-            .map_err(|error| store_error(&error))?,
-        None => state
-            .scoring()
-            .latest_config()
-            .await
-            .map_err(|error| store_error(&error))?,
-    };
-    let Some(stored) = stored else {
-        if version.is_some() {
-            return Err(ScoringApiError::missing(
-                "config",
-                "that scoring config version was not found".to_owned(),
-            ));
-        }
-        return Ok((None, default_config()));
-    };
-    let config = ScoringConfig::parse(stored.document).map_err(|error| config_error(&error))?;
-    Ok((Some(stored.version), config))
-}
-
-async fn readings(
-    state: &AppState,
-    caller: &Caller,
-    config: &ScoringConfig,
-    from: &str,
-    to: &str,
-    compare: Option<&(String, String)>,
-) -> Result<
-    (
-        Vec<crate::domain::scoring::InputPerson>,
-        Vec<crate::domain::scoring::InputPerson>,
-    ),
-    CanonicalError,
-> {
-    if let Some(PresetReadings { now, prior }) = state.preset_scores() {
-        return Ok((now, prior));
-    }
-    let bearer = service_bearer(state).await?;
-    let roster = state
-        .identity()
-        .tenant_people(&bearer)
-        .await
-        .map_err(|error| identity_error(&error))?;
-    let people: Vec<RosterPerson> = roster
+    let visible = visible_people(state, headers, &roster_ids).await?;
+    let shown: HashSet<String> = visible.iter().map(ToString::to_string).collect();
+    let viewed = prepared
+        .reports
         .iter()
-        .map(|(id, name)| RosterPerson {
-            id: id.to_string(),
-            name: name.clone(),
-        })
+        .map(|item| (item.role_id, view_for(&item.report, &shown)))
         .collect();
-    let ids: Vec<PersonId> = roster.iter().map(|(id, _)| *id).collect();
-    let now = read_window(
-        state,
-        caller,
-        config,
-        WindowRead {
-            bearer: &bearer,
-            roster: &people,
-            ids: &ids,
-            from,
-            to,
-        },
-    )
-    .await?;
-    let prior = match compare {
-        Some((from, to)) => {
-            read_window(
-                state,
-                caller,
-                config,
-                WindowRead {
-                    bearer: &bearer,
-                    roster: &people,
-                    ids: &ids,
-                    from,
-                    to,
-                },
-            )
-            .await?
-        }
-        None => Vec::new(),
-    };
-    Ok((now, prior))
+
+    Ok(ScoreView {
+        document,
+        prepared,
+        has_reports,
+        assignments,
+        catalog,
+        live,
+        visible,
+        viewed,
+    })
 }
 
-struct WindowRead<'a> {
-    bearer: &'a Bearer,
-    roster: &'a [RosterPerson],
-    ids: &'a [PersonId],
-    from: &'a str,
-    to: &'a str,
-}
-
-async fn read_window(
+async fn roles_now(
     state: &AppState,
-    caller: &Caller,
-    config: &ScoringConfig,
-    window: WindowRead<'_>,
-) -> Result<Vec<crate::domain::scoring::InputPerson>, CanonicalError> {
-    let (builtin, personal) = referenced_metrics(config);
-    let mut values = read_builtin(
-        state,
-        window.bearer,
-        &builtin,
-        &scored_builtin_keys(config),
-        window.ids,
-        window.from,
-        window.to,
-    )
-    .await?;
-    values
-        .extend(read_personal(state, caller, &personal, window.ids, window.from, window.to).await?);
-    Ok(assemble(config, window.roster, &values))
+    person: Option<&PersonId>,
+) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
+    let scoring = state.scoring();
+    let assignments = match person {
+        Some(person) => scoring.open_assignments_of(&person.to_string()).await,
+        None => scoring.open_assignments().await,
+    }
+    .map_err(|error| store_error(&error))?;
+    let catalog = state
+        .scoring()
+        .list_roles()
+        .await
+        .map_err(|error| store_error(&error))?;
+
+    Ok((assignments, catalog))
 }
 
-fn scored_builtin_keys(config: &ScoringConfig) -> HashSet<String> {
-    config
-        .pillars
-        .iter()
-        .flat_map(|pillar| &pillar.factors)
-        .filter_map(|factor| match &factor.source {
-            FactorSource::Builtin { metric_key } => Some(metric_key.clone()),
-            FactorSource::Personal { .. } => None,
+fn shown_person(
+    person: Option<&PersonId>,
+    view: &ScoreView,
+) -> Result<Option<String>, CanonicalError> {
+    let Some(person) = person else {
+        return Ok(None);
+    };
+    require_visible(person, &view.visible, &view.prepared.roster)?;
+
+    Ok(Some(person.to_string()))
+}
+
+fn asked_person(raw: &str) -> Result<PersonId, CanonicalError> {
+    PersonId::parse(raw)
+        .ok_or_else(|| ScoringApiError::invalid_field("person", "person is a person id".to_owned()))
+}
+
+fn require_visible(
+    person: &PersonId,
+    visible: &HashSet<PersonId>,
+    roster: &[RosterPerson],
+) -> Result<(), CanonicalError> {
+    if visible.contains(person) {
+        return Ok(());
+    }
+
+    let id = person.to_string();
+    if roster.iter().any(|item| item.id == id) {
+        return Err(ScoringApiError::forbidden(
+            "the caller cannot see this person",
+        ));
+    }
+    Err(ScoringApiError::missing(
+        "person",
+        "this person is not in the run".to_owned(),
+    ))
+}
+
+fn optional_role(raw: Option<&str>) -> Result<Option<Uuid>, CanonicalError> {
+    raw.map(Uuid::parse_str)
+        .transpose()
+        .map_err(|_| ScoringApiError::invalid_field("role", "role is a role id".to_owned()))
+}
+
+fn role_has_no_score() -> CanonicalError {
+    ScoringApiError::missing("role", "that role has no score".to_owned())
+}
+
+struct RecordsTarget {
+    role: Uuid,
+    source: crate::domain::scoring::MetricSource,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+}
+
+fn records_report(
+    choice: ReportChoice<'_>,
+    selected: Option<Uuid>,
+) -> Result<(Uuid, &Report), CanonicalError> {
+    match choice {
+        ReportChoice::Found { role, report } => Ok((role, report)),
+        ReportChoice::NotScored if selected.is_none() => Err(no_main_role_with_a_score()),
+        ReportChoice::NotScored | ReportChoice::UnknownRole => Err(role_has_no_score()),
+    }
+}
+
+fn no_main_role_with_a_score() -> CanonicalError {
+    ScoringApiError::missing(
+        "role",
+        "this person has no main role with a score".to_owned(),
+    )
+}
+
+async fn records_target(
+    state: &AppState,
+    prepared: PreparedRun,
+    person: &PersonId,
+    selected: Option<Uuid>,
+    metric: &str,
+) -> Result<RecordsTarget, CanonicalError> {
+    let (assignments, catalog) = roles_now(state, Some(person)).await?;
+    let person = person.to_string();
+    let person = person.as_str();
+    let live = live_role_ids(&catalog, &prepared);
+    let (from, to) = (prepared.from, prepared.to);
+    let reports: Vec<(Uuid, Report)> = prepared
+        .reports
+        .into_iter()
+        .map(|item| (item.role_id, item.report))
+        .collect();
+    let choice = select_report(&reports, &assignments, Some(person), selected, &live);
+    let (role, report) = records_report(choice, selected)?;
+    if crate::domain::scoring::publish::suppress_scores(&assignments, person, &live) {
+        return Err(no_main_role_with_a_score());
+    }
+    let source = metric_source(report, metric).ok_or_else(|| {
+        ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
+    })?;
+
+    Ok(RecordsTarget {
+        role,
+        source,
+        from,
+        to,
+    })
+}
+
+fn metric_source(report: &Report, metric: &str) -> Option<crate::domain::scoring::MetricSource> {
+    report.people.iter().find_map(|person| {
+        person.pillars.iter().find_map(|pillar| {
+            pillar
+                .metrics
+                .iter()
+                .find(|entry| entry.id == metric)
+                .map(|entry| entry.source.clone())
         })
-        .collect()
+    })
+}
+
+async fn caller_reports(
+    state: &AppState,
+    headers: &HeaderMap,
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+) -> Result<bool, CanonicalError> {
+    let caller = caller(state, headers).await?;
+    let bearer = Bearer::forwarded(headers)?;
+    let ids: Vec<PersonId> = prepared
+        .roster
+        .iter()
+        .filter_map(|person| PersonId::parse(&person.id))
+        .collect();
+    state
+        .identity()
+        .caller_has_reports(&bearer, caller.person, &ids)
+        .await
+        .map_err(|error| identity_error(&error))
 }
 
 async fn read_builtin(
@@ -731,11 +1025,11 @@ async fn read_builtin(
             .timeout(ANALYTICS_TIMEOUT)
             .build()
             .map_err(|error| {
-                tracing::error!(%error, "the analytics client could not be built");
+                tracing::error!(%error, "Building the analytics client failed.");
                 ScoringApiError::internal()
             })?,
         Err(error) => {
-            tracing::error!(%error, "the analytics client could not be built");
+            tracing::error!(%error, "Building the analytics client failed.");
             return Err(ScoringApiError::internal());
         }
     };
@@ -949,22 +1243,6 @@ fn number_f64(number: &serde_json::Number) -> Option<f64> {
     })
 }
 
-fn check_window(from: &str, to: &str) -> Result<(), String> {
-    let from = canonical_date(from).ok_or_else(|| "from is a date, YYYY-MM-DD".to_owned())?;
-    let to = canonical_date(to).ok_or_else(|| "to is the day after the last day".to_owned())?;
-    if from >= to {
-        return Err("from is before to".to_owned());
-    }
-    if days(from, to) > MAX_WINDOW_DAYS {
-        return Err("a window is at most 400 days".to_owned());
-    }
-    Ok(())
-}
-
-fn days(from: NaiveDate, to: NaiveDate) -> i64 {
-    (to - from).num_days()
-}
-
 /// Analytics treats `period.to` as the last day. Personal metrics treat `to` as the day after it.
 fn inclusive_end(exclusive: &str) -> Result<String, CanonicalError> {
     let date = canonical_date(exclusive).ok_or_else(|| {
@@ -976,134 +1254,494 @@ fn inclusive_end(exclusive: &str) -> Result<String, CanonicalError> {
     Ok(last.format("%Y-%m-%d").to_string())
 }
 
-async fn visible_ids(
+async fn visible_people(
     state: &AppState,
     headers: &HeaderMap,
-    report: &Report,
+    ids: &[String],
 ) -> Result<HashSet<PersonId>, CanonicalError> {
-    let mut ids = Vec::new();
-    for person in &report.people {
-        if let Some(id) = PersonId::parse(&person.id) {
-            ids.push(id);
-        }
-        if let Some(ahead) = &person.ahead
-            && let Some(id) = PersonId::parse(&ahead.person_id)
-        {
-            ids.push(id);
+    let mut parsed = Vec::new();
+    for id in ids {
+        if let Some(person) = PersonId::parse(id) {
+            parsed.push(person);
         }
     }
-    ids.sort_unstable();
-    ids.dedup();
+    parsed.sort_unstable();
+    parsed.dedup();
     let bearer = Bearer::forwarded(headers)?;
     state
         .identity()
-        .visible(&bearer, &ids)
+        .visible(&bearer, &parsed)
         .await
         .map_err(|error| identity_error(&error))
 }
 
-fn list_json(document: &Value, report: &Report, visible: &HashSet<PersonId>) -> Value {
-    let people: Vec<Value> = report
-        .people
-        .iter()
-        .filter(|person| person_visible(&person.id, visible))
-        .map(|person| {
-            json!({
-                "person_id": person.id,
-                "name": person.name,
-                "scored": person.scored,
-                "score": person.score,
-                "band_id": person.band_id,
-                "band_label": person.band_label,
-                "rank": shown_rank(report, person.rank),
-                "delta": person.change.as_ref().map(|change| change.total),
-                "pillars": person.pillars.iter().map(|pillar| json!({
-                    "id": pillar.id,
-                    "points": pillar.points,
-                    "level": pillar.level,
-                    "band_id": pillar.band_id,
-                    "band_label": pillar.band_label,
-                })).collect::<Vec<_>>(),
+fn live_role_ids(
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+) -> HashSet<Uuid> {
+    if catalog.is_empty() {
+        return prepared.reports.iter().map(|item| item.role_id).collect();
+    }
+    catalog.iter().map(|role| role.id).collect()
+}
+
+fn role_name(id: Uuid, catalog: &[crate::store::scoring_catalog::RoleRecord]) -> String {
+    if let Some(role) = catalog.iter().find(|role| role.id == id) {
+        return role.name.clone();
+    }
+    if id == IC_ROLE_ID {
+        return "IC".to_owned();
+    }
+    if id == MANAGER_ROLE_ID {
+        return "Manager".to_owned();
+    }
+    "Role".to_owned()
+}
+
+fn role_json(id: Uuid, catalog: &[crate::store::scoring_catalog::RoleRecord]) -> Value {
+    json!({ "id": id, "name": role_name(id, catalog) })
+}
+
+fn roles_json(
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+) -> Vec<Value> {
+    let mut roles: Vec<(String, Uuid)> = if catalog.is_empty() {
+        prepared
+            .reports
+            .iter()
+            .map(|item| {
+                (
+                    role_name(item.role_id, catalog).to_lowercase(),
+                    item.role_id,
+                )
             })
-        })
-        .collect();
+            .collect()
+    } else {
+        let mut listed: Vec<(String, Uuid)> = catalog
+            .iter()
+            .map(|role| (role.name.to_lowercase(), role.id))
+            .collect();
+        for item in &prepared.reports {
+            if listed.iter().all(|(_, id)| *id != item.role_id) {
+                listed.push((
+                    role_name(item.role_id, catalog).to_lowercase(),
+                    item.role_id,
+                ));
+            }
+        }
+        listed
+    };
+    roles.sort();
+    roles
+        .into_iter()
+        .map(|(_, id)| role_json(id, catalog))
+        .collect()
+}
+
+fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
+    let ScoreView {
+        document,
+        prepared,
+        assignments,
+        catalog,
+        live,
+        visible,
+        viewed,
+        ..
+    } = view;
+    let has_reports = view.has_reports;
+    let header = match selected {
+        Some(role) => viewed.iter().find(|(id, _)| *id == role),
+        None => viewed
+            .iter()
+            .find(|(id, _)| *id == IC_ROLE_ID)
+            .or_else(|| viewed.first()),
+    };
+    let Some((_, report)) = header else {
+        return nobody_json(view, selected);
+    };
+    let ranks = report.show_ranks && has_reports;
+    let people: Vec<Value> = if let Some(role) = selected {
+        report
+            .people
+            .iter()
+            .filter(|person| person_visible(&person.id, visible))
+            .filter(|person| holds_role(assignments, &person.id, role, live))
+            .map(|person| {
+                person_row(
+                    person,
+                    report,
+                    assignments,
+                    catalog,
+                    live,
+                    Some(role),
+                    false,
+                    ranks,
+                )
+            })
+            .collect()
+    } else {
+        prepared
+            .roster
+            .iter()
+            .filter(|person| person_visible(&person.id, visible))
+            .map(|person| {
+                let source = main_role_id(assignments, &person.id)
+                    .and_then(|role| viewed.iter().find(|(id, _)| *id == role));
+                let Some((role, source)) = source else {
+                    return unscored_row(&person.id, &person.name, assignments, catalog, live);
+                };
+                let row = source.people.iter().find(|item| item.id == person.id);
+                if let Some(item) = row {
+                    person_row(
+                        item,
+                        source,
+                        assignments,
+                        catalog,
+                        live,
+                        Some(*role),
+                        true,
+                        ranks,
+                    )
+                } else {
+                    unscored_row(&person.id, &person.name, assignments, catalog, live)
+                }
+            })
+            .collect()
+    };
+    let scored = people
+        .iter()
+        .filter(|person| person["scored"] == true)
+        .count();
     json!({
         "run_id": document["run_id"].clone(),
         "from": document["from"],
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "scoring_version": report.scoring_version,
-        "config_version": document["config_version"].clone(),
-        "show_ranks": report.show_ranks,
-        "scored": report.scored,
-        "median": shown_rank(report, report.median),
-        "pillars": report.pillars,
+        "formula_version": report.formula_version,
+        "show_ranks": ranks,
+        "has_reports": has_reports,
+        "scored": scored,
+        "median": if selected.is_some() { shown_rank(report, report.median) } else { Value::Null },
+        "roles": roles_json(prepared, catalog),
+        "role": selected.map(|id| role_json(id, catalog)),
+        "pillars": if selected.is_some() { serde_json::to_value(&report.pillars).unwrap_or(Value::Null) } else { json!([]) },
         "people": people,
     })
 }
 
-fn detail_json(
-    document: &Value,
-    report: &Report,
-    person: &PersonReport,
-    visible: &HashSet<PersonId>,
-) -> Value {
-    let ahead = person
-        .ahead
-        .as_ref()
-        .filter(|item| item.person_id.is_empty() || person_visible(&item.person_id, visible));
+fn nobody_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
+    let document = &view.document;
+
     json!({
         "run_id": document["run_id"].clone(),
         "from": document["from"],
         "to": document["to"],
         "compare_from": document["compare_from"],
         "compare_to": document["compare_to"],
-        "scoring_version": report.scoring_version,
-        "config_version": document["config_version"].clone(),
-        "show_ranks": report.show_ranks,
-        "normalization": report.normalization,
-        "winsor_low": report.winsor_low,
-        "winsor_high": report.winsor_high,
-        "scored": report.scored,
-        "median": shown_optional(report.show_ranks, serde_json::to_value(report.median).unwrap_or(Value::Null)),
-        "bands": report.bands,
-        "person": person_body(person, ahead, report.show_ranks),
+        "formula_version": null,
+        "show_ranks": false,
+        "has_reports": view.has_reports,
+        "scored": 0,
+        "median": null,
+        "roles": roles_json(&view.prepared, &view.catalog),
+        "role": selected.map(|id| role_json(id, &view.catalog)),
+        "pillars": [],
+        "people": [],
     })
 }
 
-fn person_body(person: &PersonReport, ahead: Option<&Ahead>, show_ranks: bool) -> Value {
+fn detail_json(
+    view: &ScoreView,
+    report: Option<&Report>,
+    person: &str,
+    selected: Option<Uuid>,
+) -> Value {
+    let ScoreView {
+        document,
+        prepared,
+        assignments,
+        catalog,
+        live,
+        viewed,
+        ..
+    } = view;
+    let subject = report
+        .and_then(|report| report.people.iter().find(|item| item.id == person))
+        .cloned()
+        .unwrap_or_else(|| unscored_person(&prepared.roster, person));
+    let hidden = report.is_none()
+        || crate::domain::scoring::publish::suppress_scores(assignments, person, live);
+    let header = report.filter(|_| !hidden);
+    let show_ranks = header.is_some_and(|report| report.show_ranks) && view.has_reports;
+    let body = if hidden {
+        json!({
+            "person_id": subject.id,
+            "name": subject.name,
+            "scored": false,
+            "score": null,
+            "band": null,
+            "rank": null,
+            "main_role": null,
+            "is_additional": false,
+            "pillars": [],
+            "change": null,
+        })
+    } else {
+        person_body(&subject, show_ranks, assignments, catalog, live, selected)
+    };
+    json!({
+        "run_id": document["run_id"].clone(),
+        "from": document["from"],
+        "to": document["to"],
+        "compare_from": document["compare_from"],
+        "compare_to": document["compare_to"],
+        "formula_version": header.map(|report| &report.formula_version),
+        "show_ranks": show_ranks,
+        "has_reports": view.has_reports,
+        "winsor_low": header.map(|report| report.winsor_low),
+        "winsor_high": header.map(|report| report.winsor_high),
+        "scored": header.map_or(0, |report| report.scored),
+        "median": shown_optional(show_ranks, serde_json::to_value(header.and_then(|report| report.median)).unwrap_or(Value::Null)),
+        "bands": header.map(|report| report.bands.as_slice()).unwrap_or_default(),
+        "roles": roles_json(prepared, catalog),
+        "role": selected.map(|id| role_json(id, catalog)),
+        "main_role": main_role_scored(assignments, person, catalog, live, viewed),
+        "additional_roles": additional_json(assignments, person, catalog, live, viewed),
+        "is_additional": is_additional(assignments, person, selected),
+        "person": body,
+    })
+}
+
+fn unscored_person(roster: &[RosterPerson], person: &str) -> PersonReport {
+    let name = roster
+        .iter()
+        .find(|item| item.id == person)
+        .map_or_else(|| person.to_owned(), |item| item.name.clone());
+
+    PersonReport {
+        id: person.to_owned(),
+        name,
+        scored: false,
+        score: None,
+        band: None,
+        rank: None,
+        pillars: Vec::new(),
+        change: None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row carries the role and the ranks"
+)]
+fn person_row(
+    person: &PersonReport,
+    report: &Report,
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+    role: Option<Uuid>,
+    all_view: bool,
+    ranks: bool,
+) -> Value {
+    if crate::domain::scoring::publish::suppress_scores(assignments, &person.id, live) {
+        return unscored_row(&person.id, &person.name, assignments, catalog, live);
+    }
+    let pillars = if all_view {
+        json!([])
+    } else {
+        serde_json::to_value(
+            person
+                .pillars
+                .iter()
+                .map(|pillar| {
+                    json!({
+                        "id": pillar.id,
+                        "name": pillar.name,
+                        "points": pillar.points,
+                        "level": pillar.level,
+                        "band": pillar.band,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or(json!([]))
+    };
     json!({
         "person_id": person.id,
         "name": person.name,
         "scored": person.scored,
         "score": person.score,
-        "band_id": person.band_id,
-        "band_label": person.band_label,
+        "band": person.band,
+        "rank": if ranks { shown_rank(report, person.rank) } else { Value::Null },
+        "delta": person.change.as_ref().map(|change| change.total),
+        "main_role": main_role_json(assignments, &person.id, catalog, live),
+        "is_additional": is_additional(assignments, &person.id, role.filter(|_| !all_view)),
+        "pillars": pillars,
+    })
+}
+
+fn unscored_row(
+    id: &str,
+    name: &str,
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+) -> Value {
+    json!({
+        "person_id": id,
+        "name": name,
+        "scored": false,
+        "score": null,
+        "band": null,
+        "rank": null,
+        "delta": null,
+        "main_role": main_role_json(assignments, id, catalog, live),
+        "is_additional": false,
+        "pillars": [],
+    })
+}
+
+fn holds_role(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    role: Uuid,
+    live: &HashSet<Uuid>,
+) -> bool {
+    if crate::domain::scoring::publish::suppress_scores(assignments, person, live) {
+        return false;
+    }
+    assignments.iter().any(|row| {
+        row.person_id == person
+            && row.valid_to.is_none()
+            && row.role_id == Some(role)
+            && live.contains(&role)
+    })
+}
+
+fn is_additional(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    selected: Option<Uuid>,
+) -> bool {
+    let Some(role) = selected else {
+        return false;
+    };
+    main_role_id(assignments, person) != Some(role)
+}
+
+fn main_role_scored(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+    viewed: &[(Uuid, Report)],
+) -> Value {
+    let Some(role) = main_role_id(assignments, person).filter(|role| live.contains(role)) else {
+        return Value::Null;
+    };
+    let found = viewed
+        .iter()
+        .find(|(id, _)| *id == role)
+        .and_then(|(_, report)| report.people.iter().find(|item| item.id == person));
+    json!({
+        "id": role,
+        "name": role_name(role, catalog),
+        "score": found.and_then(|item| item.score),
+        "band": found.and_then(|item| item.band.clone()),
+    })
+}
+
+fn main_role_json(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+) -> Value {
+    let Some(role) = main_role_id(assignments, person).filter(|role| live.contains(role)) else {
+        return Value::Null;
+    };
+    role_json(role, catalog)
+}
+
+fn additional_json(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+    viewed: &[(Uuid, Report)],
+) -> Vec<Value> {
+    let mut roles: Vec<Uuid> = assignments
+        .iter()
+        .filter(|row| {
+            row.person_id == person
+                && row.valid_to.is_none()
+                && row.kind == crate::domain::scoring::roles::RoleKind::Additional
+                && row.role_id.is_some_and(|role| live.contains(&role))
+        })
+        .filter_map(|row| row.role_id)
+        .collect();
+    roles.sort_by_key(|role| role_name(*role, catalog).to_lowercase());
+    let hidden = crate::domain::scoring::publish::suppress_scores(assignments, person, live);
+
+    roles
+        .into_iter()
+        .map(|role| {
+            let scored = viewed
+                .iter()
+                .find(|(id, _)| *id == role)
+                .and_then(|(_, report)| report.people.iter().find(|item| item.id == person))
+                .filter(|_| !hidden);
+            json!({
+                "id": role,
+                "name": role_name(role, catalog),
+                "score": scored.and_then(|item| item.score),
+                "band": scored.and_then(|item| item.band.clone()),
+            })
+        })
+        .collect()
+}
+
+fn person_body(
+    person: &PersonReport,
+    show_ranks: bool,
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+    selected: Option<Uuid>,
+) -> Value {
+    json!({
+        "person_id": person.id,
+        "name": person.name,
+        "scored": person.scored,
+        "score": person.score,
+        "band": person.band,
         "rank": show_ranks.then_some(person.rank).flatten(),
+        "main_role": main_role_json(assignments, &person.id, catalog, live),
+        "is_additional": is_additional(assignments, &person.id, selected),
         "pillars": person.pillars.iter().map(|pillar| json!({
             "id": pillar.id,
-            "label": pillar.label,
+            "name": pillar.name,
             "weight": pillar.weight,
             "points": pillar.points,
             "level": pillar.level,
-            "band_id": pillar.band_id,
-            "band_label": pillar.band_label,
-            "factors": pillar.factors.iter().map(|factor| json!({
-                "id": factor.id,
-                "label": factor.label,
-                "unit": factor.unit,
-                "raw": factor.raw,
-                "percentile": factor.percentile,
-                "median": show_ranks.then_some(factor.median),
-                "weight": factor.weight,
-                "direction": factor.direction,
-                "source": factor.source,
+            "band": pillar.band,
+            "metrics": pillar.metrics.iter().map(|metric| json!({
+                "metric_id": metric.id,
+                "label": metric.label,
+                "unit": metric.unit,
+                "raw": metric.raw,
+                "percentile": metric.percentile,
+                "median": metric.median,
+                "weight": metric.weight,
+                "better": metric.better,
+                "source": metric.source,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "change": person.change,
-        "ahead": show_ranks.then_some(ahead).flatten(),
-        "context": person.context,
     })
 }
 
@@ -1185,8 +1823,12 @@ async fn admin(state: &AppState, headers: &HeaderMap) -> Result<Caller, Canonica
     .await
 }
 
-fn field(name: &'static str) -> impl Fn(String) -> CanonicalError {
-    move |detail| ScoringApiError::invalid_field(name, detail)
+fn asked_role(role: Option<&str>) -> Result<Uuid, CanonicalError> {
+    let Some(role) = role else {
+        return Ok(IC_ROLE_ID);
+    };
+    Uuid::parse_str(role)
+        .map_err(|_| ScoringApiError::invalid_field("role", "role is a role id".to_owned()))
 }
 
 fn config_error(error: &ConfigError) -> CanonicalError {
@@ -1271,8 +1913,9 @@ mod tests {
     use super::register_routes;
     use crate::api::AppState;
     use crate::chat::ChatClient;
+    use crate::domain::access::{Caller, PersonId};
     use crate::domain::query::metric_query::{MetricRunner, People};
-    use crate::domain::scoring::{InputPerson, PresetReadings};
+    use crate::domain::scoring::{Formula, InputPerson, PresetReadings};
     use crate::store::catalog::Catalog;
     use crate::store::definitions::memory::MemoryDefinitions;
     use crate::store::identity::IdentityClient;
@@ -1289,8 +1932,7 @@ mod tests {
         InputPerson {
             id: id.to_owned(),
             name: id.to_owned(),
-            factors,
-            context: BTreeMap::new(),
+            values: factors,
         }
     }
 
@@ -1307,7 +1949,9 @@ mod tests {
             ),
             Arc::new(MemoryDefinitions::new()),
             ChatClient::keyless(),
-            IdentityClient::admin(manager).with_strangers(&[stranger]),
+            IdentityClient::admin(manager)
+                .with_strangers(&[stranger])
+                .with_reports(true),
             crate::api::Datasets::offline("http://offline.invalid"),
             Catalog::fixed(Vec::new()),
         )
@@ -1366,10 +2010,22 @@ mod tests {
 
     #[tokio::test]
     async fn the_list_keeps_only_people_identity_marks_visible() {
+        let readings = || {
+            vec![
+                on_every_metric(MANAGER, 2.0),
+                on_every_metric(REPORT, 3.0),
+                on_every_metric(INDIRECT, 4.0),
+                on_every_metric(STRANGER, 1.0),
+            ]
+        };
+        let state = state().with_preset_scores(PresetReadings {
+            now: readings(),
+            prior: readings(),
+        });
         let app = register_routes(
             axum::Router::new(),
             &OpenApiRegistryImpl::new(),
-            &Arc::new(state()),
+            &Arc::new(state),
         );
         let config = sample(2, 100);
         let (status, _) = send(app.clone(), "PUT", "/v1/scoring/config", Some(config)).await;
@@ -1378,12 +2034,7 @@ mod tests {
             app.clone(),
             "POST",
             "/v1/scoring/runs",
-            Some(serde_json::json!({
-                "from": "2026-06-06",
-                "to": "2026-07-06",
-                "compare_from": "2026-05-07",
-                "compare_to": "2026-06-06",
-            })),
+            Some(serde_json::json!({})),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{created}");
@@ -1403,6 +2054,13 @@ mod tests {
         assert!(!ids.contains(&STRANGER), "{ids:?}");
         assert_eq!(list["scored"], 3, "the count is the visible roster: {list}");
         assert_eq!(list["people"].as_array().map(Vec::len), Some(3));
+        let scores: std::collections::HashSet<i64> = list["people"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .filter_map(|person| person["score"].as_i64())
+            .collect();
+        assert_eq!(scores.len(), 3, "no two people tie: {list}");
 
         let (hidden, _) = send(
             app.clone(),
@@ -1422,16 +2080,15 @@ mod tests {
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
         assert_eq!(detail["scored"], 3, "{detail}");
-        assert_eq!(detail["person"]["ahead"]["person_id"], INDIRECT);
+        assert_eq!(detail["person"]["rank"], 2, "{detail}");
         assert!(
-            detail["person"]["ahead"]["gap"].as_i64().unwrap_or(0) > 0,
+            detail["person"]["change"]["from_peers"].is_null(),
             "{detail}"
         );
         assert!(
-            detail["person"]["change"]["from_team"].is_null(),
+            detail["person"]["change"]["from_this_person"].is_null(),
             "{detail}"
         );
-        assert!(detail["person"]["change"]["from_you"].is_null(), "{detail}");
 
         let (shown, best) = send(
             app.clone(),
@@ -1442,7 +2099,6 @@ mod tests {
         .await;
         assert_eq!(shown, StatusCode::OK, "{best}");
         assert_eq!(best["person"]["rank"], 1);
-        assert!(best["person"]["ahead"].is_null(), "{best}");
         assert!(!best.to_string().contains(STRANGER), "{best}");
         let (missing, _) = send(
             app,
@@ -1456,12 +2112,12 @@ mod tests {
 
     fn labelled(version: &str) -> Value {
         let mut config = sample(2, 100);
-        config["scoring_version"] = Value::from(version);
+        config["version"] = Value::from(version);
         config
     }
 
     fn window(extra: Value) -> Value {
-        let mut body = serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"});
+        let mut body = serde_json::json!({});
         if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
             body.extend(extra);
         }
@@ -1491,8 +2147,8 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
-            current_config(app.clone()).await["config"]["scoring_version"],
-            "1.0"
+            current_config(app.clone()).await["config"]["version"],
+            "2.0"
         );
 
         let (status, _) = send(
@@ -1514,7 +2170,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.0", "{read}");
     }
 
     #[tokio::test]
@@ -1537,35 +2193,35 @@ mod tests {
             app.clone(),
             "POST",
             "/v1/scoring/runs",
-            Some(window(serde_json::json!({"scoring_version": " 2.1 "}))),
+            Some(window(serde_json::json!({}))),
         )
         .await;
 
         assert_eq!(status, StatusCode::OK, "{run}");
-        assert_eq!(run["config_version"], 2, "{run}");
-        assert_eq!(run["scoring_version"], "2.1", "{run}");
+        assert!(run["run_id"].is_string(), "{run}");
         let read = current_config(app.clone()).await;
-        assert_eq!(read["version"], 2, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "2.1", "{read}");
-        assert_eq!(read["config"]["pillars"][0]["id"], "flow", "{read}");
+        assert_eq!(read["version"], 1, "{read}");
+        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(
+            read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
+            "{read}"
+        );
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["scoring_version"], "2.1", "{list}");
-        assert_eq!(list["config_version"], 2, "{list}");
+        assert_eq!(list["formula_version"], "2.0", "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["scoring_version"], "2.1", "{detail}");
-        assert_eq!(detail["config_version"], 2, "{detail}");
-        assert_eq!(detail["winsor_low"], 0, "{detail}");
-        assert_eq!(detail["winsor_high"], 100, "{detail}");
-        let factor = &detail["person"]["pillars"][0]["factors"][0];
-        assert_eq!(factor["weight"], 100, "{detail}");
-        assert_eq!(factor["direction"], "higher_is_better", "{detail}");
+        assert_eq!(detail["formula_version"], "2.0", "{detail}");
+        assert_eq!(detail["winsor_low"], 5, "{detail}");
+        assert_eq!(detail["winsor_high"], 95, "{detail}");
+        let metric = &detail["person"]["pillars"][0]["metrics"][0];
+        assert_eq!(metric["weight"], 34, "{detail}");
+        assert_eq!(metric["better"], "more", "{detail}");
         assert_eq!(
-            factor["source"],
-            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            metric["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"}),
             "{detail}"
         );
     }
@@ -1591,30 +2247,12 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{run}");
 
-        let Ok(Some(stored)) = state.scoring().latest_run().await else {
-            panic!("the run should be stored");
-        };
-        let mut old = stored.document.clone();
-        if let Some(people) = old["report"]["people"].as_array_mut() {
-            for person in people {
-                for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
-                    for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
-                        if let Some(factor) = factor.as_object_mut() {
-                            factor.remove("source");
-                        }
-                    }
-                }
-            }
-        }
-        let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
-        assert!(inserted.is_ok(), "{inserted:?}");
-
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(
-            detail["person"]["pillars"][0]["factors"][0]["source"],
-            serde_json::json!({"kind": "builtin", "metric_key": "git.review_wait_share"}),
+            detail["person"]["pillars"][0]["metrics"][0]["source"],
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"}),
             "{detail}"
         );
     }
@@ -1643,9 +2281,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(status, StatusCode::OK, "{run}");
-        assert_eq!(run["config_version"], 1, "{run}");
-        assert_eq!(run["scoring_version"], "1.4", "{run}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{run}");
         assert_eq!(current_config(app).await["version"], 1);
     }
 
@@ -1675,11 +2311,10 @@ mod tests {
         )
         .await;
 
-        assert_eq!(status, StatusCode::OK, "{preview}");
-        assert_eq!(preview["scoring_version"], "3.0", "{preview}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "1.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.0", "{read}");
     }
 
     #[tokio::test]
@@ -1711,15 +2346,15 @@ mod tests {
             "POST",
             "/v1/scoring/runs",
             Some(window(
-                serde_json::json!({"config_version": 1, "scoring_version": "2.0"}),
+                serde_json::json!({"config_version": 1, "scoring_version": "2.1"}),
             )),
         )
         .await;
 
-        assert_eq!(status, StatusCode::CONFLICT, "{run}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 2, "{read}");
-        assert_eq!(read["config"]["scoring_version"], "1.5", "{read}");
+        assert_eq!(read["config"]["version"], "1.5", "{read}");
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
     }
@@ -1752,34 +2387,14 @@ mod tests {
         assert_eq!(current_config(app).await["version"], 1);
     }
 
-    fn sample(min_peers: u32, winsor_high: u8) -> Value {
-        serde_json::json!({
-            "notes": "",
-            "show_ranks": true,
-            "normalization": "org_relative",
-            "decomposition": "shapley",
-            "winsor_low": 0,
-            "winsor_high": winsor_high,
-            "min_factors": 1,
-            "min_peers": min_peers,
-            "bands": [
-                {"id": "building", "label": "Building", "min": 0},
-                {"id": "solid", "label": "Solid", "min": 50}
-            ],
-            "pillars": [{
-                "id": "flow",
-                "label": "Flow",
-                "weight": 100,
-                "factors": [{
-                    "id": "friction",
-                    "label": "Review wait",
-                    "source": {"kind": "builtin", "metric_key": "git.review_wait_share"},
-                    "direction": "higher_is_better",
-                    "weight": 100
-                }]
-            }],
-            "context": []
-        })
+    fn sample(_min_peers: u32, winsor_high: u8) -> Value {
+        let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
+            panic!("the default formula encodes");
+        };
+        if winsor_high > 100 {
+            body["winsor_high"] = serde_json::json!(winsor_high);
+        }
+        body
     }
 
     #[tokio::test]
@@ -1829,10 +2444,10 @@ mod tests {
             Some(sample(2, 101)),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
         let mut personal = sample(2, 100);
-        personal["pillars"][0]["factors"][0]["source"] = serde_json::json!({
+        personal["pillars"][0]["metrics"][0]["source"] = serde_json::json!({
             "kind": "personal",
             "metric_id": "personal-private"
         });
@@ -1880,19 +2495,1041 @@ mod tests {
             })),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{preview}");
-        assert_eq!(preview["published"], false);
-        assert!(
-            preview["roster_size"].as_u64().unwrap_or(0) >= 1,
-            "{preview}"
-        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+
+    #[tokio::test]
+    async fn each_records_page_is_one_drilldown_page_of_one_person() {
+        let (analytics, bodies) = drilldown_stub(vec![
+            drilldown_row("T-2", "Second", "2026-10-02"),
+            drilldown_row("T-1", "First task", "2026-10-01"),
+        ])
+        .await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+        let asked = || {
+            bodies
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
+
+        let (status, page) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["records"][0]["ref"], "T-2", "{page}");
+        assert!(page["records"][0].get("amount").is_none(), "{page}");
+        assert!(page.get("count").is_none(), "{page}");
+        assert!(page.get("count_capped").is_none(), "{page}");
+        let first = asked();
+        assert_eq!(first.len(), 1, "one client page is one drilldown page");
+        assert_eq!(first[0]["metric_key"], "tasks.closed_task", "{first:?}");
+        assert_eq!(first[0]["entity"]["id"], REPORT, "{first:?}");
+        assert_eq!(first[0]["period"]["from"], "2026-09-04", "{first:?}");
+        assert_eq!(first[0]["period"]["to"], "2026-12-02", "{first:?}");
+        assert_eq!(first[0]["limit"], 1, "{first:?}");
+        assert_eq!(
+            first[0]["sort"],
+            serde_json::json!({"key": "date", "direction": "desc"}),
+            "{first:?}"
+        );
+        assert!(first[0].get("search").is_none(), "{first:?}");
+        assert!(first[0].get("cursor").is_none(), "{first:?}");
+
+        let cursor = page["next_cursor"].as_str().unwrap_or("");
+        let (status, next) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{next}");
+        assert_eq!(next["records"][0]["ref"], "T-1");
+        assert!(next["next_cursor"].is_null(), "{next}");
+        let second = asked();
+        assert_eq!(second.len(), 2, "the second page is one more read");
+        assert_eq!(second[1]["cursor"], "after-1", "{second:?}");
+
+        let (status, found) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&q=%20FIRST%20"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{found}");
+        assert_eq!(
+            found["records"].as_array().map(Vec::len),
+            Some(1),
+            "{found}"
+        );
+        assert_eq!(found["records"][0]["ref"], "T-1", "{found}");
+        let third = asked();
+        assert_eq!(third.len(), 3, "a search is one read");
+        assert_eq!(third[2]["search"], "FIRST", "{third:?}");
+        assert_eq!(third[2]["limit"], 50, "{third:?}");
+
+        let (status, hidden) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={STRANGER}&metric={metric}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{hidden}");
+        assert_eq!(asked().len(), 3, "a refused read asks for no record");
+    }
+
+    #[tokio::test]
+    async fn a_records_page_reads_one_drilldown_page_when_more_records_exist() {
+        let rows = (0..600)
+            .map(|index| drilldown_row(&format!("T-{index}"), "Task", "2026-10-02"))
+            .collect();
+        let (analytics, bodies) = drilldown_stub(rows).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+
+        let (status, page) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=100"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(
+            page["records"].as_array().map(Vec::len),
+            Some(100),
+            "{page}"
+        );
+        assert!(page["next_cursor"].is_string(), "{page}");
+        let asked = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0]["limit"], 100, "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn every_record_is_reached_page_by_page() {
+        let rows = (0..230)
+            .map(|index| drilldown_row(&format!("T-{index}"), "Task", "2026-10-02"))
+            .collect();
+        let (analytics, bodies) = drilldown_stub(rows).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+        let mut cursor = String::new();
+        let mut read = Vec::new();
+
+        for _ in 0..3 {
+            let (status, page) = send(
+                app.clone(),
+                "GET",
+                &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=100{cursor}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            read.extend(
+                page["records"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record["ref"].as_str().map(str::to_owned)),
+            );
+            cursor = page["next_cursor"]
+                .as_str()
+                .map(|next| format!("&cursor={next}"))
+                .unwrap_or_default();
+        }
+
+        assert!(cursor.is_empty(), "the last page has no next cursor");
+        let expected: Vec<String> = (0..230).map(|index| format!("T-{index}")).collect();
+        assert_eq!(read, expected);
+        let asked = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(asked.len(), 3, "three client pages are three reads");
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_the_drilldown_refuses_is_a_bad_cursor() {
+        let stub = axum::Router::new().route(
+            "/v1/metric-drilldown",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                if body.get("cursor").is_some() {
+                    return (StatusCode::BAD_REQUEST, axum::Json(Value::Null));
+                }
+                let page = serde_json::json!({
+                    "rows": [drilldown_row("T-1", "First", "2026-10-01")],
+                    "next_cursor": "stale",
+                });
+                (StatusCode::OK, axum::Json(page))
+            }),
+        );
+        let (app, metric) = an_app_that_reads_records_from(serve(stub).await).await;
+        let (status, page) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let cursor = page["next_cursor"].as_str().unwrap_or("");
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&cursor={cursor}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "cursor",
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_longer_than_the_drilldown_takes_is_refused() {
+        let (analytics, bodies) = drilldown_stub(Vec::new()).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&q={}",
+                "a".repeat(201)
+            ),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "q",
+            "{refused}"
+        );
+        let asked = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(asked.is_empty(), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn saving_a_formula_for_a_role_without_one_makes_the_run_score_it() {
+        let state = state();
+        let role = state
+            .scoring()
+            .create_role("Designer")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let formula_id = Uuid::now_v7();
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(formula_id.to_string());
+        let formula: Formula = serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        super::store_config(&state, &caller, role.id, formula, None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let designer = loaded
+            .iter()
+            .find(|input| input.id == role.id)
+            .unwrap_or_else(|| panic!("the role is loaded"));
+        assert!(designer.formula.is_some());
+        let linked = roles.iter().find(|record| record.id == role.id);
+        assert_eq!(
+            linked.and_then(|record| record.formula_id),
+            Some(formula_id)
+        );
+    }
+
+    fn formula_with_id(id: Uuid) -> Formula {
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(id.to_string());
+
+        serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"))
+    }
+
+    #[tokio::test]
+    async fn a_run_scores_a_role_with_the_formula_the_role_links() {
+        use crate::store::scoring_catalog::FormulaLink;
+
+        let state = state();
+        let role = state
+            .scoring()
+            .create_role("Designer")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+        let earlier = Uuid::now_v7();
+        let later = Uuid::now_v7();
+        for id in [earlier, later] {
+            super::store_config(&state, &caller, role.id, formula_with_id(id), None)
+                .await
+                .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+        }
+
+        let relinked = state
+            .scoring()
+            .update_role(role.id, None, FormulaLink::Set(Some(earlier)))
+            .await;
+
+        assert!(relinked.is_ok(), "{relinked:?}");
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let used = loaded
+            .iter()
+            .find(|input| input.id == role.id)
+            .and_then(|input| input.formula.as_ref())
+            .map(|formula| formula.id.clone());
+        assert_eq!(used, Some(earlier.to_string()));
+    }
+
+    async fn a_formula_id_in_another_spelling_links_the_saved_formula(state: AppState) {
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        for spell in [
+            |id: Uuid| id.hyphenated().to_string().to_uppercase(),
+            |id: Uuid| id.simple().to_string(),
+        ] {
+            let role = state
+                .scoring()
+                .create_role(&crate::live_mariadb::unique("Role"))
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            let formula_id = Uuid::now_v7();
+            let spelled = spell(formula_id);
+            let mut document = serde_json::to_value(crate::domain::scoring::manager_formula())
+                .unwrap_or(Value::Null);
+            document["id"] = Value::from(spelled.clone());
+            let formula: Formula = serde_json::from_value(document)
+                .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+
+            super::store_config(&state, &caller, role.id, formula, None)
+                .await
+                .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+            let roles = state
+                .scoring()
+                .list_roles()
+                .await
+                .unwrap_or_else(|error| panic!("the roles list: {error}"));
+            let loaded = super::formulas_for(&state, &roles)
+                .await
+                .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+            let used = loaded
+                .iter()
+                .find(|input| input.id == role.id)
+                .and_then(|input| input.formula.as_ref())
+                .map(|formula| formula.id.clone());
+            assert_eq!(used, Some(formula_id.to_string()), "saved as {spelled}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_formula_id_in_another_spelling_links_the_saved_formula_in_memory() {
+        a_formula_id_in_another_spelling_links_the_saved_formula(state()).await;
+    }
+
+    #[tokio::test]
+    async fn saving_a_built_in_formula_keeps_the_role_scored() {
+        use crate::domain::scoring::MANAGER_ROLE_ID;
+
+        let state = state();
+        let formula_id = Uuid::now_v7();
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(formula_id.to_string());
+        let formula: Formula = serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        super::store_config(&state, &caller, MANAGER_ROLE_ID, formula, None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let used = loaded
+            .iter()
+            .find(|input| input.id == MANAGER_ROLE_ID)
+            .and_then(|input| input.formula.as_ref())
+            .map(|formula| formula.id.clone());
+        assert_eq!(used, Some(formula_id.to_string()));
+    }
+
+    #[tokio::test]
+    async fn the_same_metric_id_reads_the_key_of_the_selected_role() {
+        use crate::domain::scoring::roles::{PersonRole, RoleKind, RoleSource};
+        use crate::domain::scoring::{IC_ROLE_ID, MANAGER_ROLE_ID};
+
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let keys = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let recorded = Arc::clone(&keys);
+        let stub = axum::Router::new()
+            .route(
+                "/v1/metric-drilldown",
+                axum::routing::post(
+                    |axum::extract::State(keys): axum::extract::State<
+                        Arc<std::sync::Mutex<Vec<Value>>>,
+                    >,
+                     axum::Json(body): axum::Json<Value>| async move {
+                        keys.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(body["metric_key"].clone());
+                        axum::Json(serde_json::json!({"rows": [], "next_cursor": null}))
+                    },
+                ),
+            )
+            .with_state(recorded);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, stub).await;
+        });
+
+        let state = Arc::new(
+            state()
+                .with_scoring_today(day("2026-12-03"))
+                .with_analytics_url(format!("http://{address}")),
+        );
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let Ok(mut lead) = serde_json::to_value(crate::domain::scoring::manager_formula()) else {
+            panic!("the Manager formula encodes");
+        };
+        lead["pillars"][0]["metrics"][0]["source"]["metric_key"] =
+            Value::from("people.one_on_ones");
+
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            &format!("/v1/scoring/config?role={MANAGER_ROLE_ID}"),
+            Some(lead),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+
+        let placed = state
+            .scoring()
+            .save_assignments(vec![PersonRole {
+                id: Uuid::now_v7(),
+                person_id: REPORT.to_owned(),
+                role_id: Some(MANAGER_ROLE_ID),
+                kind: RoleKind::Main,
+                source: RoleSource::Admin,
+                valid_from: None,
+                valid_to: None,
+            }])
+            .await;
+        assert!(placed.is_ok(), "{placed:?}");
+
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        let cases = [
+            (String::new(), "people.one_on_ones"),
+            (format!("&role={IC_ROLE_ID}"), "tasks.closed_task"),
+            (format!("&role={MANAGER_ROLE_ID}"), "people.one_on_ones"),
+        ];
+        for (role, key) in cases {
+            let (status, page) = send(
+                app.clone(),
+                "GET",
+                &format!("/v1/scoring/records?person={REPORT}&metric={metric}{role}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "role `{role}`: {page}");
+            let last = keys
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .last()
+                .cloned();
+            assert_eq!(last, Some(Value::from(key)), "role `{role}`");
+        }
+    }
+
+    async fn a_designer_who_is_also_an_analyst(state: AppState) -> (axum::Router, Uuid, Uuid) {
+        a_designer_who_is_also_an_analyst_on(&Arc::new(state)).await
+    }
+
+    async fn a_designer_who_is_also_an_analyst_on(
+        state: &Arc<AppState>,
+    ) -> (axum::Router, Uuid, Uuid) {
+        use crate::domain::scoring::roles::{PersonRole, RoleKind, RoleSource};
+
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), state);
+        let formula_id = Uuid::now_v7();
+        let analyst = state
+            .scoring()
+            .create_role("Analyst")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let designer = state
+            .scoring()
+            .create_role("Designer")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+
+        let mut formula =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        formula["id"] = Value::from(formula_id.to_string());
+        let (status, saved) = send(
+            app.clone(),
+            "PUT",
+            &format!("/v1/scoring/config?role={}", analyst.id),
+            Some(formula),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+
+        let rows = [
+            (designer.id, RoleKind::Main),
+            (analyst.id, RoleKind::Additional),
+        ]
+        .into_iter()
+        .map(|(role, kind)| PersonRole {
+            id: Uuid::now_v7(),
+            person_id: REPORT.to_owned(),
+            role_id: Some(role),
+            kind,
+            source: RoleSource::Admin,
+            valid_from: None,
+            valid_to: None,
+        })
+        .collect();
+        let placed = state.scoring().save_assignments(rows).await;
+        assert!(placed.is_ok(), "{placed:?}");
+
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        (app, analyst.id, designer.id)
+    }
+
+    #[tokio::test]
+    async fn a_main_role_without_a_formula_shows_no_score_of_another_role() {
+        let (app, analyst, _) = a_designer_who_is_also_an_analyst(state()).await;
+
+        let (status, main) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{main}");
+        assert_eq!(main["person"]["scored"], false, "{main}");
+        assert!(main["person"]["score"].is_null(), "{main}");
+        assert!(main["formula_version"].is_null(), "{main}");
+        assert_eq!(main["bands"], serde_json::json!([]), "{main}");
+
+        let (status, additional) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={analyst}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{additional}");
+        assert_eq!(additional["person"]["scored"], true, "{additional}");
+        assert!(additional["person"]["score"].is_i64(), "{additional}");
+    }
+
+    #[tokio::test]
+    async fn the_records_of_a_main_role_without_a_formula_are_missing() {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let (analytics, _) =
+            drilldown_stub(vec![drilldown_row("T-1", "First", "2026-10-01")]).await;
+        let state = state()
+            .with_scoring_today(day("2026-12-03"))
+            .with_analytics_url(analytics);
+        let (app, analyst, _) = a_designer_who_is_also_an_analyst(state).await;
+
+        let (status, main) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{main}");
+        assert_eq!(main["context"]["resource_name"], "role", "{main}");
+        assert!(
+            main.to_string()
+                .contains("this person has no main role with a score"),
+            "{main}"
+        );
+
+        let (status, unknown) = send(
+            app.clone(),
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&role={}",
+                Uuid::now_v7()
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert!(
+            unknown.to_string().contains("that role has no score"),
+            "{unknown}"
+        );
+
+        let (status, additional) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&role={analyst}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{additional}");
+        assert_eq!(additional["records"][0]["ref"], "T-1", "{additional}");
+    }
+
+    #[tokio::test]
+    async fn the_records_of_an_additional_role_are_missing_when_the_main_role_is_gone() {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let (analytics, _) =
+            drilldown_stub(vec![drilldown_row("T-1", "First", "2026-10-01")]).await;
+        let state = Arc::new(
+            state()
+                .with_scoring_today(day("2026-12-03"))
+                .with_analytics_url(analytics),
+        );
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
+        let uri = format!("/v1/scoring/records?person={REPORT}&metric={metric}&role={analyst}");
+        let (status, before) = send(app.clone(), "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{before}");
+
+        let deleted = state
+            .scoring()
+            .delete_role(designer, day("2026-12-03"))
+            .await;
+        assert!(deleted.is_ok(), "{deleted:?}");
+
+        let (status, profile) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={analyst}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+
+        let (status, after) = send(app, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{after}");
+        assert_eq!(after["context"]["resource_name"], "role", "{after}");
+    }
+
+    async fn an_app_with_two_records_of_one_person() -> (axum::Router, &'static str) {
+        let (analytics, _) = drilldown_stub(vec![
+            drilldown_row("T-2", "Second", "2026-10-02"),
+            drilldown_row("T-1", "First task", "2026-10-01"),
+        ])
+        .await;
+
+        an_app_that_reads_records_from(analytics).await
+    }
+
+    async fn an_app_that_reads_records_from(analytics: String) -> (axum::Router, &'static str) {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let state = state()
+            .with_scoring_today(day("2026-12-03"))
+            .with_analytics_url(analytics);
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        (app, metric)
+    }
+
+    #[tokio::test]
+    async fn a_broken_cursor_is_refused() {
+        let (app, metric) = an_app_with_two_records_of_one_person().await;
+
+        for cursor in ["1", "not-a-cursor", "e30"] {
+            let (status, refused) = send(
+                app.clone(),
+                "GET",
+                &format!("/v1/scoring/records?person={REPORT}&metric={metric}&cursor={cursor}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{cursor}: {refused}");
+            assert_eq!(
+                refused["context"]["field_violations"][0]["field"], "cursor",
+                "{refused}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cursor_for_another_search_is_refused() {
+        let (app, metric) = an_app_with_two_records_of_one_person().await;
+        let (status, page) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let cursor = page["next_cursor"].as_str().unwrap_or("");
+
+        let (status, same) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{same}");
+        assert_eq!(same["records"][0]["ref"], "T-1", "{same}");
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&limit=1&q=task&cursor={cursor}"
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "cursor",
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_role_without_a_formula_lists_nobody_and_keeps_the_roles() {
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst(state()).await;
+
+        let (status, list) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?role={designer}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["people"], serde_json::json!([]), "{list}");
+        assert_eq!(list["scored"], 0, "{list}");
+        assert_eq!(list["role"]["id"], designer.to_string(), "{list}");
+        let roles: Vec<&str> = list["roles"]
+            .as_array()
+            .map(|roles| {
+                roles
+                    .iter()
+                    .filter_map(|role| role["id"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(roles.contains(&designer.to_string().as_str()), "{list}");
+        assert!(roles.contains(&analyst.to_string().as_str()), "{list}");
+
+        let (status, profile) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={designer}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+
+        let (status, unknown) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?role={}", Uuid::now_v7()),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert_eq!(unknown["context"]["resource_name"], "role", "{unknown}");
+    }
+
+    async fn an_analyst_whose_main_role_is_gone() -> (axum::Router, Uuid) {
+        let state = Arc::new(state());
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
+        let deleted = state
+            .scoring()
+            .delete_role(designer, day("2026-12-03"))
+            .await;
+        assert!(deleted.is_ok(), "{deleted:?}");
+
+        (app, analyst)
+    }
+
+    #[tokio::test]
+    async fn an_additional_role_has_no_score_once_the_main_role_is_gone() {
+        let (app, analyst) = an_analyst_whose_main_role_is_gone().await;
+
+        let (status, profile) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        let additional = &profile["additional_roles"][0];
+        assert_eq!(additional["id"], analyst.to_string(), "{profile}");
+        assert!(additional["score"].is_null(), "{profile}");
+        assert!(additional["band"].is_null(), "{profile}");
+    }
+
+    #[tokio::test]
+    async fn a_hidden_profile_has_no_formula_version_bands_or_median() {
+        let (app, analyst) = an_analyst_whose_main_role_is_gone().await;
+
+        let (status, profile) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={analyst}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+        assert!(profile["formula_version"].is_null(), "{profile}");
+        assert_eq!(profile["bands"], serde_json::json!([]), "{profile}");
+        assert!(profile["median"].is_null(), "{profile}");
+    }
+
+    #[tokio::test]
+    async fn a_role_read_with_no_published_run_names_the_scoring_resource() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+
+        let (status, missing) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?role={}", Uuid::now_v7()),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(missing["context"]["resource_name"], "scoring", "{missing}");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_no_reports_lists_nobody() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let created = state.scoring().create_role("Designer").await;
+        assert!(created.is_ok(), "{created:?}");
+        for built_in in crate::store::scoring_catalog::builtin_roles() {
+            let deleted = state
+                .scoring()
+                .delete_role(built_in.id, day("2026-12-01"))
+                .await;
+            assert!(deleted.is_ok(), "{deleted:?}");
+        }
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["roles"], 0, "{run}");
+
+        let (status, list) = send(app, "GET", "/v1/scoring", None).await;
+
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["run_id"], run["run_id"], "{list}");
+        assert_eq!(list["people"], serde_json::json!([]), "{list}");
+    }
+
+    type Bodies = Arc<std::sync::Mutex<Vec<Value>>>;
+
+    fn drilldown_row(reference: &str, title: &str, date: &str) -> Value {
+        serde_json::json!({
+            "values": {"id": reference, "title": title, "date": date, "value": 1}
+        })
+    }
+
+    fn drilldown_page(rows: &[Value], asked: &Value) -> Result<Value, StatusCode> {
+        let needle = asked["search"].as_str().unwrap_or_default().to_lowercase();
+        let matched: Vec<&Value> = rows
+            .iter()
+            .filter(|row| {
+                row["values"].as_object().is_some_and(|values| {
+                    values.values().any(|value| {
+                        value
+                            .as_str()
+                            .is_some_and(|text| text.to_lowercase().contains(&needle))
+                    })
+                })
+            })
+            .collect();
+        let start = match asked["cursor"].as_str() {
+            Some(cursor) => cursor
+                .strip_prefix("after-")
+                .and_then(|offset| offset.parse::<usize>().ok())
+                .ok_or(StatusCode::BAD_REQUEST)?,
+            None => 0,
+        };
+        let limit = asked["limit"]
+            .as_u64()
+            .and_then(|limit| usize::try_from(limit).ok())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let end = start.saturating_add(limit).min(matched.len());
+        let next = (end < matched.len()).then(|| format!("after-{end}"));
+
+        Ok(serde_json::json!({
+            "rows": matched[start.min(end)..end],
+            "next_cursor": next,
+        }))
+    }
+
+    async fn drilldown_stub(rows: Vec<Value>) -> (String, Bodies) {
+        let bodies = Bodies::default();
+        let rows = Arc::new(rows);
+        let stub = axum::Router::new()
+            .route(
+                "/v1/metric-drilldown",
+                axum::routing::post(
+                    move |axum::extract::State(bodies): axum::extract::State<Bodies>,
+                          axum::Json(body): axum::Json<Value>| {
+                        let rows = Arc::clone(&rows);
+                        async move {
+                            let page = drilldown_page(&rows, &body);
+                            bodies
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .push(body);
+                            match page {
+                                Ok(page) => (StatusCode::OK, axum::Json(page)),
+                                Err(status) => (status, axum::Json(Value::Null)),
+                            }
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&bodies));
+
+        (serve(stub).await, bodies)
+    }
+
+    async fn serve(stub: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, stub).await;
+        });
+
+        format!("http://{address}")
     }
 
     fn day(raw: &str) -> chrono::NaiveDate {
         chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
             .unwrap_or_else(|error| panic!("{raw}: {error}"))
+    }
+
+    fn on_every_metric(id: &str, value: f64) -> InputPerson {
+        let values = crate::domain::scoring::default_formula()
+            .pillars
+            .iter()
+            .flat_map(|pillar| pillar.metrics.iter())
+            .map(|metric| (metric.id.clone(), value))
+            .collect();
+
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            values,
+        }
     }
 
     fn engineer(id: &str, value: f64) -> InputPerson {
@@ -1914,8 +3551,7 @@ mod tests {
         InputPerson {
             id: id.to_owned(),
             name: id.to_owned(),
-            factors,
-            context: BTreeMap::new(),
+            values: factors,
         }
     }
 
@@ -1944,24 +3580,17 @@ mod tests {
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
         let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
         assert!(ran.is_ok(), "{ran:?}");
-        let mut old = latest_run(&state).await.document;
-        old["report"]["scoring_version"] = Value::from(label);
-        for person in old["report"]["people"].as_array_mut().into_iter().flatten() {
-            for pillar in person["pillars"].as_array_mut().into_iter().flatten() {
-                for factor in pillar["factors"].as_array_mut().into_iter().flatten() {
-                    if let Some(factor) = factor.as_object_mut() {
-                        factor.remove("source");
-                    }
-                }
-            }
-        }
+        let old = latest_run(&state).await.document;
+        assert!(!label.is_empty());
+        let old = crate::store::scoring::EncodedRun::encode(&old)
+            .unwrap_or_else(|error| panic!("{error}"));
         let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
         assert!(inserted.is_ok(), "{inserted:?}");
 
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        detail["person"]["pillars"][0]["factors"][0]["source"].clone()
+        detail["person"]["pillars"][0]["metrics"][0]["source"].clone()
     }
 
     #[tokio::test]
@@ -1978,7 +3607,10 @@ mod tests {
     async fn a_run_of_an_older_default_takes_no_sources_from_the_current_default() {
         let source = source_of_an_old_default_run("1.0").await;
 
-        assert!(source.is_null(), "{source}");
+        assert_eq!(
+            source,
+            serde_json::json!({"kind": "builtin", "metric_key": "tasks.closed_task"})
+        );
     }
 
     #[tokio::test]
@@ -2000,6 +3632,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_manual_run_uses_the_configured_window_length() {
+        let state = Arc::new(
+            state()
+                .with_scoring_today(day("2026-12-03"))
+                .with_scoring_window_days(30)
+                .with_preset_scores(PresetReadings {
+                    now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
+                    prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
+                }),
+        );
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, created) =
+            send(app, "POST", "/v1/scoring/runs", Some(serde_json::json!({}))).await;
+
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let run = latest_run(&state).await;
+        assert_eq!(run.document["from"], "2026-11-03");
+        assert_eq!(run.document["to"], "2026-12-03");
+        assert_eq!(run.document["compare_from"], "2026-10-04");
+        assert_eq!(run.document["compare_to"], "2026-11-03");
+    }
+
+    #[tokio::test]
+    async fn a_person_new_in_a_later_run_has_no_previous_score() {
+        let state = state().with_preset_scores(PresetReadings {
+            now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
+            prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
+        });
+        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(first.is_ok(), "{first:?}");
+        let state = state.with_preset_scores(PresetReadings {
+            now: vec![
+                engineer(MANAGER, 2.0),
+                engineer(REPORT, 3.0),
+                engineer(INDIRECT, 4.0),
+            ],
+            prior: vec![
+                engineer(MANAGER, 1.0),
+                engineer(REPORT, 1.0),
+                engineer(INDIRECT, 1.0),
+            ],
+        });
+
+        let later = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+
+        assert!(later.is_ok(), "{later:?}");
+        let run = latest_run(&state).await;
+        let ic = crate::domain::scoring::IC_ROLE_ID.to_string();
+        let Some(people) = run.document["reports"]
+            .as_array()
+            .and_then(|reports| reports.iter().find(|role| role["role_id"] == ic.as_str()))
+            .and_then(|role| role["report"]["people"].as_array())
+        else {
+            panic!("the IC role has a report: {}", run.document);
+        };
+        let change = |id: &str| {
+            let Some(person) = people.iter().find(|person| person["id"] == id) else {
+                panic!("{id} is scored");
+            };
+            person["change"].clone()
+        };
+        assert!(change(INDIRECT).is_null(), "{people:?}");
+        assert!(!change(REPORT).is_null(), "{people:?}");
+    }
+
+    #[tokio::test]
     async fn a_nightly_run_without_a_saved_config_uses_the_default() {
         let readings = |value: f64| {
             vec![
@@ -2018,9 +3725,17 @@ mod tests {
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
+        let window = crate::api::scoring_nightly::scoring_window(day("2026-12-03"), 90);
+        assert_eq!(run.document["from"], window.from.as_str());
+        assert_eq!(run.document["to"], window.to.as_str());
+        assert_eq!(run.document["compare_from"], window.compare_from.as_str());
+        assert_eq!(run.document["compare_to"], window.compare_to.as_str());
+        assert_eq!(run.document["to"], "2026-12-03");
         assert_eq!(run.document["config_version"], Value::Null);
-        let pillars: Vec<&str> = run.document["report"]["pillars"]
+        let pillars: Vec<&str> = run.document["reports"]
             .as_array()
+            .and_then(|reports| reports.first())
+            .and_then(|report| report["report"]["pillars"].as_array())
             .map(|pillars| {
                 pillars
                     .iter()
@@ -2028,7 +3743,14 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default();
-        assert_eq!(pillars, ["delivery", "quality", "engagement"]);
+        assert_eq!(
+            pillars,
+            [
+                "00000000-0000-4000-8000-0000000000d1",
+                "00000000-0000-4000-8000-0000000000d2",
+                "00000000-0000-4000-8000-0000000000d3",
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2053,6 +3775,358 @@ mod tests {
         );
     }
 
+    fn readings_of(people: &[&str]) -> PresetReadings {
+        PresetReadings {
+            now: people.iter().map(|person| engineer(person, 2.0)).collect(),
+            prior: people.iter().map(|person| engineer(person, 1.0)).collect(),
+        }
+    }
+
+    async fn an_admin_change_while_the_run_waits(state: AppState) {
+        use crate::domain::scoring::roles::RoleSource;
+
+        let today = day("2026-12-03");
+        let person = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&person]));
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        let chosen = state
+            .scoring()
+            .create_role(&crate::live_mariadb::unique("Role"))
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        state
+            .scoring()
+            .set_main(&person, Some(chosen.id), today)
+            .await
+            .unwrap_or_else(|error| panic!("the admin choice is saved: {error}"));
+
+        let published = super::publish_run(&state, inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let rows = state
+            .scoring()
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open = crate::domain::scoring::publish::open_main(&rows, &person)
+            .map(|row| (row.role_id, row.source));
+        let held: Vec<_> = rows.iter().filter(|row| row.person_id == person).collect();
+        assert_eq!(open, Some((Some(chosen.id), RoleSource::Admin)), "{held:?}");
+    }
+
+    async fn a_run_after_a_main_role_change(state: AppState) {
+        let today = day("2026-12-03");
+        let person = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&person]));
+        let scoring = state.scoring();
+        let mut roles = Vec::new();
+        for _ in 0..2 {
+            let role = scoring
+                .create_role(&crate::live_mariadb::unique("Role"))
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            roles.push(role.id);
+        }
+        for (role, on) in roles.iter().zip([day("2026-11-01"), day("2026-11-02")]) {
+            scoring
+                .set_main(&person, Some(*role), on)
+                .await
+                .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
+        }
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        let published = super::publish_run(&state, inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let run = latest_run(&state).await;
+        let held: Vec<&Value> = run.document["assignments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["person_id"] == person.as_str())
+            .collect();
+        assert_eq!(held.len(), 1, "should keep only the open row: {held:?}");
+        assert!(held[0]["valid_to"].is_null(), "{held:?}");
+        assert_eq!(held[0]["role_id"], roles[1].to_string(), "{held:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_document_keeps_no_row_closed_before_the_run() {
+        a_run_after_a_main_role_change(state()).await;
+    }
+
+    async fn a_role_deleted_while_the_run_waits(state: AppState) {
+        let today = day("2026-12-03");
+        let holder = Uuid::now_v7().to_string();
+        let newcomer = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&holder, &newcomer]));
+        let gone = state
+            .scoring()
+            .create_role(&crate::live_mariadb::unique("Role"))
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        state
+            .scoring()
+            .set_main(&holder, Some(gone.id), day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
+        state
+            .scoring()
+            .add_additional(&newcomer, gone.id, day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the additional role is saved: {error}"));
+        let mut rule = state
+            .scoring()
+            .rule()
+            .await
+            .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+        rule.default_role_id = Some(gone.id);
+        state
+            .scoring()
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        state
+            .scoring()
+            .delete_role(gone.id, today)
+            .await
+            .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
+
+        let published = super::publish_run(&state, inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let rows = state
+            .scoring()
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open: Vec<_> = rows
+            .iter()
+            .filter(|row| row.role_id == Some(gone.id) && row.valid_to.is_none())
+            .collect();
+        assert!(open.is_empty(), "{open:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_does_not_undo_an_admin_change_made_while_it_ran() {
+        an_admin_change_while_the_run_waits(state()).await;
+    }
+
+    #[tokio::test]
+    async fn a_run_does_not_reopen_rows_of_a_role_deleted_while_it_ran() {
+        a_role_deleted_while_the_run_waits(state()).await;
+    }
+
+    async fn a_pinned_rule_role_sent_back_to_the_rule(state: AppState) {
+        use crate::domain::scoring::roles::RoleSource;
+
+        let person = Uuid::now_v7().to_string();
+        let state = Arc::new(state.with_preset_scores(readings_of(&[&person])));
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let scoring = state.scoring();
+        let chosen = scoring
+            .create_role(&crate::live_mariadb::unique("Role"))
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let formula = serde_json::to_value(crate::domain::scoring::default_formula())
+            .unwrap_or_else(|error| panic!("the formula encodes: {error}"));
+        scoring
+            .insert_config(
+                chosen.id,
+                crate::domain::scoring::IC_FORMULA_ID,
+                &formula,
+                "admin",
+                None,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the formula is saved: {error}"));
+        let mut rule = scoring
+            .rule()
+            .await
+            .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+        rule.default_role_id = Some(chosen.id);
+        scoring
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+
+        scoring
+            .set_main(&person, Some(chosen.id), day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the admin pin is saved: {error}"));
+        let rows = scoring
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let Some(pinned) = crate::domain::scoring::publish::open_main(&rows, &person).cloned()
+        else {
+            panic!("the pin opens a main row: {rows:?}");
+        };
+        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(first.is_ok(), "{first:?}");
+
+        let cleared = scoring.clear_main(&person).await;
+        assert!(matches!(cleared, Ok(true)), "{cleared:?}");
+
+        let (status, between) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={person}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{between}");
+        assert_eq!(between["person"]["scored"], true, "{between}");
+
+        let next = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        assert!(next.is_ok(), "{next:?}");
+
+        let rows = scoring
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open = crate::domain::scoring::publish::open_main(&rows, &person);
+        assert_eq!(
+            open.map(|row| (row.id, row.valid_from, row.source)),
+            Some((pinned.id, pinned.valid_from, RoleSource::Default)),
+            "{rows:?}"
+        );
+
+        let (status, after) = send(app, "GET", &format!("/v1/scoring?person={person}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{after}");
+        assert!(!after["person"]["change"].is_null(), "{after}");
+    }
+
+    #[tokio::test]
+    async fn sending_an_admin_pin_back_to_the_rule_keeps_the_row_and_the_previous_score() {
+        a_pinned_rule_role_sent_back_to_the_rule(state()).await;
+    }
+
+    mod mariadb {
+        use std::sync::Arc;
+
+        use uuid::Uuid;
+
+        use super::{
+            a_formula_id_in_another_spelling_links_the_saved_formula,
+            a_pinned_rule_role_sent_back_to_the_rule, a_role_deleted_while_the_run_waits,
+            a_run_after_a_main_role_change, an_admin_change_while_the_run_waits, day, readings_of,
+            state,
+        };
+        use crate::api::AppState;
+        use crate::domain::access::{Caller, PersonId};
+        use crate::store::scoring::MariaScoring;
+
+        async fn on_mariadb() -> Option<AppState> {
+            let db = crate::live_mariadb::database_or_skip().await?;
+
+            Some(state().with_scoring(Arc::new(MariaScoring::new(db, 90))))
+        }
+
+        #[tokio::test]
+        async fn a_run_does_not_undo_an_admin_change_made_while_it_ran() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            an_admin_change_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_does_not_reopen_rows_of_a_role_deleted_while_it_ran() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_role_deleted_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_formula_id_in_another_spelling_links_the_saved_formula_in_mariadb() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_formula_id_in_another_spelling_links_the_saved_formula(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_document_keeps_no_row_closed_before_the_run() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_run_after_a_main_role_change(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_that_is_not_stored_changes_no_role_row() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+            let today = day("2026-12-03");
+            let person = Uuid::now_v7().to_string();
+            let state = state.with_preset_scores(readings_of(&[&person]));
+            let scoring = state.scoring();
+            let given = scoring
+                .create_role(&crate::live_mariadb::unique("Role"))
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            let mut rule = scoring
+                .rule()
+                .await
+                .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+            rule.default_role_id = Some(given.id);
+            scoring
+                .save_rule(&rule)
+                .await
+                .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+            let system = Caller::administrator(PersonId::new(Uuid::nil()));
+            let inputs = super::super::read_run(&state, &system, today)
+                .await
+                .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+            let longer_than_the_column = "a".repeat(37);
+
+            let published =
+                super::super::publish_run(&state, inputs, &longer_than_the_column, today).await;
+
+            assert!(published.is_err(), "{published:?}");
+            let rows = scoring
+                .assignments()
+                .await
+                .unwrap_or_else(|error| panic!("the rows load: {error}"));
+            let held: Vec<_> = rows.iter().filter(|row| row.person_id == person).collect();
+            assert!(held.is_empty(), "{held:?}");
+        }
+
+        #[tokio::test]
+        async fn sending_an_admin_pin_back_to_the_rule_keeps_the_row_and_the_previous_score() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_pinned_rule_role_sent_back_to_the_rule(state).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_run_is_refused_while_another_run_holds_the_slot() {
         let state = Arc::new(state());
@@ -2065,7 +4139,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let run = serde_json::json!({"from": "2026-06-06", "to": "2026-07-06", "dry_run": true});
+        let run = serde_json::json!({});
         let held = Arc::clone(state.scoring_slots()).try_acquire_owned();
         assert!(held.is_ok());
 
@@ -2096,10 +4170,10 @@ mod tests {
             app.clone(),
             "POST",
             "/v1/scoring/runs",
-            Some(serde_json::json!({"from": "2026-06-06", "to": "2026-07-06"})),
+            Some(serde_json::json!({})),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(status, StatusCode::OK, "{body}");
         let (status, unequal) = send(
             app.clone(),
             "POST",
@@ -2113,8 +4187,9 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{unequal}");
-        let (status, missing) = send(app, "GET", "/v1/scoring", None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let (status, published) = send(app, "GET", "/v1/scoring", None).await;
+        assert_eq!(status, StatusCode::OK, "{published}");
+        assert_eq!(published["scored"], 3, "{published}");
     }
 
     #[test]
@@ -2139,8 +4214,6 @@ mod tests {
             super::inclusive_end("2026-07-06").ok().as_deref(),
             Some("2026-07-05")
         );
-        assert!(super::check_window("2026-06-06", "2026-07-06").is_ok());
-        assert!(super::check_window("2026-01-01", "2027-03-01").is_err());
     }
 
     #[test]

@@ -32,6 +32,7 @@ export interface MetricsViewSearch {
   metrics?: string;
   compare?: string;
   focus?: string;
+  role?: string;
   team?: string;
   change?: string;
   weeks?: TeamTimeWeeks;
@@ -58,6 +59,7 @@ const PERIODS = new Set<string>(["week", "month", "quarter", "year"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const METRIC_KEY = /^(none|[a-z][a-z0-9_]*\.[a-z0-9_.]+|personal\.[A-Za-z0-9_-]{1,128})$/;
 const PERSON_ID = /^[0-9a-z-]+$/;
+const ROLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const IDENTITY_MAX_SOURCES = 20;
 const IDENTITY_MAX_SOURCE_CHARS = 30;
@@ -130,12 +132,14 @@ export function validateIdentitiesSearch(raw: Record<string, unknown>): Identiti
 
 export function validateMetricsViewSearch(raw: Record<string, unknown>): MetricsViewSearch {
   const focus = str(raw.focus)?.toLowerCase();
+  const role = str(raw.role)?.toLowerCase();
   const team = str(raw.team)?.toLowerCase();
   const change = str(raw.change);
   return {
     metrics: list(raw.metrics, METRIC_KEY),
     compare: list(str(raw.compare)?.toLowerCase(), PERSON_ID),
     focus: focus && PERSON_ID.test(focus) ? focus : undefined,
+    role: role && ROLE_ID.test(role) ? role : undefined,
     team: team && PERSON_ID.test(team) ? team : undefined,
     change: change && parseISOCalendarDate(change) ? change : undefined,
     weeks: asTeamTimeWeeks(raw.weeks),
