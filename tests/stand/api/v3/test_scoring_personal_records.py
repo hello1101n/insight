@@ -13,7 +13,10 @@ from insight_stand.stand import parse_env_file
 
 from .scoring_admin import scoring_admin
 
-pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead")
+pytestmark = [
+    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_seed("admin_operator", "dev_lead"),
+]
 
 DATASETS = v3_path("/v1/datasets/example_lines")
 METRICS = v3_path("/v1/metrics")

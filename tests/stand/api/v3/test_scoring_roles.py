@@ -9,7 +9,10 @@ from insight_stand import Manifest, PersonaSession, v3_path
 
 from .scoring_admin import ScoringAdmin, scoring_admin
 
-pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic")
+pytestmark = [
+    pytest.mark.requires_custom_catalogue,
+    pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic"),
+]
 
 SCORING = v3_path("/v1/scoring")
 CONFIG = v3_path("/v1/scoring/config")
