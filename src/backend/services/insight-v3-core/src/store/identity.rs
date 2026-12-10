@@ -18,6 +18,8 @@ const VISIBLE_PERSONS_BATCH: usize = 1000;
 
 const MAX_ROSTER: usize = 2000;
 
+const DIRECT_REPORTS_DEPTH: u8 = 1;
+
 #[cfg(test)]
 const FIXED_CALLER: Uuid = Uuid::nil();
 
@@ -75,13 +77,17 @@ struct BatchProfile {
     person_id: Uuid,
     #[serde(default)]
     attributes: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    supervisor: Option<BatchSupervisor>,
 }
 
 #[derive(Debug, Deserialize)]
-struct BatchSupervisor {
-    person_id: Uuid,
+struct Subchart {
+    root: SubchartRoot,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubchartRoot {
+    #[serde(default)]
+    subordinates: Vec<PersonSummary>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -567,30 +573,16 @@ impl IdentityClient {
         if people.is_empty() {
             return Ok(false);
         }
-        for batch in people.chunks(VISIBLE_PERSONS_BATCH) {
-            let body = serde_json::json!({
-                "person_ids": batch.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            });
-            let response = http
-                .post(format!("{base_url}/v1/profiles/batch"))
-                .header(AUTHORIZATION, bearer.header_value())
-                .json(&body)
-                .send()
-                .await?;
-            if !response.status().is_success() {
-                return Err(IdentityError::Refused(response.status().as_u16()));
-            }
-            let page: BatchProfiles = response.json().await?;
-            if page.profiles.iter().any(|profile| {
-                profile
-                    .supervisor
-                    .as_ref()
-                    .is_some_and(|supervisor| supervisor.person_id == caller.uuid())
-            }) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+
+        let url = format!("{base_url}/v1/subchart/{caller}?depth={DIRECT_REPORTS_DEPTH}");
+        let chart: Subchart = read(http, &url, bearer).await?;
+        let roster: HashSet<Uuid> = people.iter().map(|person| person.uuid()).collect();
+
+        Ok(chart
+            .root
+            .subordinates
+            .iter()
+            .any(|report| roster.contains(&report.person_id)))
     }
 
     pub(crate) async fn holds_admin(
