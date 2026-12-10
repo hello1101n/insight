@@ -982,6 +982,34 @@ fn an_admin_choice_of_the_rule_role_becomes_admin() {
 }
 
 #[test]
+fn a_field_rule_gives_the_matching_role_with_the_rule_as_source() {
+    let lead = rule(Some("job_title"), vec![case("lead", MANAGER_ROLE_ID)], None);
+    let fields = HashMap::from([("ada".to_owned(), "Lead".to_owned())]);
+
+    let run = run_with(&lead, &[], &[person("ada", &[])], &[], &fields, true);
+
+    let open = open_main(&run.assignments, "ada");
+    assert_eq!(open.len(), 1, "{:?}", run.assignments);
+    assert_eq!(open[0].role_id, Some(MANAGER_ROLE_ID));
+    assert_eq!(open[0].source, RoleSource::Rule);
+}
+
+#[test]
+fn a_resolution_whose_case_left_the_rule_before_the_run_applies_is_skipped() {
+    let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+    let by_old_rule = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(MANAGER_ROLE_ID),
+        source: Some(RoleSource::Rule),
+    };
+    let current = rule(Some("job_title"), vec![case("lead", IC_ROLE_ID)], None);
+
+    let next = apply_run_resolutions(&rows, &[by_old_rule], &current, day(2026, 7, 1), true);
+
+    assert_eq!(next, rows);
+}
+
+#[test]
 fn a_person_new_after_the_first_run_has_no_previous_score() {
     let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
     let existing = [main_row("bea", Some(IC_ROLE_ID))];
