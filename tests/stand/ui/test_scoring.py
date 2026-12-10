@@ -1,28 +1,38 @@
 """The work-profile page paints the published score.
 
-Why this is a browser test and not an HTTP test: the chip bar, the sentence
-"Main role · name", and the records drawer are drawn by the app after it reads
-the scoring document. An HTTP client can receive that document and still miss
-a page that never paints them. An anonymous GET of
-`/people/{id}/team/score` answers 200, `text/html`, and 6907 bytes. That body
-is the app shell. It does not contain "Main role" or "Work profiles".
+Why this is a browser test and not an HTTP test: the chip bar, the role name
+in the title, the additional-role buttons, and the records drawer are drawn
+by the app after it reads the scoring document. An HTTP client can receive
+that document and still miss a page that never paints them. An anonymous GET
+of `/people/{id}/team/score` answers 200, `text/html`, and 6907 bytes. That
+body is the app shell. It does not contain "Work profiles" or a 90-day date
+range.
 
-The seeded rule gives every person the main role IC. The additional-role page
-and the "Not scored" row need an assignment this HTTP API does not offer. The
-view tests cover those two screens. This journey covers the list, the main-role
-profile, the role in the URL, and the records drawer.
+The seeded rule gives every person the main role IC. The second test assigns
+two additional roles and clears one main role through the administrator tools,
+then checks the buttons and the "Not scored" page in the browser.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from insight_stand import ApiClient, PersonaSession, v3_path
 from playwright.sync_api import Page, expect
 
 from .pages.portal_shell import PortalShell
+
+_ADMIN_PATH = Path(__file__).resolve().parents[1] / "api" / "v3" / "scoring_admin.py"
+_admin_spec = importlib.util.spec_from_file_location("scoring_admin", _ADMIN_PATH)
+assert _admin_spec is not None and _admin_spec.loader is not None
+_admin = importlib.util.module_from_spec(_admin_spec)
+_admin_spec.loader.exec_module(_admin)
+scoring_admin = _admin.scoring_admin
+MANAGER_ROLE = _admin.MANAGER_ROLE
 
 pytestmark = [
     pytest.mark.reliability,
@@ -60,11 +70,95 @@ def test_the_list_opens_a_profile_and_the_records_drawer(
     expect(page).to_have_url(re.compile(r"[?&]role="))
 
     page.get_by_role("tab", name="All").click()
-    page.locator("tbody").get_by_role("button").first.click()
-    expect(page.get_by_text(re.compile(r"Main role ·"))).to_be_visible()
+    page.get_by_role("button", name=lead.person.display_name).click()
+    expect(
+        page.get_by_role(
+            "heading",
+            name=re.compile(rf"Work profile · {re.escape(lead.person.display_name)} · IC"),
+        )
+    ).to_be_visible()
+    expect(page.get_by_text("Main role")).to_have_count(0)
 
     page.get_by_role("button", name="Delivery").click()
     page.get_by_role("button", name=re.compile(r"^Records behind ")).first.click()
     expect(page.get_by_text("Search records")).to_be_visible()
     expect(page.get_by_text(re.compile(r"No records|Ref"))).to_be_visible()
     expect(page.get_by_role("button", name="Export")).to_have_count(0)
+
+
+def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
+    session_for: Callable[[str], PersonaSession],
+    browser_page_for: Callable[[str], Page],
+) -> None:
+    operator = session_for("admin_operator")
+    admin = scoring_admin(operator)
+    lead = session_for("dev_lead")
+    _publish(operator)
+    listing = lead.client.get(v3_path("/v1/scoring"))
+    assert listing.status_code == 200, listing.text[:400]
+    others = [row for row in listing.json()["people"] if row["person_id"] != lead.person.uuid]
+    assert others, listing.text[:400]
+    cleared = others[0]
+
+    roles = admin.call("list_roles")
+    ic_formula = next(role["formula_id"] for role in roles["roles"] if role["name"] == "IC")
+    reviewer_name = "Reviewer"
+    reviewer = next((role for role in roles["roles"] if role["name"] == reviewer_name), None)
+    if reviewer is None:
+        reviewer = admin.call("create_role", {"name": reviewer_name, "formula_id": ic_formula})
+    config = operator.client.get(v3_path("/v1/scoring/config"))
+    assert config.status_code == 200, config.text[:400]
+    saved = operator.client.put(
+        v3_path("/v1/scoring/config"),
+        params={"role": reviewer["id"]},
+        json_body=config.json()["config"],
+    )
+    assert saved.status_code == 200, saved.text[:400]
+    admin.call(
+        "add_person_additional_role",
+        {"person_id": lead.person.uuid, "role_id": MANAGER_ROLE},
+    )
+    admin.call(
+        "add_person_additional_role",
+        {"person_id": lead.person.uuid, "role_id": reviewer["id"]},
+    )
+    admin.call("set_person_main_role", {"person_id": cleared["person_id"], "role_id": None})
+    admin.call("recalculate_scores")
+
+    page = browser_page_for("dev_lead")
+    PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+    page.get_by_role("tab", name="Manager").click()
+    row = page.get_by_role("row").filter(has_text=lead.person.display_name)
+    expect(row.get_by_text("Additional role")).to_be_visible()
+
+    page.get_by_role("tab", name="All").click()
+    page.get_by_role("button", name=lead.person.display_name).click()
+    expect(
+        page.get_by_role(
+            "heading",
+            name=re.compile(rf"Work profile · {re.escape(lead.person.display_name)} · IC"),
+        )
+    ).to_be_visible()
+    expect(page.get_by_text(re.compile("11 Sept? \u2013 9 Dec"))).to_be_visible()
+    expect(page.get_by_role("heading", name="Additional roles")).to_be_visible()
+    manager = page.get_by_role("button", name="Open the Manager role profile")
+    expect(manager).to_be_visible()
+    expect(manager).to_contain_text(re.compile(r"Manager · \d+ · "))
+    reviewer_button = page.get_by_role("button", name=f"Open the {reviewer_name} role profile")
+    expect(reviewer_button).to_be_visible()
+    expect(reviewer_button).to_contain_text(reviewer_name)
+    manager.focus()
+    page.keyboard.press("Enter")
+    expect(
+        page.get_by_role(
+            "heading",
+            name=re.compile(rf"Work profile · {re.escape(lead.person.display_name)} · Manager"),
+        )
+    ).to_be_visible()
+    page.get_by_role("button", name="Open the IC role profile").click()
+    expect(page.get_by_role("heading", name=re.compile(r" · IC$"))).to_be_visible()
+
+    page.get_by_role("button", name="← All profiles").click()
+    page.get_by_role("button", name=cleared["name"]).click()
+    expect(page.get_by_text("Not scored")).to_be_visible()
+    expect(page.get_by_text("No main role, or this role has no formula.")).to_be_visible()

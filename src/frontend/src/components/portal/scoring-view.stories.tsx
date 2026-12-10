@@ -14,10 +14,10 @@ const LOWER_IS_BETTER = new Set(["stale", "reopened"]);
 
 const LIST: ScoreList = {
   run_id: "run-1",
-  from: "2026-06-06",
-  to: "2026-07-07",
-  compare_from: "2026-05-06",
-  compare_to: "2026-06-06",
+  from: "2026-09-11",
+  to: "2026-12-10",
+  compare_from: "2026-06-13",
+  compare_to: "2026-09-11",
   formula_version: "2.0",
   show_ranks: true,
   has_reports: true,
@@ -72,10 +72,10 @@ function row(
 
 const DETAIL: ScoreDetail = {
   run_id: "run-1",
-  from: "2026-06-06",
-  to: "2026-07-07",
-  compare_from: "2026-05-06",
-  compare_to: "2026-06-06",
+  from: "2026-09-11",
+  to: "2026-12-10",
+  compare_from: "2026-06-13",
+  compare_to: "2026-09-11",
   formula_version: "2.0",
   show_ranks: true,
   has_reports: true,
@@ -94,6 +94,7 @@ const DETAIL: ScoreDetail = {
   main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
   additional_roles: [
     { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager", score: 70, band: "Strong" },
+    { id: "00000000-0000-4000-8000-0000000000a3", name: "Reviewer", score: 54, band: "Solid" },
   ],
   is_additional: false,
   person: {

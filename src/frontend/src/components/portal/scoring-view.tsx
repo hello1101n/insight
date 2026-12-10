@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
 import {
+  Button,
   Popover,
   PopoverContent,
   PopoverDescription,
@@ -236,36 +237,15 @@ export function ScoreDetailView({
       <button type="button" className="self-start text-sm text-muted-foreground" onClick={back}>
         ← {t("scoring.all_scores")}
       </button>
-      <h1 className="text-xl font-semibold">{t("scoring.person_title", { name: subject.name })}</h1>
-      {detail.is_additional && detail.role ? (
-        <p className="text-sm">
-          {t("scoring.additional_named", { name: detail.role.name })}
-          {detail.main_role ? (
-            <button
-              type="button"
-              className="ml-3 text-muted-foreground underline"
-              onClick={() => onOpenRole?.(undefined)}
-            >
-              {t("scoring.main_named", { name: detail.main_role.name })}
-            </button>
-          ) : null}
-        </p>
-      ) : detail.main_role ? (
-        <p className="text-sm">{t("scoring.main_named", { name: detail.main_role.name })}</p>
-      ) : null}
-      {!detail.is_additional && detail.additional_roles.length > 0 ? (
-        <ul className="flex flex-col gap-1 text-sm">
-          {detail.additional_roles.map((role) => (
-            <li key={role.id}>
-              <button type="button" className="underline" onClick={() => onOpenRole?.(role.id)}>
-                {t("scoring.additional_named", { name: role.name })}
-              </button>
-              <span className="ml-2 tabular-nums">{role.score ?? "—"}</span>
-              <span className="ml-2">{role.band ?? t("scoring.not_scored")}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <h1 className="text-xl font-semibold">
+        {t("scoring.person_title", { name: subject.name })}
+        {titleRole(detail) ? (
+          <>
+            {" · "}
+            <span className="font-normal text-muted-foreground">{titleRole(detail)}</span>
+          </>
+        ) : null}
+      </h1>
       <section className="rounded-xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -373,6 +353,7 @@ export function ScoreDetailView({
         </section>
       ) : null}
 
+      <RoleButtons detail={detail} onOpenRole={onOpenRole} />
       <Calculation detail={detail} />
       <ScoringRecordsDialog target={records} onClose={() => setRecords(null)} />
     </div>
@@ -414,6 +395,60 @@ function MetricValue({
     >
       {text}
     </button>
+  );
+}
+
+function titleRole(detail: ScoreDetail): string | null {
+  if (detail.is_additional) return detail.role?.name ?? null;
+  return detail.main_role?.name ?? null;
+}
+
+function RoleButtons({
+  detail,
+  onOpenRole,
+}: {
+  detail: ScoreDetail;
+  onOpenRole?: (role: string | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  if (detail.is_additional) {
+    if (!detail.main_role) return null;
+    const name = detail.main_role.name;
+    return (
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          aria-label={t("scoring.open_role_profile", { name })}
+          onClick={() => onOpenRole?.(undefined)}
+        >
+          {name}
+        </Button>
+      </div>
+    );
+  }
+  if (detail.additional_roles.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-medium text-muted-foreground">{t("scoring.additional_roles")}</h2>
+      <div className="flex flex-wrap gap-2">
+        {detail.additional_roles.map((role) => {
+          const score = role.score ?? "—";
+          const band = role.band ?? t("scoring.not_scored");
+          return (
+            <Button
+              key={role.id}
+              type="button"
+              variant="outline"
+              aria-label={t("scoring.open_role_profile", { name: role.name })}
+              onClick={() => onOpenRole?.(role.id)}
+            >
+              {t("scoring.role_button", { name: role.name, score, band })}
+            </Button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

@@ -744,14 +744,29 @@ async fn read_scores(
             .people
             .iter()
             .find(|item| item.id == person.to_string())
-            .ok_or_else(|| {
-                ScoringApiError::missing("person", "this person is not in the run".to_owned())
-            })?;
+            .cloned()
+            .unwrap_or_else(|| {
+                let name = prepared
+                    .roster
+                    .iter()
+                    .find(|item| item.id == person.to_string())
+                    .map_or_else(|| person.to_string(), |item| item.name.clone());
+                crate::domain::scoring::calculate::PersonReport {
+                    id: person.to_string(),
+                    name,
+                    scored: false,
+                    score: None,
+                    band: None,
+                    rank: None,
+                    pillars: Vec::new(),
+                    change: None,
+                }
+            });
         return Ok(Json(detail_json(
             &document,
             &prepared,
             report,
-            found,
+            &found,
             &assignments,
             &catalog,
             &live,

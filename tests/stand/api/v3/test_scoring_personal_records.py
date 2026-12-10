@@ -1,0 +1,179 @@
+"""A personal metric's records come from ClickHouse.
+
+    PUT  /v1/datasets/example_lines     a dataset with one person and one value
+    POST /v1/metrics                    the metric that reads that dataset
+    tools make_metric_personal, share_metric
+    PUT  /v1/scoring/config             one formula metric reads the personal metric
+    POST /v1/scoring/runs               the published run stores that source
+    GET  /v1/scoring/records            the row inserted into ClickHouse
+
+The row is synthetic. The read goes through the same personal-record query the
+score uses. A preset ledger is empty on this stack, so a matching row means the
+query ran.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import httpx
+import pytest
+from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
+from insight_stand.stand import parse_env_file
+
+from .scoring_admin import scoring_admin
+
+pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead")
+
+DATASETS = v3_path("/v1/datasets/example_lines")
+METRICS = v3_path("/v1/metrics")
+CONFIG = v3_path("/v1/scoring/config")
+RUNS = v3_path("/v1/scoring/runs")
+RECORDS = v3_path("/v1/scoring/records")
+NOTE = "Example lines row"
+WHEN = "2026-12-01T10:00:00Z"
+DAY = "2026-12-01"
+
+
+def _slow(session: PersonaSession) -> ApiClient:
+    return ApiClient(
+        base_url=session.client.base_url,
+        session=session.client.session,
+        timeout_s=180.0,
+    )
+
+
+def _clickhouse(sql: str) -> str:
+    path = os.environ.get("INSIGHT_STAND_ENV_FILE", "")
+    assert path, "INSIGHT_STAND_ENV_FILE names the stand env file"
+    values = parse_env_file(Path(path))
+    port = values["CLICKHOUSE_HTTP_PORT"]
+    user = values["CLICKHOUSE_USER"]
+    password = values["CLICKHOUSE_PASSWORD"]
+    response = httpx.post(
+        f"http://localhost:{port}/",
+        params={"user": user, "password": password},
+        content=sql.encode(),
+        timeout=30.0,
+    )
+    assert response.status_code == 200, f"{response.status_code} {response.text[:400]}"
+    return response.text
+
+
+def _dataset() -> dict:
+    return {
+        "title": "Example lines",
+        "description": "Synthetic lines for one person.",
+        "fields": [
+            {
+                "name": "occurred_at",
+                "path": "occurred_at",
+                "type": "datetime",
+                "role": "time",
+                "default_clock": True,
+            },
+            {"name": "author", "path": "author", "type": "string", "person": "email"},
+            {"name": "lines", "path": "lines", "type": "int"},
+            {"name": "title", "path": "title", "type": "string"},
+        ],
+    }
+
+
+def _metric() -> dict:
+    return {
+        "dataset": "example_lines",
+        "time": {"field": "occurred_at"},
+        "fields": [
+            {"field": "author", "type": "string", "as_name": "author"},
+            {"field": "lines", "type": "int", "agg": "sum", "as_name": "lines"},
+            {"field": "title", "type": "string", "as_name": "title"},
+        ],
+        "group_by": ["author", "title"],
+    }
+
+
+@pytest.mark.reliability
+def test_a_personal_metric_record_is_read_from_clickhouse(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+    stand_manifest: Manifest,
+) -> None:
+    del stand_manifest
+    operator = _slow(admin_operator_session)
+    declared = operator.put(DATASETS, json_body=_dataset())
+    assert declared.status_code == 200, declared.text[:400]
+    ready = operator.get(DATASETS)
+    assert ready.status_code == 200, ready.text[:400]
+
+    tables = _clickhouse(
+        "SELECT name FROM system.tables "
+        "WHERE database = 'insight_datasets' AND startsWith(name, 'ds_example_lines_')"
+    ).split()
+    assert len(tables) == 1, tables
+    raw = (
+        json.dumps(
+            {
+                "occurred_at": WHEN,
+                "author": lead_session.email,
+                "lines": 12,
+                "title": NOTE,
+            },
+            separators=(",", ":"),
+        )
+        .replace("\\", "\\\\")
+        .replace("'", "\\'")
+    )
+    _clickhouse(
+        "INSERT INTO insight_datasets."
+        f"{tables[0]} (id, table_name, raw_data, received_at) VALUES "
+        f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))"
+    )
+
+    created = operator.post(METRICS, json_body={"name": "Example lines", "body": _metric()})
+    assert created.status_code == 201, created.text[:400]
+    metric_id = created.json()["id"]
+
+    admin = scoring_admin(admin_operator_session)
+    admin.call(
+        "make_metric_personal",
+        {
+            "metric": metric_id,
+            "settings": {
+                "person_field": "author",
+                "value_field": "lines",
+                "unit": "lines",
+                "format": "number",
+                "direction": "higher_is_better",
+                "description": "Lines in the example.",
+            },
+        },
+    )
+    admin.call("share_metric", {"metric": metric_id, "grantee": "everyone"})
+
+    current = operator.get(CONFIG)
+    assert current.status_code == 200, current.text[:400]
+    document = current.json()["config"]
+    original = json.loads(json.dumps(document))
+    entry = document["pillars"][0]["metrics"][0]
+    formula_metric = entry["metric_id"]
+    entry["source"] = {"kind": "personal", "metric_id": metric_id}
+    try:
+        saved = operator.put(CONFIG, json_body=document)
+        assert saved.status_code == 200, saved.text[:400]
+        published = operator.post(RUNS, json_body={})
+        assert published.status_code == 200, published.text[:400]
+
+        page = lead_session.client.get(
+            RECORDS,
+            params={"person": lead_session.person.uuid, "metric": formula_metric},
+        )
+        assert page.status_code == 200, page.text[:400]
+        rows = page.json()["records"]
+        match = [row for row in rows if row["title"] == NOTE and row["date"] == DAY]
+        assert match, page.text[:600]
+    finally:
+        restored = operator.put(CONFIG, json_body=original)
+        assert restored.status_code == 200, restored.text[:300]
+        operator.post(RUNS, json_body={})

@@ -32,6 +32,16 @@ def _slow(session: PersonaSession) -> ApiClient:
     )
 
 
+def _scored_person(body: dict) -> dict:
+    scored = [
+        person
+        for person in body["people"]
+        if person.get("scored") and (person.get("main_role") or {}).get("name") == "IC"
+    ]
+    assert scored, body["people"]
+    return scored[0]
+
+
 def _publish(admin: PersonaSession) -> None:
     response = _slow(admin).post(RUNS, json_body={})
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
@@ -87,7 +97,7 @@ def test_a_published_run_lists_roles_and_pages_records(
     assert body["pillars"] == []
     assert body["people"], "the published run has nobody the caller can see"
 
-    person = body["people"][0]
+    person = _scored_person(body)
     detail = lead_session.client.get(SCORING, params={"person": person["person_id"]})
     assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
     viewed = detail.json()
@@ -116,7 +126,7 @@ def test_another_tenant_cannot_read_the_records(
     _publish(admin_operator_session)
     listing = lead_session.client.get(SCORING)
     assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:300]}"
-    person = listing.json()["people"][0]["person_id"]
+    person = _scored_person(listing.json())["person_id"]
     detail = lead_session.client.get(SCORING, params={"person": person})
     metric = detail.json()["person"]["pillars"][0]["metrics"][0]["metric_id"]
 

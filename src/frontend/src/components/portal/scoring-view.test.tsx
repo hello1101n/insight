@@ -83,10 +83,10 @@ const REPORT = "00000000-0000-4000-8000-000000000002";
 function list(): ScoreList {
   return {
     run_id: "run-1",
-    from: "2026-06-06",
-    to: "2026-07-07",
-    compare_from: "2026-05-06",
-    compare_to: "2026-06-06",
+    from: "2026-09-11",
+    to: "2026-12-10",
+    compare_from: "2026-06-13",
+    compare_to: "2026-09-11",
     formula_version: "1.2",
     show_ranks: true,
     has_reports: true,
@@ -145,10 +145,10 @@ function twoPillars(): ScoreDetail {
 function detail(): ScoreDetail {
   return {
     run_id: "run-1",
-    from: "2026-06-06",
-    to: "2026-07-07",
-    compare_from: "2026-05-06",
-    compare_to: "2026-06-06",
+    from: "2026-09-11",
+    to: "2026-12-10",
+    compare_from: "2026-06-13",
+    compare_to: "2026-09-11",
     formula_version: "1.2",
     show_ranks: true,
     has_reports: true,
@@ -369,14 +369,18 @@ describe("ScoringScreen", () => {
     expect(portalRouter.search.role).toBeUndefined();
   });
 
-  it("shows the main role after the name and opens an additional role", async () => {
+  it("shows the main role after the name and opens each additional role from a button", async () => {
     const user = userEvent.setup();
     const manager = "00000000-0000-4000-8000-0000000000a2";
+    const reviewer = "00000000-0000-4000-8000-0000000000a3";
     portalRouter.set({ focus: REPORT });
     mocks.detail = {
       data: {
         ...detail(),
-        additional_roles: [{ id: manager, name: "Manager", score: 70, band: "Strong" }],
+        additional_roles: [
+          { id: manager, name: "Manager", score: 70, band: "Strong" },
+          { id: reviewer, name: "Reviewer", score: 54, band: "Solid" },
+        ],
       },
       isPending: false,
       isError: false,
@@ -384,9 +388,24 @@ describe("ScoringScreen", () => {
     };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Main role · IC")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Additional role · Manager" }));
+    const pillars = screen.getByRole("heading", { name: "Score pillars" });
+    const extra = screen.getByRole("heading", { name: "Additional roles" });
+    const how = screen.getByRole("button", { name: "How it was calculated" });
+    expect(pillars.compareDocumentPosition(extra) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(extra.compareDocumentPosition(how) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
+    expect(screen.queryByText("Main role · IC")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Manager|Reviewer/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Manager · 70 · Strong")).toBeInTheDocument();
+    expect(screen.getByText("Reviewer · 54 · Solid")).toBeInTheDocument();
+
+    const managerButton = screen.getByRole("button", { name: "Open the Manager role profile" });
+    managerButton.focus();
+    await user.keyboard("{Enter}");
     expect(portalRouter.search.role).toBe(manager);
+
+    await user.click(screen.getByRole("button", { name: "Open the Reviewer role profile" }));
+    expect(portalRouter.search.role).toBe(reviewer);
   });
 
   it("marks an additional role page and links back to the main role", async () => {
@@ -401,8 +420,9 @@ describe("ScoringScreen", () => {
     };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Additional role · Manager")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Main role · IC" }));
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report · Manager" })).toBeInTheDocument();
+    expect(screen.queryByText("Main role · IC")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open the IC role profile" }));
     expect(portalRouter.search.role).toBeUndefined();
   });
 
@@ -430,7 +450,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
   });
 
   it("lists the people identity returned and opens one score", async () => {
@@ -490,7 +510,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: scored, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
     expect(screen.queryByText(/Not enough activity/)).not.toBeInTheDocument();
   });
 
@@ -499,7 +519,8 @@ describe("ScoringScreen", () => {
     vi.setSystemTime(new Date(2026, 6, 10));
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Formula 1.2 · 6 Jun – 6 Jul")).toBeInTheDocument();
+    expect(screen.getByText(/Formula 1\.2 · 11 Sept? – 9 Dec/)).toBeInTheDocument();
+    expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -510,7 +531,8 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("org-relative · 6 Jun – 6 Jul")).toBeInTheDocument();
+    expect(screen.getByText(/11 Sept? – 9 Dec/)).toBeInTheDocument();
+    expect(screen.queryByText(/org-relative/)).not.toBeInTheDocument();
     expect(screen.queryByText(/this window/)).not.toBeInTheDocument();
     vi.useRealTimers();
   });
@@ -522,7 +544,8 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("6 May – 5 Jun")).toBeInTheDocument();
+    expect(screen.getByText(/13 Jun – 10 Sept?/)).toBeInTheDocument();
+    expect(screen.queryByText("6 May – 5 Jun")).not.toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -577,7 +600,7 @@ describe("ScoringScreen", () => {
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByRole("heading", { name: "Work profile · Bea Report" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work profile · Bea Report · IC" })).toBeInTheDocument();
     expect(screen.queryByText("Bea Report")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "← All profiles" })).toBeInTheDocument();
   });
