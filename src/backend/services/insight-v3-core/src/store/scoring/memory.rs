@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{ConfigMeta, ScoringStore, StoreError, StoredConfig, StoredRun};
+use super::{ConfigMeta, EncodedRun, ScoringStore, StoreError, StoredConfig, StoredRun};
 
 #[derive(Debug, Default)]
 pub(super) struct MemoryState {
@@ -121,11 +121,21 @@ impl ScoringStore for MemoryScoring {
         Ok(listed)
     }
 
-    async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
+    async fn insert_run(
+        &self,
+        id: &str,
+        document: &EncodedRun,
+        by: &str,
+    ) -> Result<(), StoreError> {
+        let document = serde_json::from_str(document.as_str()).map_err(|error| {
+            tracing::error!(%error, "a scoring run is not json");
+            StoreError::Failed
+        })?;
+
         let mut state = self.lock();
         state.runs.push(StoredRun {
             id: id.to_owned(),
-            document: document.clone(),
+            document,
             created_by: by.to_owned(),
             created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
         });

@@ -42,6 +42,19 @@ pub(crate) struct ConfigMeta {
     pub(crate) created_at: NaiveDateTime,
 }
 
+#[derive(Debug)]
+pub(crate) struct EncodedRun(String);
+
+impl EncodedRun {
+    pub(crate) fn encode(document: &Value) -> Result<Self, serde_json::Error> {
+        serde_json::to_string(document).map(Self)
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StoredRun {
     pub(crate) id: String,
@@ -67,7 +80,8 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     ) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError>;
-    async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError>;
+    async fn insert_run(&self, id: &str, document: &EncodedRun, by: &str)
+    -> Result<(), StoreError>;
     async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError>;
     async fn has_run(&self) -> Result<bool, StoreError>;
     async fn delete_role(

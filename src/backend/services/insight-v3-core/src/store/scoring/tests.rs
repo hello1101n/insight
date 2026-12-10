@@ -1,7 +1,11 @@
 use serde_json::json;
 
 use super::maria::{RuleSql, catalog_of};
-use super::{MemoryScoring, ScoringStore, StoreError};
+use super::{EncodedRun, MemoryScoring, ScoringStore, StoreError};
+
+fn encoded(document: &serde_json::Value) -> EncodedRun {
+    EncodedRun::encode(document).unwrap_or_else(|error| panic!("{error}"))
+}
 
 fn rule_sql(cases: &str) -> RuleSql {
     RuleSql {
@@ -106,11 +110,11 @@ async fn a_new_config_does_not_replace_the_previous_one() {
 async fn a_new_run_does_not_replace_the_previous_one() {
     let store = MemoryScoring::default();
     store
-        .insert_run("run-1", &json!({"n": 1}), "admin")
+        .insert_run("run-1", &encoded(&json!({"n": 1})), "admin")
         .await
         .unwrap_or(());
     store
-        .insert_run("run-2", &json!({"n": 2}), "admin")
+        .insert_run("run-2", &encoded(&json!({"n": 2})), "admin")
         .await
         .unwrap_or(());
 
@@ -125,7 +129,7 @@ async fn insert_run_keeps_the_newest_runs() {
 
     for id in ["run-1", "run-2", "run-3"] {
         store
-            .insert_run(id, &json!({"id": id}), "admin")
+            .insert_run(id, &encoded(&json!({"id": id})), "admin")
             .await
             .unwrap_or_else(|error| panic!("{error}"));
     }
@@ -143,7 +147,7 @@ async fn the_store_has_a_run_only_once_one_is_stored() {
         .unwrap_or_else(|error| panic!("{error}"));
 
     store
-        .insert_run("run-1", &json!({"n": 1}), "admin")
+        .insert_run("run-1", &encoded(&json!({"n": 1})), "admin")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -312,7 +316,7 @@ async fn an_admin_main_role_after_the_first_run_starts_on_its_date() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     store
-        .insert_run("run-1", &json!({"n": 1}), "admin")
+        .insert_run("run-1", &encoded(&json!({"n": 1})), "admin")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -394,7 +398,7 @@ async fn insert_run_keeps_the_newest_runs_in_mariadb() {
 
     for id in &ids {
         store
-            .insert_run(id, &json!({"id": id}), "admin")
+            .insert_run(id, &encoded(&json!({"id": id})), "admin")
             .await
             .unwrap_or_else(|error| panic!("{error}"));
     }
@@ -439,7 +443,7 @@ async fn a_main_role_set_after_a_stored_run_starts_on_its_date() {
     store
         .insert_run(
             &crate::live_mariadb::unique("run"),
-            &json!({"n": 1}),
+            &encoded(&json!({"n": 1})),
             "admin",
         )
         .await

@@ -34,7 +34,7 @@ use crate::domain::scoring::{
 };
 use crate::domain::surfaces::CustomError;
 use crate::store::identity::IdentityError;
-use crate::store::scoring::StoreError;
+use crate::store::scoring::{EncodedRun, StoreError};
 use crate::store::scoring_catalog::RoleRecord;
 
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -549,16 +549,18 @@ fn window_day(field: &str, raw: &str) -> Result<chrono::NaiveDate, CanonicalErro
         .map_err(|error| ScoringApiError::invalid_field(field, error.to_string()))
 }
 
-fn run_document(prepared: &PreparedRun, id: &str) -> Result<Value, CanonicalError> {
-    let mut document = serde_json::to_value(prepared).map_err(|error| {
-        tracing::error!(%error, "a scoring run could not be encoded");
-        ScoringApiError::internal()
-    })?;
+fn run_document(prepared: &PreparedRun, id: &str) -> Result<EncodedRun, CanonicalError> {
+    let mut document = serde_json::to_value(prepared).map_err(|error| run_not_encoded(&error))?;
     if let Some(object) = document.as_object_mut() {
         object.insert("run_id".to_owned(), Value::String(id.to_owned()));
     }
 
-    Ok(document)
+    EncodedRun::encode(&document).map_err(|error| run_not_encoded(&error))
+}
+
+fn run_not_encoded(error: &serde_json::Error) -> CanonicalError {
+    tracing::error!(%error, "a scoring run could not be encoded");
+    ScoringApiError::internal()
 }
 
 fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
@@ -3602,6 +3604,8 @@ mod tests {
         assert!(ran.is_ok(), "{ran:?}");
         let old = latest_run(&state).await.document;
         assert!(!label.is_empty());
+        let old = crate::store::scoring::EncodedRun::encode(&old)
+            .unwrap_or_else(|error| panic!("{error}"));
         let inserted = state.scoring().insert_run("old-run", &old, MANAGER).await;
         assert!(inserted.is_ok(), "{inserted:?}");
 

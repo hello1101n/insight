@@ -6,7 +6,7 @@ use sea_orm::{
 };
 use serde_json::Value;
 
-use super::{ConfigMeta, ScoringStore, StoreError, StoredConfig, StoredRun};
+use super::{ConfigMeta, EncodedRun, ScoringStore, StoreError, StoredConfig, StoredRun};
 
 const TRIM_RUNS: &str = "DELETE FROM scoring_role_run WHERE id NOT IN (SELECT id FROM (SELECT id FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
 
@@ -175,18 +175,19 @@ impl ScoringStore for MariaScoring {
             .collect()
     }
 
-    async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
-        let body = serde_json::to_string(document).map_err(|error| {
-            tracing::error!(%error, "a scoring run could not be encoded");
-            StoreError::Failed
-        })?;
+    async fn insert_run(
+        &self,
+        id: &str,
+        document: &EncodedRun,
+        by: &str,
+    ) -> Result<(), StoreError> {
         let transaction = self.db.begin().await.map_err(failed)?;
         transaction
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,
                 "INSERT INTO scoring_role_run (id, document, created_by, created_at)
                  VALUES (?, ?, ?, UTC_TIMESTAMP(6))",
-                [id.into(), body.into(), by.into()],
+                [id.into(), document.as_str().into(), by.into()],
             ))
             .await
             .map_err(failed)?;
