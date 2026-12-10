@@ -65,6 +65,7 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
     [page.data],
   );
   const count = page.data?.pages[0]?.count ?? 0;
+  const capped = page.data?.pages[0]?.count_capped ?? false;
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
@@ -77,7 +78,7 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
         />
       </label>
       <p className={TEXT_BODY}>
-        {t("scoring.records_count", { count })}
+        {t(capped ? "scoring.records_count_capped" : "scoring.records_count", { count })}
       </p>
       {page.isPending ? <CenteredSpinner /> : null}
       {page.isError ? <p className="text-sm text-muted-foreground">{t("scoring.load_failed")}</p> : null}

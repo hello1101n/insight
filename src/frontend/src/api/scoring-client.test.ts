@@ -19,6 +19,11 @@ describe("scoring client", () => {
     expect(await fetchScoreList()).toBeNull();
   });
 
+  it("fails for an unknown role instead of returning nothing", async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(404, {}));
+    await expect(fetchScoreList("00000000-0000-4000-8000-0000000000a1")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("reads one person's score in a role", async () => {
     vi.mocked(fetchWithAuth).mockResolvedValue(reply(200, { person: { person_id: "p" } }));
     await fetchScoreDetail("p 1", "00000000-0000-4000-8000-0000000000a1");

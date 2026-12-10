@@ -41,7 +41,7 @@ export interface ScoreList {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  formula_version: string;
+  formula_version: string | null;
   show_ranks: boolean;
   has_reports: boolean;
   scored: number;
@@ -112,7 +112,7 @@ export interface ScoreDetail {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  formula_version: string;
+  formula_version: string | null;
   show_ranks: boolean;
   has_reports: boolean;
   winsor_low: number | null;
@@ -136,6 +136,7 @@ export interface ScoreRecord {
 
 export interface ScoreRecordsPage {
   count: number;
+  count_capped: boolean;
   records: ScoreRecord[];
   next_cursor: string | null;
 }
@@ -152,7 +153,7 @@ async function readScore(path: string): Promise<Response> {
 
 export async function fetchScoreList(role?: string): Promise<ScoreList | null> {
   const res = await readScore(scoringPath("/scoring", role));
-  if (res.status === 404) return null;
+  if (res.status === 404 && !role) return null;
   return readJson<ScoreList>(res);
 }
 

@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
 import {
   Button,
+  Empty,
+  EmptyHeader,
+  EmptyTitle,
   Popover,
   PopoverContent,
   PopoverDescription,
@@ -35,6 +38,9 @@ export function ScoringScreen({ person }: { person: string }) {
   const detail = useScoreDetail(ownProfile ? person : focus, search.role);
 
   if (list.isPending) return <Status labelKey="scoring.loading" />;
+  if (list.error instanceof CustomApiError && list.error.status === 404) {
+    return <Status labelKey="scoring.role_not_found" />;
+  }
   if (list.isError) return <Status labelKey="scoring.load_failed" />;
   if (!list.data) return <Status labelKey="scoring.empty" />;
 
@@ -116,10 +122,12 @@ export function ScoreListView({
       <header className="flex items-baseline justify-between gap-4">
         <h1 className="text-xl font-semibold">{t("nav.items.scoring")}</h1>
         <p className="text-sm text-muted-foreground">
-          {t("scoring.formula.version_period", {
-            version: list.formula_version,
-            period: periodLabel(list.from, list.to),
-          })}
+          {list.formula_version == null
+            ? periodLabel(list.from, list.to)
+            : t("scoring.formula.version_period", {
+                version: list.formula_version,
+                period: periodLabel(list.from, list.to),
+              })}
         </p>
       </header>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
@@ -137,55 +145,63 @@ export function ScoreListView({
           />
         ))}
       </div>
-      <div className="overflow-x-auto rounded-xl border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/40 text-left">
-            <tr>
-              <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
-              <th className="px-3 py-2 font-medium">{t("scoring.role")}</th>
-              <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
-              <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
-              {list.show_ranks ? (
-                <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
-              ) : null}
-              <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
-                {list.pillars.map((pillar) => (
-                <SortHead
-                  key={pillar.id}
-                  label={pillar.name}
-                  onClick={() => toggle(`pillar:${pillar.id}`)}
-                />
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.person_id} className="border-t hover:bg-muted/30">
-                <td className="px-3 py-2">
-                  <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
-                    {row.name}
-                  </button>
-                  {row.is_additional ? (
-                    <span className="ml-2 text-xs text-muted-foreground">{t("scoring.additional")}</span>
-                  ) : null}
-                </td>
-                <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td>
-                <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
-                <td className="px-3 py-2">{row.scored ? (row.band ?? "—") : t("scoring.not_scored")}</td>
+      {list.people.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>{t("scoring.role_empty")}</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/40 text-left">
+              <tr>
+                <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
+                <th className="px-3 py-2 font-medium">{t("scoring.role")}</th>
+                <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
+                <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
                 {list.show_ranks ? (
-                  <td className="px-3 py-2 tabular-nums">{row.rank ?? "—"}</td>
+                  <SortHead label={t("scoring.rank_column")} onClick={() => toggle("rank")} />
                 ) : null}
-                <td className={cn("px-3 py-2 tabular-nums", tone(row.delta))}>{signed(row.delta)}</td>
-                {list.pillars.map((pillar) => (
-                  <td key={pillar.id} className="px-3 py-2 tabular-nums">
-                    {row.pillars.find((item) => item.id === pillar.id)?.points ?? "—"}
-                  </td>
+                <SortHead label={t("scoring.delta")} onClick={() => toggle("delta")} />
+                  {list.pillars.map((pillar) => (
+                  <SortHead
+                    key={pillar.id}
+                    label={pillar.name}
+                    onClick={() => toggle(`pillar:${pillar.id}`)}
+                  />
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.person_id} className="border-t hover:bg-muted/30">
+                  <td className="px-3 py-2">
+                    <button type="button" className="hover:underline" onClick={() => open(row.person_id)}>
+                      {row.name}
+                    </button>
+                    {row.is_additional ? (
+                      <span className="ml-2 text-xs text-muted-foreground">{t("scoring.additional")}</span>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td>
+                  <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
+                  <td className="px-3 py-2">{row.scored ? (row.band ?? "—") : t("scoring.not_scored")}</td>
+                  {list.show_ranks ? (
+                    <td className="px-3 py-2 tabular-nums">{row.rank ?? "—"}</td>
+                  ) : null}
+                  <td className={cn("px-3 py-2 tabular-nums", tone(row.delta))}>{signed(row.delta)}</td>
+                  {list.pillars.map((pillar) => (
+                    <td key={pillar.id} className="px-3 py-2 tabular-nums">
+                      {row.pillars.find((item) => item.id === pillar.id)?.points ?? "—"}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -256,9 +272,11 @@ export function ScoreDetailView({
             </p>
           </div>
           <div className="text-right text-sm">
-            <p className="text-muted-foreground">
-              {t("scoring.formula.version", { version: detail.formula_version })}
-            </p>
+            {detail.formula_version == null ? null : (
+              <p className="text-muted-foreground">
+                {t("scoring.formula.version", { version: detail.formula_version })}
+              </p>
+            )}
             <p className="text-muted-foreground">
               {t("scoring.org_relative", { period: periodLabel(detail.from, detail.to) })}
             </p>
@@ -269,7 +287,7 @@ export function ScoreDetailView({
             )}
           </div>
         </div>
-        <BandBar score={subject.score} bands={detail.bands} />
+        {detail.bands.length > 0 ? <BandBar score={subject.score} bands={detail.bands} /> : null}
         {detail.show_ranks && !hideRank && subject.rank != null ? (
           <p className="mt-2 text-right text-sm text-muted-foreground">
             {t("scoring.median", { scored: detail.scored, median: detail.median ?? "—" })}
@@ -279,7 +297,12 @@ export function ScoreDetailView({
 
       {subject.scored && subject.change ? (
         <ChangeBlock detail={detail} />
-      ) : subject.scored ? null : (
+      ) : subject.scored ? (
+        <section className="rounded-xl border p-5">
+          <h2 className="font-medium">{t("scoring.whats_changed")}</h2>
+          <p className="mt-1.5 text-sm text-muted-foreground">{t("scoring.no_previous_score")}</p>
+        </section>
+      ) : (
         <p className="text-sm text-muted-foreground">{t("scoring.not_scored_why")}</p>
       )}
 
@@ -354,7 +377,7 @@ export function ScoreDetailView({
       ) : null}
 
       <RoleButtons detail={detail} onOpenRole={onOpenRole} />
-      <Calculation detail={detail} />
+      {subject.scored ? <Calculation detail={detail} /> : null}
       <ScoringRecordsDialog target={records} onClose={() => setRecords(null)} />
     </div>
   );

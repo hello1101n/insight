@@ -11,10 +11,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
+import { CustomApiError } from "@/api/custom-client";
 import i18n from "@/i18n";
 
 const mocks = vi.hoisted(() => ({
-  list: { data: null as ScoreList | null, isPending: false, isError: false },
+  list: { data: null as ScoreList | null, isPending: false, isError: false, error: null as unknown },
+  records: { count: 1, count_capped: false },
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
   definitions: {} as Record<
     string,
@@ -44,7 +46,8 @@ vi.mock("@tanstack/react-query", async () => {
       data: {
         pages: [
           {
-            count: 1,
+            count: mocks.records.count,
+            count_capped: mocks.records.count_capped,
             records: [{ ref: "T-1", title: "First task", date: "2026-06-06" }],
             next_cursor: null,
           },
@@ -211,10 +214,23 @@ function detail(): ScoreDetail {
   };
 }
 
+function notScored(): ScoreDetail {
+  const base = detail();
+
+  return {
+    ...base,
+    formula_version: null,
+    bands: [],
+    median: null,
+    person: { ...base.person, scored: false, score: null, band: null, rank: null, pillars: [], change: null },
+  };
+}
+
 describe("ScoringScreen", () => {
   beforeEach(async () => {
     portalRouter.reset("/people/manager/team/score");
-    mocks.list = { data: list(), isPending: false, isError: false };
+    mocks.list = { data: list(), isPending: false, isError: false, error: null };
+    mocks.records = { count: 1, count_capped: false };
     mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
     mocks.definitions = {
       "git.review_wait_share": {
@@ -468,7 +484,7 @@ describe("ScoringScreen", () => {
   });
 
   it("opens the caller's own profile when the caller has no reports", () => {
-    mocks.list = { data: { ...list(), has_reports: false }, isPending: false, isError: false };
+    mocks.list = { data: { ...list(), has_reports: false }, isPending: false, isError: false, error: null };
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
@@ -845,23 +861,100 @@ describe("ScoringScreen", () => {
     expect(pillar.queryByText(/mixes the factor percentiles/)).not.toBeInTheDocument();
   });
 
-  it("shows the steps and no scheme for a person who is not scored", async () => {
-    const user = userEvent.setup();
+  it("hides the calculation section for a person who is not scored", () => {
     portalRouter.set({ focus: REPORT });
-    const unscored = detail();
-    unscored.person.scored = false;
-    unscored.person.score = null;
-    unscored.person.pillars = [];
-    unscored.person.change = null;
-    mocks.detail = { data: unscored, isPending: false, isError: false, error: null };
+    mocks.detail = { data: notScored(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
-    expect(screen.getByText("Formula 1.2")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "How it was calculated" }));
+    expect(screen.queryByRole("button", { name: "How it was calculated" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "How it works" })).not.toBeInTheDocument();
+  });
 
-    expect(screen.getByRole("heading", { name: "How it works" })).toBeInTheDocument();
-    expect(screen.queryByTestId("scoring-scheme-pillar")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("scoring-scheme-result")).not.toBeInTheDocument();
+  it("hides the formula line and the band bar of a not-scored person and keeps the window", () => {
+    portalRouter.set({ focus: REPORT });
+    mocks.detail = { data: notScored(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.queryByText(/Formula/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("scoring-bands")).not.toBeInTheDocument();
+    expect(screen.getByText(/11 Sept? – 9 Dec/)).toBeInTheDocument();
+    expect(screen.getByText("Not scored")).toBeInTheDocument();
+  });
+
+  it("says there is no previous score when a scored person has no change", () => {
+    portalRouter.set({ focus: REPORT });
+    const first = detail();
+    first.person.change = null;
+    mocks.detail = { data: first, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("heading", { name: /What's changed/ })).toBeInTheDocument();
+    expect(screen.getByText("No previous score")).toBeInTheDocument();
+  });
+
+  it("keeps the role chips and says nobody is scored in a role with no rows", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ role: "00000000-0000-4000-8000-0000000000a1" });
+    const empty = list();
+    empty.role = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
+    empty.people = [];
+    empty.scored = 0;
+    empty.median = null;
+    empty.formula_version = null;
+    mocks.list = { data: empty, isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByRole("tab", { name: "IC" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Nobody is scored in this role.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Formula/)).not.toBeInTheDocument();
+    expect(screen.getByText(/11 Sept? – 9 Dec/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "All" }));
+    expect(portalRouter.search.role).toBeUndefined();
+  });
+
+  it("shows the load error and no empty text when the list fails", () => {
+    mocks.list = { data: null, isPending: false, isError: true, error: new Error("boom") };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("The scores could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
+  });
+
+  it("shows a role that does not exist as not found, not as an empty role", () => {
+    mocks.list = { data: null, isPending: false, isError: true, error: new CustomApiError(404, {}) };
+    render(<ScoringScreen person={MANAGER} />);
+
+    expect(screen.getByText("This role was not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Nobody is scored in this role.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No score yet/)).not.toBeInTheDocument();
+  });
+
+  it("shows the records count with a plus when the read stopped at the cap", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.records = { count: 10000, count_capped: true };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
+
+    expect(screen.getByText("10,000+ records")).toBeInTheDocument();
+  });
+
+  it("shows the exact records count when the read did not stop at the cap", async () => {
+    const user = userEvent.setup();
+    portalRouter.set({ focus: REPORT });
+    mocks.records = { count: 1, count_capped: false };
+    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
+    render(<ScoringScreen person={MANAGER} />);
+
+    await user.click(screen.getByRole("button", { name: /Flow/ }));
+    await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
+
+    expect(screen.getByText("1 record")).toBeInTheDocument();
   });
 
   it("shows a percent metric as a whole percent in the score pillars", async () => {
@@ -946,7 +1039,7 @@ describe("ScoringScreen", () => {
   });
 
   it("says when a score has not been published", () => {
-    mocks.list = { data: null, isPending: false, isError: false };
+    mocks.list = { data: null, isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
     expect(screen.getByText(/No score yet/)).toBeInTheDocument();
   });
