@@ -3567,6 +3567,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_role_read_with_no_published_run_names_the_scoring_resource() {
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state()),
+        );
+
+        let (status, missing) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?role={}", Uuid::now_v7()),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(missing["context"]["resource_name"], "scoring", "{missing}");
+    }
+
+    #[tokio::test]
     async fn a_run_with_no_reports_lists_nobody() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);

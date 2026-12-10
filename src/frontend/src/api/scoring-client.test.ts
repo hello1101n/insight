@@ -20,8 +20,16 @@ describe("scoring client", () => {
   });
 
   it("fails for an unknown role instead of returning nothing", async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(404, { context: { resource_name: "role" } }));
+    await expect(fetchScoreList("00000000-0000-4000-8000-0000000000a1")).rejects.toMatchObject({ status: 404 });
+
     vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(404, {}));
     await expect(fetchScoreList("00000000-0000-4000-8000-0000000000a1")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("returns nothing for a role when no run is published", async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(reply(404, { context: { resource_name: "scoring" } }));
+    expect(await fetchScoreList("00000000-0000-4000-8000-0000000000a1")).toBeNull();
   });
 
   it("reads one person's score in a role", async () => {

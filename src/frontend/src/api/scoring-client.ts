@@ -1,4 +1,4 @@
-import { BASE, readJson } from "@/api/custom-client";
+import { BASE, CustomApiError, readJson } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
 
 export interface ScoreRole {
@@ -151,10 +151,19 @@ async function readScore(path: string): Promise<Response> {
   return fetchWithAuth(`${BASE}${path}`);
 }
 
+function namesNoRun(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const context = (body as { context?: { resource_name?: unknown } }).context;
+  return context?.resource_name === "scoring";
+}
+
 export async function fetchScoreList(role?: string): Promise<ScoreList | null> {
   const res = await readScore(scoringPath("/scoring", role));
-  if (res.status === 404 && !role) return null;
-  return readJson<ScoreList>(res);
+  if (res.status !== 404) return readJson<ScoreList>(res);
+
+  const body: unknown = await res.json().catch(() => null);
+  if (!role || namesNoRun(body)) return null;
+  throw new CustomApiError(404, body);
 }
 
 export async function fetchScoreDetail(personId: string, role?: string): Promise<ScoreDetail> {
