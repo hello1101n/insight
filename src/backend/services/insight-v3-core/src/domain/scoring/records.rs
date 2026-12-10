@@ -10,6 +10,7 @@ pub(crate) struct ScoreRecord {
     pub(crate) amount: f64,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordAggregate {
     Count,
@@ -50,7 +51,7 @@ pub(crate) fn from_fields(
         })
     };
     let date = NaiveDate::parse_from_str(
-        text(&["date", "day", "created_at"])?
+        text(&["date", "day", "created_at", "time"])?
             .get(..10)
             .unwrap_or(""),
         "%Y-%m-%d",
@@ -60,12 +61,36 @@ pub(crate) fn from_fields(
         .get("value")
         .and_then(serde_json::Value::as_f64)
         .unwrap_or(1.0);
+    let reference = text(&["ref", "id", "key", "number", "__drilldown_record"])
+        .unwrap_or_else(|| "row".to_owned());
+    let title = text(&["title", "name", "summary", "message", "subject"]).unwrap_or_else(|| {
+        values
+            .iter()
+            .find_map(|(key, value)| {
+                if matches!(
+                    key.as_str(),
+                    "date"
+                        | "day"
+                        | "created_at"
+                        | "time"
+                        | "ref"
+                        | "id"
+                        | "key"
+                        | "number"
+                        | "__drilldown_record"
+                        | "value"
+                ) {
+                    return None;
+                }
+                value.as_str().map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Record".to_owned())
+    });
     Some(ScoreRecord {
         person_id: person.to_owned(),
         metric_id: metric.to_owned(),
-        reference: text(&["ref", "id", "key", "number"]).unwrap_or_else(|| "row".to_owned()),
-        title: text(&["title", "name", "summary", "message", "subject"])
-            .unwrap_or_else(|| "Record".to_owned()),
+        reference,
+        title,
         date,
         amount,
     })
@@ -106,9 +131,6 @@ pub(crate) fn page_records(records: &[ScoreRecord], asked: &RecordQuery<'_>) -> 
         .iter()
         .map(|record| (*record).clone())
         .collect();
-    let _counted = aggregate(&kept, RecordAggregate::Count);
-    let _sum = aggregate(&kept, RecordAggregate::Sum);
-    let _mean = aggregate(&kept, RecordAggregate::Mean);
     RecordPage {
         count: matched.len(),
         records: kept,
@@ -116,6 +138,7 @@ pub(crate) fn page_records(records: &[ScoreRecord], asked: &RecordQuery<'_>) -> 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn aggregate(records: &[ScoreRecord], kind: RecordAggregate) -> Option<f64> {
     if records.is_empty() {
         return None;
@@ -197,6 +220,19 @@ mod tests {
         let found = page_records(&rows, &asked("ada", "closed", "first", 10, None));
         assert_eq!(found.count, 1);
         assert_eq!(found.records[0].reference, "T-1");
+    }
+
+    #[test]
+    fn a_personal_row_uses_the_record_clock_and_its_own_text() {
+        let mut values = serde_json::Map::new();
+        values.insert("time".to_owned(), serde_json::json!("2026-10-02T00:00:00Z"));
+        values.insert("__drilldown_record".to_owned(), serde_json::json!("row-1"));
+        values.insert("note".to_owned(), serde_json::json!("Closed the example"));
+        let record = super::from_fields("ada", "metric", &values)
+            .unwrap_or_else(|| panic!("a personal row has a date"));
+        assert_eq!(record.date, day("2026-10-02"));
+        assert_eq!(record.reference, "row-1");
+        assert_eq!(record.title, "Closed the example");
     }
 
     #[test]

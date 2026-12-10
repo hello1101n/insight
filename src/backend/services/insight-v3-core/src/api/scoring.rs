@@ -34,6 +34,9 @@ use crate::store::identity::IdentityError;
 use crate::store::scoring::StoreError;
 
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
+const DRILLDOWN_PAGE: usize = 250;
+const DRILLDOWN_ROW_CAP: usize = 10_000;
+const DRILLDOWN_PAGE_CAP: u32 = 40;
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
 pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
@@ -810,23 +813,28 @@ async fn read_metric_records(
         })?;
     let prepared: crate::domain::scoring::publish::PreparedRun =
         serde_json::from_value(stored.document).map_err(|error| {
-            tracing::error!(%error, "a stored scoring run could not be read");
+            tracing::error!(%error, "Reading the stored scoring run failed. The read stops.");
             ScoringApiError::internal()
         })?;
     let person = PersonId::parse(&query.person).ok_or_else(|| {
         ScoringApiError::invalid_field("person", "person is a person id".to_owned())
     })?;
-    if let Some(role) = query.role.as_deref() {
-        let role = Uuid::parse_str(role)
-            .map_err(|_| ScoringApiError::invalid_field("role", "role is a role id".to_owned()))?;
-        if !prepared.reports.iter().any(|item| item.role_id == role) {
-            return Err(ScoringApiError::missing(
-                "role",
-                "that role has no score".to_owned(),
-            ));
+    let role = match query.role.as_deref() {
+        Some(raw) => {
+            let role = Uuid::parse_str(raw).map_err(|_| {
+                ScoringApiError::invalid_field("role", "role is a role id".to_owned())
+            })?;
+            if !prepared.reports.iter().any(|item| item.role_id == role) {
+                return Err(ScoringApiError::missing(
+                    "role",
+                    "that role has no score".to_owned(),
+                ));
+            }
+            Some(role)
         }
-    }
-    if !metric_in_run(&prepared, &query.metric) {
+        None => None,
+    };
+    if !metric_in_run(&prepared, &query.metric, role) {
         return Err(ScoringApiError::missing(
             "metric",
             "that metric is not in the formula".to_owned(),
@@ -851,7 +859,7 @@ async fn read_metric_records(
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
     let person_id = person.to_string();
     let needle = query.q.unwrap_or_default();
-    let loaded = load_records(&state, &headers, &prepared, &person, &query.metric).await?;
+    let loaded = load_records(&state, &headers, &prepared, &person, &query.metric, role).await?;
     let page = crate::domain::scoring::records::page_records(
         &loaded,
         &crate::domain::scoring::records::RecordQuery {
@@ -889,12 +897,13 @@ async fn load_records(
     prepared: &crate::domain::scoring::publish::PreparedRun,
     person: &PersonId,
     metric: &str,
+    role: Option<Uuid>,
 ) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
     let preset = state.preset_records();
     if !preset.is_empty() {
         return Ok(preset);
     }
-    let Some(source) = metric_source(prepared, metric) else {
+    let Some(source) = metric_source(prepared, metric, role) else {
         return Ok(Vec::new());
     };
     match source {
@@ -928,8 +937,9 @@ async fn load_records(
 fn metric_source(
     prepared: &crate::domain::scoring::publish::PreparedRun,
     metric: &str,
+    role: Option<Uuid>,
 ) -> Option<crate::domain::scoring::MetricSource> {
-    prepared.reports.iter().find_map(|item| {
+    let source_in = |item: &crate::domain::scoring::publish::RoleReport| {
         item.report.people.iter().find_map(|person| {
             person.pillars.iter().find_map(|pillar| {
                 pillar
@@ -939,7 +949,15 @@ fn metric_source(
                     .map(|entry| entry.source.clone())
             })
         })
-    })
+    };
+    match role {
+        Some(role) => prepared
+            .reports
+            .iter()
+            .filter(|item| item.role_id == role)
+            .find_map(source_in),
+        None => prepared.reports.iter().find_map(source_in),
+    }
 }
 
 async fn builtin_records(
@@ -962,40 +980,61 @@ async fn builtin_records(
     let bearer = Bearer::forwarded(headers)?;
     let http = insight_http_client::client_builder()
         .map_err(|error| {
-            tracing::error!(%error, "Building the analytics client failed.");
+            tracing::error!(%error, "The analytics client build failed. The read stops.");
             ScoringApiError::internal()
         })?
         .timeout(ANALYTICS_TIMEOUT)
         .build()
         .map_err(|error| {
-            tracing::error!(%error, "Building the analytics client failed.");
+            tracing::error!(%error, "The analytics client build failed. The read stops.");
             ScoringApiError::internal()
         })?;
     let inclusive = inclusive_end(&to.format("%Y-%m-%d").to_string())?;
-    let response = http
-        .post(format!("{base}/v1/metric-drilldown"))
-        .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-        .json(&json!({
+    let person_id = person.to_string();
+    let mut cursor: Option<String> = None;
+    let mut collected = Vec::new();
+    for _page in 0..DRILLDOWN_PAGE_CAP {
+        if collected.len() >= DRILLDOWN_ROW_CAP {
+            break;
+        }
+        let mut body = json!({
             "metric_key": metric_key,
-            "entity": { "type": "person", "id": person.to_string() },
+            "entity": { "type": "person", "id": person_id },
             "period": { "from": from.format("%Y-%m-%d").to_string(), "to": inclusive },
-            "limit": 100,
-        }))
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the analytics drilldown did not connect");
+            "limit": DRILLDOWN_PAGE,
+        });
+        if let Some(token) = &cursor {
+            body["cursor"] = json!(token);
+        }
+        let response = http
+            .post(format!("{base}/v1/metric-drilldown"))
+            .header(axum::http::header::AUTHORIZATION, bearer.header_value())
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "The analytics drilldown did not connect. The read stops.");
+                ScoringApiError::internal()
+            })?;
+        if !response.status().is_success() {
+            tracing::error!(status = %response.status(), "Analytics refused the metric records. The read stops.");
+            return Err(ScoringApiError::internal());
+        }
+        let answer: Value = response.json().await.map_err(|error| {
+            tracing::error!(%error, "The analytics drilldown was not JSON. The read stops.");
             ScoringApiError::internal()
         })?;
-    if !response.status().is_success() {
-        tracing::error!(status = %response.status(), "analytics refused the metric records");
-        return Err(ScoringApiError::internal());
+        collected.extend(rows_of(&answer, &person_id, metric));
+        let next = answer["next_cursor"]
+            .as_str()
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned);
+        match next {
+            Some(token) if cursor.as_ref() != Some(&token) => cursor = Some(token),
+            _ => break,
+        }
     }
-    let answer: Value = response.json().await.map_err(|error| {
-        tracing::error!(%error, "the analytics drilldown was not json");
-        ScoringApiError::internal()
-    })?;
-    Ok(rows_of(&answer, &person.to_string(), metric))
+    Ok(collected)
 }
 
 async fn personal_records(
@@ -1025,30 +1064,40 @@ async fn personal_records(
         &from.format("%Y-%m-%d").to_string(),
         &to.format("%Y-%m-%d").to_string(),
     )?;
-    let page = state
-        .drilldowns()
-        .records(
-            &stored,
-            &crate::domain::drilldown::Records {
-                person: *person,
-                window,
-                cursor: None,
-                limit: 100,
-            },
-        )
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the personal metric records were not read");
-            ScoringApiError::internal()
-        })?;
     let person_id = person.to_string();
-    Ok(page
-        .rows
-        .iter()
-        .filter_map(|row| {
+    let mut cursor = None;
+    let mut collected = Vec::new();
+    for _page in 0..DRILLDOWN_PAGE_CAP {
+        if collected.len() >= DRILLDOWN_ROW_CAP {
+            break;
+        }
+        let page = state
+            .drilldowns()
+            .records(
+                &stored,
+                &crate::domain::drilldown::Records {
+                    person: *person,
+                    window: window.clone(),
+                    cursor: cursor.clone(),
+                    limit: DRILLDOWN_PAGE,
+                },
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "The personal metric record read failed. The read stops.");
+                ScoringApiError::internal()
+            })?;
+        collected.extend(page.rows.iter().filter_map(|row| {
             crate::domain::scoring::records::from_fields(&person_id, metric, &row.values)
-        })
-        .collect())
+        }));
+        match page.next_cursor {
+            Some(token) if !token.is_empty() && cursor.as_ref() != Some(&token) => {
+                cursor = Some(token);
+            }
+            _ => break,
+        }
+    }
+    Ok(collected)
 }
 
 fn rows_of(
@@ -1067,15 +1116,23 @@ fn rows_of(
         .collect()
 }
 
-fn metric_in_run(prepared: &crate::domain::scoring::publish::PreparedRun, metric: &str) -> bool {
-    prepared.reports.iter().any(|item| {
-        item.report.people.iter().any(|person| {
-            person
-                .pillars
-                .iter()
-                .any(|pillar| pillar.metrics.iter().any(|entry| entry.id == metric))
+fn metric_in_run(
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+    metric: &str,
+    role: Option<Uuid>,
+) -> bool {
+    prepared
+        .reports
+        .iter()
+        .filter(|item| role.is_none_or(|id| item.role_id == id))
+        .any(|item| {
+            item.report.people.iter().any(|person| {
+                person
+                    .pillars
+                    .iter()
+                    .any(|pillar| pillar.metrics.iter().any(|entry| entry.id == metric))
+            })
         })
-    })
 }
 
 async fn caller_reports(
@@ -1403,16 +1460,32 @@ fn roles_json(
     prepared: &crate::domain::scoring::publish::PreparedRun,
     catalog: &[crate::store::scoring_catalog::RoleRecord],
 ) -> Vec<Value> {
-    let mut roles: Vec<(String, Uuid)> = prepared
-        .reports
-        .iter()
-        .map(|item| {
-            (
-                role_name(item.role_id, catalog).to_lowercase(),
-                item.role_id,
-            )
-        })
-        .collect();
+    let mut roles: Vec<(String, Uuid)> = if catalog.is_empty() {
+        prepared
+            .reports
+            .iter()
+            .map(|item| {
+                (
+                    role_name(item.role_id, catalog).to_lowercase(),
+                    item.role_id,
+                )
+            })
+            .collect()
+    } else {
+        let mut listed: Vec<(String, Uuid)> = catalog
+            .iter()
+            .map(|role| (role.name.to_lowercase(), role.id))
+            .collect();
+        for item in &prepared.reports {
+            if listed.iter().all(|(_, id)| *id != item.role_id) {
+                listed.push((
+                    role_name(item.role_id, catalog).to_lowercase(),
+                    item.role_id,
+                ));
+            }
+        }
+        listed
+    };
     roles.sort();
     roles
         .into_iter()
@@ -2572,17 +2645,43 @@ mod tests {
     #[tokio::test]
     async fn metric_records_come_from_the_analytics_drilldown() {
         let metric = "00000000-0000-4000-8000-000000000101";
-        let stub = axum::Router::new().route(
-            "/v1/metric-drilldown",
-            axum::routing::post(|| async {
-                axum::Json(serde_json::json!({
-                    "rows": [
-                        {"values": {"id": "T-1", "title": "First", "date": "2026-10-02", "value": 1}},
-                        {"values": {"id": "T-0", "title": "Before", "date": "2026-01-01", "value": 1}}
-                    ]
-                }))
-            }),
-        );
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let recorded = Arc::clone(&bodies);
+        let stub = axum::Router::new()
+            .route(
+                "/v1/metric-drilldown",
+                axum::routing::post(
+                    |axum::extract::State(bodies): axum::extract::State<
+                        Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+                    >,
+                     axum::Json(body): axum::Json<serde_json::Value>| async move {
+                        let mut stored = bodies
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let index = stored.len();
+                        stored.push(body);
+                        drop(stored);
+                        let answer = if index == 0 {
+                            serde_json::json!({
+                                "rows": [
+                                    {"values": {"id": "T-1", "title": "First", "date": "2026-10-02", "value": 1}},
+                                    {"values": {"id": "T-0", "title": "Before", "date": "2026-01-01", "value": 1}}
+                                ],
+                                "next_cursor": "page-2"
+                            })
+                        } else {
+                            serde_json::json!({
+                                "rows": [
+                                    {"values": {"id": "T-2", "title": "Second", "date": "2026-10-03", "value": 1}}
+                                ],
+                                "next_cursor": null
+                            })
+                        };
+                        axum::Json(answer)
+                    },
+                ),
+            )
+            .with_state(recorded);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|error| panic!("the stub binds: {error}"));
@@ -2625,9 +2724,18 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        assert_eq!(page["count"], 1, "{page}");
-        assert_eq!(page["records"][0]["ref"], "T-1", "{page}");
-        assert_eq!(page["records"][0]["title"], "First", "{page}");
+        assert_eq!(page["count"], 2, "{page}");
+        assert_eq!(page["records"][0]["ref"], "T-2", "{page}");
+        assert_eq!(page["records"][1]["ref"], "T-1", "{page}");
+        let seen = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(seen.len(), 2, "the read follows the drilldown cursor");
+        assert_eq!(seen[0]["metric_key"], "tasks.closed_task", "{seen:?}");
+        assert_eq!(seen[0]["entity"]["id"], REPORT, "{seen:?}");
+        assert_eq!(seen[0]["period"]["from"], "2026-09-04", "{seen:?}");
+        assert_eq!(seen[0]["period"]["to"], "2026-12-02", "{seen:?}");
+        assert_eq!(seen[1]["cursor"], "page-2", "{seen:?}");
     }
 
     fn score_record(

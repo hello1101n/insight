@@ -5,10 +5,10 @@ import { useTranslation } from "react-i18next";
 import { fetchScoreRecords } from "@/api/scoring-client";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { TEXT_BODY } from "@/lib/type-scale";
@@ -30,16 +30,16 @@ export function ScoringRecordsDialog({
   onClose: () => void;
 }) {
   return (
-    <Dialog open={target != null} onOpenChange={(open) => !open && onClose()}>
+    <Drawer open={target != null} onOpenChange={(open) => !open && onClose()} side="right">
       {target ? (
-        <DialogContent className="flex max-h-[40rem] w-[calc(100vw-2rem)] max-w-3xl flex-col gap-3">
-          <DialogHeader>
-            <DialogTitle>{`${target.label} · ${target.personName}`}</DialogTitle>
-          </DialogHeader>
+        <DrawerContent className="flex max-h-[40rem] w-[calc(100vw-2rem)] max-w-3xl flex-col gap-3">
+          <DrawerHeader>
+            <DrawerTitle>{`${target.label} · ${target.personName}`}</DrawerTitle>
+          </DrawerHeader>
           <Records target={target} />
-        </DialogContent>
+        </DrawerContent>
       ) : null}
-    </Dialog>
+    </Drawer>
   );
 }
 
