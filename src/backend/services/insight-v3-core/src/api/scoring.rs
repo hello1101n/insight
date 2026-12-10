@@ -3711,6 +3711,12 @@ mod tests {
 
         assert!(ran.is_ok(), "{ran:?}");
         let run = latest_run(&state).await;
+        let window = crate::api::scoring_nightly::scoring_window(day("2026-12-03"));
+        assert_eq!(run.document["from"], window.from.as_str());
+        assert_eq!(run.document["to"], window.to.as_str());
+        assert_eq!(run.document["compare_from"], window.compare_from.as_str());
+        assert_eq!(run.document["compare_to"], window.compare_to.as_str());
+        assert_eq!(run.document["to"], "2026-12-03");
         assert_eq!(run.document["config_version"], Value::Null);
         let pillars: Vec<&str> = run.document["reports"]
             .as_array()
