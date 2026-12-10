@@ -7289,7 +7289,7 @@
             }
           },
           {
-            "description": "A search over the reference and the title.",
+            "description": "A search over each column of the record. The maximum is 200 bytes.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -7325,7 +7325,7 @@
                 }
               }
             },
-            "description": "The count and one page of reference, title and date. `count_capped` is true when the read stopped at the 10,000-row cap. Then `count` is a lower bound, also when `q` is set. A cursor that does not fit the request answers 400 with field `cursor`"
+            "description": "One page of reference, title and date, newest first. `next_cursor` is null on the last page. The answer has no total. A cursor that does not fit the request answers 400 with field `cursor`"
           },
           "400": {
             "content": {

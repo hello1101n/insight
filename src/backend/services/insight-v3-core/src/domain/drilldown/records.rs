@@ -14,6 +14,7 @@ const SELECTION: &str = "personal_records";
 pub(crate) struct Records {
     pub(crate) person: PersonId,
     pub(crate) window: Window,
+    pub(crate) search: Option<String>,
     pub(crate) cursor: Option<String>,
     pub(crate) limit: usize,
 }
@@ -54,16 +55,7 @@ impl Drilldowns<'_> {
         );
 
         let sort = newest_first(query.own_order(), &columns);
-        let fingerprint = cursor::fingerprint(&(
-            SELECTION,
-            &personal_metric.id,
-            &personal_metric.body,
-            &personal_metric.settings,
-            asked.person.to_string(),
-            &asked.window,
-            &sort,
-            &columns,
-        ));
+        let fingerprint = bound_to(personal_metric, asked, &sort, &columns);
 
         self.ordered(Ordered {
             compiled: &compiled,
@@ -76,9 +68,29 @@ impl Drilldowns<'_> {
             limit: asked.limit,
             relation: None,
             narrowing: point::Narrowing::default(),
+            search: asked.search.as_deref(),
         })
         .await
     }
+}
+
+pub(super) fn bound_to(
+    personal_metric: &PersonalMetric,
+    asked: &Records,
+    sort: &Sort,
+    columns: &[Column],
+) -> String {
+    cursor::fingerprint(&(
+        SELECTION,
+        &personal_metric.id,
+        &personal_metric.body,
+        &personal_metric.settings,
+        asked.person.to_string(),
+        &asked.window,
+        sort,
+        columns,
+        asked.search.as_deref().map(str::to_lowercase),
+    ))
 }
 
 pub(super) fn newest_first(own: Option<(&str, bool)>, columns: &[Column]) -> Sort {

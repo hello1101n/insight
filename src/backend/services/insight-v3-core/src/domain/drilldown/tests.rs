@@ -470,7 +470,7 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     let inner = grouped_over_a_table();
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, binds) = wrap(&inner, &order, &[], None, 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
 
     assert!(sql.starts_with("SELECT __m.*, "), "{sql}");
     assert!(sql.contains(" FROM (SELECT "), "{sql}");
@@ -495,7 +495,7 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
     };
 
-    let (sql, binds) = wrap(&inner, &order, &[], Some(&key), 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, Some(&key), 2, &columns()[..2]);
 
     assert!(sql.contains(") AS __m WHERE tuple("), "{sql}");
     assert!(matches!(
@@ -503,6 +503,88 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         [FilterBind::Str(repo), FilterBind::Bool(false), FilterBind::Str(day), FilterBind::Str(tie), FilterBind::Str(total)]
             if repo == "app" && day == "2026-09-01" && tie == "2026-09-01" && total == "2"
     ));
+}
+
+#[test]
+fn a_search_is_one_predicate_over_each_shown_column_bound_before_the_cursor() {
+    let inner = grouped_over_a_table();
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let key = CursorKey {
+        flag: false,
+        value: KeyValue::Text("2026-09-01".to_owned()),
+        ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
+    };
+
+    let (sql, binds) = wrap(
+        &inner,
+        &order,
+        &[],
+        Some("Fix"),
+        Some(&key),
+        2,
+        &columns()[..2],
+    );
+
+    assert!(
+        sql.contains(
+            ") AS __m WHERE (positionCaseInsensitiveUTF8(ifNull(toString(__m.`day`), ''), ?) > 0 \
+             OR positionCaseInsensitiveUTF8(ifNull(toString(__m.`total`), ''), ?) > 0) \
+             AND tuple("
+        ),
+        "{sql}"
+    );
+    assert!(
+        matches!(
+            binds.as_slice(),
+            [FilterBind::Str(repo), FilterBind::Str(day), FilterBind::Str(total), FilterBind::Bool(false), ..]
+                if repo == "app" && day == "Fix" && total == "Fix"
+        ),
+        "{binds:?}"
+    );
+}
+
+#[test]
+fn a_read_with_no_search_has_no_search_predicate() {
+    let inner = grouped_over_a_table();
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
+
+    assert!(!sql.contains("positionCaseInsensitiveUTF8"), "{sql}");
+}
+
+#[test]
+fn the_fingerprint_of_a_record_page_moves_with_its_search_but_not_with_its_case() {
+    use crate::domain::personal::{Direction, MetricFormat, PersonalMetric, PersonalSettings};
+
+    let held = PersonalMetric {
+        id: "lines_merged".to_owned(),
+        name: "Lines merged".to_owned(),
+        settings: PersonalSettings {
+            person_field: "author".to_owned(),
+            value_field: "lines".to_owned(),
+            unit: None,
+            format: MetricFormat::Number,
+            direction: Direction::HigherIsBetter,
+            description: "Lines merged in the period".to_owned(),
+        },
+        body: json!({ "table": "events", "fields": [] }),
+    };
+    let digest = |search: Option<&str>| {
+        let asked = Records {
+            person: crate::domain::access::PersonId::new(uuid::Uuid::from_u128(1)),
+            window: Window::legacy(),
+            search: search.map(str::to_owned),
+            cursor: None,
+            limit: 2,
+        };
+
+        records::bound_to(&held, &asked, &sort("day", false), &columns())
+    };
+
+    assert_ne!(digest(None), digest(Some("fix")));
+    assert_ne!(digest(Some("fix")), digest(Some("fax")));
+    assert_eq!(digest(Some("fix")), digest(Some("FIX")));
 }
 
 #[test]
@@ -518,7 +600,7 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     assert_eq!(inner.hidden(), [TWIN_COLUMN]);
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(
@@ -565,7 +647,7 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
     );
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(&format!(

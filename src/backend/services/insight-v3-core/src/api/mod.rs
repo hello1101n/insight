@@ -132,7 +132,6 @@ pub(crate) struct AppState {
     analytics_url: String,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
-    preset_records: std::sync::Mutex<Vec<crate::domain::scoring::records::ScoreRecord>>,
     scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
     scoring_window_days: u32,
 }
@@ -250,7 +249,6 @@ impl AppState {
             analytics_url: String::new(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
-            preset_records: std::sync::Mutex::new(Vec::new()),
             scoring_today: std::sync::Mutex::new(None),
             scoring_window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
         }
@@ -321,25 +319,6 @@ impl AppState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .unwrap_or_else(|| chrono::Utc::now().date_naive())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_preset_records(
-        self,
-        records: Vec<crate::domain::scoring::records::ScoreRecord>,
-    ) -> Self {
-        *self
-            .preset_records
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = records;
-        self
-    }
-
-    pub(crate) fn preset_records(&self) -> Vec<crate::domain::scoring::records::ScoreRecord> {
-        self.preset_records
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
     pub(crate) fn preset_scores(&self) -> Option<crate::domain::scoring::PresetReadings> {

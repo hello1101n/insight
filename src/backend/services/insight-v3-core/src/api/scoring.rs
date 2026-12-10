@@ -14,6 +14,8 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use uuid::Uuid;
 
+mod records;
+
 use super::AppState;
 use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
@@ -38,9 +40,6 @@ use crate::store::scoring::{EncodedRun, StoreError};
 use crate::store::scoring_catalog::RoleRecord;
 
 const ANALYTICS_TIMEOUT: Duration = Duration::from_secs(30);
-const DRILLDOWN_PAGE: usize = 250;
-const DRILLDOWN_ROW_CAP: usize = 10_000;
-const DRILLDOWN_PAGE_CAP: u32 = 40;
 const PEOPLE_BATCH: usize = 1000;
 const METRICS_BATCH: usize = 50;
 pub(crate) const MAX_CONCURRENT_RUNS: usize = 1;
@@ -136,20 +135,6 @@ impl toolkit::api::api_dto::RequestApiDto for RecalculateRequest {}
 struct PersonQuery {
     person: Option<String>,
     role: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RecordsQuery {
-    person: String,
-    metric: String,
-    #[serde(default)]
-    role: Option<String>,
-    #[serde(default)]
-    q: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    cursor: Option<String>,
 }
 
 #[expect(clippy::too_many_lines, reason = "each route is one registration")]
@@ -267,19 +252,21 @@ pub(crate) fn register_routes(
             ParamSpec::query("role")
                 .description("The role whose formula holds the metric. Omit it for the main role."),
         )
-        .param(ParamSpec::query("q").description("A search over the reference and the title."))
+        .param(ParamSpec::query("q").description(
+            "A search over each column of the record. The maximum is 200 bytes.",
+        ))
         .param(ParamSpec::query("limit").description("The page size. The maximum is 100."))
         .param(ParamSpec::query("cursor").description("The cursor from the previous page."))
         .json_response(
             StatusCode::OK,
-            "The count and one page of reference, title and date. `count_capped` is true when the read stopped at the 10,000-row cap. Then `count` is a lower bound, also when `q` is set. A cursor that does not fit the request answers 400 with field `cursor`",
+            "One page of reference, title and date, newest first. `next_cursor` is null on the last page. The answer has no total. A cursor that does not fit the request answers 400 with field `cursor`",
         )
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
         .error_500(openapi)
-        .handler(read_metric_records)
+        .handler(records::read_metric_records)
         .register(Router::new(), openapi)
         .layer(Extension(state.clone()));
 
@@ -930,11 +917,6 @@ struct RecordsTarget {
     to: chrono::NaiveDate,
 }
 
-struct LoadedRecords {
-    records: Vec<crate::domain::scoring::records::ScoreRecord>,
-    capped: bool,
-}
-
 fn records_report(
     choice: ReportChoice<'_>,
     selected: Option<Uuid>,
@@ -987,85 +969,6 @@ async fn records_target(
     })
 }
 
-fn records_body(page: &crate::domain::scoring::records::RecordPage, capped: bool) -> Value {
-    let records: Vec<Value> = page
-        .records
-        .iter()
-        .map(|record| {
-            json!({
-                "ref": record.reference,
-                "title": record.title,
-                "date": record.date.format("%Y-%m-%d").to_string(),
-            })
-        })
-        .collect();
-
-    json!({
-        "count": page.count,
-        "count_capped": capped,
-        "records": records,
-        "next_cursor": page.next_cursor,
-    })
-}
-
-async fn read_metric_records(
-    Extension(state): Extension<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(query): Query<RecordsQuery>,
-) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
-    let (_, prepared) = published_run(&state).await?;
-    let person = asked_person(&query.person)?;
-    let person_id = person.to_string();
-    let selected = optional_role(query.role.as_deref())?;
-    let visible = visible_people(&state, &headers, std::slice::from_ref(&person_id)).await?;
-    require_visible(&person, &visible, &prepared.roster)?;
-
-    let target = records_target(&state, prepared, &person, selected, &query.metric).await?;
-    let loaded = load_records(&state, &headers, &target, &person, &query.metric).await?;
-    let page = crate::domain::scoring::records::page_records(
-        &loaded.records,
-        &crate::domain::scoring::records::RecordQuery {
-            person: &person_id,
-            metric: &query.metric,
-            role: Some(target.role),
-            from: target.from,
-            to: target.to,
-            query: query.q.as_deref().unwrap_or_default(),
-            limit: query.limit.unwrap_or(50).clamp(1, 100),
-            cursor: query.cursor.as_deref(),
-        },
-    )
-    .map_err(|error| ScoringApiError::invalid_field("cursor", error.to_string()))?;
-
-    Ok(Json(records_body(&page, loaded.capped)).into_response())
-}
-
-async fn load_records(
-    state: &AppState,
-    headers: &HeaderMap,
-    target: &RecordsTarget,
-    person: &PersonId,
-    metric: &str,
-) -> Result<LoadedRecords, CanonicalError> {
-    let preset = state.preset_records();
-    if !preset.is_empty() {
-        return Ok(LoadedRecords {
-            records: preset,
-            capped: false,
-        });
-    }
-    let (from, to) = (target.from, target.to);
-    match &target.source {
-        crate::domain::scoring::MetricSource::Builtin { metric_key } => {
-            builtin_records(state, headers, metric, metric_key, person, from, to).await
-        }
-        crate::domain::scoring::MetricSource::Personal { metric_id } => {
-            personal_records(state, headers, metric, metric_id, person, from, to).await
-        }
-    }
-}
-
 fn metric_source(report: &Report, metric: &str) -> Option<crate::domain::scoring::MetricSource> {
     report.people.iter().find_map(|person| {
         person.pillars.iter().find_map(|pillar| {
@@ -1076,176 +979,6 @@ fn metric_source(report: &Report, metric: &str) -> Option<crate::domain::scoring
                 .map(|entry| entry.source.clone())
         })
     })
-}
-
-async fn builtin_records(
-    state: &AppState,
-    headers: &HeaderMap,
-    metric: &str,
-    metric_key: &str,
-    person: &PersonId,
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
-) -> Result<LoadedRecords, CanonicalError> {
-    let base = state.analytics_url();
-    if base.is_empty() {
-        tracing::error!("analytics_url is empty, so the metric records cannot be read");
-        return Err(CanonicalError::internal(
-            "analytics_url is empty, so the metric records cannot be read",
-        )
-        .create());
-    }
-    let bearer = Bearer::forwarded(headers)?;
-    let http = insight_http_client::client_builder()
-        .map_err(|error| {
-            tracing::error!(%error, "The analytics client build failed. The read stops.");
-            ScoringApiError::internal()
-        })?
-        .timeout(ANALYTICS_TIMEOUT)
-        .build()
-        .map_err(|error| {
-            tracing::error!(%error, "The analytics client build failed. The read stops.");
-            ScoringApiError::internal()
-        })?;
-    let inclusive = inclusive_end(&to.format("%Y-%m-%d").to_string())?;
-    let person_id = person.to_string();
-    let mut cursor: Option<String> = None;
-    let mut collected = Vec::new();
-    let mut more = false;
-    for _page in 0..DRILLDOWN_PAGE_CAP {
-        if collected.len() >= DRILLDOWN_ROW_CAP {
-            break;
-        }
-        more = false;
-        let mut body = json!({
-            "metric_key": metric_key,
-            "entity": { "type": "person", "id": person_id },
-            "period": { "from": from.format("%Y-%m-%d").to_string(), "to": inclusive },
-            "limit": DRILLDOWN_PAGE,
-        });
-        if let Some(token) = &cursor {
-            body["cursor"] = json!(token);
-        }
-        let response = http
-            .post(format!("{base}/v1/metric-drilldown"))
-            .header(axum::http::header::AUTHORIZATION, bearer.header_value())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "The analytics drilldown did not connect. The read stops.");
-                ScoringApiError::internal()
-            })?;
-        if !response.status().is_success() {
-            tracing::error!(status = %response.status(), "Analytics refused the metric records. The read stops.");
-            return Err(ScoringApiError::internal());
-        }
-        let answer: Value = response.json().await.map_err(|error| {
-            tracing::error!(%error, "The analytics drilldown was not JSON. The read stops.");
-            ScoringApiError::internal()
-        })?;
-        collected.extend(rows_of(&answer, &person_id, metric));
-        let next = answer["next_cursor"]
-            .as_str()
-            .filter(|token| !token.is_empty())
-            .map(str::to_owned);
-        match next {
-            Some(token) if cursor.as_ref() != Some(&token) => {
-                cursor = Some(token);
-                more = true;
-            }
-            _ => break,
-        }
-    }
-    Ok(LoadedRecords {
-        records: collected,
-        capped: more,
-    })
-}
-
-async fn personal_records(
-    state: &AppState,
-    headers: &HeaderMap,
-    metric: &str,
-    metric_id: &str,
-    person: &PersonId,
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
-) -> Result<LoadedRecords, CanonicalError> {
-    let caller = caller(state, headers).await?;
-    let id = DefinitionId::parse(metric_id).map_err(|_| {
-        ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
-    })?;
-    let stored = state
-        .personal_metrics(caller)
-        .scoring_metrics(std::slice::from_ref(&id))
-        .await
-        .map_err(|error| share_error(&error))?
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
-        })?;
-    let window = score_window(
-        &from.format("%Y-%m-%d").to_string(),
-        &to.format("%Y-%m-%d").to_string(),
-    )?;
-    let person_id = person.to_string();
-    let mut cursor = None;
-    let mut collected = Vec::new();
-    let mut more = false;
-    for _page in 0..DRILLDOWN_PAGE_CAP {
-        if collected.len() >= DRILLDOWN_ROW_CAP {
-            break;
-        }
-        more = false;
-        let page = state
-            .drilldowns()
-            .records(
-                &stored,
-                &crate::domain::drilldown::Records {
-                    person: *person,
-                    window: window.clone(),
-                    cursor: cursor.clone(),
-                    limit: DRILLDOWN_PAGE,
-                },
-            )
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "The personal metric record read failed. The read stops.");
-                ScoringApiError::internal()
-            })?;
-        collected.extend(page.rows.iter().filter_map(|row| {
-            crate::domain::scoring::records::from_fields(&person_id, metric, &row.values)
-        }));
-        match page.next_cursor {
-            Some(token) if !token.is_empty() && cursor.as_ref() != Some(&token) => {
-                cursor = Some(token);
-                more = true;
-            }
-            _ => break,
-        }
-    }
-    Ok(LoadedRecords {
-        records: collected,
-        capped: more,
-    })
-}
-
-fn rows_of(
-    answer: &Value,
-    person: &str,
-    metric: &str,
-) -> Vec<crate::domain::scoring::records::ScoreRecord> {
-    answer["rows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let values = row["values"].as_object()?;
-            crate::domain::scoring::records::from_fields(person, metric, values)
-        })
-        .collect()
 }
 
 async fn caller_reports(
@@ -2768,37 +2501,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metric_records_keep_one_person_inside_the_run_window() {
-        let metric = "00000000-0000-4000-8000-000000000101";
-        let state = state()
-            .with_scoring_today(day("2026-12-03"))
-            .with_preset_records(vec![
-                score_record(REPORT, metric, "T-2", "Second", "2026-10-02"),
-                score_record(REPORT, metric, "T-1", "First task", "2026-10-01"),
-                score_record(REPORT, metric, "T-0", "Before", "2026-01-01"),
-                score_record(STRANGER, metric, "T-9", "Other person", "2026-10-03"),
-            ]);
-        let app = register_routes(
-            axum::Router::new(),
-            &OpenApiRegistryImpl::new(),
-            &Arc::new(state),
-        );
-        let (status, _) = send(
-            app.clone(),
-            "PUT",
-            "/v1/scoring/config",
-            Some(sample(2, 100)),
-        )
+    async fn each_records_page_is_one_drilldown_page_of_one_person() {
+        let (analytics, bodies) = drilldown_stub(vec![
+            drilldown_row("T-2", "Second", "2026-10-02"),
+            drilldown_row("T-1", "First task", "2026-10-01"),
+        ])
         .await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, run) = send(
-            app.clone(),
-            "POST",
-            "/v1/scoring/runs",
-            Some(serde_json::json!({})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{run}");
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+        let asked = || {
+            bodies
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
 
         let (status, page) = send(
             app.clone(),
@@ -2808,10 +2523,25 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        assert_eq!(page["count"], 2, "{page}");
-        assert_eq!(page["count_capped"], false, "{page}");
         assert_eq!(page["records"][0]["ref"], "T-2", "{page}");
         assert!(page["records"][0].get("amount").is_none(), "{page}");
+        assert!(page.get("count").is_none(), "{page}");
+        assert!(page.get("count_capped").is_none(), "{page}");
+        let first = asked();
+        assert_eq!(first.len(), 1, "one client page is one drilldown page");
+        assert_eq!(first[0]["metric_key"], "tasks.closed_task", "{first:?}");
+        assert_eq!(first[0]["entity"]["id"], REPORT, "{first:?}");
+        assert_eq!(first[0]["period"]["from"], "2026-09-04", "{first:?}");
+        assert_eq!(first[0]["period"]["to"], "2026-12-02", "{first:?}");
+        assert_eq!(first[0]["limit"], 1, "{first:?}");
+        assert_eq!(
+            first[0]["sort"],
+            serde_json::json!({"key": "date", "direction": "desc"}),
+            "{first:?}"
+        );
+        assert!(first[0].get("search").is_none(), "{first:?}");
+        assert!(first[0].get("cursor").is_none(), "{first:?}");
+
         let cursor = page["next_cursor"].as_str().unwrap_or("");
         let (status, next) = send(
             app.clone(),
@@ -2822,15 +2552,30 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{next}");
         assert_eq!(next["records"][0]["ref"], "T-1");
+        assert!(next["next_cursor"].is_null(), "{next}");
+        let second = asked();
+        assert_eq!(second.len(), 2, "the second page is one more read");
+        assert_eq!(second[1]["cursor"], "after-1", "{second:?}");
+
         let (status, found) = send(
             app.clone(),
             "GET",
-            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&q=first"),
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&q=%20FIRST%20"),
             None,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{found}");
-        assert_eq!(found["count"], 1, "{found}");
+        assert_eq!(
+            found["records"].as_array().map(Vec::len),
+            Some(1),
+            "{found}"
+        );
+        assert_eq!(found["records"][0]["ref"], "T-1", "{found}");
+        let third = asked();
+        assert_eq!(third.len(), 3, "a search is one read");
+        assert_eq!(third[2]["search"], "FIRST", "{third:?}");
+        assert_eq!(third[2]["limit"], 50, "{third:?}");
+
         let (status, hidden) = send(
             app,
             "GET",
@@ -2839,102 +2584,146 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{hidden}");
+        assert_eq!(asked().len(), 3, "a refused read asks for no record");
     }
 
     #[tokio::test]
-    async fn metric_records_come_from_the_analytics_drilldown() {
-        let metric = "00000000-0000-4000-8000-000000000101";
-        let bodies = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
-        let recorded = Arc::clone(&bodies);
-        let stub = axum::Router::new()
-            .route(
-                "/v1/metric-drilldown",
-                axum::routing::post(
-                    |axum::extract::State(bodies): axum::extract::State<
-                        Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-                    >,
-                     axum::Json(body): axum::Json<serde_json::Value>| async move {
-                        let mut stored = bodies
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let index = stored.len();
-                        stored.push(body);
-                        drop(stored);
-                        let answer = if index == 0 {
-                            serde_json::json!({
-                                "rows": [
-                                    {"values": {"id": "T-1", "title": "First", "date": "2026-10-02", "value": 1}},
-                                    {"values": {"id": "T-0", "title": "Before", "date": "2026-01-01", "value": 1}}
-                                ],
-                                "next_cursor": "page-2"
-                            })
-                        } else {
-                            serde_json::json!({
-                                "rows": [
-                                    {"values": {"id": "T-2", "title": "Second", "date": "2026-10-03", "value": 1}}
-                                ],
-                                "next_cursor": null
-                            })
-                        };
-                        axum::Json(answer)
-                    },
-                ),
-            )
-            .with_state(recorded);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
-        let address = listener
-            .local_addr()
-            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, stub).await;
-        });
-        let state = state()
-            .with_scoring_today(day("2026-12-03"))
-            .with_analytics_url(format!("http://{address}"));
-        let app = register_routes(
-            axum::Router::new(),
-            &OpenApiRegistryImpl::new(),
-            &Arc::new(state),
-        );
-        let (status, _) = send(
-            app.clone(),
-            "PUT",
-            "/v1/scoring/config",
-            Some(sample(2, 100)),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, run) = send(
-            app.clone(),
-            "POST",
-            "/v1/scoring/runs",
-            Some(serde_json::json!({})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{run}");
+    async fn a_records_page_reads_one_drilldown_page_when_more_records_exist() {
+        let rows = (0..600)
+            .map(|index| drilldown_row(&format!("T-{index}"), "Task", "2026-10-02"))
+            .collect();
+        let (analytics, bodies) = drilldown_stub(rows).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
 
         let (status, page) = send(
             app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=100"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(
+            page["records"].as_array().map(Vec::len),
+            Some(100),
+            "{page}"
+        );
+        assert!(page["next_cursor"].is_string(), "{page}");
+        let asked = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0]["limit"], 100, "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn every_record_is_reached_page_by_page() {
+        let rows = (0..230)
+            .map(|index| drilldown_row(&format!("T-{index}"), "Task", "2026-10-02"))
+            .collect();
+        let (analytics, bodies) = drilldown_stub(rows).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+        let mut cursor = String::new();
+        let mut read = Vec::new();
+
+        for _ in 0..3 {
+            let (status, page) = send(
+                app.clone(),
+                "GET",
+                &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=100{cursor}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            read.extend(
+                page["records"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record["ref"].as_str().map(str::to_owned)),
+            );
+            cursor = page["next_cursor"]
+                .as_str()
+                .map(|next| format!("&cursor={next}"))
+                .unwrap_or_default();
+        }
+
+        assert!(cursor.is_empty(), "the last page has no next cursor");
+        let expected: Vec<String> = (0..230).map(|index| format!("T-{index}")).collect();
+        assert_eq!(read, expected);
+        let asked = bodies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(asked.len(), 3, "three client pages are three reads");
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_the_drilldown_refuses_is_a_bad_cursor() {
+        let stub = axum::Router::new().route(
+            "/v1/metric-drilldown",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                if body.get("cursor").is_some() {
+                    return (StatusCode::BAD_REQUEST, axum::Json(Value::Null));
+                }
+                let page = serde_json::json!({
+                    "rows": [drilldown_row("T-1", "First", "2026-10-01")],
+                    "next_cursor": "stale",
+                });
+                (StatusCode::OK, axum::Json(page))
+            }),
+        );
+        let (app, metric) = an_app_that_reads_records_from(serve(stub).await).await;
+        let (status, page) = send(
+            app.clone(),
             "GET",
             &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
             None,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        assert_eq!(page["count"], 2, "{page}");
-        assert_eq!(page["records"][0]["ref"], "T-2", "{page}");
-        assert_eq!(page["records"][1]["ref"], "T-1", "{page}");
-        let seen = bodies
+        let cursor = page["next_cursor"].as_str().unwrap_or("");
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&cursor={cursor}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "cursor",
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_longer_than_the_drilldown_takes_is_refused() {
+        let (analytics, bodies) = drilldown_stub(Vec::new()).await;
+        let (app, metric) = an_app_that_reads_records_from(analytics).await;
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&q={}",
+                "a".repeat(201)
+            ),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "q",
+            "{refused}"
+        );
+        let asked = bodies
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert_eq!(seen.len(), 2, "the read follows the drilldown cursor");
-        assert_eq!(seen[0]["metric_key"], "tasks.closed_task", "{seen:?}");
-        assert_eq!(seen[0]["entity"]["id"], REPORT, "{seen:?}");
-        assert_eq!(seen[0]["period"]["from"], "2026-09-04", "{seen:?}");
-        assert_eq!(seen[0]["period"]["to"], "2026-12-02", "{seen:?}");
-        assert_eq!(seen[1]["cursor"], "page-2", "{seen:?}");
+        assert!(asked.is_empty(), "{asked:?}");
     }
 
     #[tokio::test]
@@ -3311,15 +3100,11 @@ mod tests {
     #[tokio::test]
     async fn the_records_of_a_main_role_without_a_formula_are_missing() {
         let metric = "00000000-0000-4000-8000-000000000101";
+        let (analytics, _) =
+            drilldown_stub(vec![drilldown_row("T-1", "First", "2026-10-01")]).await;
         let state = state()
             .with_scoring_today(day("2026-12-03"))
-            .with_preset_records(vec![score_record(
-                REPORT,
-                metric,
-                "T-1",
-                "First",
-                "2026-10-01",
-            )]);
+            .with_analytics_url(analytics);
         let (app, analyst, _) = a_designer_who_is_also_an_analyst(state).await;
 
         let (status, main) = send(
@@ -3361,22 +3146,18 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{additional}");
-        assert_eq!(additional["count"], 1, "{additional}");
+        assert_eq!(additional["records"][0]["ref"], "T-1", "{additional}");
     }
 
     #[tokio::test]
     async fn the_records_of_an_additional_role_are_missing_when_the_main_role_is_gone() {
         let metric = "00000000-0000-4000-8000-000000000101";
+        let (analytics, _) =
+            drilldown_stub(vec![drilldown_row("T-1", "First", "2026-10-01")]).await;
         let state = Arc::new(
             state()
                 .with_scoring_today(day("2026-12-03"))
-                .with_preset_records(vec![score_record(
-                    REPORT,
-                    metric,
-                    "T-1",
-                    "First",
-                    "2026-10-01",
-                )]),
+                .with_analytics_url(analytics),
         );
         let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
         let uri = format!("/v1/scoring/records?person={REPORT}&metric={metric}&role={analyst}");
@@ -3405,13 +3186,20 @@ mod tests {
     }
 
     async fn an_app_with_two_records_of_one_person() -> (axum::Router, &'static str) {
+        let (analytics, _) = drilldown_stub(vec![
+            drilldown_row("T-2", "Second", "2026-10-02"),
+            drilldown_row("T-1", "First task", "2026-10-01"),
+        ])
+        .await;
+
+        an_app_that_reads_records_from(analytics).await
+    }
+
+    async fn an_app_that_reads_records_from(analytics: String) -> (axum::Router, &'static str) {
         let metric = "00000000-0000-4000-8000-000000000101";
         let state = state()
             .with_scoring_today(day("2026-12-03"))
-            .with_preset_records(vec![
-                score_record(REPORT, metric, "T-2", "Second", "2026-10-02"),
-                score_record(REPORT, metric, "T-1", "First task", "2026-10-01"),
-            ]);
+            .with_analytics_url(analytics);
         let app = register_routes(
             axum::Router::new(),
             &OpenApiRegistryImpl::new(),
@@ -3494,83 +3282,6 @@ mod tests {
             refused["context"]["field_violations"][0]["field"], "cursor",
             "{refused}"
         );
-    }
-
-    #[tokio::test]
-    async fn a_capped_read_says_it_is_capped() {
-        let rows: Vec<serde_json::Value> = (0..250)
-            .map(|index| {
-                serde_json::json!({"values": {"id": format!("T-{index}"), "title": "Task", "date": "2026-10-02", "value": 1}})
-            })
-            .collect();
-        let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = Arc::clone(&served);
-        let stub = axum::Router::new().route(
-            "/v1/metric-drilldown",
-            axum::routing::post(move |axum::Json(_): axum::Json<serde_json::Value>| {
-                let page = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let rows: Vec<serde_json::Value> = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, row)| {
-                        let mut row = row.clone();
-                        row["values"]["id"] = serde_json::json!(format!("P{page}-{index}"));
-                        row
-                    })
-                    .collect();
-                async move {
-                    axum::Json(
-                        serde_json::json!({"rows": rows, "next_cursor": format!("page-{}", page + 1)}),
-                    )
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
-        let address = listener
-            .local_addr()
-            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, stub).await;
-        });
-        let state = state()
-            .with_scoring_today(day("2026-12-03"))
-            .with_analytics_url(format!("http://{address}"));
-        let app = register_routes(
-            axum::Router::new(),
-            &OpenApiRegistryImpl::new(),
-            &Arc::new(state),
-        );
-        let (status, _) = send(
-            app.clone(),
-            "PUT",
-            "/v1/scoring/config",
-            Some(sample(2, 100)),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, run) = send(
-            app.clone(),
-            "POST",
-            "/v1/scoring/runs",
-            Some(serde_json::json!({})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{run}");
-        let metric = "00000000-0000-4000-8000-000000000101";
-
-        let (status, page) = send(
-            app,
-            "GET",
-            &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
-            None,
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK, "{page}");
-        assert_eq!(page["count"], 10_000, "{page}");
-        assert_eq!(page["count_capped"], true, "{page}");
     }
 
     #[tokio::test]
@@ -3716,21 +3427,89 @@ mod tests {
         assert_eq!(list["people"], serde_json::json!([]), "{list}");
     }
 
-    fn score_record(
-        person: &str,
-        metric: &str,
-        reference: &str,
-        title: &str,
-        date: &str,
-    ) -> crate::domain::scoring::records::ScoreRecord {
-        crate::domain::scoring::records::ScoreRecord {
-            person_id: person.to_owned(),
-            metric_id: metric.to_owned(),
-            reference: reference.to_owned(),
-            title: title.to_owned(),
-            date: day(date),
-            amount: 1.0,
-        }
+    type Bodies = Arc<std::sync::Mutex<Vec<Value>>>;
+
+    fn drilldown_row(reference: &str, title: &str, date: &str) -> Value {
+        serde_json::json!({
+            "values": {"id": reference, "title": title, "date": date, "value": 1}
+        })
+    }
+
+    fn drilldown_page(rows: &[Value], asked: &Value) -> Result<Value, StatusCode> {
+        let needle = asked["search"].as_str().unwrap_or_default().to_lowercase();
+        let matched: Vec<&Value> = rows
+            .iter()
+            .filter(|row| {
+                row["values"].as_object().is_some_and(|values| {
+                    values.values().any(|value| {
+                        value
+                            .as_str()
+                            .is_some_and(|text| text.to_lowercase().contains(&needle))
+                    })
+                })
+            })
+            .collect();
+        let start = match asked["cursor"].as_str() {
+            Some(cursor) => cursor
+                .strip_prefix("after-")
+                .and_then(|offset| offset.parse::<usize>().ok())
+                .ok_or(StatusCode::BAD_REQUEST)?,
+            None => 0,
+        };
+        let limit = asked["limit"]
+            .as_u64()
+            .and_then(|limit| usize::try_from(limit).ok())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let end = start.saturating_add(limit).min(matched.len());
+        let next = (end < matched.len()).then(|| format!("after-{end}"));
+
+        Ok(serde_json::json!({
+            "rows": matched[start.min(end)..end],
+            "next_cursor": next,
+        }))
+    }
+
+    async fn drilldown_stub(rows: Vec<Value>) -> (String, Bodies) {
+        let bodies = Bodies::default();
+        let rows = Arc::new(rows);
+        let stub = axum::Router::new()
+            .route(
+                "/v1/metric-drilldown",
+                axum::routing::post(
+                    move |axum::extract::State(bodies): axum::extract::State<Bodies>,
+                          axum::Json(body): axum::Json<Value>| {
+                        let rows = Arc::clone(&rows);
+                        async move {
+                            let page = drilldown_page(&rows, &body);
+                            bodies
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .push(body);
+                            match page {
+                                Ok(page) => (StatusCode::OK, axum::Json(page)),
+                                Err(status) => (status, axum::Json(Value::Null)),
+                            }
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&bodies));
+
+        (serve(stub).await, bodies)
+    }
+
+    async fn serve(stub: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, stub).await;
+        });
+
+        format!("http://{address}")
     }
 
     fn day(raw: &str) -> chrono::NaiveDate {
