@@ -266,7 +266,7 @@ Each read loads only the rows that it uses:
 | The profile view, the metric records | The open rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
 | `list_person_roles`, a role change of one person | All rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
 
-A run does not read the closed rows. The previous score and the peers of the comparison window use the open rows.
+The previous score and the peers of the comparison window use the open rows.
 
 #### Table: scoring_main_role_rule
 
@@ -278,7 +278,14 @@ The table holds one row. `source` and `field_name` name the profile field that a
 
 **ID**: `cpt-insightspec-v3-dbtable-scoring-role-run`
 
-Each published run is one row. `document` holds the window, the comparison window, the roster, the role rows of the run and one report for each scored role. The run row and the role row changes of the run are stored in one transaction. At each publish, the service keeps the newest runs and deletes the others. `scoring.runs_kept` sets the number, and the default is 90.
+Each published run is one row. `document` holds these items:
+
+- the window and the comparison window;
+- the roster;
+- the role rows of the run;
+- one report for each scored role.
+
+The run row and the role row changes of the run are stored in one transaction. At each publish, the service keeps the newest runs and deletes the others. `scoring.runs_kept` sets the number, and the default is 90.
 
 #### Upgrade from the scoring of one formula
 
