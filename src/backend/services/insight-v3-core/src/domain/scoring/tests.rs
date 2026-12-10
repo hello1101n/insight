@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
 use super::calculate::{score, view_for};
 use super::formula::{
     DELIVERY_PILLAR_ID, ENGAGEMENT_PILLAR_ID, IC_FORMULA_ID, MANAGER_FORMULA_ID, QUALITY_PILLAR_ID,
@@ -17,7 +18,7 @@ use super::roles::{
 use super::scale::Scale;
 use super::{
     Band, Better, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, MetricEntry, MetricSource,
-    Pillar, default_formula, manager_formula,
+    Pillar, default_formula, manager_formula, source_key,
 };
 
 const METRIC_A: &str = "00000000-0000-4000-8000-000000000101";
@@ -385,8 +386,8 @@ fn each_role_uses_only_its_own_people() {
             (IC_ROLE_ID, Some(&formula)),
             (MANAGER_ROLE_ID, Some(&formula)),
         ],
-        &people,
-        &[],
+        &for_roles(&people),
+        &HashMap::new(),
         &rows,
         &HashSet::new(),
     );
@@ -414,8 +415,8 @@ fn a_role_with_no_formula_has_no_report() {
     let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
     let reports = score_assigned_roles(
         &[(IC_ROLE_ID, Some(&formula)), (MANAGER_ROLE_ID, None)],
-        &people,
-        &[],
+        &for_roles(&people),
+        &HashMap::new(),
         &rows,
         &HashSet::new(),
     );
@@ -438,8 +439,8 @@ fn a_person_with_no_main_role_is_not_a_peer() {
     ];
     let reports = score_assigned_roles(
         &[(IC_ROLE_ID, Some(&formula))],
-        &people,
-        &[],
+        &for_roles(&people),
+        &HashMap::new(),
         &rows,
         &HashSet::new(),
     );
@@ -942,6 +943,160 @@ fn a_main_row_before_the_first_run_keeps_the_previous_score() {
     assert!(has_change(&second, "bea"));
 }
 
+#[test]
+fn a_manager_formula_with_the_ic_entry_ids_leaves_ic_scores_unchanged() {
+    let mut lead = manager_formula();
+    lead.pillars[0].metrics[0].source = MetricSource::Builtin {
+        metric_key: "people.one_on_ones".to_owned(),
+    };
+    let closed = lead.pillars[0].metrics[0].id.clone();
+    let roster: Vec<RosterPerson> = ["ada", "bea", "cam", "dan"]
+        .iter()
+        .map(|id| RosterPerson {
+            id: (*id).to_owned(),
+            name: (*id).to_owned(),
+        })
+        .collect();
+    let values = [
+        raw("ada", "tasks.closed_task", 1.0),
+        raw("bea", "tasks.closed_task", 2.0),
+        raw("cam", "tasks.closed_task", 3.0),
+        raw("dan", "tasks.closed_task", 4.0),
+        raw("ada", "people.one_on_ones", 30.0),
+        raw("bea", "people.one_on_ones", 20.0),
+        raw("cam", "people.one_on_ones", 10.0),
+        raw("dan", "people.one_on_ones", 40.0),
+    ];
+    let existing = [PersonRole {
+        source: RoleSource::Admin,
+        ..main_row("dan", Some(MANAGER_ROLE_ID))
+    }];
+    let ic = RoleInput {
+        id: IC_ROLE_ID,
+        name: "IC".to_owned(),
+        formula: Some(default_formula()),
+    };
+    let manager = RoleInput {
+        id: MANAGER_ROLE_ID,
+        name: "Manager".to_owned(),
+        formula: Some(lead),
+    };
+
+    let both = run_of(&[ic.clone(), manager], &roster, &values, &existing);
+    let alone = run_of(&[ic], &roster, &values, &existing);
+
+    assert_eq!(
+        report_for(&both, IC_ROLE_ID),
+        report_for(&alone, IC_ROLE_ID)
+    );
+    assert_eq!(
+        raw_of(report_for(&both, MANAGER_ROLE_ID), "dan", &closed),
+        Some(40.0)
+    );
+}
+
+#[test]
+fn the_run_roster_names_a_blank_name_by_its_id_and_lists_a_person_once() {
+    let listed = [
+        RosterPerson {
+            id: "ada".to_owned(),
+            name: "  ".to_owned(),
+        },
+        RosterPerson {
+            id: "bea".to_owned(),
+            name: " Bea ".to_owned(),
+        },
+        RosterPerson {
+            id: "ada".to_owned(),
+            name: "Ada".to_owned(),
+        },
+    ];
+
+    let roster = roster_of(&listed);
+
+    assert_eq!(
+        roster,
+        vec![
+            RosterPerson {
+                id: "ada".to_owned(),
+                name: "ada".to_owned(),
+            },
+            RosterPerson {
+                id: "bea".to_owned(),
+                name: "Bea".to_owned(),
+            },
+        ]
+    );
+}
+
+fn raw(person: &str, metric_key: &str, value: f64) -> RawValue {
+    RawValue {
+        person: person.to_owned(),
+        key: source_key(&MetricSource::Builtin {
+            metric_key: metric_key.to_owned(),
+        }),
+        value,
+    }
+}
+
+fn run_of(
+    roles: &[RoleInput],
+    roster: &[RosterPerson],
+    values: &[RawValue],
+    existing: &[PersonRole],
+) -> PreparedRun {
+    let formulas: Vec<(Uuid, &Formula)> = roles
+        .iter()
+        .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
+        .collect();
+    let by_role = assemble_by_role(&formulas, roster, values);
+
+    let Ok(run) = prepare_run(&RunBuild {
+        from: day(2026, 6, 1),
+        to: day(2026, 6, 30),
+        compare_from: day(2026, 5, 1),
+        compare_to: day(2026, 5, 31),
+        roster,
+        roster_by_role: &by_role,
+        prior_by_role: &by_role,
+        fields: &HashMap::new(),
+        rule: &rule(None, vec![], Some(IC_ROLE_ID)),
+        roles,
+        existing,
+        on: day(2026, 7, 1),
+        run_published: false,
+    }) else {
+        panic!("the rule is valid");
+    };
+    run
+}
+
+fn report_for(run: &PreparedRun, role: Uuid) -> &super::calculate::Report {
+    let Some(found) = run.reports.iter().find(|item| item.role_id == role) else {
+        panic!("{role} has a report");
+    };
+    &found.report
+}
+
+fn raw_of(report: &super::calculate::Report, person: &str, metric: &str) -> Option<f64> {
+    let Some(entry) = report.people.iter().find(|entry| entry.id == person) else {
+        panic!("{person} is scored");
+    };
+    entry
+        .pillars
+        .iter()
+        .flat_map(|pillar| &pillar.metrics)
+        .find(|item| item.id == metric)
+        .and_then(|item| item.raw)
+}
+
+fn for_roles(people: &[InputPerson]) -> HashMap<Uuid, Vec<InputPerson>> {
+    HashMap::from([
+        (IC_ROLE_ID, people.to_vec()),
+        (MANAGER_ROLE_ID, people.to_vec()),
+    ])
+}
+
 fn has_change(run: &PreparedRun, person: &str) -> bool {
     let Some(ic) = run.reports.iter().find(|role| role.role_id == IC_ROLE_ID) else {
         panic!("the IC role has a report");
@@ -972,14 +1127,22 @@ fn run_with(
             formula: Some(one_metric(Better::More)),
         },
     ];
+    let roster: Vec<RosterPerson> = now
+        .iter()
+        .map(|person| RosterPerson {
+            id: person.id.clone(),
+            name: person.name.clone(),
+        })
+        .collect();
 
     let Ok(run) = prepare_run(&RunBuild {
         from: day(2026, 6, 1),
         to: day(2026, 6, 30),
         compare_from: day(2026, 5, 1),
         compare_to: day(2026, 5, 31),
-        roster: now,
-        prior,
+        roster: &roster,
+        roster_by_role: &for_roles(now),
+        prior_by_role: &for_roles(prior),
         fields,
         rule,
         roles: &roles,

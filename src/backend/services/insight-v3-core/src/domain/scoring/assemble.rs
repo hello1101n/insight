@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::{Formula, InputPerson, source_key};
 
@@ -22,11 +23,7 @@ struct Wanted<'a> {
     key: String,
 }
 
-pub(crate) fn assemble(
-    formula: &Formula,
-    roster: &[RosterPerson],
-    values: &[RawValue],
-) -> Vec<InputPerson> {
+fn assemble(formula: &Formula, roster: &[RosterPerson], values: &[RawValue]) -> Vec<InputPerson> {
     let mut by_person: HashMap<&str, HashMap<&str, f64>> = HashMap::new();
     for value in values {
         if !value.value.is_finite() {
@@ -39,25 +36,47 @@ pub(crate) fn assemble(
     }
 
     let wanted = wanted_metrics(formula);
-    let mut people = Vec::with_capacity(roster.len());
-    let mut seen = std::collections::HashSet::new();
-    for person in roster {
-        if !seen.insert(person.id.as_str()) {
-            continue;
-        }
-        let found = by_person.get(person.id.as_str());
-        let name = person.name.trim();
-        people.push(InputPerson {
-            id: person.id.clone(),
-            name: if name.is_empty() {
-                person.id.clone()
-            } else {
-                name.to_owned()
-            },
-            values: take(&wanted, found),
-        });
-    }
-    people
+    roster_of(roster)
+        .into_iter()
+        .map(|person| {
+            let values = take(&wanted, by_person.get(person.id.as_str()));
+            InputPerson {
+                id: person.id,
+                name: person.name,
+                values,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn assemble_by_role(
+    formulas: &[(Uuid, &Formula)],
+    roster: &[RosterPerson],
+    values: &[RawValue],
+) -> HashMap<Uuid, Vec<InputPerson>> {
+    formulas
+        .iter()
+        .map(|(role, formula)| (*role, assemble(formula, roster, values)))
+        .collect()
+}
+
+pub(crate) fn roster_of(roster: &[RosterPerson]) -> Vec<RosterPerson> {
+    let mut seen = HashSet::new();
+    roster
+        .iter()
+        .filter(|person| seen.insert(person.id.as_str()))
+        .map(|person| {
+            let name = person.name.trim();
+            RosterPerson {
+                id: person.id.clone(),
+                name: if name.is_empty() {
+                    person.id.clone()
+                } else {
+                    name.to_owned()
+                },
+            }
+        })
+        .collect()
 }
 
 fn wanted_metrics(formula: &Formula) -> Vec<Wanted<'_>> {

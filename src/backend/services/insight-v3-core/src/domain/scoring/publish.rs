@@ -41,8 +41,9 @@ pub(crate) struct RunBuild<'a> {
     pub(crate) to: NaiveDate,
     pub(crate) compare_from: NaiveDate,
     pub(crate) compare_to: NaiveDate,
-    pub(crate) roster: &'a [InputPerson],
-    pub(crate) prior: &'a [InputPerson],
+    pub(crate) roster: &'a [RosterPerson],
+    pub(crate) roster_by_role: &'a HashMap<Uuid, Vec<InputPerson>>,
+    pub(crate) prior_by_role: &'a HashMap<Uuid, Vec<InputPerson>>,
     pub(crate) fields: &'a HashMap<String, String>,
     pub(crate) rule: &'a MainRoleRule,
     pub(crate) roles: &'a [RoleInput],
@@ -58,7 +59,8 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
     let compare_to = build.compare_to;
     let on = build.on;
     let roster = build.roster;
-    let prior = build.prior;
+    let roster_by_role = build.roster_by_role;
+    let prior_by_role = build.prior_by_role;
     let fields = build.fields;
     let rule = build.rule;
     let roles = build.roles;
@@ -83,8 +85,8 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
             .iter()
             .map(|role| (role.id, role.formula.as_ref()))
             .collect::<Vec<_>>(),
-        roster,
-        prior,
+        roster_by_role,
+        prior_by_role,
         &assignments,
         &fresh,
     );
@@ -93,13 +95,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
         to,
         compare_from,
         compare_to,
-        roster: roster
-            .iter()
-            .map(|person| RosterPerson {
-                id: person.id.clone(),
-                name: person.name.clone(),
-            })
-            .collect(),
+        roster: roster.to_vec(),
         assignments,
         reports: scored
             .into_iter()

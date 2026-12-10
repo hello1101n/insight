@@ -239,8 +239,8 @@ pub(crate) fn peers_of(rows: &[PersonRole], role: Uuid) -> HashSet<String> {
 
 pub(crate) fn score_assigned_roles(
     roles: &[(Uuid, Option<&Formula>)],
-    people: &[InputPerson],
-    prior: &[InputPerson],
+    people: &HashMap<Uuid, Vec<InputPerson>>,
+    prior: &HashMap<Uuid, Vec<InputPerson>>,
     rows: &[PersonRole],
     fresh: &HashSet<(String, Uuid)>,
 ) -> Vec<RoleScore> {
@@ -250,8 +250,8 @@ pub(crate) fn score_assigned_roles(
             continue;
         };
         let peers = peers_of(rows, *role_id);
-        let now = in_peers(people, &peers);
-        let earlier = in_peers(prior, &peers);
+        let now = in_peers(people.get(role_id).map_or(&[], Vec::as_slice), &peers);
+        let earlier = in_peers(prior.get(role_id).map_or(&[], Vec::as_slice), &peers);
         let mut blocked = HashSet::new();
         for (person, role) in fresh {
             if role == role_id {
