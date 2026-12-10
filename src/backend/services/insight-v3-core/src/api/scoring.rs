@@ -2277,10 +2277,22 @@ mod tests {
 
     #[tokio::test]
     async fn the_list_keeps_only_people_identity_marks_visible() {
+        let readings = || {
+            vec![
+                on_every_metric(MANAGER, 2.0),
+                on_every_metric(REPORT, 3.0),
+                on_every_metric(INDIRECT, 4.0),
+                on_every_metric(STRANGER, 1.0),
+            ]
+        };
+        let state = state().with_preset_scores(PresetReadings {
+            now: readings(),
+            prior: readings(),
+        });
         let app = register_routes(
             axum::Router::new(),
             &OpenApiRegistryImpl::new(),
-            &Arc::new(state()),
+            &Arc::new(state),
         );
         let config = sample(2, 100);
         let (status, _) = send(app.clone(), "PUT", "/v1/scoring/config", Some(config)).await;
@@ -2309,6 +2321,13 @@ mod tests {
         assert!(!ids.contains(&STRANGER), "{ids:?}");
         assert_eq!(list["scored"], 3, "the count is the visible roster: {list}");
         assert_eq!(list["people"].as_array().map(Vec::len), Some(3));
+        let scores: std::collections::HashSet<i64> = list["people"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .filter_map(|person| person["score"].as_i64())
+            .collect();
+        assert_eq!(scores.len(), 3, "no two people tie: {list}");
 
         let (hidden, _) = send(
             app.clone(),
@@ -2328,6 +2347,7 @@ mod tests {
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
         assert_eq!(detail["scored"], 3, "{detail}");
+        assert_eq!(detail["person"]["rank"], 2, "{detail}");
         assert!(
             detail["person"]["change"]["from_peers"].is_null(),
             "{detail}"
@@ -3515,6 +3535,21 @@ mod tests {
     fn day(raw: &str) -> chrono::NaiveDate {
         chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
             .unwrap_or_else(|error| panic!("{raw}: {error}"))
+    }
+
+    fn on_every_metric(id: &str, value: f64) -> InputPerson {
+        let values = crate::domain::scoring::default_formula()
+            .pillars
+            .iter()
+            .flat_map(|pillar| pillar.metrics.iter())
+            .map(|metric| (metric.id.clone(), value))
+            .collect();
+
+        InputPerson {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            values,
+        }
     }
 
     fn engineer(id: &str, value: f64) -> InputPerson {
