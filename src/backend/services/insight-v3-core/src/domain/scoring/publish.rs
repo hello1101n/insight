@@ -151,6 +151,7 @@ pub(crate) fn select_report<'a>(
     assignments: &[PersonRole],
     person: Option<&str>,
     selected: Option<Uuid>,
+    live: &HashSet<Uuid>,
 ) -> ReportChoice<'a> {
     let role = selected.or_else(|| person.and_then(|person| main_role_id(assignments, person)));
     let Some(role) = role else {
@@ -159,7 +160,7 @@ pub(crate) fn select_report<'a>(
 
     match viewed.iter().find(|(id, _)| *id == role) {
         Some((_, report)) => ReportChoice::Found { role, report },
-        None if selected.is_some() => ReportChoice::UnknownRole,
+        None if selected.is_some() && !live.contains(&role) => ReportChoice::UnknownRole,
         None => ReportChoice::NotScored,
     }
 }

@@ -704,7 +704,13 @@ async fn read_scores(
 
     let view = score_view(&state, &headers, document, prepared).await?;
     let person = shown_person(query.person.as_deref(), &view)?;
-    let choice = select_report(&view.viewed, &view.assignments, person.as_deref(), selected);
+    let choice = select_report(
+        &view.viewed,
+        &view.assignments,
+        person.as_deref(),
+        selected,
+        &view.live,
+    );
 
     let body = match (person, choice) {
         (_, ReportChoice::UnknownRole) => return Err(role_has_no_score()),
@@ -741,16 +747,7 @@ async fn score_view(
     prepared: PreparedRun,
 ) -> Result<ScoreView, CanonicalError> {
     let has_reports = caller_reports(state, headers, &prepared).await?;
-    let assignments = state
-        .scoring()
-        .assignments()
-        .await
-        .map_err(|error| store_error(&error))?;
-    let catalog = state
-        .scoring()
-        .list_roles()
-        .await
-        .map_err(|error| store_error(&error))?;
+    let (assignments, catalog) = roles_now(state).await?;
     let live = live_role_ids(&catalog, &prepared);
 
     let roster_ids: Vec<String> = prepared
@@ -776,6 +773,21 @@ async fn score_view(
         visible,
         viewed,
     })
+}
+
+async fn roles_now(state: &AppState) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
+    let assignments = state
+        .scoring()
+        .assignments()
+        .await
+        .map_err(|error| store_error(&error))?;
+    let catalog = state
+        .scoring()
+        .list_roles()
+        .await
+        .map_err(|error| store_error(&error))?;
+
+    Ok((assignments, catalog))
 }
 
 fn shown_person(raw: Option<&str>, view: &ScoreView) -> Result<Option<String>, CanonicalError> {
@@ -824,14 +836,17 @@ fn role_has_no_score() -> CanonicalError {
     ScoringApiError::missing("role", "that role has no score".to_owned())
 }
 
-fn records_report(choice: ReportChoice<'_>) -> Result<&Report, CanonicalError> {
+fn records_report(
+    choice: ReportChoice<'_>,
+    selected: Option<Uuid>,
+) -> Result<&Report, CanonicalError> {
     match choice {
         ReportChoice::Found { report, .. } => Ok(report),
-        ReportChoice::NotScored => Err(ScoringApiError::missing(
+        ReportChoice::NotScored if selected.is_none() => Err(ScoringApiError::missing(
             "role",
             "this person has no main role with a score".to_owned(),
         )),
-        ReportChoice::UnknownRole => Err(role_has_no_score()),
+        ReportChoice::NotScored | ReportChoice::UnknownRole => Err(role_has_no_score()),
     }
 }
 
@@ -848,18 +863,16 @@ async fn read_metric_records(
     let visible = visible_people(&state, &headers, std::slice::from_ref(&person_id)).await?;
     require_visible(&person, &visible, &prepared.roster)?;
 
-    let assignments = state
-        .scoring()
-        .assignments()
-        .await
-        .map_err(|error| store_error(&error))?;
+    let (assignments, catalog) = roles_now(&state).await?;
+    let live = live_role_ids(&catalog, &prepared);
     let reports: Vec<(Uuid, Report)> = prepared
         .reports
         .into_iter()
         .map(|item| (item.role_id, item.report))
         .collect();
-    let choice = select_report(&reports, &assignments, Some(&person_id), selected);
-    let source = metric_source(records_report(choice)?, &query.metric).ok_or_else(|| {
+    let choice = select_report(&reports, &assignments, Some(&person_id), selected, &live);
+    let report = records_report(choice, selected)?;
+    let source = metric_source(report, &query.metric).ok_or_else(|| {
         ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
     })?;
 
@@ -1467,12 +1480,15 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         ..
     } = view;
     let has_reports = view.has_reports;
-    let header = selected
-        .and_then(|role| viewed.iter().find(|(id, _)| *id == role))
-        .or_else(|| viewed.iter().find(|(id, _)| *id == IC_ROLE_ID))
-        .or_else(|| viewed.first());
+    let header = match selected {
+        Some(role) => viewed.iter().find(|(id, _)| *id == role),
+        None => viewed
+            .iter()
+            .find(|(id, _)| *id == IC_ROLE_ID)
+            .or_else(|| viewed.first()),
+    };
     let Some((_, report)) = header else {
-        return json!({ "people": [] });
+        return nobody_json(view, selected);
     };
     let ranks = report.show_ranks && has_reports;
     let people: Vec<Value> = if let Some(role) = selected {
@@ -1542,6 +1558,27 @@ fn list_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
         "role": selected.map(|id| role_json(id, catalog)),
         "pillars": if selected.is_some() { serde_json::to_value(&report.pillars).unwrap_or(Value::Null) } else { json!([]) },
         "people": people,
+    })
+}
+
+fn nobody_json(view: &ScoreView, selected: Option<Uuid>) -> Value {
+    let document = &view.document;
+
+    json!({
+        "run_id": document["run_id"].clone(),
+        "from": document["from"],
+        "to": document["to"],
+        "compare_from": document["compare_from"],
+        "compare_to": document["compare_to"],
+        "formula_version": null,
+        "show_ranks": false,
+        "has_reports": view.has_reports,
+        "scored": 0,
+        "median": null,
+        "roles": roles_json(&view.prepared, &view.catalog),
+        "role": selected.map(|id| role_json(id, &view.catalog)),
+        "pillars": [],
+        "people": [],
     })
 }
 
@@ -3030,6 +3067,54 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{additional}");
         assert_eq!(additional["count"], 1, "{additional}");
+    }
+
+    #[tokio::test]
+    async fn a_role_without_a_formula_lists_nobody_and_keeps_the_roles() {
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst(state()).await;
+
+        let (status, list) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?role={designer}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["people"], serde_json::json!([]), "{list}");
+        assert_eq!(list["scored"], 0, "{list}");
+        assert_eq!(list["role"]["id"], designer.to_string(), "{list}");
+        let roles: Vec<&str> = list["roles"]
+            .as_array()
+            .map(|roles| {
+                roles
+                    .iter()
+                    .filter_map(|role| role["id"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(roles.contains(&designer.to_string().as_str()), "{list}");
+        assert!(roles.contains(&analyst.to_string().as_str()), "{list}");
+
+        let (status, profile) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={designer}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+
+        let (status, unknown) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring?role={}", Uuid::now_v7()),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert_eq!(unknown["context"]["resource_name"], "role", "{unknown}");
     }
 
     fn score_record(

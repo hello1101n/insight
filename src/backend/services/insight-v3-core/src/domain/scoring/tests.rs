@@ -464,13 +464,14 @@ fn ic_reports() -> Vec<(Uuid, super::calculate::Report)> {
 fn a_main_role_without_a_formula_is_not_scored_even_with_an_ic_report() {
     let designer = Uuid::now_v7();
     let viewed = ic_reports();
+    let live = HashSet::from([IC_ROLE_ID, designer]);
     let rows = vec![
         main_row("ada", Some(designer)),
         additional_row("ada", IC_ROLE_ID),
     ];
 
-    let main = select_report(&viewed, &rows, Some("ada"), None);
-    let additional = select_report(&viewed, &rows, Some("ada"), Some(IC_ROLE_ID));
+    let main = select_report(&viewed, &rows, Some("ada"), None, &live);
+    let additional = select_report(&viewed, &rows, Some("ada"), Some(IC_ROLE_ID), &live);
 
     assert_eq!(main, ReportChoice::NotScored);
     assert_eq!(
@@ -485,13 +486,42 @@ fn a_main_role_without_a_formula_is_not_scored_even_with_an_ic_report() {
 #[test]
 fn a_person_without_a_main_role_is_not_scored() {
     let viewed = ic_reports();
+    let live = HashSet::from([IC_ROLE_ID]);
     let cleared = vec![main_row("ada", None), additional_row("ada", IC_ROLE_ID)];
 
-    let without_a_role = select_report(&viewed, &cleared, Some("ada"), None);
-    let without_a_row = select_report(&viewed, &[], Some("bea"), None);
+    let without_a_role = select_report(&viewed, &cleared, Some("ada"), None, &live);
+    let without_a_row = select_report(&viewed, &[], Some("bea"), None, &live);
 
     assert_eq!(without_a_role, ReportChoice::NotScored);
     assert_eq!(without_a_row, ReportChoice::NotScored);
+}
+
+#[test]
+fn a_live_role_without_a_report_lists_nobody() {
+    let designer = Uuid::now_v7();
+    let viewed = ic_reports();
+    let live = HashSet::from([IC_ROLE_ID, designer]);
+    let rows = vec![main_row("ada", Some(designer))];
+
+    let listed = select_report(&viewed, &rows, None, Some(designer), &live);
+    let profile = select_report(&viewed, &rows, Some("ada"), Some(designer), &live);
+
+    assert_eq!(listed, ReportChoice::NotScored);
+    assert_eq!(profile, ReportChoice::NotScored);
+}
+
+#[test]
+fn an_unknown_role_is_missing() {
+    let unknown = Uuid::now_v7();
+    let viewed = ic_reports();
+    let live = HashSet::from([IC_ROLE_ID]);
+    let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+
+    let listed = select_report(&viewed, &rows, None, Some(unknown), &live);
+    let profile = select_report(&viewed, &rows, Some("ada"), Some(unknown), &live);
+
+    assert_eq!(listed, ReportChoice::UnknownRole);
+    assert_eq!(profile, ReportChoice::UnknownRole);
 }
 
 #[test]
