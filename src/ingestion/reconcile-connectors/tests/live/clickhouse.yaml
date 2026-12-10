@@ -12,13 +12,26 @@ spec:
       containers:
         - name: clickhouse
           image: clickhouse/clickhouse-server:25.3
-          securityContext: {allowPrivilegeEscalation: false}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
           env:
             - {name: CLICKHOUSE_USER, value: insight}
             - {name: CLICKHOUSE_PASSWORD, value: insight-local}
             - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
           ports: [{containerPort: 8123}, {containerPort: 9000}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}}
+          # INVARIANT: the entrypoint writes users.d/default-user.xml and copies users.xml to /tmp.
+          # The server writes data under /var/lib/clickhouse.
+          # The server writes logs under /var/log/clickhouse-server.
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: logs, mountPath: /var/log/clickhouse-server}
+            - {name: tmp, mountPath: /tmp}
+            - {name: users, mountPath: /etc/clickhouse-server/users.d}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: logs, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - {name: users, emptyDir: {}}
 ---
 apiVersion: v1
 kind: Service
