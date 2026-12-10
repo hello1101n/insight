@@ -424,7 +424,7 @@ pub(crate) async fn run_calculation_on(
         })?;
 
     let inputs = read_run(state, &caller, today).await?;
-    publish_run(state, &inputs, by, today).await
+    publish_run(state, inputs, by, today).await
 }
 
 #[derive(Debug)]
@@ -491,11 +491,22 @@ async fn run_roles(
 
 async fn publish_run(
     state: &AppState,
-    inputs: &RunInputs,
+    inputs: RunInputs,
     by: &str,
     today: chrono::NaiveDate,
 ) -> Result<Value, CanonicalError> {
-    let planned = prepare(inputs, today)?;
+    let id = Uuid::now_v7().to_string();
+    let run_id = id.clone();
+    let (planned, document) = tokio::task::spawn_blocking(move || {
+        let planned = prepare(&inputs, today)?;
+        let document = run_document(&planned.run, &run_id)?;
+        Ok::<_, CanonicalError>((planned, document))
+    })
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "the scoring calculation did not finish");
+        ScoringApiError::internal()
+    })??;
 
     state
         .scoring()
@@ -503,8 +514,6 @@ async fn publish_run(
         .await
         .map_err(|error| store_error(&error))?;
 
-    let id = Uuid::now_v7().to_string();
-    let document = run_document(&planned.run, &id)?;
     state
         .scoring()
         .insert_run(&id, &document, by)
@@ -3740,7 +3749,7 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("the admin choice is saved: {error}"));
 
-        let published = super::publish_run(&state, &inputs, "system", today).await;
+        let published = super::publish_run(&state, inputs, "system", today).await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
@@ -3796,7 +3805,7 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
 
-        let published = super::publish_run(&state, &inputs, "system", today).await;
+        let published = super::publish_run(&state, inputs, "system", today).await;
 
         assert!(published.is_ok(), "{published:?}");
         let rows = state
