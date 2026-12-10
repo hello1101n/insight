@@ -15,8 +15,20 @@ import httpx
 from insight_stand import PersonaSession
 
 VERIFIER = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
-IC_ROLE = "00000000-0000-4000-8000-0000000000a1"
-MANAGER_ROLE = "00000000-0000-4000-8000-0000000000a2"
+CALLBACK = "http://127.0.0.1:3210/callback"
+MCP_HEADERS = {
+    "content-type": "application/json",
+    "accept": "application/json, text/event-stream",
+}
+
+
+def _tool_call(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments or {}},
+    }
 
 
 class ScoringAdmin:
@@ -25,20 +37,10 @@ class ScoringAdmin:
         self.token = token
 
     def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
-        body = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments or {}},
-        }
         response = httpx.post(
             f"{self.origin}/mcp/v3",
-            headers={
-                "authorization": f"Bearer {self.token}",
-                "content-type": "application/json",
-                "accept": "application/json, text/event-stream",
-            },
-            json=body,
+            headers={"authorization": f"Bearer {self.token}", **MCP_HEADERS},
+            json=_tool_call(name, arguments),
             timeout=180.0,
         )
         assert response.status_code == 200, f"{name} {response.status_code} {response.text[:400]}"
@@ -59,47 +61,98 @@ class ScoringAdmin:
                 return text
         return result
 
+    def role_id(self, name: str) -> str:
+        roles = self.call("list_roles")["roles"]
+        ids = [role["id"] for role in roles if role["name"] == name]
+        assert len(ids) == 1, roles
+        return ids[0]
+
+    def open_rows(self, person_id: str) -> list[dict[str, Any]]:
+        rows = self.call("list_person_roles", {"person_id": person_id})["rows"]
+        return [row for row in rows if row["valid_to"] is None]
+
+    def send_back_to_rule(self, person_id: str) -> None:
+        self.call("clear_person_main_role", {"person_id": person_id})
+
+        held = [
+            row
+            for row in self.open_rows(person_id)
+            if row["kind"] == "main" and row["source"] == "admin"
+        ]
+        assert not held, held
+
+    def drop_additional_role(self, person_id: str, role_id: str) -> None:
+        held = [
+            row
+            for row in self.open_rows(person_id)
+            if row["kind"] == "additional" and row["role_id"] == role_id
+        ]
+        if held:
+            self.call(
+                "remove_person_additional_role",
+                {"person_id": person_id, "role_id": role_id},
+            )
+
+    def delete_role_if_present(self, role_id: str) -> None:
+        roles = self.call("list_roles")["roles"]
+        if any(role["id"] == role_id for role in roles):
+            self.call("delete_role", {"role_id": role_id})
+
+
+def _origin(session: PersonaSession) -> str:
+    return session.client.base_url.rstrip("/")
+
+
+def _cookie(session: PersonaSession) -> str:
+    return session.session.headers()["Cookie"]
+
+
+def _authorize(http: httpx.Client, cookie: str) -> tuple[httpx.Response, str, str]:
+    metadata = http.get("/.well-known/oauth-protected-resource/mcp/v3")
+    assert metadata.status_code == 200, metadata.text[:300]
+    resource = metadata.json()["resource"]
+
+    registered = http.post(
+        "/auth/oauth/register",
+        json={
+            "client_name": "Example scoring client",
+            "redirect_uris": [CALLBACK],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert registered.status_code == 201, registered.text[:300]
+    client_id = registered.json()["client_id"]
+
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).rstrip(b"=").decode()
+    )
+    consent = http.get(
+        "/auth/oauth/authorize",
+        headers={"cookie": cookie},
+        params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": CALLBACK,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "scoring",
+            "resource": resource,
+            "scope": "mcp:author",
+        },
+    )
+
+    return consent, client_id, resource
+
 
 def scoring_admin(session: PersonaSession) -> ScoringAdmin:
-    origin = session.client.base_url.rstrip("/")
-    cookie = session.session.headers()["Cookie"]
-    with httpx.Client(base_url=origin, timeout=30.0, follow_redirects=False) as http:
-        metadata = http.get("/.well-known/oauth-protected-resource/mcp/v3")
-        assert metadata.status_code == 200, metadata.text[:300]
-        resource = metadata.json()["resource"]
-        registered = http.post(
-            "/auth/oauth/register",
-            json={
-                "client_name": "Example scoring client",
-                "redirect_uris": ["http://127.0.0.1:3210/callback"],
-                "grant_types": ["authorization_code", "refresh_token"],
-                "response_types": ["code"],
-                "token_endpoint_auth_method": "none",
-            },
-        )
-        assert registered.status_code == 201, registered.text[:300]
-        client_id = registered.json()["client_id"]
-        csrf = http.get("/auth/csrf", headers={"cookie": cookie}).json()["csrf_token"]
-        challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
-            .rstrip(b"=")
-            .decode()
-        )
-        consent = http.get(
-            "/auth/oauth/authorize",
-            headers={"cookie": cookie},
-            params={
-                "response_type": "code",
-                "client_id": client_id,
-                "redirect_uri": "http://127.0.0.1:3210/callback",
-                "code_challenge": challenge,
-                "code_challenge_method": "S256",
-                "state": "scoring",
-                "resource": resource,
-                "scope": "mcp:author",
-            },
-        )
+    cookie = _cookie(session)
+    with httpx.Client(base_url=_origin(session), timeout=30.0, follow_redirects=False) as http:
+        consent, client_id, resource = _authorize(http, cookie)
         assert consent.status_code == 200, consent.text[:400]
+
+        csrf = http.get("/auth/csrf", headers={"cookie": cookie}).json()["csrf_token"]
         page = consent.text
         marker = 'name="request_id" value="'
         start = page.find(marker)
@@ -112,18 +165,18 @@ def scoring_admin(session: PersonaSession) -> ScoringAdmin:
             data={"request_id": request_id, "decision": "approve"},
         )
         assert decision.status_code == 200, decision.text[:400]
-        redirect_to = decision.json()["redirect_to"]
-        code = httpx.URL(redirect_to).params["code"]
+
+        code = httpx.URL(decision.json()["redirect_to"]).params["code"]
         token = http.post(
             "/auth/oauth/token",
             data={
                 "grant_type": "authorization_code",
                 "client_id": client_id,
                 "code": code,
-                "redirect_uri": "http://127.0.0.1:3210/callback",
+                "redirect_uri": CALLBACK,
                 "code_verifier": VERIFIER,
                 "resource": resource,
             },
         )
         assert token.status_code == 200, token.text[:400]
-        return ScoringAdmin(origin, token.json()["access_token"])
+        return ScoringAdmin(_origin(session), token.json()["access_token"])

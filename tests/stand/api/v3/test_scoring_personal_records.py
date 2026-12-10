@@ -9,13 +9,15 @@
 
 The row is synthetic. The read goes through the same personal-record query the
 score uses. A preset ledger is empty on this stack, so a matching row means the
-query ran.
+query ran. The test then puts the formula back, takes the metric away, and
+removes the dataset with its table.
 """
 
 from __future__ import annotations
 
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 
 import httpx
@@ -62,6 +64,31 @@ def _clickhouse(sql: str) -> str:
     return response.text
 
 
+def _dataset_tables() -> list[str]:
+    return _clickhouse(
+        "SELECT name FROM system.tables "
+        "WHERE database = 'insight_datasets' AND startsWith(name, 'ds_example_lines_')"
+    ).split()
+
+
+def _remove_dataset(operator: ApiClient) -> None:
+    removed = operator.delete(DATASETS)
+    assert removed.status_code in (204, 404), removed.text[:400]
+    assert _dataset_tables() == []
+
+
+def _delete_metric(operator: ApiClient, metric_id: str) -> None:
+    deleted = operator.delete(v3_path(f"/v1/metrics/{metric_id}"))
+    assert deleted.status_code == 204, deleted.text[:400]
+
+
+def _put_back(operator: ApiClient, formula: dict) -> None:
+    restored = operator.put(CONFIG, json_body=formula)
+    assert restored.status_code == 200, restored.text[:300]
+    published = operator.post(RUNS, json_body={})
+    assert published.status_code == 200, published.text[:300]
+
+
 def _dataset() -> dict:
     return {
         "title": "Example lines",
@@ -102,64 +129,65 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
 ) -> None:
     del stand_manifest
     operator = _slow(admin_operator_session)
-    declared = operator.put(DATASETS, json_body=_dataset())
-    assert declared.status_code == 200, declared.text[:400]
-    ready = operator.get(DATASETS)
-    assert ready.status_code == 200, ready.text[:400]
-
-    tables = _clickhouse(
-        "SELECT name FROM system.tables "
-        "WHERE database = 'insight_datasets' AND startsWith(name, 'ds_example_lines_')"
-    ).split()
-    assert len(tables) == 1, tables
-    raw = (
-        json.dumps(
-            {
-                "occurred_at": WHEN,
-                "author": lead_session.email,
-                "lines": 12,
-                "title": NOTE,
-            },
-            separators=(",", ":"),
-        )
-        .replace("\\", "\\\\")
-        .replace("'", "\\'")
-    )
-    _clickhouse(
-        "INSERT INTO insight_datasets."
-        f"{tables[0]} (id, table_name, raw_data, received_at) VALUES "
-        f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))"
-    )
-
-    created = operator.post(METRICS, json_body={"name": "Example lines", "body": _metric()})
-    assert created.status_code == 201, created.text[:400]
-    metric_id = created.json()["id"]
-
     admin = scoring_admin(admin_operator_session)
-    admin.call(
-        "make_metric_personal",
-        {
-            "metric": metric_id,
-            "settings": {
-                "person_field": "author",
-                "value_field": "lines",
-                "unit": "lines",
-                "format": "number",
-                "direction": "higher_is_better",
-                "description": "Lines in the example.",
-            },
-        },
-    )
-    admin.call("share_metric", {"metric": metric_id, "grantee": "everyone"})
 
-    current = operator.get(CONFIG)
-    assert current.status_code == 200, current.text[:400]
-    document = current.json()["config"]
-    original = json.loads(json.dumps(document))
-    entry = document["pillars"][0]["metrics"][0]
-    formula_metric = entry["metric_id"]
-    entry["source"] = {"kind": "personal", "metric_id": metric_id}
-    try:
+    with ExitStack() as restore:
+        restore.callback(_remove_dataset, operator)
+        declared = operator.put(DATASETS, json_body=_dataset())
+        assert declared.status_code == 200, declared.text[:400]
+        ready = operator.get(DATASETS)
+        assert ready.status_code == 200, ready.text[:400]
+
+        tables = _dataset_tables()
+        assert len(tables) == 1, tables
+        raw = (
+            json.dumps(
+                {
+                    "occurred_at": WHEN,
+                    "author": lead_session.email,
+                    "lines": 12,
+                    "title": NOTE,
+                },
+                separators=(",", ":"),
+            )
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+        )
+        _clickhouse(
+            "INSERT INTO insight_datasets."
+            f"{tables[0]} (id, table_name, raw_data, received_at) VALUES "
+            f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))"
+        )
+
+        created = operator.post(METRICS, json_body={"name": "Example lines", "body": _metric()})
+        assert created.status_code == 201, created.text[:400]
+        metric_id = created.json()["id"]
+        restore.callback(_delete_metric, operator, metric_id)
+
+        admin.call(
+            "make_metric_personal",
+            {
+                "metric": metric_id,
+                "settings": {
+                    "person_field": "author",
+                    "value_field": "lines",
+                    "unit": "lines",
+                    "format": "number",
+                    "direction": "higher_is_better",
+                    "description": "Lines in the example.",
+                },
+            },
+        )
+        admin.call("share_metric", {"metric": metric_id, "grantee": "everyone"})
+        restore.callback(admin.call, "unshare_metric", {"metric": metric_id, "grantee": "everyone"})
+
+        current = operator.get(CONFIG)
+        assert current.status_code == 200, current.text[:400]
+        document = current.json()["config"]
+        restore.callback(_put_back, operator, json.loads(json.dumps(document)))
+        entry = document["pillars"][0]["metrics"][0]
+        formula_metric = entry["metric_id"]
+        entry["source"] = {"kind": "personal", "metric_id": metric_id}
         saved = operator.put(CONFIG, json_body=document)
         assert saved.status_code == 200, saved.text[:400]
         published = operator.post(RUNS, json_body={})
@@ -173,7 +201,3 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
         rows = page.json()["records"]
         match = [row for row in rows if row["title"] == NOTE and row["date"] == DAY]
         assert match, page.text[:600]
-    finally:
-        restored = operator.put(CONFIG, json_body=original)
-        assert restored.status_code == 200, restored.text[:300]
-        operator.post(RUNS, json_body={})

@@ -1,26 +1,30 @@
 """Administrator role tools, then the published score.
 
-    tools  list_roles, add_person_additional_role, set_person_main_role,
-           create_role, update_role, delete_role, recalculate_scores
+    tools  list_roles, list_person_roles, add_person_additional_role,
+           set_person_main_role, clear_person_main_role, create_role,
+           update_role, delete_role, recalculate_scores
     GET    /v1/scoring   the additional role is marked, and a person with no
                          main role is not scored
 
 The tools are the only administrator path for a person's roles. The test takes
 the same OAuth token a person grants in the browser, then reads the score
-through the gateway.
+through the gateway. Each test puts back the role rows it changes and the roles
+it creates, then publishes a run.
 """
 
 from __future__ import annotations
 
+import uuid
+from contextlib import ExitStack
+
 import pytest
 from insight_stand import Manifest, PersonaSession, v3_path
 
-from .scoring_admin import IC_ROLE, MANAGER_ROLE, scoring_admin
+from .scoring_admin import ScoringAdmin, scoring_admin
 
 pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic")
 
 SCORING = v3_path("/v1/scoring")
-RUNS = v3_path("/v1/scoring/runs")
 
 
 def _person(body: dict, person_id: str) -> dict:
@@ -29,80 +33,78 @@ def _person(body: dict, person_id: str) -> dict:
     return matches[0]
 
 
+def _read(session: PersonaSession, params: dict[str, str] | None = None) -> dict:
+    response = session.client.get(SCORING, params=params)
+    assert response.status_code == 200, response.text[:400]
+    return response.json()
+
+
+@pytest.fixture(scope="module")
+def admin(admin_operator_session: PersonaSession) -> ScoringAdmin:
+    return scoring_admin(admin_operator_session)
+
+
+def _restored(admin: ScoringAdmin) -> ExitStack:
+    restore = ExitStack()
+    restore.callback(admin.call, "recalculate_scores")
+    return restore
+
+
 @pytest.mark.reliability
 def test_an_additional_role_is_on_the_profile_and_no_main_role_is_not_scored(
-    admin_operator_session: PersonaSession,
+    admin: ScoringAdmin,
     lead_session: PersonaSession,
     stand_manifest: Manifest,
 ) -> None:
-    admin = scoring_admin(admin_operator_session)
-    roles = admin.call("list_roles")
-    names = {role["name"] for role in roles["roles"]}
-    assert {"IC", "Manager"} <= names, roles
-
+    manager = admin.role_id("Manager")
     lead = stand_manifest.fixture("dev_lead").uuid
-    admin.call("recalculate_scores")
-    before = lead_session.client.get(SCORING)
-    assert before.status_code == 200, before.text[:400]
-    others = [row["person_id"] for row in before.json()["people"] if row["person_id"] != lead]
-    assert others, before.text[:400]
-    ic = others[0]
-    admin.call("add_person_additional_role", {"person_id": lead, "role_id": MANAGER_ROLE})
-    admin.call("set_person_main_role", {"person_id": ic, "role_id": None})
-    published = admin.call("recalculate_scores")
-    assert published.get("run_id") or published.get("scored") is not None, published
+    cleared = stand_manifest.fixture("development_ic").uuid
 
-    listing = lead_session.client.get(SCORING)
-    assert listing.status_code == 200, listing.text[:400]
-    body = listing.json()
-    assert _person(body, lead)["main_role"]["id"] == IC_ROLE
+    with _restored(admin) as restore:
+        restore.callback(admin.drop_additional_role, lead, manager)
+        admin.call("add_person_additional_role", {"person_id": lead, "role_id": manager})
+        restore.callback(admin.send_back_to_rule, cleared)
+        admin.call("set_person_main_role", {"person_id": cleared, "role_id": None})
+        published = admin.call("recalculate_scores")
+        assert published["run_id"], published
 
-    role_page = lead_session.client.get(SCORING, params={"role": MANAGER_ROLE})
-    assert role_page.status_code == 200, role_page.text[:400]
-    marked = _person(role_page.json(), lead)
-    assert marked["is_additional"] is True, marked
+        listing = _read(lead_session)
+        assert _person(listing, lead)["main_role"]["id"] == admin.role_id("IC")
 
-    detail = lead_session.client.get(SCORING, params={"person": lead})
-    assert detail.status_code == 200, detail.text[:400]
-    additional = detail.json()["additional_roles"]
-    assert any(role["name"] == "Manager" for role in additional), additional
+        marked = _person(_read(lead_session, {"role": manager}), lead)
+        assert marked["is_additional"] is True, marked
 
-    cleared = lead_session.client.get(SCORING, params={"person": ic})
-    assert cleared.status_code == 200, cleared.text[:400]
-    assert cleared.json()["person"]["scored"] is False, cleared.text[:400]
+        additional = _read(lead_session, {"person": lead})["additional_roles"]
+        assert any(role["id"] == manager for role in additional), additional
+
+        profile = _read(lead_session, {"person": cleared})
+        assert profile["person"]["scored"] is False, profile
 
 
 @pytest.mark.reliability
 def test_renaming_a_role_keeps_the_person_and_deleting_it_clears_the_main_role(
-    admin_operator_session: PersonaSession,
+    admin: ScoringAdmin,
     lead_session: PersonaSession,
     stand_manifest: Manifest,
 ) -> None:
-    admin = scoring_admin(admin_operator_session)
-    created = admin.call(
-        "create_role", {"name": f"Example role {stand_manifest.fixture('dev_lead').uuid[:8]}"}
-    )
-    role_id = created["id"]
-    admin.call("recalculate_scores")
-    current = lead_session.client.get(SCORING)
-    assert current.status_code == 200, current.text[:300]
-    lead = stand_manifest.fixture("dev_lead").uuid
-    others = [row["person_id"] for row in current.json()["people"] if row["person_id"] != lead]
-    assert others, current.text[:300]
-    ic = others[0]
-    admin.call("set_person_main_role", {"person_id": ic, "role_id": role_id})
-    new_name = f"Example renamed {stand_manifest.fixture('dev_lead').uuid[:8]}"
-    renamed = admin.call("update_role", {"role_id": role_id, "name": new_name})
-    assert renamed["name"] == new_name
-    admin.call("recalculate_scores")
+    person = stand_manifest.fixture("development_ic").uuid
+    suffix = uuid.uuid4().hex[:8]
 
-    before = lead_session.client.get(SCORING, params={"person": ic})
-    assert before.status_code == 200, before.text[:300]
-    assert before.json()["main_role"]["name"] == new_name, before.text[:300]
+    with _restored(admin) as restore:
+        restore.callback(admin.send_back_to_rule, person)
+        role_id = admin.call("create_role", {"name": f"Example role {suffix}"})["id"]
+        restore.callback(admin.delete_role_if_present, role_id)
+        admin.call("set_person_main_role", {"person_id": person, "role_id": role_id})
+        new_name = f"Example renamed {suffix}"
+        renamed = admin.call("update_role", {"role_id": role_id, "name": new_name})
+        assert renamed["name"] == new_name
+        admin.call("recalculate_scores")
 
-    admin.call("delete_role", {"role_id": role_id})
-    admin.call("recalculate_scores")
-    after = lead_session.client.get(SCORING, params={"person": ic})
-    assert after.status_code == 200, after.text[:300]
-    assert after.json()["person"]["scored"] is False, after.text[:300]
-    assert after.json()["main_role"] is None
+        before = _read(lead_session, {"person": person})
+        assert before["main_role"]["name"] == new_name, before
+
+        admin.call("delete_role", {"role_id": role_id})
+        admin.call("recalculate_scores")
+        after = _read(lead_session, {"person": person})
+        assert after["person"]["scored"] is False, after
+        assert after["main_role"] is None, after
