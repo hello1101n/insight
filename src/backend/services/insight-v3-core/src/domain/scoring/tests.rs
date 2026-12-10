@@ -1165,6 +1165,23 @@ fn a_run_over_the_open_rows_gives_the_rows_of_a_run_over_the_full_history() {
 }
 
 #[test]
+fn before_the_first_run_only_the_full_history_dates_the_row_after_a_closed_main_row() {
+    let on = day(2026, 7, 1);
+    let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
+    let history = [PersonRole {
+        valid_to: Some(day(2026, 3, 1)),
+        ..main_row("cy", Some(MANAGER_ROLE_ID))
+    }];
+    let resolved = [given("cy", Some(IC_ROLE_ID), RoleSource::Default)];
+
+    let over_all = apply_run_resolutions(&history, &resolved, &ic_for_all, on, false);
+    let over_open = apply_run_resolutions(&[], &resolved, &ic_for_all, on, false);
+
+    assert_eq!(open_main(&over_all, "cy")[0].valid_from, Some(on));
+    assert_eq!(open_main(&over_open, "cy")[0].valid_from, None);
+}
+
+#[test]
 fn a_person_new_after_the_first_run_has_no_previous_score() {
     let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
     let existing = [main_row("bea", Some(IC_ROLE_ID))];
