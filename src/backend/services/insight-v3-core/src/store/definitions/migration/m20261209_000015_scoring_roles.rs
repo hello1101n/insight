@@ -20,7 +20,7 @@ impl MigrationName for Migration {
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
-        for step in statements() {
+        for step in statements()? {
             db.execute_unprepared(&step).await?;
         }
         Ok(())
@@ -33,10 +33,10 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn statements() -> Vec<String> {
-    let ic_formula = json_literal(&default_formula());
-    let manager_formula = json_literal(&manager_formula());
-    vec![
+fn statements() -> Result<Vec<String>, DbErr> {
+    let ic_formula = json_literal(&default_formula())?;
+    let manager_formula = json_literal(&manager_formula())?;
+    Ok(vec![
         "CREATE TABLE IF NOT EXISTS scoring_role (
     id CHAR(36) NOT NULL,
     name VARCHAR(80) NOT NULL,
@@ -127,14 +127,13 @@ fn statements() -> Vec<String> {
         ),
         "DROP TABLE IF EXISTS scoring_config_version".to_owned(),
         "DROP TABLE IF EXISTS scoring_run".to_owned(),
-    ]
+    ])
 }
 
-fn json_literal(value: &impl serde::Serialize) -> String {
-    let Ok(encoded) = serde_json::to_string(value) else {
-        return "{}".to_owned();
-    };
-    encoded.replace('\'', "''")
+fn json_literal(value: &impl serde::Serialize) -> Result<String, DbErr> {
+    let encoded = serde_json::to_string(value)
+        .map_err(|error| DbErr::Custom(format!("the seed formula does not encode: {error}")))?;
+    Ok(encoded.replace('\'', "''"))
 }
 
 #[cfg(test)]
@@ -144,7 +143,9 @@ mod tests {
 
     #[test]
     fn the_migration_creates_the_role_tables_and_drops_the_old_ones() {
-        let sql = statements().join("\n");
+        let sql = statements()
+            .unwrap_or_else(|error| panic!("the seed encodes: {error}"))
+            .join("\n");
         for table in [
             "scoring_role",
             "scoring_formula_version",
