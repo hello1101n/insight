@@ -34,6 +34,7 @@ rules:
     resources: [services]
     verbs: [get, list, watch, create]
   # SAFETY: Update, patch, and delete apply only to these Services.
+  # Keep a removed Service name until one upgrade deletes it.
   - apiGroups: [""]
     resources: [services]
     resourceNames:

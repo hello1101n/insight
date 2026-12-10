@@ -10,7 +10,7 @@ RBAC = CHART.parents[1] / "deploy/gitops/environments/test-stand/ci-deployer-rba
 WRITE_VERBS = {"update", "patch", "delete"}
 
 
-def test_ci_deployer_writes_only_the_services_the_chart_renders() -> None:
+def test_ci_deployer_can_write_every_rendered_service() -> None:
     subprocess.run(["helm", "dependency", "build", str(CHART), "--skip-refresh"], check=True, capture_output=True)
     result = subprocess.run(
         [
@@ -49,6 +49,7 @@ def test_ci_deployer_writes_only_the_services_the_chart_renders() -> None:
     assert len(open_rules) == 1, open_rules
     assert set(named[0]["verbs"]) == WRITE_VERBS
     assert set(named[0]["resources"]) == {"services"}
-    assert sorted(named[0]["resourceNames"]) == rendered, rendered
+    missing = sorted(set(rendered) - set(named[0]["resourceNames"]))
+    assert not missing, f"should name every rendered Service: {missing}"
     assert set(open_rules[0]["verbs"]) == {"get", "list", "watch", "create"}
     assert not WRITE_VERBS & set(open_rules[0]["verbs"])

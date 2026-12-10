@@ -165,6 +165,10 @@ The token can patch the selector of each named chart Service.
 The KSV-0056 waiver hides this check for this file.
 This Service write risk is accepted for the test cluster.
 
+Keep a removed Service name in the write rule for one release.
+Helm deletes that Service on the next upgrade.
+Remove the name after that upgrade.
+
 **Must be `yes`** — the deploy and seed stages genuinely need these:
 
 | Check | Why the deploy needs it |
