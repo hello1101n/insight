@@ -1,5 +1,3 @@
-"""A preset ledger is empty on this stack, so a matching row means the ClickHouse query ran."""
-
 from __future__ import annotations
 
 import json
