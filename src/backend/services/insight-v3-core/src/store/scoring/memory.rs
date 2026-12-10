@@ -207,8 +207,8 @@ impl ScoringStore for MemoryScoring {
             .set_main(person_id, role_id, on, run_published)
     }
 
-    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError> {
-        self.lock().catalog.clear_main(person_id, on)
+    async fn clear_main(&self, person_id: &str) -> Result<bool, StoreError> {
+        self.lock().catalog.clear_main(person_id)
     }
 
     async fn add_additional(

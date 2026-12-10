@@ -3903,11 +3903,97 @@ mod tests {
         a_role_deleted_while_the_run_waits(state()).await;
     }
 
+    async fn a_pinned_rule_role_sent_back_to_the_rule(state: AppState) {
+        use crate::domain::scoring::roles::RoleSource;
+
+        let person = Uuid::now_v7().to_string();
+        let state = Arc::new(state.with_preset_scores(readings_of(&[&person])));
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let scoring = state.scoring();
+        let chosen = scoring
+            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let formula = serde_json::to_value(crate::domain::scoring::default_formula())
+            .unwrap_or_else(|error| panic!("the formula encodes: {error}"));
+        scoring
+            .insert_config(
+                chosen.id,
+                crate::domain::scoring::IC_FORMULA_ID,
+                &formula,
+                "admin",
+                None,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the formula is saved: {error}"));
+        let mut rule = scoring
+            .rule()
+            .await
+            .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+        rule.default_role_id = Some(chosen.id);
+        scoring
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+
+        scoring
+            .set_main(&person, Some(chosen.id), day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the admin pin is saved: {error}"));
+        let rows = scoring
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let Some(pinned) = crate::domain::scoring::publish::open_main(&rows, &person).cloned()
+        else {
+            panic!("the pin opens a main row: {rows:?}");
+        };
+        let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(first.is_ok(), "{first:?}");
+
+        let cleared = scoring.clear_main(&person).await;
+        assert!(matches!(cleared, Ok(true)), "{cleared:?}");
+
+        let (status, between) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={person}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{between}");
+        assert_eq!(between["person"]["scored"], true, "{between}");
+
+        let next = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-04")).await;
+        assert!(next.is_ok(), "{next:?}");
+
+        let rows = scoring
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open = crate::domain::scoring::publish::open_main(&rows, &person);
+        assert_eq!(
+            open.map(|row| (row.id, row.valid_from, row.source)),
+            Some((pinned.id, pinned.valid_from, RoleSource::Default)),
+            "{rows:?}"
+        );
+
+        let (status, after) = send(app, "GET", &format!("/v1/scoring?person={person}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{after}");
+        assert!(!after["person"]["change"].is_null(), "{after}");
+    }
+
+    #[tokio::test]
+    async fn sending_an_admin_pin_back_to_the_rule_keeps_the_row_and_the_previous_score() {
+        a_pinned_rule_role_sent_back_to_the_rule(state()).await;
+    }
+
     mod mariadb {
         use std::sync::Arc;
 
         use super::{
-            a_role_deleted_while_the_run_waits, an_admin_change_while_the_run_waits, state,
+            a_pinned_rule_role_sent_back_to_the_rule, a_role_deleted_while_the_run_waits,
+            an_admin_change_while_the_run_waits, state,
         };
         use crate::api::AppState;
         use crate::store::scoring::MariaScoring;
@@ -3936,6 +4022,16 @@ mod tests {
             let _turn = crate::live_mariadb::TURN.lock().await;
 
             a_role_deleted_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn sending_an_admin_pin_back_to_the_rule_keeps_the_row_and_the_previous_score() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_pinned_rule_role_sent_back_to_the_rule(state).await;
         }
     }
 

@@ -103,7 +103,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         role_id: Option<uuid::Uuid>,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
-    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError>;
+    async fn clear_main(&self, person_id: &str) -> Result<bool, StoreError>;
     async fn add_additional(
         &self,
         person_id: &str,

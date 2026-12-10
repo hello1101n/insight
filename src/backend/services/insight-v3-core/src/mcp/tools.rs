@@ -1580,7 +1580,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "clear_person_main_role",
-        description = "Sends one person back to the main role rule. It closes the open administrator main row, so the next scoring run applies the rule again. If the open main row is not an administrator row, nothing changes and the answer says so. Only an administrator can call this."
+        description = "Sends one person back to the main role rule. The open administrator main row stays open with its role and start date, and its source changes to rule. The next scoring run applies the rule: the same role keeps the row, and another role closes it and opens a new row. If the open main row is not an administrator row, nothing changes and the answer says so. Only an administrator can call this."
     )]
     async fn clear_person_main_role(
         &self,
@@ -1590,8 +1590,7 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        let on = chrono::Utc::now().date_naive();
-        match self.state.scoring().clear_main(&body.person_id, on).await {
+        match self.state.scoring().clear_main(&body.person_id).await {
             Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
             Ok(false) => CallToolResult::structured(json!({
                 "cleared": false,

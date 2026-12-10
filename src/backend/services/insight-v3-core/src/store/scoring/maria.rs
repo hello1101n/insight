@@ -286,9 +286,8 @@ impl ScoringStore for MariaScoring {
         .await
     }
 
-    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError> {
-        self.mutate(|catalog| catalog.clear_main(person_id, on))
-            .await
+    async fn clear_main(&self, person_id: &str) -> Result<bool, StoreError> {
+        self.mutate(|catalog| catalog.clear_main(person_id)).await
     }
 
     async fn add_additional(

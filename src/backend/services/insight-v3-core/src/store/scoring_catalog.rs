@@ -131,11 +131,7 @@ impl Catalog {
         Ok(())
     }
 
-    pub(crate) fn clear_main(
-        &mut self,
-        person_id: &str,
-        on: NaiveDate,
-    ) -> Result<bool, StoreError> {
+    pub(crate) fn clear_main(&mut self, person_id: &str) -> Result<bool, StoreError> {
         let person_id = person_id.trim();
         if person_id.is_empty() {
             return Err(StoreError::Invalid);
@@ -148,7 +144,7 @@ impl Catalog {
         }) else {
             return Ok(false);
         };
-        row.valid_to = Some(on);
+        row.source = RoleSource::Rule;
         Ok(true)
     }
 
