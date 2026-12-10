@@ -1,0 +1,254 @@
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use super::{ConfigMeta, ScoringStore, StoreError, StoredConfig, StoredRun};
+
+#[derive(Debug, Default)]
+pub(super) struct MemoryState {
+    configs: Vec<StoredConfig>,
+    pub(super) runs: Vec<StoredRun>,
+    catalog: crate::store::scoring_catalog::Catalog,
+}
+
+#[derive(Debug)]
+pub(crate) struct MemoryScoring {
+    state: Mutex<MemoryState>,
+    runs_kept: u64,
+}
+
+impl Default for MemoryScoring {
+    fn default() -> Self {
+        Self::keeping(crate::domain::scoring::DEFAULT_RUNS_KEPT)
+    }
+}
+
+impl MemoryScoring {
+    pub(crate) fn keeping(runs_kept: u64) -> Self {
+        Self {
+            state: Mutex::default(),
+            runs_kept,
+        }
+    }
+
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[async_trait]
+impl ScoringStore for MemoryScoring {
+    async fn insert_config(
+        &self,
+        role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
+        document: &Value,
+        by: &str,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError> {
+        let mut state = self.lock();
+        let current = state
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id)
+            .map(|config| config.version)
+            .max()
+            .unwrap_or(0);
+        if let Some(expected) = expected
+            && expected != current
+        {
+            return Err(StoreError::Conflict);
+        }
+        let version = current.saturating_add(1);
+        let link = crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id));
+        let differs = state
+            .catalog
+            .roles
+            .iter()
+            .any(|role| role.id == role_id && role.formula_id != Some(formula_id));
+        if differs {
+            state.catalog.update_role(role_id, None, &link)?;
+        }
+        state.configs.push(StoredConfig {
+            role_id,
+            version,
+            document: document.clone(),
+            created_by: by.to_owned(),
+            created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
+        });
+        Ok(version)
+    }
+
+    async fn config(
+        &self,
+        role_id: uuid::Uuid,
+        version: u64,
+    ) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .find(|config| config.role_id == role_id && config.version == version)
+            .cloned())
+    }
+
+    async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id)
+            .max_by_key(|config| config.version)
+            .cloned())
+    }
+
+    async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
+        let mut listed: Vec<ConfigMeta> = self
+            .lock()
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id)
+            .map(|config| ConfigMeta {
+                version: config.version,
+                created_by: config.created_by.clone(),
+                created_at: config.created_at,
+            })
+            .collect();
+        listed.reverse();
+        Ok(listed)
+    }
+
+    async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        state.runs.push(StoredRun {
+            id: id.to_owned(),
+            document: document.clone(),
+            created_by: by.to_owned(),
+            created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
+        });
+
+        let kept = usize::try_from(self.runs_kept).unwrap_or(usize::MAX);
+        let excess = state.runs.len().saturating_sub(kept);
+        state.runs.drain(..excess);
+        Ok(())
+    }
+
+    async fn latest_run(&self) -> Result<Option<StoredRun>, StoreError> {
+        Ok(self.lock().runs.last().cloned())
+    }
+
+    async fn has_run(&self) -> Result<bool, StoreError> {
+        Ok(!self.lock().runs.is_empty())
+    }
+
+    async fn delete_role(
+        &self,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.delete_role(role_id, on)
+    }
+
+    async fn list_roles(
+        &self,
+    ) -> Result<Vec<crate::store::scoring_catalog::RoleRecord>, StoreError> {
+        Ok(self.lock().catalog.roles.clone())
+    }
+
+    async fn create_role(
+        &self,
+        name: &str,
+        formula_id: Option<uuid::Uuid>,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.lock().catalog.create_role(name, formula_id)
+    }
+
+    async fn update_role(
+        &self,
+        id: uuid::Uuid,
+        name: Option<&str>,
+        formula: crate::store::scoring_catalog::FormulaLink,
+    ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        self.lock().catalog.update_role(id, name, &formula)
+    }
+
+    async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
+        Ok(self.lock().catalog.rule.clone())
+    }
+
+    async fn save_rule(
+        &self,
+        rule: &crate::domain::scoring::roles::MainRoleRule,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.rule = rule.clone();
+        Ok(())
+    }
+
+    async fn assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        Ok(self.lock().catalog.assignments.clone())
+    }
+
+    async fn set_main(
+        &self,
+        person_id: &str,
+        role_id: Option<uuid::Uuid>,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        let run_published = !state.runs.is_empty();
+
+        state
+            .catalog
+            .set_main(person_id, role_id, on, run_published)
+    }
+
+    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError> {
+        self.lock().catalog.clear_main(person_id, on)
+    }
+
+    async fn add_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.add_additional(person_id, role_id, on)
+    }
+
+    async fn remove_additional(
+        &self,
+        person_id: &str,
+        role_id: uuid::Uuid,
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .catalog
+            .remove_additional(person_id, role_id, on)
+    }
+
+    #[cfg(test)]
+    async fn save_assignments(
+        &self,
+        rows: Vec<crate::domain::scoring::roles::PersonRole>,
+    ) -> Result<(), StoreError> {
+        self.lock().catalog.save_assignments(rows);
+        Ok(())
+    }
+
+    async fn apply_resolutions(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        let run_published = !state.runs.is_empty();
+
+        state.catalog.apply_resolutions(resolved, on, run_published);
+        Ok(())
+    }
+}
