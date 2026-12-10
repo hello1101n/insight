@@ -7032,7 +7032,7 @@
                 }
               }
             },
-            "description": "The latest run: a list, or one person's score when `person` is set"
+            "description": "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null"
           },
           "401": {
             "content": {
@@ -7082,6 +7082,17 @@
     "/v1/scoring/config": {
       "get": {
         "operationId": "insight_v3_core.scoring.config",
+        "parameters": [
+          {
+            "description": "One role id. Omit it for the individual contributor role.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7092,6 +7103,16 @@
               }
             },
             "description": "The config and its version"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -7129,6 +7150,26 @@
       },
       "put": {
         "operationId": "insight_v3_core.scoring.config.put",
+        "parameters": [
+          {
+            "description": "One role id. Omit it to save for the individual contributor role.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the caller read last. The save is refused when a newer one exists.",
+            "in": "query",
+            "name": "expected_version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7204,7 +7245,7 @@
             "description": "The person id.",
             "in": "query",
             "name": "person",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -7213,7 +7254,7 @@
             "description": "The metric id in the formula.",
             "in": "query",
             "name": "metric",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -7264,7 +7305,7 @@
                 }
               }
             },
-            "description": "The count and one page of reference, title and date"
+            "description": "The count and one page of reference, title and date. `count_capped` is true when the read stopped at the 10,000-row cap. Then `count` is a lower bound, also when `q` is set. A cursor that does not fit the request answers 400 with field `cursor`"
           },
           "400": {
             "content": {

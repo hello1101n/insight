@@ -173,7 +173,7 @@ pub(crate) fn register_routes(
         )
         .json_response(
             StatusCode::OK,
-            "The latest run: a list, or one person's score when `person` is set",
+            "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
         )
         .error_401(openapi)
         .error_403(openapi)
@@ -188,7 +188,12 @@ pub(crate) fn register_routes(
         .summary("Read the latest scoring config, or the built-in default when none is saved")
         .authenticated_by_handler()
         .exposed()
+        .param(
+            ParamSpec::query("role")
+                .description("One role id. Omit it for the individual contributor role."),
+        )
         .json_response(StatusCode::OK, "The config and its version")
+        .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_500(openapi)
@@ -201,6 +206,13 @@ pub(crate) fn register_routes(
         .summary("Save a new scoring config version. Older versions stay as they were")
         .authenticated_by_handler()
         .exposed()
+        .param(
+            ParamSpec::query("role")
+                .description("One role id. Omit it to save for the individual contributor role."),
+        )
+        .param(ParamSpec::query("expected_version").description(
+            "The version the caller read last. The save is refused when a newer one exists.",
+        ))
         .json_request::<Formula>(openapi, "The scoring formula")
         .json_response(StatusCode::OK, "The new version number")
         .error_400(openapi)
@@ -236,8 +248,15 @@ pub(crate) fn register_routes(
         .summary("Read one page of the records behind one metric of one person")
         .authenticated_by_handler()
         .exposed()
-        .param(ParamSpec::query("person").description("The person id."))
-        .param(ParamSpec::query("metric").description("The metric id in the formula."))
+        .param(ParamSpec::query("person")
+                .required(true)
+                .description("The person id."),
+        )
+        .param(
+            ParamSpec::query("metric")
+                .required(true)
+                .description("The metric id in the formula."),
+        )
         .param(
             ParamSpec::query("role")
                 .description("The role whose formula holds the metric. Omit it for the main role."),
@@ -247,7 +266,7 @@ pub(crate) fn register_routes(
         .param(ParamSpec::query("cursor").description("The cursor from the previous page."))
         .json_response(
             StatusCode::OK,
-            "The count and one page of reference, title and date",
+            "The count and one page of reference, title and date. `count_capped` is true when the read stopped at the 10,000-row cap. Then `count` is a lower bound, also when `q` is set. A cursor that does not fit the request answers 400 with field `cursor`",
         )
         .error_400(openapi)
         .error_401(openapi)
