@@ -4,6 +4,8 @@ mod maria;
 mod memory;
 
 #[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod write_tests;
@@ -132,8 +134,20 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         &self,
         rule: &crate::domain::scoring::roles::MainRoleRule,
     ) -> Result<(), StoreError>;
+    #[cfg(test)]
     async fn assignments(
         &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
+    async fn open_assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
+    async fn open_assignments_of(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
+    async fn person_assignments(
+        &self,
+        person_id: &str,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError>;
     async fn set_main(
         &self,

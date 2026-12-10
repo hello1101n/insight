@@ -1104,6 +1104,67 @@ fn a_run_over_several_people_changes_only_the_rows_its_rule_gives() {
 }
 
 #[test]
+fn a_run_over_the_open_rows_gives_the_rows_of_a_run_over_the_full_history() {
+    let on = day(2026, 7, 1);
+    let lead_or_ic = rule(
+        Some("job_title"),
+        vec![case("lead", MANAGER_ROLE_ID)],
+        Some(IC_ROLE_ID),
+    );
+    let closed = |row: PersonRole| PersonRole {
+        valid_to: Some(day(2026, 3, 1)),
+        ..row
+    };
+    let admin_history = vec![
+        closed(main_row("ada", Some(MANAGER_ROLE_ID))),
+        main_row("ada", Some(IC_ROLE_ID)),
+        closed(additional_row("ada", MANAGER_ROLE_ID)),
+        closed(main_row("bea", Some(IC_ROLE_ID))),
+        main_row("bea", Some(MANAGER_ROLE_ID)),
+        additional_row("bea", IC_ROLE_ID),
+    ];
+    let resolved = [
+        given("ada", Some(MANAGER_ROLE_ID), RoleSource::Rule),
+        given("bea", Some(IC_ROLE_ID), RoleSource::Default),
+        given("cy", Some(IC_ROLE_ID), RoleSource::Default),
+        given("dee", Some(IC_ROLE_ID), RoleSource::Default),
+    ];
+
+    for run_published in [false, true] {
+        let mut history = admin_history.clone();
+        if run_published {
+            history.push(closed(main_row("cy", Some(MANAGER_ROLE_ID))));
+        }
+        let closed_before: HashSet<Uuid> = history
+            .iter()
+            .filter(|row| row.valid_to.is_some())
+            .map(|row| row.id)
+            .collect();
+        let open: Vec<PersonRole> = history
+            .iter()
+            .filter(|row| row.valid_to.is_none())
+            .cloned()
+            .collect();
+        let lines = |rows: &[PersonRole]| -> Vec<String> {
+            rows.iter()
+                .filter(|row| !closed_before.contains(&row.id))
+                .map(row_line)
+                .collect()
+        };
+
+        let over_all = apply_run_resolutions(&history, &resolved, &lead_or_ic, on, run_published);
+        let over_open = apply_run_resolutions(&open, &resolved, &lead_or_ic, on, run_published);
+
+        assert_eq!(
+            lines(&over_open),
+            lines(&over_all),
+            "run_published: {run_published}"
+        );
+        assert_eq!(lines(&over_open).len(), 7, "{:?}", lines(&over_open));
+    }
+}
+
+#[test]
 fn a_person_new_after_the_first_run_has_no_previous_score() {
     let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
     let existing = [main_row("bea", Some(IC_ROLE_ID))];

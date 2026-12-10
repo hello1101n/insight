@@ -459,7 +459,7 @@ async fn read_run(
         .map_err(|error| store_error(&error))?;
     let existing = state
         .scoring()
-        .assignments()
+        .open_assignments()
         .await
         .map_err(|error| store_error(&error))?;
     let run_published = state
@@ -780,8 +780,10 @@ async fn read_scores(
     let (document, prepared) = published_run(&state).await?;
     let selected = optional_role(query.role.as_deref())?;
 
-    let view = score_view(&state, &headers, document, prepared).await?;
-    let person = shown_person(query.person.as_deref(), &view)?;
+    let asked = query.person.as_deref().map(asked_person).transpose()?;
+
+    let view = score_view(&state, &headers, document, prepared, asked.as_ref()).await?;
+    let person = shown_person(asked.as_ref(), &view)?;
     let choice = select_report(
         &view.viewed,
         &view.assignments,
@@ -823,9 +825,10 @@ async fn score_view(
     headers: &HeaderMap,
     document: Value,
     prepared: PreparedRun,
+    person: Option<&PersonId>,
 ) -> Result<ScoreView, CanonicalError> {
     let has_reports = caller_reports(state, headers, &prepared).await?;
-    let (assignments, catalog) = roles_now(state).await?;
+    let (assignments, catalog) = roles_now(state, person).await?;
     let live = live_role_ids(&catalog, &prepared);
 
     let roster_ids: Vec<String> = prepared
@@ -853,12 +856,16 @@ async fn score_view(
     })
 }
 
-async fn roles_now(state: &AppState) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
-    let assignments = state
-        .scoring()
-        .assignments()
-        .await
-        .map_err(|error| store_error(&error))?;
+async fn roles_now(
+    state: &AppState,
+    person: Option<&PersonId>,
+) -> Result<(Vec<PersonRole>, Vec<RoleRecord>), CanonicalError> {
+    let scoring = state.scoring();
+    let assignments = match person {
+        Some(person) => scoring.open_assignments_of(&person.to_string()).await,
+        None => scoring.open_assignments().await,
+    }
+    .map_err(|error| store_error(&error))?;
     let catalog = state
         .scoring()
         .list_roles()
@@ -868,12 +875,14 @@ async fn roles_now(state: &AppState) -> Result<(Vec<PersonRole>, Vec<RoleRecord>
     Ok((assignments, catalog))
 }
 
-fn shown_person(raw: Option<&str>, view: &ScoreView) -> Result<Option<String>, CanonicalError> {
-    let Some(raw) = raw else {
+fn shown_person(
+    person: Option<&PersonId>,
+    view: &ScoreView,
+) -> Result<Option<String>, CanonicalError> {
+    let Some(person) = person else {
         return Ok(None);
     };
-    let person = asked_person(raw)?;
-    require_visible(&person, &view.visible, &view.prepared.roster)?;
+    require_visible(person, &view.visible, &view.prepared.roster)?;
 
     Ok(Some(person.to_string()))
 }
@@ -947,11 +956,13 @@ fn no_main_role_with_a_score() -> CanonicalError {
 async fn records_target(
     state: &AppState,
     prepared: PreparedRun,
-    person: &str,
+    person: &PersonId,
     selected: Option<Uuid>,
     metric: &str,
 ) -> Result<RecordsTarget, CanonicalError> {
-    let (assignments, catalog) = roles_now(state).await?;
+    let (assignments, catalog) = roles_now(state, Some(person)).await?;
+    let person = person.to_string();
+    let person = person.as_str();
     let live = live_role_ids(&catalog, &prepared);
     let (from, to) = (prepared.from, prepared.to);
     let reports: Vec<(Uuid, Report)> = prepared
@@ -1010,7 +1021,7 @@ async fn read_metric_records(
     let visible = visible_people(&state, &headers, std::slice::from_ref(&person_id)).await?;
     require_visible(&person, &visible, &prepared.roster)?;
 
-    let target = records_target(&state, prepared, &person_id, selected, &query.metric).await?;
+    let target = records_target(&state, prepared, &person, selected, &query.metric).await?;
     let loaded = load_records(&state, &headers, &target, &person, &query.metric).await?;
     let page = crate::domain::scoring::records::page_records(
         &loaded.records,
@@ -4028,6 +4039,50 @@ mod tests {
         assert_eq!(open, Some((Some(chosen.id), RoleSource::Admin)), "{held:?}");
     }
 
+    async fn a_run_after_a_main_role_change(state: AppState) {
+        let today = day("2026-12-03");
+        let person = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&person]));
+        let scoring = state.scoring();
+        let mut roles = Vec::new();
+        for _ in 0..2 {
+            let role = scoring
+                .create_role(&crate::live_mariadb::unique("Role"))
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            roles.push(role.id);
+        }
+        for (role, on) in roles.iter().zip([day("2026-11-01"), day("2026-11-02")]) {
+            scoring
+                .set_main(&person, Some(*role), on)
+                .await
+                .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
+        }
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        let published = super::publish_run(&state, inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let run = latest_run(&state).await;
+        let held: Vec<&Value> = run.document["assignments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["person_id"] == person.as_str())
+            .collect();
+        assert_eq!(held.len(), 1, "should keep only the open row: {held:?}");
+        assert!(held[0]["valid_to"].is_null(), "{held:?}");
+        assert_eq!(held[0]["role_id"], roles[1].to_string(), "{held:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_document_keeps_no_row_closed_before_the_run() {
+        a_run_after_a_main_role_change(state()).await;
+    }
+
     async fn a_role_deleted_while_the_run_waits(state: AppState) {
         let today = day("2026-12-03");
         let holder = Uuid::now_v7().to_string();
@@ -4188,7 +4243,8 @@ mod tests {
         use super::{
             a_formula_id_in_another_spelling_links_the_saved_formula,
             a_pinned_rule_role_sent_back_to_the_rule, a_role_deleted_while_the_run_waits,
-            an_admin_change_while_the_run_waits, day, readings_of, state,
+            a_run_after_a_main_role_change, an_admin_change_while_the_run_waits, day, readings_of,
+            state,
         };
         use crate::api::AppState;
         use crate::domain::access::{Caller, PersonId};
@@ -4228,6 +4284,16 @@ mod tests {
             let _turn = crate::live_mariadb::TURN.lock().await;
 
             a_formula_id_in_another_spelling_links_the_saved_formula(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_document_keeps_no_row_closed_before_the_run() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_run_after_a_main_role_change(state).await;
         }
 
         #[tokio::test]

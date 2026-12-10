@@ -1554,7 +1554,7 @@ impl CustomSurfaces {
         };
         let person_id = person.to_string();
         let (rows, roles) = match tokio::try_join!(
-            self.state.scoring().assignments(),
+            self.state.scoring().person_assignments(&person_id),
             self.state.scoring().list_roles()
         ) {
             Ok(read) => read,
@@ -1562,7 +1562,6 @@ impl CustomSurfaces {
         };
         let rows = rows
             .iter()
-            .filter(|row| row.person_id == person_id)
             .map(|row| {
                 let name = row
                     .role_id

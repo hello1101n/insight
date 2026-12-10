@@ -214,7 +214,7 @@ impl ScoringStore for MariaScoring {
     ) -> Result<(), StoreError> {
         let transaction = self.begin_write().await?;
 
-        change_catalog(&transaction, Assignments::All, |catalog, run_published| {
+        change_catalog(&transaction, Assignments::Open, |catalog, run_published| {
             catalog.apply_resolutions(resolved, on, run_published);
             Ok(())
         })
@@ -246,8 +246,10 @@ impl ScoringStore for MariaScoring {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        self.mutate(Assignments::All, |catalog| catalog.delete_role(role_id, on))
-            .await
+        self.mutate(Assignments::Open, |catalog| {
+            catalog.delete_role(role_id, on)
+        })
+        .await
     }
 
     async fn list_roles(
@@ -300,10 +302,31 @@ impl ScoringStore for MariaScoring {
         .await
     }
 
+    #[cfg(test)]
     async fn assignments(
         &self,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
         Ok(load_catalog(&self.db, Assignments::All).await?.assignments)
+    }
+
+    async fn open_assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        read_assignments(&self.db, Assignments::Open).await
+    }
+
+    async fn open_assignments_of(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        read_assignments(&self.db, Assignments::OpenOf(person_id.trim())).await
+    }
+
+    async fn person_assignments(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        read_assignments(&self.db, Assignments::Of(person_id.trim())).await
     }
 
     async fn set_main(
@@ -368,7 +391,7 @@ impl ScoringStore for MariaScoring {
         resolved: &[crate::domain::scoring::roles::ResolvedMain],
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError> {
-        self.mutate_with_runs(Assignments::All, |catalog, run_published| {
+        self.mutate_with_runs(Assignments::Open, |catalog, run_published| {
             catalog.apply_resolutions(resolved, on, run_published);
             Ok(())
         })
@@ -380,6 +403,9 @@ impl ScoringStore for MariaScoring {
 enum Assignments<'a> {
     None,
     Of(&'a str),
+    Open,
+    OpenOf(&'a str),
+    #[cfg(test)]
     All,
 }
 
@@ -585,6 +611,16 @@ async fn load_assignments(
             format!("{SELECT_ASSIGNMENTS} WHERE person_id = ? ORDER BY id"),
             [person_id.into()],
         ),
+        Assignments::Open => Statement::from_string(
+            DatabaseBackend::MySql,
+            format!("{SELECT_ASSIGNMENTS} WHERE valid_to IS NULL ORDER BY id"),
+        ),
+        Assignments::OpenOf(person_id) => Statement::from_sql_and_values(
+            DatabaseBackend::MySql,
+            format!("{SELECT_ASSIGNMENTS} WHERE person_id = ? AND valid_to IS NULL ORDER BY id"),
+            [person_id.into()],
+        ),
+        #[cfg(test)]
         Assignments::All => Statement::from_string(
             DatabaseBackend::MySql,
             format!("{SELECT_ASSIGNMENTS} ORDER BY id"),
@@ -595,6 +631,17 @@ async fn load_assignments(
         .all(conn)
         .await
         .map_err(failed)
+}
+
+async fn read_assignments(
+    conn: &impl ConnectionTrait,
+    scope: Assignments<'_>,
+) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+    load_assignments(conn, scope)
+        .await?
+        .into_iter()
+        .map(assignment_of)
+        .collect()
 }
 
 pub(super) fn catalog_of(

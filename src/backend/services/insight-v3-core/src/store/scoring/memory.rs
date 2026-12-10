@@ -70,6 +70,19 @@ impl MemoryScoring {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    fn rows(
+        &self,
+        wanted: impl Fn(&crate::domain::scoring::roles::PersonRole) -> bool,
+    ) -> Vec<crate::domain::scoring::roles::PersonRole> {
+        self.lock()
+            .catalog
+            .assignments
+            .iter()
+            .filter(|row| wanted(row))
+            .cloned()
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -255,10 +268,35 @@ impl ScoringStore for MemoryScoring {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn assignments(
         &self,
     ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
         Ok(self.lock().catalog.assignments.clone())
+    }
+
+    async fn open_assignments(
+        &self,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        Ok(self.rows(|row| row.valid_to.is_none()))
+    }
+
+    async fn open_assignments_of(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        let person_id = person_id.trim();
+
+        Ok(self.rows(|row| row.person_id == person_id && row.valid_to.is_none()))
+    }
+
+    async fn person_assignments(
+        &self,
+        person_id: &str,
+    ) -> Result<Vec<crate::domain::scoring::roles::PersonRole>, StoreError> {
+        let person_id = person_id.trim();
+
+        Ok(self.rows(|row| row.person_id == person_id))
     }
 
     async fn set_main(
