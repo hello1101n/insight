@@ -59,17 +59,10 @@ pub(super) async fn read_metric_records(
     headers: HeaderMap,
     Query(query): Query<RecordsQuery>,
 ) -> Result<Response, CanonicalError> {
-    let _caller = caller(&state, &headers).await?;
-    let (_, prepared) = published_run(&state).await?;
-    let person = asked_person(&query.person)?;
+    let (person, target) = visible_target(&state, &headers, &query).await?;
     let person_id = person.to_string();
-    let selected = optional_role(query.role.as_deref())?;
     let search = Search::parse(query.q.as_deref())
         .map_err(|error| ScoringApiError::invalid_field("q", error.to_string()))?;
-    let visible = visible_people(&state, &headers, std::slice::from_ref(&person_id)).await?;
-    require_visible(&person, &visible, &prepared.roster)?;
-
-    let target = records_target(&state, prepared, &person, selected, &query.metric).await?;
     let asked = RecordQuery {
         person: &person_id,
         metric: &query.metric,
@@ -89,11 +82,27 @@ pub(super) async fn read_metric_records(
             .unwrap_or(DEFAULT_PAGE_ROWS)
             .clamp(1, MAX_PAGE_ROWS),
     };
-    let page = source_page(&state, &headers, &target, &read).await?;
 
+    let page = source_page(&state, &headers, &target, &read).await?;
     let next_cursor = asked.next_cursor(page.next_cursor);
 
     Ok(Json(records_body(&page.records, next_cursor.as_deref())).into_response())
+}
+
+async fn visible_target(
+    state: &AppState,
+    headers: &HeaderMap,
+    query: &RecordsQuery,
+) -> Result<(PersonId, RecordsTarget), CanonicalError> {
+    let _caller = caller(state, headers).await?;
+    let (_, prepared) = published_run(state).await?;
+    let person = asked_person(&query.person)?;
+    let selected = optional_role(query.role.as_deref())?;
+    let visible = visible_people(state, headers, std::slice::from_ref(&person.to_string())).await?;
+    require_visible(&person, &visible, &prepared.roster)?;
+    let target = records_target(state, prepared, &person, selected, &query.metric).await?;
+
+    Ok((person, target))
 }
 
 fn records_body(records: &[ScoreRecord], next_cursor: Option<&str>) -> Value {
@@ -234,16 +243,7 @@ async fn personal_page(
         .into_iter()
         .next()
         .ok_or_else(not_in_formula)?;
-    let asked = Records {
-        person: *read.person,
-        window: score_window(
-            &target.from.format("%Y-%m-%d").to_string(),
-            &target.to.format("%Y-%m-%d").to_string(),
-        )?,
-        search: read.search.text().map(str::to_owned),
-        cursor: read.cursor.clone(),
-        limit: read.limit,
-    };
+    let asked = personal_request(target, read)?;
 
     let page = state
         .drilldowns()
@@ -258,6 +258,22 @@ async fn personal_page(
             .filter_map(|row| from_fields(&row.values))
             .collect(),
         next_cursor: page.next_cursor,
+    })
+}
+
+fn personal_request(
+    target: &RecordsTarget,
+    read: &PageRead<'_>,
+) -> Result<Records, CanonicalError> {
+    Ok(Records {
+        person: *read.person,
+        window: score_window(
+            &target.from.format("%Y-%m-%d").to_string(),
+            &target.to.format("%Y-%m-%d").to_string(),
+        )?,
+        search: read.search.text().map(str::to_owned),
+        cursor: read.cursor.clone(),
+        limit: read.limit,
     })
 }
 
@@ -280,5 +296,53 @@ fn personal_page_error(error: &DrilldownError) -> CanonicalError {
             );
             ScoringApiError::internal()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .unwrap_or_else(|error| panic!("`{text}` is a day: {error}"))
+    }
+
+    #[test]
+    fn a_personal_records_page_asks_for_the_search_the_cursor_and_the_run_window() {
+        let person = PersonId::parse("00000000-0000-4000-8000-000000000001")
+            .unwrap_or_else(|| panic!("the id parses"));
+        let search =
+            Search::parse(Some(" First ")).unwrap_or_else(|error| panic!("it parses: {error}"));
+        let target = RecordsTarget {
+            role: Uuid::nil(),
+            source: MetricSource::Personal {
+                metric_id: "lines_merged".to_owned(),
+            },
+            from: day("2026-09-01"),
+            to: day("2026-09-08"),
+        };
+        let read = PageRead {
+            person: &person,
+            search: &search,
+            cursor: Some("after-1".to_owned()),
+            limit: 25,
+        };
+
+        let asked =
+            personal_request(&target, &read).unwrap_or_else(|error| panic!("it builds: {error:?}"));
+
+        assert_eq!(asked.person, person);
+        assert_eq!(asked.search.as_deref(), Some("First"));
+        assert_eq!(asked.cursor.as_deref(), Some("after-1"));
+        assert_eq!(asked.limit, 25);
+        assert_eq!(
+            asked.window,
+            score_window("2026-09-01", "2026-09-08")
+                .unwrap_or_else(|error| panic!("the window resolves: {error:?}"))
+        );
     }
 }
