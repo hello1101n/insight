@@ -2692,6 +2692,19 @@ async fn every_personal_tool_refuses_a_call_without_a_caller() {
     }
 }
 
+#[tokio::test]
+async fn recalculating_scores_without_an_administrator_is_refused_and_stores_no_run() {
+    let surfaces = surfaces();
+
+    let refused = surfaces
+        .recalculate_scores(parts(None), Parameters(super::NoWindow {}))
+        .await;
+
+    assert_refused(&refused, "only an administrator");
+    let stored = surfaces.state().scoring().has_run().await;
+    assert!(matches!(stored, Ok(false)), "{stored:?}");
+}
+
 #[test]
 fn a_config_save_keeps_expected_version_beside_the_config() {
     let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
