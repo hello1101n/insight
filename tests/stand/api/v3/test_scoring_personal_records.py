@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import ExitStack
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -20,8 +21,6 @@ CONFIG = v3_path("/v1/scoring/config")
 RUNS = v3_path("/v1/scoring/runs")
 RECORDS = v3_path("/v1/scoring/records")
 NOTE = "Example lines row"
-WHEN = "2026-12-01T10:00:00Z"
-DAY = "2026-12-01"
 
 
 def _slow(session: PersonaSession) -> ApiClient:
@@ -54,6 +53,31 @@ def _dataset_tables() -> list[str]:
         "SELECT name FROM system.tables "
         "WHERE database = 'insight_datasets' AND startsWith(name, 'ds_example_lines_')"
     ).split()
+
+
+def _write_line(table: str, author: str, day: str) -> None:
+    raw = (
+        json.dumps(
+            {
+                "occurred_at": f"{day}T10:00:00Z",
+                "author": author,
+                "lines": 12,
+                "title": NOTE,
+            },
+            separators=(",", ":"),
+        )
+        .replace("\\", "\\\\")
+        .replace("'", "\\'")
+    )
+    _clickhouse(
+        "INSERT INTO insight_datasets."
+        f"{table} (id, table_name, raw_data, received_at) VALUES "
+        f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))"
+    )
+
+
+def _day_before(day: str) -> str:
+    return (date.fromisoformat(day) - timedelta(days=1)).isoformat()
 
 
 def _remove_dataset(operator: ApiClient) -> None:
@@ -125,24 +149,6 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
 
         tables = _dataset_tables()
         assert len(tables) == 1, tables
-        raw = (
-            json.dumps(
-                {
-                    "occurred_at": WHEN,
-                    "author": lead_session.email,
-                    "lines": 12,
-                    "title": NOTE,
-                },
-                separators=(",", ":"),
-            )
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-        )
-        _clickhouse(
-            "INSERT INTO insight_datasets."
-            f"{tables[0]} (id, table_name, raw_data, received_at) VALUES "
-            f"(generateUUIDv4(), 'example_lines', '{raw}', now64(3))"
-        )
 
         created = operator.post(METRICS, json_body={"name": "Example lines", "body": _metric()})
         assert created.status_code == 201, created.text[:400]
@@ -177,6 +183,8 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
         assert saved.status_code == 200, saved.text[:400]
         published = operator.post(RUNS, json_body={})
         assert published.status_code == 200, published.text[:400]
+        day = _day_before(published.json()["to"])
+        _write_line(tables[0], lead_session.email, day)
 
         page = lead_session.client.get(
             RECORDS,
@@ -184,5 +192,5 @@ def test_a_personal_metric_record_is_read_from_clickhouse(
         )
         assert page.status_code == 200, page.text[:400]
         rows = page.json()["records"]
-        match = [row for row in rows if row["title"] == NOTE and row["date"] == DAY]
+        match = [row for row in rows if row["title"] == NOTE and row["date"] == day]
         assert match, page.text[:600]
