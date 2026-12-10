@@ -7,10 +7,13 @@
     GET  /v1/scoring/records  200 for a visible person · 403 for a person in another tenant
 
 The run has no caller-chosen window. The records page reads the same window the
-score used. A caller who cannot see the person gets no rows.
+score used. A caller who cannot see the person gets no rows. The next run uses
+the formula saved last.
 """
 
 from __future__ import annotations
+
+import copy
 
 import pytest
 from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
@@ -47,6 +50,20 @@ def _publish(admin: PersonaSession) -> None:
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
 
 
+def _ic_page(session: PersonaSession) -> dict:
+    listing = session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
+    ic = next(role["id"] for role in listing.json()["roles"] if role["name"] == "IC")
+
+    role_page = session.client.get(SCORING, params={"role": ic})
+    assert role_page.status_code == 200, f"status={role_page.status_code} {role_page.text[:400]}"
+    return role_page.json()
+
+
+def _scores(page: dict) -> dict[str, int]:
+    return {row["person_id"]: row["score"] for row in page["people"] if row["scored"]}
+
+
 @pytest.mark.security
 def test_a_member_cannot_publish_a_run_or_save_a_formula(lead_session: PersonaSession) -> None:
     refused = lead_session.client.post(RUNS, json_body={})
@@ -66,6 +83,45 @@ def test_an_administrator_saves_the_current_formula(admin_operator_session: Pers
     saved = admin_operator_session.client.put(CONFIG, json_body=current.json()["config"])
     assert saved.status_code == 200, f"status={saved.status_code} {saved.text[:300]}"
     assert "version" in saved.json()
+
+
+@pytest.mark.reliability
+def test_the_next_score_uses_a_saved_formula_change(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    operator = _slow(admin_operator_session)
+    current = operator.get(CONFIG)
+    assert current.status_code == 200, f"status={current.status_code} {current.text[:300]}"
+    original = current.json()["config"]
+    changed = copy.deepcopy(original)
+    weights = (80, 10, 10)
+    for pillar, weight in zip(changed["pillars"], weights, strict=True):
+        pillar["weight"] = weight
+
+    _publish(admin_operator_session)
+    before = _ic_page(lead_session)
+    try:
+        saved = operator.put(CONFIG, json_body=changed)
+        assert saved.status_code == 200, f"status={saved.status_code} {saved.text[:300]}"
+        _publish(admin_operator_session)
+        after = _ic_page(lead_session)
+    finally:
+        restored = operator.put(CONFIG, json_body=original)
+        assert restored.status_code == 200, f"status={restored.status_code} {restored.text[:300]}"
+        _publish(admin_operator_session)
+
+    heads = {pillar["id"]: pillar["weight"] for pillar in after["pillars"]}
+    assert tuple(heads.values()) == weights, after["pillars"]
+
+    scored = [row for row in after["people"] if row["scored"]]
+    assert scored, after["people"]
+    for person in scored:
+        expected = sum(pillar["level"] * heads[pillar["id"]] for pillar in person["pillars"]) / 100
+        assert abs(person["score"] - expected) <= 1, person
+
+    assert _scores(after).keys() == _scores(before).keys()
+    assert _scores(after) != _scores(before), _scores(after)
 
 
 @pytest.mark.reliability
