@@ -22,7 +22,7 @@ from __future__ import annotations
 import pytest
 from insight_stand import ApiClient
 
-from .operations import ALL_OPERATIONS, Operation
+from .operations import ALL_OPERATIONS, OPTIONAL_SERVICES, Operation
 from .schemas import PROBLEM_CONTENT_TYPE, ProblemDocument
 
 # Quality vector of this module's tests.
@@ -34,7 +34,8 @@ _METHODS_WITHOUT_BODY = frozenset({"GET", "DELETE"})
 
 
 def _sweep_case(operation: Operation) -> object:
-    marks = [pytest.mark.requires_custom_catalogue] if operation.service == "v3" else []
+    capability = OPTIONAL_SERVICES.get(operation.service)
+    marks = [getattr(pytest.mark, f"requires_{capability}")] if capability else []
     return pytest.param(operation, id=operation.label, marks=marks)
 
 
