@@ -316,10 +316,15 @@ pub(crate) async fn store_config(
         tracing::error!(%error, "a scoring config could not be encoded");
         ScoringApiError::internal()
     })?;
+    let formula_id = Uuid::parse_str(&config.id).map_err(|error| {
+        tracing::error!(%error, "a parsed scoring config has no formula id");
+        ScoringApiError::internal()
+    })?;
     state
         .scoring()
         .insert_config(
             role_id,
+            formula_id,
             &document,
             &caller.person.to_string(),
             expected_version,
@@ -2078,8 +2083,9 @@ mod tests {
     use super::register_routes;
     use crate::api::AppState;
     use crate::chat::ChatClient;
+    use crate::domain::access::{Caller, PersonId};
     use crate::domain::query::metric_query::{MetricRunner, People};
-    use crate::domain::scoring::{InputPerson, PresetReadings};
+    use crate::domain::scoring::{Formula, InputPerson, PresetReadings};
     use crate::store::catalog::Catalog;
     use crate::store::definitions::memory::MemoryDefinitions;
     use crate::store::identity::IdentityClient;
@@ -2811,6 +2817,77 @@ mod tests {
         assert_eq!(seen[0]["period"]["from"], "2026-09-04", "{seen:?}");
         assert_eq!(seen[0]["period"]["to"], "2026-12-02", "{seen:?}");
         assert_eq!(seen[1]["cursor"], "page-2", "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn saving_a_formula_for_a_role_without_one_makes_the_run_score_it() {
+        let state = state();
+        let role = state
+            .scoring()
+            .create_role("Designer", None)
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let formula_id = Uuid::now_v7();
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(formula_id.to_string());
+        let formula: Formula = serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        super::store_config(&state, &caller, role.id, formula, None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let designer = loaded
+            .iter()
+            .find(|input| input.id == role.id)
+            .unwrap_or_else(|| panic!("the role is loaded"));
+        assert!(designer.formula.is_some());
+        let linked = roles.iter().find(|record| record.id == role.id);
+        assert_eq!(
+            linked.and_then(|record| record.formula_id),
+            Some(formula_id)
+        );
+    }
+
+    #[tokio::test]
+    async fn saving_a_built_in_formula_keeps_the_role_scored() {
+        use crate::domain::scoring::MANAGER_ROLE_ID;
+
+        let state = state();
+        let formula_id = Uuid::now_v7();
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(formula_id.to_string());
+        let formula: Formula = serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        super::store_config(&state, &caller, MANAGER_ROLE_ID, formula, None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+        let loaded = super::formulas_for(&state, &super::builtin_roles())
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let manager = loaded
+            .iter()
+            .find(|input| input.id == MANAGER_ROLE_ID)
+            .unwrap_or_else(|| panic!("the role is loaded"));
+        assert!(manager.formula.is_some());
     }
 
     #[tokio::test]

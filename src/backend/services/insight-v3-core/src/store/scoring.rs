@@ -52,6 +52,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn insert_config(
         &self,
         role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
@@ -141,6 +142,7 @@ impl ScoringStore for MemoryScoring {
     async fn insert_config(
         &self,
         role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
@@ -159,6 +161,15 @@ impl ScoringStore for MemoryScoring {
             return Err(StoreError::Conflict);
         }
         let version = current.saturating_add(1);
+        let link = crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id));
+        let differs = state
+            .catalog
+            .roles
+            .iter()
+            .any(|role| role.id == role_id && role.formula_id != Some(formula_id));
+        if differs {
+            state.catalog.update_role(role_id, None, &link)?;
+        }
         state.configs.push(StoredConfig {
             role_id,
             version,
@@ -354,12 +365,13 @@ struct RunRow {
     created_at: NaiveDateTime,
 }
 
-// INVARIANT: insert_config and insert_run add a row. save_catalog replaces the role, assignment, and rule rows in one transaction.
+// INVARIANT: insert_config adds a row and links the role to the formula in one transaction. insert_run adds a row. save_catalog replaces the role, assignment, and rule rows in one transaction.
 #[async_trait]
 impl ScoringStore for MariaScoring {
     async fn insert_config(
         &self,
         role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
         document: &Value,
         by: &str,
         expected: Option<u64>,
@@ -404,6 +416,20 @@ impl ScoringStore for MariaScoring {
             ))
             .await
             .map_err(failed)?;
+        lock_rows(&transaction).await?;
+        let mut catalog = load_catalog(&transaction).await?;
+        let differs = catalog
+            .roles
+            .iter()
+            .any(|role| role.id == role_id && role.formula_id != Some(formula_id));
+        if differs {
+            catalog.update_role(
+                role_id,
+                None,
+                &crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)),
+            )?;
+            save_catalog(&transaction, &catalog).await?;
+        }
         transaction.commit().await.map_err(failed)?;
         Ok(version)
     }
@@ -904,6 +930,54 @@ mod tests {
     use super::{MemoryScoring, ScoringStore};
 
     #[tokio::test]
+    async fn a_saved_config_links_its_role_to_the_formula() {
+        let store = MemoryScoring::default();
+        let role = store
+            .create_role("Designer", None)
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let formula = uuid::Uuid::now_v7();
+
+        store
+            .insert_config(role.id, formula, &json!({"name": "first"}), "admin", None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+        let roles = store
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        assert_eq!(roles[0].formula_id, Some(formula));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_config_leaves_the_role_link_alone() {
+        let store = MemoryScoring::default();
+        let first = uuid::Uuid::now_v7();
+        let role = store
+            .create_role("Designer", Some(first))
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+
+        let result = store
+            .insert_config(
+                role.id,
+                uuid::Uuid::now_v7(),
+                &json!({"name": "late"}),
+                "admin",
+                Some(7),
+            )
+            .await;
+
+        assert!(result.is_err());
+        let roles = store
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        assert_eq!(roles[0].formula_id, Some(first));
+    }
+
+    #[tokio::test]
     async fn a_new_config_does_not_replace_the_previous_one() {
         let store = MemoryScoring::default();
         let first = json!({"name": "first"});
@@ -911,11 +985,11 @@ mod tests {
 
         let role = uuid::Uuid::nil();
         let one = store
-            .insert_config(role, &first, "admin", None)
+            .insert_config(role, uuid::Uuid::now_v7(), &first, "admin", None)
             .await
             .unwrap_or(0);
         let two = store
-            .insert_config(role, &second, "admin", Some(one))
+            .insert_config(role, uuid::Uuid::now_v7(), &second, "admin", Some(one))
             .await
             .unwrap_or(0);
         let kept = store.config(role, one).await.unwrap_or(None);
