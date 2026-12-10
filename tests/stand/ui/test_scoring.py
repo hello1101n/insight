@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import re
 from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,19 @@ def _publish(admin: PersonaSession) -> None:
     )
     response = client.post(RUNS, json_body={})
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
+
+
+def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
+    start = date.fromisoformat(first)
+    last = date.fromisoformat(end_exclusive) - timedelta(days=1)
+    with_year = not start.year == last.year == datetime.now().astimezone().year
+
+    def part(day: date) -> str:
+        month = "Sept?" if day.month == 9 else day.strftime("%b")
+        year = f" {day.year}" if with_year else ""
+        return f"{day.day} {month}{year}"
+
+    return re.compile(f"{part(start)} \u2013 {part(last)}")
 
 
 def test_the_list_opens_a_profile_and_the_records_drawer(
@@ -147,7 +161,8 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
             name=re.compile(rf"Work profile · {re.escape(lead.person.display_name)} · IC"),
         )
     ).to_be_visible()
-    expect(page.get_by_text(re.compile("11 Sept? \u2013 9 Dec"))).to_be_visible()
+    window = _window_pattern(detail.json()["from"], detail.json()["to"])
+    expect(page.get_by_text(window)).to_be_visible()
     expect(page.get_by_role("heading", name="Additional roles")).to_be_visible()
     manager = page.get_by_role("button", name="Open the Manager role profile")
     expect(manager).to_be_visible()
