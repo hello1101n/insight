@@ -2731,7 +2731,8 @@ mod person_role_rows {
     use super::*;
     use crate::domain::scoring::roles::{PersonField, resolve_main_roles};
 
-    const PERSON: &str = "probe-person";
+    const PERSON: &str = "00000000-0000-4000-8000-0000000000e1";
+    const OTHER_PERSON: &str = "00000000-0000-4000-8000-0000000000e2";
 
     fn day(year: i32, month: u32, date: u32) -> NaiveDate {
         let Some(day) = NaiveDate::from_ymd_opt(year, month, date) else {
@@ -2786,7 +2787,7 @@ mod person_role_rows {
             .add_additional(PERSON, reviewer, day(2026, 3, 9))
             .await;
         let _ = scoring
-            .set_main("other-person", Some(reviewer), day(2026, 3, 2))
+            .set_main(OTHER_PERSON, Some(reviewer), day(2026, 3, 2))
             .await;
 
         let listed = assert_accepted(
@@ -2808,6 +2809,101 @@ mod person_role_rows {
         assert_eq!(rows[1]["role_name"], "Reviewer");
         assert_eq!(rows[1]["kind"], "additional");
         assert_eq!(rows[1]["valid_from"], "2026-03-09");
+    }
+
+    fn main_of(person_id: &str, role_id: uuid::Uuid) -> Parameters<PersonMain> {
+        Parameters(PersonMain {
+            person_id: person_id.to_owned(),
+            role_id: Some(role_id),
+        })
+    }
+
+    fn link(person_id: &str, role_id: uuid::Uuid) -> Parameters<PersonRoleLink> {
+        Parameters(PersonRoleLink {
+            person_id: person_id.to_owned(),
+            role_id,
+        })
+    }
+
+    #[tokio::test]
+    async fn each_role_tool_refuses_a_person_id_that_is_not_a_person_id() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+
+        for raw in ["probe-person", "42", ""] {
+            let answers = [
+                (
+                    "set_person_main_role",
+                    surfaces
+                        .set_person_main_role(administrator(), main_of(raw, analyst))
+                        .await,
+                ),
+                (
+                    "list_person_roles",
+                    surfaces.list_person_roles(administrator(), who(raw)).await,
+                ),
+                (
+                    "clear_person_main_role",
+                    surfaces
+                        .clear_person_main_role(administrator(), who(raw))
+                        .await,
+                ),
+                (
+                    "add_person_additional_role",
+                    surfaces
+                        .add_person_additional_role(administrator(), link(raw, analyst))
+                        .await,
+                ),
+                (
+                    "remove_person_additional_role",
+                    surfaces
+                        .remove_person_additional_role(administrator(), link(raw, analyst))
+                        .await,
+                ),
+            ];
+
+            for (tool, answer) in &answers {
+                assert_eq!(answer.is_error, Some(true), "{tool} should refuse: {raw:?}");
+                assert!(
+                    error_text(answer).contains("person_id"),
+                    "{tool} should name person_id for {raw:?}: {answer:?}"
+                );
+            }
+        }
+
+        let rows = surfaces.state().scoring().assignments().await.ok();
+        assert_eq!(rows, Some(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_role_tool_stores_and_reads_the_canonical_person_id() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let reviewer = role(&surfaces, "Reviewer").await;
+        let spelled = format!(" {} ", PERSON.to_uppercase());
+
+        assert_accepted(
+            &surfaces
+                .set_person_main_role(administrator(), main_of(&spelled, analyst))
+                .await,
+        );
+        assert_accepted(
+            &surfaces
+                .add_person_additional_role(administrator(), link(&spelled, reviewer))
+                .await,
+        );
+
+        let Ok(rows) = surfaces.state().scoring().assignments().await else {
+            panic!("assignments read");
+        };
+        let stored: Vec<&str> = rows.iter().map(|row| row.person_id.as_str()).collect();
+        assert_eq!(stored, [PERSON, PERSON]);
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(&spelled))
+                .await,
+        );
+        assert_eq!(listed["rows"].as_array().map(Vec::len), Some(2), "{listed}");
     }
 
     #[tokio::test]

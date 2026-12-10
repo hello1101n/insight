@@ -1520,11 +1520,15 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
         let on = chrono::Utc::now().date_naive();
         match self
             .state
             .scoring()
-            .set_main(&body.person_id, body.role_id, on)
+            .set_main(&person.to_string(), body.role_id, on)
             .await
         {
             Ok(()) => CallToolResult::structured(json!({ "saved": true })),
@@ -1544,7 +1548,11 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        let person_id = body.person_id.trim();
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        let person_id = person.to_string();
         let (rows, roles) = match tokio::try_join!(
             self.state.scoring().assignments(),
             self.state.scoring().list_roles()
@@ -1585,7 +1593,11 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().clear_main(&body.person_id).await {
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        match self.state.scoring().clear_main(&person.to_string()).await {
             Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
             Ok(false) => CallToolResult::structured(json!({
                 "cleared": false,
@@ -1607,11 +1619,15 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
         let on = chrono::Utc::now().date_naive();
         match self
             .state
             .scoring()
-            .add_additional(&body.person_id, body.role_id, on)
+            .add_additional(&person.to_string(), body.role_id, on)
             .await
         {
             Ok(()) => CallToolResult::structured(json!({ "saved": true })),
@@ -1631,11 +1647,15 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
         let on = chrono::Utc::now().date_naive();
         match self
             .state
             .scoring()
-            .remove_additional(&body.person_id, body.role_id, on)
+            .remove_additional(&person.to_string(), body.role_id, on)
             .await
         {
             Ok(()) => CallToolResult::structured(json!({ "saved": true })),
@@ -1775,6 +1795,10 @@ fn rule_json(rule: &crate::domain::scoring::roles::MainRoleRule) -> serde_json::
         })).collect::<Vec<_>>(),
         "default_role_id": rule.default_role_id,
     })
+}
+
+fn role_person(raw: &str) -> Result<PersonId, CallToolResult> {
+    PersonId::parse(raw).ok_or_else(|| refuse("person_id is not a person id"))
 }
 
 fn scoring_refusal(error: &crate::store::scoring::StoreError) -> CallToolResult {
