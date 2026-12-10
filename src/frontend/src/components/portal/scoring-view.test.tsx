@@ -16,7 +16,7 @@ import i18n from "@/i18n";
 
 const mocks = vi.hoisted(() => ({
   list: { data: null as ScoreList | null, isPending: false, isError: false, error: null as unknown },
-  records: { count: 1, count_capped: false },
+  records: { loaded: 1, more: false },
   detail: { data: undefined as ScoreDetail | undefined, isPending: false, isError: false, error: null as unknown },
   definitions: {} as Record<
     string,
@@ -46,16 +46,18 @@ vi.mock("@tanstack/react-query", async () => {
       data: {
         pages: [
           {
-            count: mocks.records.count,
-            count_capped: mocks.records.count_capped,
-            records: [{ ref: "T-1", title: "First task", date: "2026-06-06" }],
-            next_cursor: null,
+            records: Array.from({ length: mocks.records.loaded }, (_, index) => ({
+              ref: `T-${index + 1}`,
+              title: index === 0 ? "First task" : "Task",
+              date: "2026-06-06",
+            })),
+            next_cursor: mocks.records.more ? "next" : null,
           },
         ],
       },
       isPending: false,
       isError: false,
-      hasNextPage: false,
+      hasNextPage: mocks.records.more,
       fetchNextPage: vi.fn(),
     }),
   };
@@ -230,7 +232,7 @@ describe("ScoringScreen", () => {
   beforeEach(async () => {
     portalRouter.reset("/people/manager/team/score");
     mocks.list = { data: list(), isPending: false, isError: false, error: null };
-    mocks.records = { count: 1, count_capped: false };
+    mocks.records = { loaded: 1, more: false };
     mocks.detail = { data: undefined, isPending: false, isError: false, error: null };
     mocks.definitions = {
       "git.review_wait_share": {
@@ -931,30 +933,43 @@ describe("ScoringScreen", () => {
     expect(screen.queryByText(/No score yet/)).not.toBeInTheDocument();
   });
 
-  it("shows the records count with a plus when the read stopped at the cap", async () => {
+  async function openRecords(records: { loaded: number; more: boolean }) {
     const user = userEvent.setup();
     portalRouter.set({ focus: REPORT });
-    mocks.records = { count: 10000, count_capped: true };
+    mocks.records = records;
     mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
     render(<ScoringScreen person={MANAGER} />);
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
+  }
 
-    expect(screen.getByText("10,000+ records")).toBeInTheDocument();
+  it("shows the loaded records count with a plus while a next page exists", async () => {
+    await openRecords({ loaded: 250, more: true });
+
+    expect(screen.getByText("250+ records")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More records" })).toBeInTheDocument();
   });
 
-  it("shows the exact records count when the read did not stop at the cap", async () => {
-    const user = userEvent.setup();
-    portalRouter.set({ focus: REPORT });
-    mocks.records = { count: 1, count_capped: false };
-    mocks.detail = { data: detail(), isPending: false, isError: false, error: null };
-    render(<ScoringScreen person={MANAGER} />);
-
-    await user.click(screen.getByRole("button", { name: /Flow/ }));
-    await user.click(screen.getByRole("button", { name: "Records behind Review wait" }));
+  it("shows the exact records count on the last page", async () => {
+    await openRecords({ loaded: 1, more: false });
 
     expect(screen.getByText("1 record")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More records" })).not.toBeInTheDocument();
+  });
+
+  it("does not say that no records exist while a next page exists", async () => {
+    await openRecords({ loaded: 0, more: true });
+
+    expect(screen.queryByText("No records")).not.toBeInTheDocument();
+    expect(screen.getByText("0+ records")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More records" })).toBeInTheDocument();
+  });
+
+  it("says that no records exist when the last page is empty", async () => {
+    await openRecords({ loaded: 0, more: false });
+
+    expect(screen.getByText("No records")).toBeInTheDocument();
   });
 
   it("shows a percent metric as a whole percent in the score pillars", async () => {

@@ -135,8 +135,6 @@ export interface ScoreRecord {
 }
 
 export interface ScoreRecordsPage {
-  count: number;
-  count_capped: boolean;
   records: ScoreRecord[];
   next_cursor: string | null;
 }

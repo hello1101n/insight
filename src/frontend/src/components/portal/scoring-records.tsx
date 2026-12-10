@@ -64,8 +64,8 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
     () => page.data?.pages.flatMap((item) => item.records) ?? [],
     [page.data],
   );
-  const count = page.data?.pages[0]?.count ?? 0;
-  const capped = page.data?.pages[0]?.count_capped ?? false;
+  const count = records.length;
+  const more = page.hasNextPage;
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
@@ -78,11 +78,11 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
         />
       </label>
       <p className={TEXT_BODY}>
-        {t(capped ? "scoring.records_count_capped" : "scoring.records_count", { count })}
+        {t(more ? "scoring.records_count_loaded" : "scoring.records_count", { count })}
       </p>
       {page.isPending ? <CenteredSpinner /> : null}
       {page.isError ? <p className="text-sm text-muted-foreground">{t("scoring.load_failed")}</p> : null}
-      {!page.isPending && records.length === 0 ? (
+      {!page.isPending && !more && records.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("scoring.records_empty")}</p>
       ) : null}
       {records.length > 0 ? (
@@ -107,7 +107,7 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
           </table>
         </div>
       ) : null}
-      {page.hasNextPage ? (
+      {more ? (
         <Button type="button" className={cn("self-start")} onClick={() => void page.fetchNextPage()}>
           {t("scoring.records_more")}
         </Button>
