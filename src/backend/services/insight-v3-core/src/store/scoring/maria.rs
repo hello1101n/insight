@@ -153,6 +153,14 @@ impl ScoringStore for MariaScoring {
         row.map(config_of).transpose()
     }
 
+    async fn linked_config(
+        &self,
+        role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
+    ) -> Result<Option<StoredConfig>, StoreError> {
+        linked_config(&self.db, role_id, formula_id).await
+    }
+
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
         let rows = MetaRow::find_by_statement(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
@@ -243,10 +251,8 @@ impl ScoringStore for MariaScoring {
     async fn create_role(
         &self,
         name: &str,
-        formula_id: Option<uuid::Uuid>,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
-        self.mutate(|catalog| catalog.create_role(name, formula_id))
-            .await
+        self.mutate(|catalog| catalog.create_role(name)).await
     }
 
     async fn update_role(
@@ -255,6 +261,12 @@ impl ScoringStore for MariaScoring {
         name: Option<&str>,
         formula: crate::store::scoring_catalog::FormulaLink,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
+        if let crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) = formula
+            && linked_config(&self.db, id, formula_id).await?.is_none()
+        {
+            return Err(StoreError::UnknownFormula);
+        }
+
         self.mutate(|catalog| catalog.update_role(id, name, &formula))
             .await
     }
@@ -397,6 +409,28 @@ async fn change_catalog<T>(
 
     save_catalog(conn, &catalog).await?;
     Ok(result)
+}
+
+async fn linked_config(
+    conn: &impl ConnectionTrait,
+    role_id: uuid::Uuid,
+    formula_id: uuid::Uuid,
+) -> Result<Option<StoredConfig>, StoreError> {
+    let row = ConfigRow::find_by_statement(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "SELECT role_id, CAST(version AS SIGNED) AS version, CAST(document AS CHAR) AS document,
+                created_by, created_at
+         FROM scoring_formula_version
+         WHERE role_id = ? AND LOWER(JSON_VALUE(document, '$.id')) = ?
+         ORDER BY version DESC LIMIT 1"
+            .to_owned(),
+        [role_id.to_string().into(), formula_id.to_string().into()],
+    ))
+    .one(conn)
+    .await
+    .map_err(failed)?;
+
+    row.map(config_of).transpose()
 }
 
 fn config_of(row: ConfigRow) -> Result<StoredConfig, StoreError> {

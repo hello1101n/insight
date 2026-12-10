@@ -2725,6 +2725,35 @@ fn a_config_save_keeps_expected_version_beside_the_config() {
     assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
 }
 
+#[tokio::test]
+async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
+    let surfaces = surfaces();
+    let Ok(created) = surfaces.state().scoring().create_role("Analyst").await else {
+        panic!("a role is created");
+    };
+
+    let refused = surfaces
+        .update_role(
+            administrator(),
+            Parameters(RoleRename {
+                role_id: created.id,
+                name: None,
+                replace_formula: true,
+                formula_id: Some(uuid::Uuid::now_v7()),
+            }),
+        )
+        .await;
+
+    assert_refused(&refused, "formula_id");
+    let roles = surfaces.state().scoring().list_roles().await.ok();
+    let link = roles
+        .unwrap_or_default()
+        .iter()
+        .find(|role| role.id == created.id)
+        .map(|role| role.formula_id);
+    assert_eq!(link, Some(None));
+}
+
 mod person_role_rows {
     use chrono::NaiveDate;
 
@@ -2748,7 +2777,7 @@ mod person_role_rows {
     }
 
     async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
-        let Ok(created) = surfaces.state().scoring().create_role(name, None).await else {
+        let Ok(created) = surfaces.state().scoring().create_role(name).await else {
             panic!("a role is created");
         };
         created.id

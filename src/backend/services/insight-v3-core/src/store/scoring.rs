@@ -24,6 +24,8 @@ pub(crate) enum StoreError {
     NameTaken,
     #[error("the role name is not valid")]
     Invalid,
+    #[error("the formula is not stored for the role")]
+    UnknownFormula,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +88,11 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         version: u64,
     ) -> Result<Option<StoredConfig>, StoreError>;
     async fn latest_config(&self, role_id: uuid::Uuid) -> Result<Option<StoredConfig>, StoreError>;
+    async fn linked_config(
+        &self,
+        role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
+    ) -> Result<Option<StoredConfig>, StoreError>;
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError>;
     #[cfg(test)]
     async fn insert_run(&self, id: &str, document: &EncodedRun, by: &str)
@@ -109,7 +116,6 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     async fn create_role(
         &self,
         name: &str,
-        formula_id: Option<uuid::Uuid>,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError>;
     async fn update_role(
         &self,

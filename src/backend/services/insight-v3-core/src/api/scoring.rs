@@ -489,7 +489,7 @@ async fn run_roles(
         .await
         .map_err(|error| store_error(&error))?;
     if roles.is_empty() {
-        roles = builtin_roles();
+        roles = crate::store::scoring_catalog::builtin_roles();
     }
 
     formulas_for(state, &roles).await
@@ -581,22 +581,6 @@ fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
     })
 }
 
-fn builtin_roles() -> Vec<crate::store::scoring_catalog::RoleRecord> {
-    use crate::domain::scoring::{IC_FORMULA_ID, IC_ROLE_ID, MANAGER_FORMULA_ID, MANAGER_ROLE_ID};
-    vec![
-        crate::store::scoring_catalog::RoleRecord {
-            id: IC_ROLE_ID,
-            name: "IC".to_owned(),
-            formula_id: Some(IC_FORMULA_ID),
-        },
-        crate::store::scoring_catalog::RoleRecord {
-            id: MANAGER_ROLE_ID,
-            name: "Manager".to_owned(),
-            formula_id: Some(MANAGER_FORMULA_ID),
-        },
-    ]
-}
-
 async fn formulas_for(
     state: &AppState,
     roles: &[crate::store::scoring_catalog::RoleRecord],
@@ -605,9 +589,9 @@ async fn formulas_for(
     for role in roles {
         let formula = match role.formula_id {
             None => None,
-            Some(_) => match state
+            Some(formula_id) => match state
                 .scoring()
-                .latest_config(role.id)
+                .linked_config(role.id, formula_id)
                 .await
                 .map_err(|error| store_error(&error))?
             {
@@ -2947,7 +2931,7 @@ mod tests {
         let state = state();
         let role = state
             .scoring()
-            .create_role("Designer", None)
+            .create_role("Designer")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         let formula_id = Uuid::now_v7();
@@ -2984,6 +2968,58 @@ mod tests {
         );
     }
 
+    fn formula_with_id(id: Uuid) -> Formula {
+        let mut document =
+            serde_json::to_value(crate::domain::scoring::manager_formula()).unwrap_or(Value::Null);
+        document["id"] = Value::from(id.to_string());
+
+        serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("the formula decodes: {error}"))
+    }
+
+    #[tokio::test]
+    async fn a_run_scores_a_role_with_the_formula_the_role_links() {
+        use crate::store::scoring_catalog::FormulaLink;
+
+        let state = state();
+        let role = state
+            .scoring()
+            .create_role("Designer")
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+        let earlier = Uuid::now_v7();
+        let later = Uuid::now_v7();
+        for id in [earlier, later] {
+            super::store_config(&state, &caller, role.id, formula_with_id(id), None)
+                .await
+                .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+        }
+
+        let relinked = state
+            .scoring()
+            .update_role(role.id, None, FormulaLink::Set(Some(earlier)))
+            .await;
+
+        assert!(relinked.is_ok(), "{relinked:?}");
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
+            .await
+            .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+        let used = loaded
+            .iter()
+            .find(|input| input.id == role.id)
+            .and_then(|input| input.formula.as_ref())
+            .map(|formula| formula.id.clone());
+        assert_eq!(used, Some(earlier.to_string()));
+    }
+
     #[tokio::test]
     async fn saving_a_built_in_formula_keeps_the_role_scored() {
         use crate::domain::scoring::MANAGER_ROLE_ID;
@@ -3003,14 +3039,20 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
-        let loaded = super::formulas_for(&state, &super::builtin_roles())
+        let roles = state
+            .scoring()
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("the roles list: {error}"));
+        let loaded = super::formulas_for(&state, &roles)
             .await
             .unwrap_or_else(|error| panic!("the formulas load: {error}"));
-        let manager = loaded
+        let used = loaded
             .iter()
             .find(|input| input.id == MANAGER_ROLE_ID)
-            .unwrap_or_else(|| panic!("the role is loaded"));
-        assert!(manager.formula.is_some());
+            .and_then(|input| input.formula.as_ref())
+            .map(|formula| formula.id.clone());
+        assert_eq!(used, Some(formula_id.to_string()));
     }
 
     #[tokio::test]
@@ -3127,12 +3169,12 @@ mod tests {
         let formula_id = Uuid::now_v7();
         let analyst = state
             .scoring()
-            .create_role("Analyst", Some(formula_id))
+            .create_role("Analyst")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         let designer = state
             .scoring()
-            .create_role("Designer", None)
+            .create_role("Designer")
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
 
@@ -3589,8 +3631,15 @@ mod tests {
     async fn a_run_with_no_reports_lists_nobody() {
         let state = Arc::new(state());
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
-        let created = state.scoring().create_role("Designer", None).await;
+        let created = state.scoring().create_role("Designer").await;
         assert!(created.is_ok(), "{created:?}");
+        for built_in in crate::store::scoring_catalog::builtin_roles() {
+            let deleted = state
+                .scoring()
+                .delete_role(built_in.id, day("2026-12-01"))
+                .await;
+            assert!(deleted.is_ok(), "{deleted:?}");
+        }
         let (status, run) = send(
             app.clone(),
             "POST",
@@ -3908,7 +3957,7 @@ mod tests {
 
         let chosen = state
             .scoring()
-            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
@@ -3938,7 +3987,7 @@ mod tests {
         let state = state.with_preset_scores(readings_of(&[&holder, &newcomer]));
         let gone = state
             .scoring()
-            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         state
@@ -4006,7 +4055,7 @@ mod tests {
         let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
         let scoring = state.scoring();
         let chosen = scoring
-            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .create_role(&crate::live_mariadb::unique("Role"))
             .await
             .unwrap_or_else(|error| panic!("the role is created: {error}"));
         let formula = serde_json::to_value(crate::domain::scoring::default_formula())
@@ -4133,7 +4182,7 @@ mod tests {
             let state = state.with_preset_scores(readings_of(&[&person]));
             let scoring = state.scoring();
             let given = scoring
-                .create_role(&crate::live_mariadb::unique("Role"), None)
+                .create_role(&crate::live_mariadb::unique("Role"))
                 .await
                 .unwrap_or_else(|error| panic!("the role is created: {error}"));
             let mut rule = scoring

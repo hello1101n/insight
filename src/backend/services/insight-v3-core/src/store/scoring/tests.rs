@@ -40,7 +40,7 @@ fn a_rule_row_that_does_not_parse_is_an_error() {
 async fn a_saved_config_links_its_role_to_the_formula() {
     let store = MemoryScoring::default();
     let role = store
-        .create_role("Designer", None)
+        .create_role("Designer")
         .await
         .unwrap_or_else(|error| panic!("the role is created: {error}"));
     let formula = uuid::Uuid::now_v7();
@@ -54,7 +54,118 @@ async fn a_saved_config_links_its_role_to_the_formula() {
         .list_roles()
         .await
         .unwrap_or_else(|error| panic!("the roles list: {error}"));
-    assert_eq!(roles[0].formula_id, Some(formula));
+    let linked = roles.iter().find(|stored| stored.id == role.id);
+    assert_eq!(linked.and_then(|stored| stored.formula_id), Some(formula));
+}
+
+async fn role_with_formulas(store: &dyn ScoringStore, formulas: &[uuid::Uuid]) -> uuid::Uuid {
+    let role = store
+        .create_role(&crate::live_mariadb::unique("Role"))
+        .await
+        .unwrap_or_else(|error| panic!("the role is created: {error}"));
+    for formula in formulas {
+        let mut document = serde_json::to_value(crate::domain::scoring::default_formula())
+            .unwrap_or_else(|error| panic!("the formula encodes: {error}"));
+        document["id"] = json!(formula);
+        store
+            .insert_config(role.id, *formula, &document, "admin", None)
+            .await
+            .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+    }
+    role.id
+}
+
+async fn link_of(store: &dyn ScoringStore, role: uuid::Uuid) -> Option<uuid::Uuid> {
+    let roles = store
+        .list_roles()
+        .await
+        .unwrap_or_else(|error| panic!("the roles list: {error}"));
+
+    roles
+        .iter()
+        .find(|stored| stored.id == role)
+        .and_then(|stored| stored.formula_id)
+}
+
+async fn a_role_links_only_a_formula_stored_for_it(store: &dyn ScoringStore) {
+    use crate::store::scoring_catalog::FormulaLink;
+
+    let own = uuid::Uuid::now_v7();
+    let foreign = uuid::Uuid::now_v7();
+    let role = role_with_formulas(store, &[own]).await;
+    role_with_formulas(store, &[foreign]).await;
+
+    for (case, formula) in [
+        ("a formula nobody saved", uuid::Uuid::now_v7()),
+        ("a formula of another role", foreign),
+    ] {
+        let refused = store
+            .update_role(role, None, FormulaLink::Set(Some(formula)))
+            .await;
+        assert!(
+            matches!(refused, Err(StoreError::UnknownFormula)),
+            "should refuse {case}: {refused:?}"
+        );
+    }
+    assert_eq!(link_of(store, role).await, Some(own));
+
+    let cleared = store.update_role(role, None, FormulaLink::Set(None)).await;
+    assert!(cleared.is_ok(), "{cleared:?}");
+    assert_eq!(link_of(store, role).await, None);
+
+    let linked = store
+        .update_role(role, None, FormulaLink::Set(Some(own)))
+        .await;
+    assert!(linked.is_ok(), "{linked:?}");
+    assert_eq!(link_of(store, role).await, Some(own));
+}
+
+async fn the_linked_config_is_the_latest_version_of_that_formula(store: &dyn ScoringStore) {
+    let earlier = uuid::Uuid::now_v7();
+    let later = uuid::Uuid::now_v7();
+    let role = role_with_formulas(store, &[earlier, earlier, later]).await;
+
+    let mut versions = Vec::new();
+    for formula in [earlier, later, uuid::Uuid::now_v7()] {
+        let linked = store
+            .linked_config(role, formula)
+            .await
+            .unwrap_or_else(|error| panic!("the config reads: {error}"));
+        versions.push(linked.map(|config| config.version));
+    }
+
+    assert_eq!(versions, [Some(2), Some(3), None]);
+}
+
+#[tokio::test]
+async fn a_role_links_only_a_formula_stored_for_it_in_memory() {
+    a_role_links_only_a_formula_stored_for_it(&MemoryScoring::default()).await;
+}
+
+#[tokio::test]
+async fn the_linked_config_is_the_latest_version_of_that_formula_in_memory() {
+    the_linked_config_is_the_latest_version_of_that_formula(&MemoryScoring::default()).await;
+}
+
+#[tokio::test]
+async fn a_role_links_only_a_formula_stored_for_it_in_mariadb() {
+    let Some(db) = crate::live_mariadb::database_or_skip().await else {
+        return;
+    };
+    let _turn = crate::live_mariadb::TURN.lock().await;
+
+    a_role_links_only_a_formula_stored_for_it(&super::MariaScoring::new(db, 90)).await;
+}
+
+#[tokio::test]
+async fn the_linked_config_is_the_latest_version_of_that_formula_in_mariadb() {
+    let Some(db) = crate::live_mariadb::database_or_skip().await else {
+        return;
+    };
+    let _turn = crate::live_mariadb::TURN.lock().await;
+
+    the_linked_config_is_the_latest_version_of_that_formula(&super::MariaScoring::new(db, 90))
+        .await;
 }
 
 #[tokio::test]
@@ -62,9 +173,13 @@ async fn a_rejected_config_leaves_the_role_link_alone() {
     let store = MemoryScoring::default();
     let first = uuid::Uuid::now_v7();
     let role = store
-        .create_role("Designer", Some(first))
+        .create_role("Designer")
         .await
         .unwrap_or_else(|error| panic!("the role is created: {error}"));
+    store
+        .insert_config(role.id, first, &json!({"name": "first"}), "admin", None)
+        .await
+        .unwrap_or_else(|error| panic!("the config is saved: {error}"));
 
     let result = store
         .insert_config(
@@ -81,7 +196,8 @@ async fn a_rejected_config_leaves_the_role_link_alone() {
         .list_roles()
         .await
         .unwrap_or_else(|error| panic!("the roles list: {error}"));
-    assert_eq!(roles[0].formula_id, Some(first));
+    let linked = roles.iter().find(|stored| stored.id == role.id);
+    assert_eq!(linked.and_then(|stored| stored.formula_id), Some(first));
 }
 
 #[tokio::test]
@@ -181,11 +297,11 @@ fn open_main<'a>(
 async fn deleting_a_role_closes_its_assignments_and_blocks_the_rule() {
     let store = MemoryScoring::default();
     let ic = store
-        .create_role("IC", None)
+        .create_role("Engineer")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let manager = store
-        .create_role("Manager", None)
+        .create_role("Lead")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let on = day(2026, 8, 1);
@@ -277,11 +393,11 @@ async fn deleting_a_role_closes_its_assignments_and_blocks_the_rule() {
 async fn a_second_main_role_closes_the_first_row() {
     let store = MemoryScoring::default();
     let ic = store
-        .create_role("IC", None)
+        .create_role("Engineer")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let manager = store
-        .create_role("Manager", None)
+        .create_role("Lead")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     store
@@ -308,7 +424,7 @@ async fn a_second_main_role_closes_the_first_row() {
 async fn an_admin_main_role_after_the_first_run_starts_on_its_date() {
     let store = MemoryScoring::default();
     let ic = store
-        .create_role("IC", None)
+        .create_role("Engineer")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     store
@@ -338,7 +454,7 @@ async fn deleting_a_role_commits_the_close_and_the_rule_together() {
     let _turn = crate::live_mariadb::TURN.lock().await;
     let store = super::MariaScoring::new(db, 90);
     let created = store
-        .create_role("Probe role", None)
+        .create_role("Probe role")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let on = day(2026, 8, 1);
@@ -435,7 +551,7 @@ async fn a_main_role_set_after_a_stored_run_starts_on_its_date() {
     let _turn = crate::live_mariadb::TURN.lock().await;
     let store = super::MariaScoring::new(db, 90);
     let role = store
-        .create_role(&crate::live_mariadb::unique("Role"), None)
+        .create_role(&crate::live_mariadb::unique("Role"))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let person = uuid::Uuid::now_v7().to_string();
@@ -473,7 +589,7 @@ async fn a_stored_config_links_its_role_and_a_conflict_leaves_the_link() {
     let _turn = crate::live_mariadb::TURN.lock().await;
     let store = super::MariaScoring::new(db, 90);
     let role = store
-        .create_role(&crate::live_mariadb::unique("Role"), None)
+        .create_role(&crate::live_mariadb::unique("Role"))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let first = uuid::Uuid::now_v7();

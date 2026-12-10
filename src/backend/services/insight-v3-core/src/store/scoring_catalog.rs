@@ -5,7 +5,9 @@ use crate::domain::scoring::roles::{
     MainRoleRule, PersonRole, ResolvedMain, RoleKind, RoleSource, after_role_deleted,
     apply_main_resolution, apply_run_resolutions,
 };
-use crate::domain::scoring::{IC_ROLE_ID, SEED_RULE_ID};
+use crate::domain::scoring::{
+    IC_FORMULA_ID, IC_ROLE_ID, MANAGER_FORMULA_ID, MANAGER_ROLE_ID, SEED_RULE_ID,
+};
 use crate::store::scoring::StoreError;
 
 const MAX_NAME: usize = 80;
@@ -33,7 +35,7 @@ pub(crate) struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
-            roles: Vec::new(),
+            roles: builtin_roles(),
             assignments: Vec::new(),
             rule: MainRoleRule {
                 id: SEED_RULE_ID,
@@ -46,12 +48,23 @@ impl Default for Catalog {
     }
 }
 
+pub(crate) fn builtin_roles() -> Vec<RoleRecord> {
+    vec![
+        RoleRecord {
+            id: IC_ROLE_ID,
+            name: "IC".to_owned(),
+            formula_id: Some(IC_FORMULA_ID),
+        },
+        RoleRecord {
+            id: MANAGER_ROLE_ID,
+            name: "Manager".to_owned(),
+            formula_id: Some(MANAGER_FORMULA_ID),
+        },
+    ]
+}
+
 impl Catalog {
-    pub(crate) fn create_role(
-        &mut self,
-        name: &str,
-        formula_id: Option<Uuid>,
-    ) -> Result<RoleRecord, StoreError> {
+    pub(crate) fn create_role(&mut self, name: &str) -> Result<RoleRecord, StoreError> {
         let name = role_name(name)?;
         if self
             .roles
@@ -63,7 +76,7 @@ impl Catalog {
         let role = RoleRecord {
             id: Uuid::now_v7(),
             name,
-            formula_id,
+            formula_id: None,
         };
         self.roles.push(role.clone());
         Ok(role)

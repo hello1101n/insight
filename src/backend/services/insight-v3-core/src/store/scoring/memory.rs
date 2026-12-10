@@ -22,6 +22,15 @@ impl MemoryState {
     }
 }
 
+fn holds(config: &StoredConfig, formula_id: uuid::Uuid) -> bool {
+    config
+        .document
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        == Some(formula_id)
+}
+
 fn stored_run(run: NewRun<'_>) -> Result<StoredRun, StoreError> {
     let document = serde_json::from_str(run.document.as_str()).map_err(|error| {
         tracing::error!(%error, "a scoring run is not json");
@@ -129,6 +138,20 @@ impl ScoringStore for MemoryScoring {
             .cloned())
     }
 
+    async fn linked_config(
+        &self,
+        role_id: uuid::Uuid,
+        formula_id: uuid::Uuid,
+    ) -> Result<Option<StoredConfig>, StoreError> {
+        Ok(self
+            .lock()
+            .configs
+            .iter()
+            .filter(|config| config.role_id == role_id && holds(config, formula_id))
+            .max_by_key(|config| config.version)
+            .cloned())
+    }
+
     async fn list_configs(&self, role_id: uuid::Uuid) -> Result<Vec<ConfigMeta>, StoreError> {
         let mut listed: Vec<ConfigMeta> = self
             .lock()
@@ -198,9 +221,8 @@ impl ScoringStore for MemoryScoring {
     async fn create_role(
         &self,
         name: &str,
-        formula_id: Option<uuid::Uuid>,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
-        self.lock().catalog.create_role(name, formula_id)
+        self.lock().catalog.create_role(name)
     }
 
     async fn update_role(
@@ -209,7 +231,17 @@ impl ScoringStore for MemoryScoring {
         name: Option<&str>,
         formula: crate::store::scoring_catalog::FormulaLink,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
-        self.lock().catalog.update_role(id, name, &formula)
+        let mut state = self.lock();
+        if let crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) = formula
+            && !state
+                .configs
+                .iter()
+                .any(|config| config.role_id == id && holds(config, formula_id))
+        {
+            return Err(StoreError::UnknownFormula);
+        }
+
+        state.catalog.update_role(id, name, &formula)
     }
 
     async fn rule(&self) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {

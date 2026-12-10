@@ -1415,7 +1415,7 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().create_role(&role.name, None).await {
+        match self.state.scoring().create_role(&role.name).await {
             Ok(created) => CallToolResult::structured(json!({
                 "id": created.id,
                 "name": created.name,
@@ -1426,7 +1426,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "update_role",
-        description = "Changes a role. Pass role_id. name is optional and stays unique, ignoring case. Set replace_formula true to set formula_id, or to clear it when formula_id is null. Omit replace_formula and the formula stays. The people who hold the role keep it. Only an administrator can call this."
+        description = "Changes a role. Pass role_id. name is optional and stays unique, ignoring case. Set replace_formula true to set formula_id, or to clear it when formula_id is null. formula_id is the id of a formula that set_scoring_config saved for this role; another value is refused. A scoring run uses the latest saved version of that formula. Omit replace_formula and the formula stays. The people who hold the role keep it. Only an administrator can call this."
     )]
     async fn update_role(
         &self,
@@ -1807,6 +1807,9 @@ fn scoring_refusal(error: &crate::store::scoring::StoreError) -> CallToolResult 
         StoreError::NameTaken => refuse("that role name is already taken"),
         StoreError::Missing => refuse("that role was not found"),
         StoreError::Invalid => refuse("the value is not valid"),
+        StoreError::UnknownFormula => {
+            refuse("formula_id is not the id of a formula saved for that role")
+        }
         StoreError::Conflict => refuse("the formula changed since you read it"),
         StoreError::Failed => {
             tracing::error!("a scoring store call failed");
