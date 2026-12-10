@@ -903,7 +903,7 @@ fn catalog_of(
         .collect::<Result<Vec<_>, StoreError>>()?;
     let rule = match rule {
         Some(rule) => rule_of(rule)?,
-        None => crate::store::scoring_catalog::Catalog::default().rule,
+        None => return Err(StoreError::Failed),
     };
     Ok(crate::store::scoring_catalog::Catalog {
         roles,
@@ -936,14 +936,14 @@ fn assignment_of(
 }
 
 fn rule_of(row: RuleSql) -> Result<crate::domain::scoring::roles::MainRoleRule, StoreError> {
-    let cases: Vec<serde_json::Value> = serde_json::from_str(&row.cases).unwrap_or_default();
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&row.cases).map_err(failed)?;
     let mut parsed = Vec::new();
     for case in cases {
         let Some(regex) = case.get("regex").and_then(serde_json::Value::as_str) else {
-            continue;
+            return Err(StoreError::Failed);
         };
         let Some(role_id) = case.get("role_id").and_then(serde_json::Value::as_str) else {
-            continue;
+            return Err(StoreError::Failed);
         };
         parsed.push(crate::domain::scoring::roles::RoleCase {
             regex: regex.to_owned(),
@@ -1000,7 +1000,36 @@ fn source_name(source: crate::domain::scoring::roles::RoleSource) -> &'static st
 mod tests {
     use serde_json::json;
 
-    use super::{MemoryScoring, ScoringStore};
+    use super::{MemoryScoring, RuleSql, ScoringStore, StoreError, catalog_of};
+
+    fn rule_sql(cases: &str) -> RuleSql {
+        RuleSql {
+            id: uuid::Uuid::now_v7().to_string(),
+            source: None,
+            field_name: None,
+            cases: cases.to_owned(),
+            default_role_id: None,
+        }
+    }
+
+    #[test]
+    fn a_rule_row_that_does_not_parse_is_an_error() {
+        let broken = catalog_of(Vec::new(), Vec::new(), Some(rule_sql("not json")));
+        assert!(matches!(broken, Err(StoreError::Failed)), "{broken:?}");
+
+        let incomplete = catalog_of(
+            Vec::new(),
+            Vec::new(),
+            Some(rule_sql(r#"[{"regex": "^dev"}]"#)),
+        );
+        assert!(
+            matches!(incomplete, Err(StoreError::Failed)),
+            "{incomplete:?}"
+        );
+
+        let missing = catalog_of(Vec::new(), Vec::new(), None);
+        assert!(matches!(missing, Err(StoreError::Failed)), "{missing:?}");
+    }
 
     #[tokio::test]
     async fn a_saved_config_links_its_role_to_the_formula() {
