@@ -3020,6 +3020,54 @@ mod tests {
         assert_eq!(used, Some(earlier.to_string()));
     }
 
+    async fn a_formula_id_in_another_spelling_links_the_saved_formula(state: AppState) {
+        let caller = Caller::administrator(PersonId::new(
+            Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil()),
+        ));
+
+        for spell in [
+            |id: Uuid| id.hyphenated().to_string().to_uppercase(),
+            |id: Uuid| id.simple().to_string(),
+        ] {
+            let role = state
+                .scoring()
+                .create_role(&crate::live_mariadb::unique("Role"))
+                .await
+                .unwrap_or_else(|error| panic!("the role is created: {error}"));
+            let formula_id = Uuid::now_v7();
+            let spelled = spell(formula_id);
+            let mut document = serde_json::to_value(crate::domain::scoring::manager_formula())
+                .unwrap_or(Value::Null);
+            document["id"] = Value::from(spelled.clone());
+            let formula: Formula = serde_json::from_value(document)
+                .unwrap_or_else(|error| panic!("the formula decodes: {error}"));
+
+            super::store_config(&state, &caller, role.id, formula, None)
+                .await
+                .unwrap_or_else(|error| panic!("the config is saved: {error}"));
+
+            let roles = state
+                .scoring()
+                .list_roles()
+                .await
+                .unwrap_or_else(|error| panic!("the roles list: {error}"));
+            let loaded = super::formulas_for(&state, &roles)
+                .await
+                .unwrap_or_else(|error| panic!("the formulas load: {error}"));
+            let used = loaded
+                .iter()
+                .find(|input| input.id == role.id)
+                .and_then(|input| input.formula.as_ref())
+                .map(|formula| formula.id.clone());
+            assert_eq!(used, Some(formula_id.to_string()), "saved as {spelled}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_formula_id_in_another_spelling_links_the_saved_formula_in_memory() {
+        a_formula_id_in_another_spelling_links_the_saved_formula(state()).await;
+    }
+
     #[tokio::test]
     async fn saving_a_built_in_formula_keeps_the_role_scored() {
         use crate::domain::scoring::MANAGER_ROLE_ID;
@@ -4138,6 +4186,7 @@ mod tests {
         use uuid::Uuid;
 
         use super::{
+            a_formula_id_in_another_spelling_links_the_saved_formula,
             a_pinned_rule_role_sent_back_to_the_rule, a_role_deleted_while_the_run_waits,
             an_admin_change_while_the_run_waits, day, readings_of, state,
         };
@@ -4169,6 +4218,16 @@ mod tests {
             let _turn = crate::live_mariadb::TURN.lock().await;
 
             a_role_deleted_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_formula_id_in_another_spelling_links_the_saved_formula_in_mariadb() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_formula_id_in_another_spelling_links_the_saved_formula(state).await;
         }
 
         #[tokio::test]
