@@ -1110,6 +1110,11 @@ verify-ci-credential: vpn-up kube-ctx
 	check yes "create secrets in $(NS_APP) (helm release storage)"          create secrets -n $(NS_APP); \
 	check yes "create configmaps in $(NS_APP) (seed-stand.sh publishes the manifest)" create configmaps -n $(NS_APP); \
 	check yes "update deployments in $(NS_APP) (helm upgrade, rollout)"     update deployments.apps -n $(NS_APP); \
+	check yes "create services in $(NS_APP) (helm create is a POST)"       create services -n $(NS_APP); \
+	check yes "patch the gateway Service in $(NS_APP)"                      patch services/$(RELEASE)-gateway -n $(NS_APP); \
+	check yes "delete the gateway Service in $(NS_APP)"                     delete services/$(RELEASE)-gateway -n $(NS_APP); \
+	check no  "patch a Service the chart does not render"                  patch services/not-a-chart-service -n $(NS_APP); \
+	check no  "delete a Service the chart does not render"                 delete services/not-a-chart-service -n $(NS_APP); \
 	check yes "create Roles in $(NS_APP) (chart renders its own RBAC)"      create roles.rbac.authorization.k8s.io -n $(NS_APP); \
 	check yes "create WorkflowTemplates in $(NS_APP)"                        create workflowtemplates.argoproj.io -n $(NS_APP); \
 	check yes "update HTTPRoutes in $(NS_APP) (chart renders the edge routes)" update httproutes.gateway.networking.k8s.io -n $(NS_APP); \

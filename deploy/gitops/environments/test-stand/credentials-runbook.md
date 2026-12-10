@@ -138,6 +138,8 @@ Helm creates the node-read grants, the admission policy and its `Deny` binding, 
 The CI credential can create these resource kinds.
 Kubernetes does not support name restrictions on create.
 The cluster and Airbyte RBAC grants restrict `get`, `update`, `patch`, and `delete` to the chart's resource names.
+The Service create rule does not list names.
+Update, patch, and delete name only the chart Services.
 
 | Additional deployer grant | Purpose |
 |---|---|
@@ -164,6 +166,9 @@ This risk is accepted for the test cluster.
 | `get pods/log -n insight` | seed follows the Job's log; diagnostics tail failed containers |
 | `create secrets -n insight` | helm stores release state as Secrets in the namespace |
 | `update deployments.apps -n insight` | `helm upgrade`, and the post-upgrade rollout restart |
+| `create services -n insight` | Helm creates a Service with a POST. A name limit does not apply to that verb. |
+| `patch services/insight-gateway -n insight` | Helm patches each named chart Service on upgrade. |
+| `delete services/insight-gateway -n insight` | Helm deletes a named chart Service that the release drops. |
 | `create roles.rbac.authorization.k8s.io -n insight` | the chart renders its own reconcile RBAC |
 | `create workflowtemplates.argoproj.io -n insight` | the chart renders WorkflowTemplates and CronWorkflows |
 | `update httproutes.gateway.networking.k8s.io -n insight` | the umbrella renders both edge routes from `gateway.route` / `keycloak.route`, so `helm upgrade` writes them on every run |
@@ -188,6 +193,8 @@ This risk is accepted for the test cluster.
 | `escalate clusterroles` and `bind clusterroles` | Kubernetes enforces the permission checks on role and binding writes. |
 | `get pods -n kube-system` | no unrelated namespace, control plane included |
 | `delete persistentvolumeclaims -n insight` | the clone cache is annotated `helm.sh/resource-policy: keep` and outlives the release; a credential that could delete it could discard every synced repository |
+| `patch services/not-a-chart-service -n insight` | Patch applies only to the chart Service names. |
+| `delete services/not-a-chart-service -n insight` | Delete uses the same Service name list. |
 
 ### 3.2 One RBAC subtlety worth knowing
 

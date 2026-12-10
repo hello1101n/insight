@@ -26,8 +26,27 @@ metadata:
 rules:
   # helm release storage + chart-rendered config/credential objects.
   - apiGroups: [""]
-    resources: [configmaps, secrets, services, serviceaccounts]
+    resources: [configmaps, secrets, serviceaccounts]
     verbs: [get, list, watch, create, update, patch, delete]
+  # SAFETY: A client-side Helm create is a POST.
+  # Kubernetes does not apply resourceNames to that create.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, create]
+  # SAFETY: Update, patch, and delete apply only to these Services.
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames:
+      - insight-analytics
+      - insight-authenticator
+      - insight-connectors
+      - insight-frontend
+      - insight-gateway
+      - insight-git-cli-proxy
+      - insight-identity-resolution
+      - insight-keycloak
+      - insight-v3-core
+    verbs: [update, patch, delete]
   # The git-cli-proxy's clone cache. No `delete`: the claim is annotated
   # helm.sh/resource-policy=keep so a release never removes it, and a
   # credential that could would discard the cache of every synced repository.

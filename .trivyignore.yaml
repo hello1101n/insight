@@ -6,6 +6,16 @@
 # run it in the workspace, so it is picked up from the repository root.
 
 misconfigurations:
+  - id: KSV-0056
+    paths:
+      - "deploy/gitops/environments/test-stand/ci-deployer-rbac.yaml"
+    statement: >-
+      The ci-deployer Role writes Services for the test-stand Helm release.
+      A client-side create is a POST.
+      resourceNames does not limit that verb.
+      Update, patch, and delete name only the Services the umbrella chart renders.
+      KSV-0056 ignores resourceNames.
+      The Role does not grant NetworkPolicy, Ingress, Endpoints, or EndpointSlice.
   - id: AVD-DS-0026
     paths:
       - "src/ingestion/connectors/ai/claude-team-invoices/Dockerfile"
