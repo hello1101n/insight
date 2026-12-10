@@ -96,16 +96,13 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
     lead = session_for("dev_lead")
     cleared = stand_manifest.fixture("development_ic").uuid
     manager = admin.role_id("Manager")
-    ic_formula = next(
-        role["formula_id"] for role in admin.call("list_roles")["roles"] if role["name"] == "IC"
-    )
     reviewer_name = f"Reviewer {uuid.uuid4().hex[:6]}"
 
     with ExitStack() as restore:
         restore.callback(admin.call, "recalculate_scores")
         restore.callback(admin.send_back_to_rule, cleared)
         restore.callback(admin.drop_additional_role, lead.person.uuid, manager)
-        reviewer = admin.call("create_role", {"name": reviewer_name, "formula_id": ic_formula})
+        reviewer = admin.call("create_role", {"name": reviewer_name})
         restore.callback(admin.delete_role_if_present, reviewer["id"])
         config = operator.client.get(v3_path("/v1/scoring/config"))
         assert config.status_code == 200, config.text[:400]

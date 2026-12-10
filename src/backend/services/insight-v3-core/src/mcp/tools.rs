@@ -1365,7 +1365,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "recalculate_scores",
-        description = "Calculates one scoring run for every role that has a formula and stores it. The window is the last 90 days and the 90 days before. This tool takes no window and no role. A run with nobody scored is still stored. Only an administrator can call this."
+        description = "Calculates one scoring run for every role that has a formula and stores it. The run reads the configured window, 90 days by default, and a window of the same length before it. This tool takes no window and no role. A run with nobody scored is still stored. Only an administrator can call this."
     )]
     async fn recalculate_scores(
         &self,
@@ -1415,12 +1415,7 @@ impl CustomSurfaces {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self
-            .state
-            .scoring()
-            .create_role(&role.name, role.formula_id)
-            .await
-        {
+        match self.state.scoring().create_role(&role.name, None).await {
             Ok(created) => CallToolResult::structured(json!({
                 "id": created.id,
                 "name": created.name,
@@ -1710,9 +1705,6 @@ struct VersionRequest {
 struct RoleName {
     /// The role name. It is unique, ignoring case.
     name: String,
-    /// A formula id. Omit it and the role has no formula and no score.
-    #[serde(default)]
-    formula_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
