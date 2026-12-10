@@ -1365,4 +1365,43 @@ mod tests {
             Some(day(2026, 2, 1))
         );
     }
+
+    #[tokio::test]
+    async fn a_stored_config_links_its_role_and_a_conflict_leaves_the_link() {
+        let Some(db) = crate::live_mariadb::database_or_skip().await else {
+            return;
+        };
+        let _turn = crate::live_mariadb::TURN.lock().await;
+        let store = super::MariaScoring::new(db);
+        let role = store
+            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let first = uuid::Uuid::now_v7();
+
+        store
+            .insert_config(role.id, first, &json!({"name": "first"}), "admin", None)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let late = store
+            .insert_config(
+                role.id,
+                uuid::Uuid::now_v7(),
+                &json!({"name": "late"}),
+                "admin",
+                Some(7),
+            )
+            .await;
+
+        assert!(matches!(late, Err(super::StoreError::Conflict)), "{late:?}");
+        let roles = store
+            .list_roles()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let linked = roles
+            .iter()
+            .find(|stored| stored.id == role.id)
+            .and_then(|stored| stored.formula_id);
+        assert_eq!(linked, Some(first));
+    }
 }
