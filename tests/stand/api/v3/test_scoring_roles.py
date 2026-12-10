@@ -1,18 +1,3 @@
-"""Administrator role tools, then the published score.
-
-    tools  list_roles, list_person_roles, add_person_additional_role,
-           remove_person_additional_role, set_person_main_role,
-           clear_person_main_role, create_role, update_role, delete_role,
-           recalculate_scores
-    GET    /v1/scoring   the additional role is marked, a removed additional
-                         role is gone, Manager is scored with the IC metrics,
-                         and a person with no main role is not scored
-
-The tools are the only administrator path for a person's roles. The test takes
-the same OAuth token a person grants in the browser, then reads the score
-through the gateway.
-"""
-
 from __future__ import annotations
 
 import uuid

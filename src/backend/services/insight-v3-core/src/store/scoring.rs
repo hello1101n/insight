@@ -416,7 +416,6 @@ struct RunRow {
     created_at: NaiveDateTime,
 }
 
-// INVARIANT: insert_config adds a row and links the role to the formula in one transaction. insert_run adds a row and trims the older runs beyond runs_kept in one transaction. save_catalog replaces the role, assignment, and rule rows in one transaction.
 #[async_trait]
 impl ScoringStore for MariaScoring {
     async fn insert_config(

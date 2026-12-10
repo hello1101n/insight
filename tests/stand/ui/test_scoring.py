@@ -1,18 +1,3 @@
-"""The work-profile page paints the published score.
-
-Why this is a browser test and not an HTTP test: the chip bar, the role name
-in the title, the additional-role buttons, and the records drawer are drawn
-by the app after it reads the scoring document. An HTTP client can receive
-that document and still miss a page that never paints them. An anonymous GET
-of `/people/{id}/team/score` answers 200, `text/html`, and 6907 bytes. That
-body is the app shell. It does not contain "Work profiles" or a 90-day date
-range.
-
-The seeded rule gives every person the main role IC. The second test assigns
-two additional roles and clears one main role through the administrator tools,
-then checks the buttons and the "Not scored" page in the browser.
-"""
-
 from __future__ import annotations
 
 import importlib.util

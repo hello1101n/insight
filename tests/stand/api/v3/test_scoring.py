@@ -1,17 +1,3 @@
-"""`/api/v3/v1/scoring` — one published score for each role.
-
-    GET  /v1/scoring          200 after a run · 404 before one · 403 for a hidden person
-    GET  /v1/scoring/config   200 for a signed-in caller
-    PUT  /v1/scoring/config   403 for a caller who is not an administrator
-    POST /v1/scoring/runs     200 for an administrator · 400 when the body names a window · 403 otherwise
-    GET  /v1/scoring/records  200 for a visible person · 403 for a person in another tenant
-    tool recalculate_scores   a run id for an administrator · no token for a member
-
-The run has no caller-chosen window. The records page reads the same window the
-score used. A caller who cannot see the person gets no rows. The next run uses
-the formula saved last.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -30,7 +16,6 @@ RECORDS = v3_path("/v1/scoring/records")
 
 
 def _slow(session: PersonaSession) -> ApiClient:
-    """A scoring run reads every built-in metric. The default client stops too soon."""
     return ApiClient(
         base_url=session.client.base_url,
         session=session.client.session,
@@ -77,8 +62,6 @@ def _scores(page: dict) -> dict[str, int]:
 def test_a_member_cannot_publish_a_run_or_save_a_formula(lead_session: PersonaSession) -> None:
     refused = lead_session.client.post(RUNS, json_body={})
     assert refused.status_code == 403, f"status={refused.status_code} {refused.text[:300]}"
-    # An empty object never reaches the administrator check. The saved formula
-    # does, and a caller who is not an administrator is refused.
     current = lead_session.client.get(CONFIG)
     assert current.status_code == 200, f"status={current.status_code} {current.text[:300]}"
     saved = lead_session.client.put(CONFIG, json_body=current.json()["config"])

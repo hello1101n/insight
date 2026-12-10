@@ -1,6 +1,3 @@
-// INVARIANT: this percentile, its tie split, and its winsor clip are the v1 math.
-// A role of one person is not handled here. The caller applies that rule.
-
 pub(crate) const WINSOR_LOW: u8 = 5;
 pub(crate) const WINSOR_HIGH: u8 = 95;
 

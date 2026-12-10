@@ -1,16 +1,4 @@
-"""A personal metric's records come from ClickHouse.
-
-    PUT  /v1/datasets/example_lines     a dataset with one person and one value
-    POST /v1/metrics                    the metric that reads that dataset
-    tools make_metric_personal, share_metric
-    PUT  /v1/scoring/config             one formula metric reads the personal metric
-    POST /v1/scoring/runs               the published run stores that source
-    GET  /v1/scoring/records            the row inserted into ClickHouse
-
-The row is synthetic. The read goes through the same personal-record query the
-score uses. A preset ledger is empty on this stack, so a matching row means the
-query ran.
-"""
+"""A preset ledger is empty on this stack, so a matching row means the ClickHouse query ran."""
 
 from __future__ import annotations
 

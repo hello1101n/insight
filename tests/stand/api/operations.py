@@ -230,9 +230,6 @@ CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
     )
 )
 
-#: Scoring on the core service, mounted at `/api/v3`. The read, the config, the
-#: run and the records page. A test must call each one with a session. The
-#: anonymous sweep alone does not count.
 SCORING_OPERATIONS: Final[tuple[Operation, ...]] = (
     _v("GET", "/v1/scoring"),
     _v("GET", "/v1/scoring/config"),

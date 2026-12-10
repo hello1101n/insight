@@ -1,9 +1,3 @@
-"""Call the scoring tools over the deployed MCP server.
-
-The tools are the administrator path for roles. The server speaks stateless
-JSON. A caller first takes an OAuth token whose scope is `mcp:author`.
-"""
-
 from __future__ import annotations
 
 import base64
