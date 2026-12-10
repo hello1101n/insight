@@ -135,37 +135,9 @@ pub(crate) fn apply_main_resolution(
     run_published: bool,
 ) -> Vec<PersonRole> {
     let mut next = rows.to_vec();
-    let open = open_main_index(&next, &resolved.person_id);
-    if let Some(index) = open
-        && next[index].role_id == resolved.role_id
-    {
-        if let Some(source) = resolved.source {
-            next[index].source = source;
-        }
-        return next;
-    }
-    if let Some(index) = open {
-        next[index].valid_to = Some(on);
-    }
-    let Some(source) = resolved.source else {
-        return next;
-    };
-    let first = !next
-        .iter()
-        .any(|row| row.person_id == resolved.person_id && row.kind == RoleKind::Main);
-    next.push(PersonRole {
-        id: Uuid::now_v7(),
-        person_id: resolved.person_id.clone(),
-        role_id: resolved.role_id,
-        kind: RoleKind::Main,
-        source,
-        valid_from: if first && !run_published {
-            None
-        } else {
-            Some(on)
-        },
-        valid_to: None,
-    });
+    let mut mains = MainRows::of(&next);
+
+    mains.apply(&mut next, resolved, on, run_published);
     next
 }
 
@@ -177,13 +149,110 @@ pub(crate) fn apply_run_resolutions(
     run_published: bool,
 ) -> Vec<PersonRole> {
     let mut next = rows.to_vec();
+    let mut mains = MainRows::of(&next);
+
     for item in resolved {
-        if admin_holds_main(&next, &item.person_id) || !rule_gives(rule, item) {
+        if mains.admin_holds(&next, &item.person_id) || !rule_gives(rule, item) {
             continue;
         }
-        next = apply_main_resolution(&next, item, on, run_published);
+        mains.apply(&mut next, item, on, run_published);
     }
     next
+}
+
+#[derive(Debug, Default)]
+struct MainRows {
+    open: HashMap<String, Vec<usize>>,
+    held: HashSet<String>,
+}
+
+impl MainRows {
+    fn of(rows: &[PersonRole]) -> Self {
+        let mut mains = Self::default();
+        for (index, row) in rows.iter().enumerate() {
+            if row.kind != RoleKind::Main {
+                continue;
+            }
+            if !mains.held.contains(&row.person_id) {
+                mains.held.insert(row.person_id.clone());
+            }
+            if row.valid_to.is_none() {
+                mains.opened(&row.person_id, index);
+            }
+        }
+        mains
+    }
+
+    fn first_open(&self, person: &str) -> Option<usize> {
+        self.open.get(person).and_then(|rows| rows.first().copied())
+    }
+
+    fn admin_holds(&self, rows: &[PersonRole], person: &str) -> bool {
+        self.first_open(person)
+            .is_some_and(|index| rows[index].source == RoleSource::Admin)
+    }
+
+    fn opened(&mut self, person: &str, index: usize) {
+        match self.open.get_mut(person) {
+            Some(rows) => rows.push(index),
+            None => {
+                self.open.insert(person.to_owned(), vec![index]);
+            }
+        }
+    }
+
+    fn closed_first(&mut self, person: &str) {
+        if let Some(rows) = self.open.get_mut(person)
+            && !rows.is_empty()
+        {
+            rows.remove(0);
+        }
+    }
+
+    fn apply(
+        &mut self,
+        rows: &mut Vec<PersonRole>,
+        resolved: &ResolvedMain,
+        on: NaiveDate,
+        run_published: bool,
+    ) {
+        let person = resolved.person_id.as_str();
+        let open = self.first_open(person);
+        if let Some(index) = open
+            && rows[index].role_id == resolved.role_id
+        {
+            if let Some(source) = resolved.source {
+                rows[index].source = source;
+            }
+            return;
+        }
+        if let Some(index) = open {
+            rows[index].valid_to = Some(on);
+            self.closed_first(person);
+        }
+        let Some(source) = resolved.source else {
+            return;
+        };
+
+        let first = !self.held.contains(person);
+        rows.push(PersonRole {
+            id: Uuid::now_v7(),
+            person_id: person.to_owned(),
+            role_id: resolved.role_id,
+            kind: RoleKind::Main,
+            source,
+            valid_from: if first && !run_published {
+                None
+            } else {
+                Some(on)
+            },
+            valid_to: None,
+        });
+        self.opened(person, rows.len() - 1);
+        if first {
+            self.held.insert(person.to_owned());
+        }
+    }
 }
 
 pub(crate) fn after_role_deleted(
@@ -360,10 +429,6 @@ fn admin_index(admin: &[AdminMain]) -> HashMap<&str, Option<Uuid>> {
     index
 }
 
-fn admin_holds_main(rows: &[PersonRole], person: &str) -> bool {
-    open_main_index(rows, person).is_some_and(|index| rows[index].source == RoleSource::Admin)
-}
-
 fn rule_gives(rule: &MainRoleRule, resolved: &ResolvedMain) -> bool {
     match resolved.source {
         Some(RoleSource::Admin) => false,
@@ -374,12 +439,6 @@ fn rule_gives(rule: &MainRoleRule, resolved: &ResolvedMain) -> bool {
         Some(RoleSource::Default) => rule.default_role_id == resolved.role_id,
         None => true,
     }
-}
-
-fn open_main_index(rows: &[PersonRole], person: &str) -> Option<usize> {
-    rows.iter().position(|row| {
-        row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none()
-    })
 }
 
 fn blank_to_none(value: Option<String>) -> Option<String> {

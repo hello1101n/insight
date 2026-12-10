@@ -1009,6 +1009,100 @@ fn a_resolution_whose_case_left_the_rule_before_the_run_applies_is_skipped() {
     assert_eq!(next, rows);
 }
 
+fn given(person: &str, role: Option<Uuid>, source: RoleSource) -> ResolvedMain {
+    ResolvedMain {
+        person_id: person.to_owned(),
+        role_id: role,
+        source: Some(source),
+    }
+}
+
+fn no_main(person: &str) -> ResolvedMain {
+    ResolvedMain {
+        person_id: person.to_owned(),
+        role_id: None,
+        source: None,
+    }
+}
+
+fn row_line(row: &PersonRole) -> String {
+    let role = match row.role_id {
+        Some(IC_ROLE_ID) => "ic",
+        Some(MANAGER_ROLE_ID) => "manager",
+        Some(_) => "other",
+        None => "none",
+    };
+    let date = |date: Option<NaiveDate>| date.map_or_else(|| "-".to_owned(), |day| day.to_string());
+
+    format!(
+        "{} {:?} {role} {:?} {}..{}",
+        row.person_id,
+        row.kind,
+        row.source,
+        date(row.valid_from),
+        date(row.valid_to)
+    )
+}
+
+#[test]
+fn a_run_over_several_people_changes_only_the_rows_its_rule_gives() {
+    let on = day(2026, 7, 1);
+    let lead_or_ic = rule(
+        Some("job_title"),
+        vec![case("lead", MANAGER_ROLE_ID)],
+        Some(IC_ROLE_ID),
+    );
+    let existing = vec![
+        main_row("ada", Some(IC_ROLE_ID)),
+        additional_row("ada", MANAGER_ROLE_ID),
+        PersonRole {
+            source: RoleSource::Admin,
+            ..main_row("bea", Some(IC_ROLE_ID))
+        },
+        PersonRole {
+            valid_to: Some(day(2026, 3, 1)),
+            ..main_row("cy", Some(IC_ROLE_ID))
+        },
+        PersonRole {
+            source: RoleSource::Default,
+            ..main_row("dee", Some(MANAGER_ROLE_ID))
+        },
+        main_row("gus", Some(IC_ROLE_ID)),
+    ];
+    let resolved = [
+        given("ada", Some(MANAGER_ROLE_ID), RoleSource::Rule),
+        given("bea", Some(MANAGER_ROLE_ID), RoleSource::Rule),
+        given("cy", Some(IC_ROLE_ID), RoleSource::Default),
+        given("dee", Some(MANAGER_ROLE_ID), RoleSource::Rule),
+        no_main("eve"),
+        given("fay", Some(IC_ROLE_ID), RoleSource::Default),
+        no_main("gus"),
+        given("ada", Some(IC_ROLE_ID), RoleSource::Default),
+    ];
+
+    let next = apply_run_resolutions(&existing, &resolved, &lead_or_ic, on, false);
+
+    let lines: Vec<String> = next.iter().map(row_line).collect();
+    assert_eq!(
+        lines,
+        [
+            "ada Main ic Rule -..2026-07-01",
+            "ada Additional manager Admin -..-",
+            "bea Main ic Admin -..-",
+            "cy Main ic Rule -..2026-03-01",
+            "dee Main manager Rule -..-",
+            "gus Main ic Rule -..2026-07-01",
+            "ada Main manager Rule 2026-07-01..2026-07-01",
+            "cy Main ic Default 2026-07-01..-",
+            "fay Main ic Default -..-",
+            "ada Main ic Default 2026-07-01..-",
+        ]
+    );
+    let kept: Vec<Uuid> = next.iter().take(existing.len()).map(|row| row.id).collect();
+    let before: Vec<Uuid> = existing.iter().map(|row| row.id).collect();
+    assert_eq!(kept, before);
+}
+
 #[test]
 fn a_person_new_after_the_first_run_has_no_previous_score() {
     let ic_for_all = rule(None, vec![], Some(IC_ROLE_ID));
