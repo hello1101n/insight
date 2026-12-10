@@ -5,6 +5,7 @@ import {
   Alert,
   AlertDescription,
   Button,
+  DatePicker,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -19,15 +20,16 @@ import {
   SelectValue,
 } from "@gears-frontx/ui-kit";
 
-import { ApiTokenExpiryPicker } from "@/components/portal/api-token-expiry-picker";
 import { ApiTokenShown } from "@/components/portal/api-token-shown";
 import { formatDate } from "@/lib/format";
 import {
   customDateBounds,
   customDateRange,
+  fromInputDate,
   expiryAfter,
   lifetimeDays,
   LIFETIME_PRESET_DAYS,
+  toInputDate,
   type LifetimeChoice,
 } from "@/lib/portal/api-token-lifetime";
 import { useCreateApiToken } from "@/queries/api-tokens";
@@ -88,6 +90,7 @@ function CreateTokenForm({
   const [customDate, setCustomDate] = useState("");
 
   const bounds = customDateBounds(now);
+  const range = customDateRange(now);
   const choice = choiceOf(option, customDate);
   const days = choice === null ? null : lifetimeDays(choice, now);
   const trimmed = label.trim();
@@ -159,11 +162,16 @@ function CreateTokenForm({
             </SelectContent>
           </Select>
           {option === CUSTOM ? (
-            <ApiTokenExpiryPicker
+            <DatePicker
               id="api-token-expiry-date"
-              range={customDateRange(now)}
-              value={customDate}
-              onChange={setCustomDate}
+              aria-label={t("api_tokens.create.custom_date")}
+              placeholder={t("api_tokens.create.custom_date_placeholder")}
+              selected={fromInputDate(customDate) ?? undefined}
+              disabled={[{ before: range.first }, { after: range.last }]}
+              onSelect={(date) => {
+                if (date) setCustomDate(toInputDate(date));
+              }}
+              className="w-full"
             />
           ) : null}
           <span

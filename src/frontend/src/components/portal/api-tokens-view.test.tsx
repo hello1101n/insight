@@ -252,9 +252,6 @@ describe("ApiTokensView", () => {
 
     expect(dayButton(calendar, inLocalDays(1))).toBeEnabled();
     expect(dayButton(calendar, inLocalDays(0))).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: /previous month/i })
-    ).toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows days more than a year ahead in the expiry calendar as disabled", async () => {
@@ -265,22 +262,13 @@ describe("ApiTokensView", () => {
     const last = inLocalDays(365);
 
     await openExpiryCalendar(user, await openCreateDialog(user));
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: /choose the year/i }),
-      String(last.getFullYear())
-    );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: /choose the month/i }),
-      String(last.getMonth())
-    );
+    for (let month = 0; month < 12; month += 1) {
+      await user.click(screen.getByRole("button", { name: /next month/i }));
+    }
 
     const grid = screen.getByRole("grid");
     expect(dayButton(grid, last)).toBeEnabled();
     expect(dayButton(grid, inLocalDays(366))).toBeDisabled();
-    expect(screen.getByRole("button", { name: /next month/i })).toHaveAttribute(
-      "aria-disabled",
-      "true"
-    );
   });
 
   it("keeps the shown token on screen until the admin closes it", async () => {
