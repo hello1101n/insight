@@ -128,7 +128,7 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
                     {t("scoring.records_more_failed")}
                   </span>
                   <Button type="button" variant="outline" onClick={() => void page.fetchNextPage()}>
-                    {t("scoring.records_retry")}
+                    {t("common.actions.retry")}
                   </Button>
                 </>
               ) : (

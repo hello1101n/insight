@@ -1426,7 +1426,6 @@
     "not_scored_why": "No main role, or this role has no formula.",
     "records_more": "More records",
     "records_more_failed": "More records could not be loaded.",
-    "records_retry": "Retry",
     "empty": "No score yet. An administrator saves a config and recalculates.",
     "cannot_see": "You cannot see this person's score.",
     "all_scores": "All profiles",
