@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { fetchScoreRecords } from "@/api/scoring-client";
@@ -9,10 +9,11 @@ import {
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
+  Spinner,
 } from "@gears-frontx/ui-kit";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
+import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { TEXT_BODY } from "@/lib/type-scale";
-import { cn } from "@/lib/utils";
 
 export interface ScoringRecordsTarget {
   personId: string;
@@ -66,6 +67,14 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
   );
   const count = records.length;
   const more = page.hasNextPage;
+  const nextPageFailed = page.isFetchNextPageError;
+  const scroller = useRef<HTMLDivElement>(null);
+  const end = useAutoLoadOnScroll({
+    hasNextPage: more && !nextPageFailed,
+    isFetchingNextPage: page.isFetchingNextPage,
+    fetchNextPage: () => void page.fetchNextPage(),
+    root: scroller,
+  });
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
@@ -81,36 +90,55 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
         {t(more ? "scoring.records_count_loaded" : "scoring.records_count", { count })}
       </p>
       {page.isPending ? <CenteredSpinner /> : null}
-      {page.isError ? <p className="text-sm text-muted-foreground">{t("scoring.load_failed")}</p> : null}
+      {page.isError && !nextPageFailed ? (
+        <p className="text-sm text-muted-foreground">{t("scoring.load_failed")}</p>
+      ) : null}
       {!page.isPending && !more && records.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("scoring.records_empty")}</p>
       ) : null}
-      {records.length > 0 ? (
-        <div className="min-h-0 overflow-auto rounded-md border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-left">
-              <tr>
-                <th className="px-3 py-2 font-medium">{t("scoring.records_ref")}</th>
-                <th className="px-3 py-2 font-medium">{t("scoring.records_title")}</th>
-                <th className="px-3 py-2 font-medium">{t("scoring.records_date")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {records.map((record) => (
-                <tr key={`${record.ref}-${record.date}`} className="border-t">
-                  <td className="px-3 py-2">{record.ref}</td>
-                  <td className="px-3 py-2">{record.title}</td>
-                  <td className="px-3 py-2 tabular-nums">{record.date}</td>
+      {records.length > 0 || more ? (
+        <div ref={scroller} className="min-h-0 overflow-auto rounded-md border">
+          {records.length > 0 ? (
+            <table className="w-full text-sm">
+              <thead className="bg-muted/40 text-left">
+                <tr>
+                  <th className="px-3 py-2 font-medium">{t("scoring.records_ref")}</th>
+                  <th className="px-3 py-2 font-medium">{t("scoring.records_title")}</th>
+                  <th className="px-3 py-2 font-medium">{t("scoring.records_date")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {records.map((record) => (
+                  <tr key={`${record.ref}-${record.date}`} className="border-t">
+                    <td className="px-3 py-2">{record.ref}</td>
+                    <td className="px-3 py-2">{record.title}</td>
+                    <td className="px-3 py-2 tabular-nums">{record.date}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+          {more ? (
+            <div ref={end} className="flex min-h-10 items-center justify-center gap-3 p-2">
+              {page.isFetchingNextPage ? (
+                <Spinner />
+              ) : nextPageFailed ? (
+                <>
+                  <span role="alert" className="text-sm text-muted-foreground">
+                    {t("scoring.records_more_failed")}
+                  </span>
+                  <Button type="button" variant="outline" onClick={() => void page.fetchNextPage()}>
+                    {t("scoring.records_retry")}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="outline" onClick={() => void page.fetchNextPage()}>
+                  {t("scoring.records_more")}
+                </Button>
+              )}
+            </div>
+          ) : null}
         </div>
-      ) : null}
-      {more ? (
-        <Button type="button" className={cn("self-start")} onClick={() => void page.fetchNextPage()}>
-          {t("scoring.records_more")}
-        </Button>
       ) : null}
     </div>
   );
