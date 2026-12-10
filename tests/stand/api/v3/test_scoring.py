@@ -219,6 +219,7 @@ def test_a_published_run_lists_roles_and_pages_records(
     assert broken.status_code == 400, f"status={broken.status_code} {broken.text[:400]}"
 
 
+@pytest.mark.reliability
 def test_the_records_page_by_cursor_and_refuse_a_cursor_of_another_search(
     admin_operator_session: PersonaSession,
     lead_session: PersonaSession,
