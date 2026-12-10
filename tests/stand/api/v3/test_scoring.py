@@ -33,6 +33,31 @@ def _scored_person(body: dict) -> dict:
     return scored[0]
 
 
+def _records_with_a_second_page(session: PersonaSession, listing: dict) -> tuple[dict, dict]:
+    read = 0
+
+    for person in listing["people"]:
+        if not person.get("scored"):
+            continue
+
+        detail = session.client.get(SCORING, params={"person": person["person_id"]})
+        assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
+
+        for pillar in detail.json()["person"]["pillars"]:
+            for metric in pillar["metrics"]:
+                target = {"person": person["person_id"], "metric": metric["metric_id"]}
+                records = session.client.get(RECORDS, params={**target, "limit": "1"})
+                if records.status_code != 200:
+                    continue
+
+                read += 1
+                page = records.json()
+                if page["next_cursor"] is not None:
+                    return target, page
+
+    pytest.fail(f"no metric of a scored person has two records; {read} record lists read")
+
+
 def _publish(admin: PersonaSession) -> None:
     response = _slow(admin).post(RUNS, json_body={})
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
@@ -190,27 +215,31 @@ def test_a_published_run_lists_roles_and_pages_records(
     )
     assert broken.status_code == 400, f"status={broken.status_code} {broken.text[:400]}"
 
-    if page["next_cursor"] is None:
-        return
+
+def test_the_records_page_by_cursor_and_refuse_a_cursor_of_another_search(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+    listing = lead_session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
+
+    target, first = _records_with_a_second_page(lead_session, listing.json())
+
+    assert len(first["records"]) == 1, first
     following = lead_session.client.get(
         RECORDS,
-        params={
-            "person": person["person_id"],
-            "metric": metric,
-            "limit": "5",
-            "cursor": page["next_cursor"],
-        },
+        params={**target, "limit": "1", "cursor": first["next_cursor"]},
     )
     assert following.status_code == 200, f"status={following.status_code} {following.text[:400]}"
-    assert following.json()["records"] != page["records"]
+    second = following.json()
+    assert len(second["records"]) == 1, second
+    assert second["records"] != first["records"]
+    assert second["records"][0]["date"] <= first["records"][0]["date"]
+
     other_search = lead_session.client.get(
         RECORDS,
-        params={
-            "person": person["person_id"],
-            "metric": metric,
-            "q": "example",
-            "cursor": page["next_cursor"],
-        },
+        params={**target, "q": "example", "limit": "1", "cursor": first["next_cursor"]},
     )
     assert other_search.status_code == 400, other_search.text[:400]
 
