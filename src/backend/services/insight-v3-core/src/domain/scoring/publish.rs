@@ -135,6 +135,35 @@ pub(crate) fn open_main<'a>(rows: &'a [PersonRole], person: &str) -> Option<&'a 
         .find(|row| row.person_id == person && row.kind == RoleKind::Main && row.valid_to.is_none())
 }
 
+pub(crate) fn main_role_id(rows: &[PersonRole], person: &str) -> Option<Uuid> {
+    open_main(rows, person).and_then(|row| row.role_id)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ReportChoice<'a> {
+    Found { role: Uuid, report: &'a Report },
+    NotScored,
+    UnknownRole,
+}
+
+pub(crate) fn select_report<'a>(
+    viewed: &'a [(Uuid, Report)],
+    assignments: &[PersonRole],
+    person: Option<&str>,
+    selected: Option<Uuid>,
+) -> ReportChoice<'a> {
+    let role = selected.or_else(|| person.and_then(|person| main_role_id(assignments, person)));
+    let Some(role) = role else {
+        return ReportChoice::NotScored;
+    };
+
+    match viewed.iter().find(|(id, _)| *id == role) {
+        Some((_, report)) => ReportChoice::Found { role, report },
+        None if selected.is_some() => ReportChoice::UnknownRole,
+        None => ReportChoice::NotScored,
+    }
+}
+
 pub(crate) fn suppress_scores(
     rows: &[PersonRole],
     person: &str,

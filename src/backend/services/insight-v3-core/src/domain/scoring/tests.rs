@@ -9,7 +9,7 @@ use super::calculate::{score, view_for};
 use super::formula::{
     DELIVERY_PILLAR_ID, ENGAGEMENT_PILLAR_ID, IC_FORMULA_ID, MANAGER_FORMULA_ID, QUALITY_PILLAR_ID,
 };
-use super::publish::{PreparedRun, RoleInput, RunBuild, prepare_run};
+use super::publish::{PreparedRun, ReportChoice, RoleInput, RunBuild, prepare_run, select_report};
 use super::roles::{
     AdminMain, MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleCase, RoleKind, RoleSource,
     after_role_deleted, apply_main_resolution, change_allowed, normalize_rule, peers_of,
@@ -449,6 +449,49 @@ fn a_person_with_no_main_role_is_not_a_peer() {
     assert_eq!(report.people.len(), 1);
     assert_eq!(score_of(report, "ada"), 100, "bea is not in the scale");
     assert!(!peers_of(&rows, IC_ROLE_ID).contains("bea"));
+}
+
+fn ic_reports() -> Vec<(Uuid, super::calculate::Report)> {
+    let people = vec![person("ada", &[(METRIC_A, 1.0)])];
+
+    vec![(
+        IC_ROLE_ID,
+        score(&one_metric(Better::More), &people, &[], &HashSet::new()),
+    )]
+}
+
+#[test]
+fn a_main_role_without_a_formula_is_not_scored_even_with_an_ic_report() {
+    let designer = Uuid::now_v7();
+    let viewed = ic_reports();
+    let rows = vec![
+        main_row("ada", Some(designer)),
+        additional_row("ada", IC_ROLE_ID),
+    ];
+
+    let main = select_report(&viewed, &rows, Some("ada"), None);
+    let additional = select_report(&viewed, &rows, Some("ada"), Some(IC_ROLE_ID));
+
+    assert_eq!(main, ReportChoice::NotScored);
+    assert_eq!(
+        additional,
+        ReportChoice::Found {
+            role: IC_ROLE_ID,
+            report: &viewed[0].1,
+        }
+    );
+}
+
+#[test]
+fn a_person_without_a_main_role_is_not_scored() {
+    let viewed = ic_reports();
+    let cleared = vec![main_row("ada", None), additional_row("ada", IC_ROLE_ID)];
+
+    let without_a_role = select_report(&viewed, &cleared, Some("ada"), None);
+    let without_a_row = select_report(&viewed, &[], Some("bea"), None);
+
+    assert_eq!(without_a_role, ReportChoice::NotScored);
+    assert_eq!(without_a_row, ReportChoice::NotScored);
 }
 
 #[test]
