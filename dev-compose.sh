@@ -1332,13 +1332,23 @@ seed_identity_projection() {
 
 seed_connector_schedules() {
   local env_file="$1"
-  local user password
+  local user password tenant
   user="$(env_file_value "$env_file" CLICKHOUSE_USER)"
   password="$(env_file_value "$env_file" CLICKHOUSE_PASSWORD)"
   [[ -n "$user" && -n "$password" ]] || return 1
-  docker exec -i "${COMPOSE_PROJECT_NAME}-clickhouse" clickhouse-client \
-    -u "$user" --password "$password" --multiquery \
-    < "$ROOT_DIR/tests/stand/fixtures/connector-schedules.sql"
+  # INVARIANT: the connectors page lists only the signed-in tenant. The fixture
+  # names example-tenant; rewrite that token to the tenant this stack logs in as.
+  tenant="$(env_file_value "$env_file" TENANT_DEFAULT_ID)"
+  tenant="${tenant:-00000000-df51-5b42-9538-d2b56b7ee953}"
+  [[ "$tenant" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || {
+    echo "ERROR: TENANT_DEFAULT_ID must be a UUID. The schedule fixture is stored under it." >&2
+    return 1
+  }
+  {
+    printf "ALTER TABLE ingestion_history.sync_events UPDATE tenant_id = '%s' WHERE tick_id = 'stand-scratch-connector-schedules' AND tenant_id = 'example-tenant' SETTINGS mutations_sync = 1;\n" "$tenant"
+    sed "s/'example-tenant'/'${tenant}'/g" "$ROOT_DIR/tests/stand/fixtures/connector-schedules.sql"
+  } | docker exec -i "${COMPOSE_PROJECT_NAME}-clickhouse" clickhouse-client \
+    -u "$user" --password "$password" --multiquery
 }
 
 # Every connector's bronze, created the way a first sync does: its own `discover`

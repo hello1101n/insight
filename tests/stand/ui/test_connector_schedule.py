@@ -32,8 +32,12 @@ def test_a_refused_schedule_shows_the_server_reason_and_preserves_the_saved_valu
     response = page.request.get("/api/connectors/v1/connector-health")
     assert response.status == 200
     summary = ConnectorHealthResponse.model_validate(response.json())
-    instances = [row for row in summary.connectors if row.configured and row.source_id]
-    assert instances, "The compose schedule fixture must include a configured instance."
+    instances = [
+        row
+        for row in summary.connectors
+        if row.configured and row.source_id and row.tenant_id == stand_manifest.tenant
+    ]
+    assert instances, "The schedule fixture must include a configured instance for this tenant."
     instance = instances[0]
     assert instance.source_id is not None
     path = (
