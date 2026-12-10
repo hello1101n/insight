@@ -108,6 +108,16 @@ impl Catalog {
         Ok(self.roles[index].clone())
     }
 
+    pub(crate) fn require_stored_formula(&self, id: Uuid, stored: bool) -> Result<(), StoreError> {
+        if !self.roles.iter().any(|role| role.id == id) {
+            return Err(StoreError::Missing);
+        }
+        if !stored {
+            return Err(StoreError::UnknownFormula);
+        }
+        Ok(())
+    }
+
     pub(crate) fn delete_role(&mut self, id: Uuid, on: NaiveDate) -> Result<(), StoreError> {
         if !self.roles.iter().any(|role| role.id == id) {
             return Err(StoreError::Missing);

@@ -108,6 +108,10 @@ async fn a_role_links_only_a_formula_stored_for_it(store: &dyn ScoringStore) {
         );
     }
     assert_eq!(link_of(store, role).await, Some(own));
+    let no_role = store
+        .update_role(uuid::Uuid::now_v7(), None, FormulaLink::Set(Some(own)))
+        .await;
+    assert!(matches!(no_role, Err(StoreError::Missing)), "{no_role:?}");
 
     let cleared = store.update_role(role, None, FormulaLink::Set(None)).await;
     assert!(cleared.is_ok(), "{cleared:?}");

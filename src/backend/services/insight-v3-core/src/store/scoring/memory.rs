@@ -232,13 +232,12 @@ impl ScoringStore for MemoryScoring {
         formula: crate::store::scoring_catalog::FormulaLink,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
         let mut state = self.lock();
-        if let crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) = formula
-            && !state
+        if let crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) = formula {
+            let stored = state
                 .configs
                 .iter()
-                .any(|config| config.role_id == id && holds(config, formula_id))
-        {
-            return Err(StoreError::UnknownFormula);
+                .any(|config| config.role_id == id && holds(config, formula_id));
+            state.catalog.require_stored_formula(id, stored)?;
         }
 
         state.catalog.update_role(id, name, &formula)

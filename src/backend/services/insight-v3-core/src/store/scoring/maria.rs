@@ -11,6 +11,10 @@ use super::changes::catalog_changes;
 use super::{ConfigMeta, NewRun, ScoringStore, StoreError, StoredConfig, StoredRun};
 use crate::store::scoring_catalog::Catalog;
 
+const SELECT_ASSIGNMENTS: &str = "SELECT id, person_id, role_id, kind, source,
+            CAST(valid_from AS CHAR) AS valid_from,
+            CAST(valid_to AS CHAR) AS valid_to
+     FROM scoring_person_role";
 const TRIM_RUNS: &str = "DELETE FROM scoring_role_run WHERE id NOT IN (SELECT id FROM (SELECT id FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
 
 #[derive(Debug, Clone)]
@@ -266,13 +270,16 @@ impl ScoringStore for MariaScoring {
         name: Option<&str>,
         formula: crate::store::scoring_catalog::FormulaLink,
     ) -> Result<crate::store::scoring_catalog::RoleRecord, StoreError> {
-        if let crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) = formula
-            && linked_config(&self.db, id, formula_id).await?.is_none()
-        {
-            return Err(StoreError::UnknownFormula);
-        }
+        let stored = match formula {
+            crate::store::scoring_catalog::FormulaLink::Set(Some(formula_id)) => {
+                linked_config(&self.db, id, formula_id).await?.is_some()
+            }
+            crate::store::scoring_catalog::FormulaLink::Set(None)
+            | crate::store::scoring_catalog::FormulaLink::Unchanged => true,
+        };
 
         self.mutate(Assignments::None, |catalog| {
+            catalog.require_stored_formula(id, stored)?;
             catalog.update_role(id, name, &formula)
         })
         .await
@@ -571,20 +578,17 @@ async fn load_assignments(
     conn: &impl ConnectionTrait,
     scope: Assignments<'_>,
 ) -> Result<Vec<AssignmentSql>, StoreError> {
-    const COLUMNS: &str = "SELECT id, person_id, role_id, kind, source,
-                CAST(valid_from AS CHAR) AS valid_from,
-                CAST(valid_to AS CHAR) AS valid_to
-         FROM scoring_person_role";
     let statement = match scope {
         Assignments::None => return Ok(Vec::new()),
         Assignments::Of(person_id) => Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            format!("{COLUMNS} WHERE person_id = ? ORDER BY id"),
+            format!("{SELECT_ASSIGNMENTS} WHERE person_id = ? ORDER BY id"),
             [person_id.into()],
         ),
-        Assignments::All => {
-            Statement::from_string(DatabaseBackend::MySql, format!("{COLUMNS} ORDER BY id"))
-        }
+        Assignments::All => Statement::from_string(
+            DatabaseBackend::MySql,
+            format!("{SELECT_ASSIGNMENTS} ORDER BY id"),
+        ),
     };
 
     AssignmentSql::find_by_statement(statement)
