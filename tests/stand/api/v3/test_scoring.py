@@ -5,6 +5,7 @@
     PUT  /v1/scoring/config   403 for a caller who is not an administrator
     POST /v1/scoring/runs     200 for an administrator · 400 when the body names a window · 403 otherwise
     GET  /v1/scoring/records  200 for a visible person · 403 for a person in another tenant
+    tool recalculate_scores   a run id for an administrator · no token for a member
 
 The run has no caller-chosen window. The records page reads the same window the
 score used. A caller who cannot see the person gets no rows. The next run uses
@@ -17,6 +18,8 @@ import copy
 
 import pytest
 from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
+
+from .scoring_admin import call_with_session, mcp_consent, scoring_admin
 
 pytestmark = pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead")
 
@@ -48,6 +51,12 @@ def _scored_person(body: dict) -> dict:
 def _publish(admin: PersonaSession) -> None:
     response = _slow(admin).post(RUNS, json_body={})
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
+
+
+def _run_id(session: PersonaSession) -> str:
+    listing = session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
+    return listing.json()["run_id"]
 
 
 def _ic_page(session: PersonaSession) -> dict:
@@ -83,6 +92,41 @@ def test_an_administrator_saves_the_current_formula(admin_operator_session: Pers
     saved = admin_operator_session.client.put(CONFIG, json_body=current.json()["config"])
     assert saved.status_code == 200, f"status={saved.status_code} {saved.text[:300]}"
     assert "version" in saved.json()
+
+
+@pytest.mark.reliability
+def test_an_administrator_recalculates_over_mcp_and_the_list_reads_that_run(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+) -> None:
+    admin = scoring_admin(admin_operator_session)
+
+    published = admin.call("recalculate_scores")
+
+    assert published["run_id"], published
+    listing = lead_session.client.get(SCORING)
+    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
+    body = listing.json()
+    assert body["run_id"] == published["run_id"], body
+    assert (body["from"], body["to"]) == (published["from"], published["to"]), body
+
+
+@pytest.mark.security
+def test_a_member_cannot_recalculate_over_mcp(
+    admin_operator_session: PersonaSession,
+    lead_session: PersonaSession,
+    member_session: PersonaSession,
+) -> None:
+    _publish(admin_operator_session)
+    before = _run_id(lead_session)
+
+    consent = mcp_consent(member_session)
+    called = call_with_session(member_session, "recalculate_scores")
+
+    assert consent.status_code == 302, f"status={consent.status_code} {consent.text[:300]}"
+    assert "error=access_denied" in consent.headers["location"], consent.headers["location"]
+    assert called.status_code == 401, f"status={called.status_code} {called.text[:300]}"
+    assert _run_id(lead_session) == before
 
 
 @pytest.mark.reliability

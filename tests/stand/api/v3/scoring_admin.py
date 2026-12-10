@@ -146,6 +146,21 @@ def _authorize(http: httpx.Client, cookie: str) -> tuple[httpx.Response, str, st
     return consent, client_id, resource
 
 
+def mcp_consent(session: PersonaSession) -> httpx.Response:
+    with httpx.Client(base_url=_origin(session), timeout=30.0, follow_redirects=False) as http:
+        consent, _, _ = _authorize(http, _cookie(session))
+        return consent
+
+
+def call_with_session(session: PersonaSession, name: str) -> httpx.Response:
+    return httpx.post(
+        f"{_origin(session)}/mcp/v3",
+        headers={"cookie": _cookie(session), **MCP_HEADERS},
+        json=_tool_call(name, None),
+        timeout=30.0,
+    )
+
+
 def scoring_admin(session: PersonaSession) -> ScoringAdmin:
     cookie = _cookie(session)
     with httpx.Client(base_url=_origin(session), timeout=30.0, follow_redirects=False) as http:
