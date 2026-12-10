@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::api::has_admin_role;
+use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
 use crate::audit::{AuditAction, AuditEmitter, AuditEvent, AuditOutcome};
@@ -29,12 +30,43 @@ pub(crate) enum Audience {
     Mcp(&'static McpResource),
 }
 
-impl Audience {
-    pub(crate) fn parse(resource: Option<&str>, mcp_origin: &str) -> Option<Self> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) audience: Audience,
+    pub(crate) scope: TokenScope,
+}
+
+impl Asked {
+    pub(crate) fn parse(
+        resource: Option<&str>,
+        scope: Option<&str>,
+        mcp_origin: &str,
+    ) -> Option<Self> {
+        let scope = scope.map(TokenScope::parse);
         match resource {
-            None => Some(Self::Gateway),
-            Some(path) => personal_token_resource(mcp_origin, path).map(Self::Mcp),
+            None => {
+                let scope = scope.unwrap_or(Some(TokenScope::SqlRead))?;
+                gateway_scope(scope).then_some(Self {
+                    audience: Audience::Gateway,
+                    scope,
+                })
+            }
+            Some(path) => {
+                let resource = personal_token_resource(mcp_origin, path)?;
+                let scope = scope.unwrap_or(Some(TokenScope::V3Mcp))?;
+                (scope == TokenScope::V3Mcp).then_some(Self {
+                    audience: Audience::Mcp(resource),
+                    scope,
+                })
+            }
         }
+    }
+}
+
+fn gateway_scope(scope: TokenScope) -> bool {
+    match scope {
+        TokenScope::SqlRead | TokenScope::V3Api | TokenScope::V3DataWrite => true,
+        TokenScope::V3Mcp => false,
     }
 }
 
@@ -50,6 +82,7 @@ pub(crate) struct ExchangeEnv<'a> {
 
 enum Refusal {
     Unauthenticated,
+    MissingScope,
     Unavailable,
 }
 
@@ -61,10 +94,10 @@ struct Exchanged {
 pub(crate) async fn respond(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
-    audience: Audience,
+    asked: Asked,
     now: DateTime<Utc>,
 ) -> Response {
-    match exchange(env, authorization, audience, now).await {
+    match exchange(env, authorization, asked, now).await {
         Ok(exchanged) => build_response(
             StatusCode::OK,
             vec![
@@ -81,6 +114,7 @@ pub(crate) async fn respond(
             Body::empty(),
         ),
         Err(Refusal::Unauthenticated) => refusal(StatusCode::UNAUTHORIZED),
+        Err(Refusal::MissingScope) => refusal(StatusCode::FORBIDDEN),
         Err(Refusal::Unavailable) => refusal(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
@@ -96,7 +130,7 @@ fn refusal(status: StatusCode) -> Response {
 async fn exchange(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
-    audience: Audience,
+    asked: Asked,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
     let token = authorization
@@ -136,15 +170,23 @@ async fn exchange(
     let holder = stored.holder;
 
     require_admin_owner(env, &holder, deadline).await?;
+    if !holder.scopes.holds(asked.scope) {
+        tracing::info!(
+            token_id = %holder.token_id,
+            scope = asked.scope.as_str(),
+            "API token exchange refused: the token does not hold the scope the route needs"
+        );
+        return Err(Refusal::MissingScope);
+    }
 
-    let claims = claims_for(env.cfg, &holder, audience, seconds(now))?;
+    let claims = claims_for(env.cfg, &holder, asked.audience, seconds(now))?;
     let exp = claims.exp;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
         Refusal::Unavailable
     })?;
 
-    match audience {
+    match asked.audience {
         Audience::Gateway => {
             tracing::debug!(person_id = %holder.person_id, "personal API token exchanged");
         }
@@ -216,13 +258,14 @@ fn claims_for(
     let person_id = holder.person_id.to_string();
     let sid = holder.token_id.to_string();
     let url = resource.url(origin);
+    let scope = mcp_scope(resource, holder);
     let access = McpAccess {
         person_id: &person_id,
         tenant_id: holder.tenant_id,
         sub_type: SUB_TYPE,
         sid: &sid,
         resource: &url,
-        scope: resource.scope,
+        scope: &scope,
     };
     mcp_access_claims(
         &access,
@@ -232,6 +275,13 @@ fn claims_for(
         expires_at,
     )
     .ok_or(Refusal::Unauthenticated)
+}
+
+fn mcp_scope(resource: &McpResource, holder: &TokenHolder) -> String {
+    if holder.scopes.holds(TokenScope::V3DataWrite) {
+        return format!("{} {}", resource.scope, TokenScope::V3DataWrite.as_str());
+    }
+    resource.scope.to_owned()
 }
 
 async fn secret_matches(

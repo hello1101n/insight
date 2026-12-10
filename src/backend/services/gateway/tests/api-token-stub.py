@@ -6,9 +6,10 @@ from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KNOWN_SECRET = "known"
+SQL_ONLY_SECRET = "sqlonly"
 UNAVAILABLE_SECRET = "unavailable"
 LOCK = threading.Lock()
-CALLS = {"total": 0, "by_token": {}, "resources": {}}
+CALLS = {"total": 0, "by_token": {}, "resources": {}, "scopes": {}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -30,15 +31,20 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path != "/internal/api-token/authz":
             return self._send(404, {})
-        resource = parse_qs(url.query).get("resource", [""])[0]
+        query = parse_qs(url.query)
+        resource = query.get("resource", [""])[0]
+        scope = query.get("scope", [""])[0]
         auth = self.headers.get("Authorization", "")
         token = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
         with LOCK:
             CALLS["total"] += 1
             CALLS["by_token"][token] = CALLS["by_token"].get(token, 0) + 1
             CALLS["resources"].setdefault(token, []).append(resource)
+            CALLS["scopes"].setdefault(token, []).append(scope)
         secret = token.partition(".")[2]
-        if secret.startswith(KNOWN_SECRET):
+        if secret.startswith(SQL_ONLY_SECRET) and scope != "sql:read":
+            return self._send(403, {"Cache-Control": "no-store"})
+        if secret.startswith((KNOWN_SECRET, SQL_ONLY_SECRET)):
             jwt = f"stub-jwt-for.{token}" + (f".{resource}" if resource else "")
             return self._send(
                 200,

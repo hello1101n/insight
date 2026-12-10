@@ -388,6 +388,17 @@ Every generated `auth: session` location gets the following block. Explicit non-
 
 In both routes the token acts as its owner, with the rights of the owner.
 
+Each exchange names the scope that the route needs in the `scope` query parameter. The cache key holds the scope. The scope of each route is:
+
+| Route | Request | Scope |
+|-------|---------|-------|
+| `/api/sql/query` | any | `sql:read` |
+| `/api/v3` | `POST`, `PUT`, `PATCH` or `DELETE` on `/v1/raw-data` or `/v1/datasets`, or a path under them | `v3:data-write` |
+| `/api/v3` | any other | `v3:api` |
+| `/mcp/v3` | any | `v3:mcp` |
+
+When the token does not hold the scope, the authenticator answers 403. The gateway then answers 403 with `reason` `insufficient_scope`, the missing `scope`, `Cache-Control: no-store` and `WWW-Authenticate: Bearer error="insufficient_scope"`. The gateway does not cache this answer.
+
 `auth: bearer` similarly forwards bearer credentials for the MCP prefixes -- `/mcp` to analytics, `/mcp/v3` to insight-v3-core -- where the MCP server verifies the OAuth token. A request arriving without a usable bearer is refused at the edge with a `WWW-Authenticate` challenge naming that route's own protected-resource metadata document and its `mcp_scope` (default `mcp:query`). This is separate from instance-token authentication.
 
 CI proof: poisoned-request and no-cookie-means-401 assertions cover session routes. Route-generator tests separately assert exact matching, the prefix-stripping location pair, the instance-token handler, common proxy hygiene, and absence of session exchange/MCP OAuth on the SQL API route, plus each bearer route's own metadata document and scope. Analytics tests cover missing, malformed, and valid instance tokens.

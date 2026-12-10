@@ -24,6 +24,10 @@ pub(crate) const MCP_PATH: &str = "/mcp/v3";
 
 const PERSON_SUBJECT_TYPES: [&str; 2] = ["user", "api_token"];
 
+const API_TOKEN_SUBJECT_TYPE: &str = "api_token";
+
+const DATA_WRITE_SCOPE: &str = "v3:data-write";
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct McpAccessClaims {
     sub: String,
@@ -44,6 +48,19 @@ pub(crate) struct McpAccessClaims {
 
 #[derive(Debug, Clone)]
 pub(crate) struct McpAdministrator(pub(crate) String);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct McpDataWrite;
+
+impl McpAccessClaims {
+    pub(crate) fn may_write_data(&self) -> bool {
+        self.sub_type != API_TOKEN_SUBJECT_TYPE
+            || self
+                .scope
+                .split_whitespace()
+                .any(|scope| scope == DATA_WRITE_SCOPE)
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum AuthFailure {
@@ -253,6 +270,9 @@ pub(crate) async fn authenticate(
 
     match result {
         Ok(claims) => {
+            if claims.may_write_data() {
+                request.extensions_mut().insert(McpDataWrite);
+            }
             request
                 .extensions_mut()
                 .insert(McpAdministrator(claims.sub));

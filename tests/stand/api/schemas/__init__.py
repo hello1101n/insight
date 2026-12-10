@@ -78,6 +78,7 @@ from .authenticator import (
     ApiTokenEntry,
     CreatedApiToken,
     RevokeReason,
+    TokenScope,
 )
 from .authenticator import (
     PageApiTokenEntry as ApiTokenPage,
@@ -185,6 +186,7 @@ __all__: Sequence[str] = (
     "Profile",
     "ReportPreviewResponse",
     "RevokeReason",
+    "TokenScope",
     "Role",
     "RoleList",
     "RollupView",

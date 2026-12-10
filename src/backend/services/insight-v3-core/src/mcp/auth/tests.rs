@@ -108,6 +108,33 @@ async fn a_token_from_a_personal_api_token_of_an_administrator_is_accepted() {
 }
 
 #[tokio::test]
+async fn only_a_personal_token_holding_the_data_write_scope_writes_data() {
+    let issuer = Issuer::start().await;
+    let cases = [
+        ("user", "mcp:author", true),
+        ("api_token", "mcp:author", false),
+        ("api_token", "mcp:author v3:data-write", true),
+    ];
+
+    for (sub_type, scope, expected) in cases {
+        let mut claims = issuer.claims();
+        claims["sub_type"] = json!(sub_type);
+        claims["scope"] = json!(scope);
+        let token = issuer.sign(&claims);
+
+        let verified = issuer.verifier().verify(&token).await;
+
+        assert_eq!(
+            verified.map(|claims| claims.may_write_data()).ok(),
+            Some(expected),
+            "{sub_type} with scope {scope:?}"
+        );
+    }
+
+    issuer.stop();
+}
+
+#[tokio::test]
 async fn an_expired_token_is_refused() {
     let issuer = Issuer::start().await;
 
