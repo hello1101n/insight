@@ -901,18 +901,87 @@ fn role_has_no_score() -> CanonicalError {
     ScoringApiError::missing("role", "that role has no score".to_owned())
 }
 
+struct RecordsTarget {
+    role: Uuid,
+    source: crate::domain::scoring::MetricSource,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+}
+
+struct LoadedRecords {
+    records: Vec<crate::domain::scoring::records::ScoreRecord>,
+    capped: bool,
+}
+
 fn records_report(
     choice: ReportChoice<'_>,
     selected: Option<Uuid>,
-) -> Result<&Report, CanonicalError> {
+) -> Result<(Uuid, &Report), CanonicalError> {
     match choice {
-        ReportChoice::Found { report, .. } => Ok(report),
-        ReportChoice::NotScored if selected.is_none() => Err(ScoringApiError::missing(
-            "role",
-            "this person has no main role with a score".to_owned(),
-        )),
+        ReportChoice::Found { role, report } => Ok((role, report)),
+        ReportChoice::NotScored if selected.is_none() => Err(no_main_role_with_a_score()),
         ReportChoice::NotScored | ReportChoice::UnknownRole => Err(role_has_no_score()),
     }
+}
+
+fn no_main_role_with_a_score() -> CanonicalError {
+    ScoringApiError::missing(
+        "role",
+        "this person has no main role with a score".to_owned(),
+    )
+}
+
+async fn records_target(
+    state: &AppState,
+    prepared: PreparedRun,
+    person: &str,
+    selected: Option<Uuid>,
+    metric: &str,
+) -> Result<RecordsTarget, CanonicalError> {
+    let (assignments, catalog) = roles_now(state).await?;
+    let live = live_role_ids(&catalog, &prepared);
+    let (from, to) = (prepared.from, prepared.to);
+    let reports: Vec<(Uuid, Report)> = prepared
+        .reports
+        .into_iter()
+        .map(|item| (item.role_id, item.report))
+        .collect();
+    let choice = select_report(&reports, &assignments, Some(person), selected, &live);
+    let (role, report) = records_report(choice, selected)?;
+    if crate::domain::scoring::publish::suppress_scores(&assignments, person, &live) {
+        return Err(no_main_role_with_a_score());
+    }
+    let source = metric_source(report, metric).ok_or_else(|| {
+        ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
+    })?;
+
+    Ok(RecordsTarget {
+        role,
+        source,
+        from,
+        to,
+    })
+}
+
+fn records_body(page: &crate::domain::scoring::records::RecordPage, capped: bool) -> Value {
+    let records: Vec<Value> = page
+        .records
+        .iter()
+        .map(|record| {
+            json!({
+                "ref": record.reference,
+                "title": record.title,
+                "date": record.date.format("%Y-%m-%d").to_string(),
+            })
+        })
+        .collect();
+
+    json!({
+        "count": page.count,
+        "count_capped": capped,
+        "records": records,
+        "next_cursor": page.next_cursor,
+    })
 }
 
 async fn read_metric_records(
@@ -928,76 +997,42 @@ async fn read_metric_records(
     let visible = visible_people(&state, &headers, std::slice::from_ref(&person_id)).await?;
     require_visible(&person, &visible, &prepared.roster)?;
 
-    let (assignments, catalog) = roles_now(&state).await?;
-    let live = live_role_ids(&catalog, &prepared);
-    let reports: Vec<(Uuid, Report)> = prepared
-        .reports
-        .into_iter()
-        .map(|item| (item.role_id, item.report))
-        .collect();
-    let choice = select_report(&reports, &assignments, Some(&person_id), selected, &live);
-    let report = records_report(choice, selected)?;
-    let source = metric_source(report, &query.metric).ok_or_else(|| {
-        ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
-    })?;
-
-    let limit = query.limit.unwrap_or(50).clamp(1, 100);
-    let needle = query.q.unwrap_or_default();
-    let loaded = load_records(
-        &state,
-        &headers,
-        &source,
-        &person,
-        &query.metric,
-        prepared.from,
-        prepared.to,
-    )
-    .await?;
+    let target = records_target(&state, prepared, &person_id, selected, &query.metric).await?;
+    let loaded = load_records(&state, &headers, &target, &person, &query.metric).await?;
     let page = crate::domain::scoring::records::page_records(
-        &loaded,
+        &loaded.records,
         &crate::domain::scoring::records::RecordQuery {
             person: &person_id,
             metric: &query.metric,
-            from: prepared.from,
-            to: prepared.to,
-            query: &needle,
-            limit,
+            role: Some(target.role),
+            from: target.from,
+            to: target.to,
+            query: query.q.as_deref().unwrap_or_default(),
+            limit: query.limit.unwrap_or(50).clamp(1, 100),
             cursor: query.cursor.as_deref(),
         },
-    );
-    let records: Vec<Value> = page
-        .records
-        .iter()
-        .map(|record| {
-            json!({
-                "ref": record.reference,
-                "title": record.title,
-                "date": record.date.format("%Y-%m-%d").to_string(),
-            })
-        })
-        .collect();
-    Ok(Json(json!({
-        "count": page.count,
-        "records": records,
-        "next_cursor": page.next_cursor,
-    }))
-    .into_response())
+    )
+    .map_err(|error| ScoringApiError::invalid_field("cursor", error.to_string()))?;
+
+    Ok(Json(records_body(&page, loaded.capped)).into_response())
 }
 
 async fn load_records(
     state: &AppState,
     headers: &HeaderMap,
-    source: &crate::domain::scoring::MetricSource,
+    target: &RecordsTarget,
     person: &PersonId,
     metric: &str,
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
-) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+) -> Result<LoadedRecords, CanonicalError> {
     let preset = state.preset_records();
     if !preset.is_empty() {
-        return Ok(preset);
+        return Ok(LoadedRecords {
+            records: preset,
+            capped: false,
+        });
     }
-    match source {
+    let (from, to) = (target.from, target.to);
+    match &target.source {
         crate::domain::scoring::MetricSource::Builtin { metric_key } => {
             builtin_records(state, headers, metric, metric_key, person, from, to).await
         }
@@ -1027,7 +1062,7 @@ async fn builtin_records(
     person: &PersonId,
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
-) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+) -> Result<LoadedRecords, CanonicalError> {
     let base = state.analytics_url();
     if base.is_empty() {
         tracing::error!("analytics_url is empty, so the metric records cannot be read");
@@ -1052,10 +1087,12 @@ async fn builtin_records(
     let person_id = person.to_string();
     let mut cursor: Option<String> = None;
     let mut collected = Vec::new();
+    let mut more = false;
     for _page in 0..DRILLDOWN_PAGE_CAP {
         if collected.len() >= DRILLDOWN_ROW_CAP {
             break;
         }
+        more = false;
         let mut body = json!({
             "metric_key": metric_key,
             "entity": { "type": "person", "id": person_id },
@@ -1089,11 +1126,17 @@ async fn builtin_records(
             .filter(|token| !token.is_empty())
             .map(str::to_owned);
         match next {
-            Some(token) if cursor.as_ref() != Some(&token) => cursor = Some(token),
+            Some(token) if cursor.as_ref() != Some(&token) => {
+                cursor = Some(token);
+                more = true;
+            }
             _ => break,
         }
     }
-    Ok(collected)
+    Ok(LoadedRecords {
+        records: collected,
+        capped: more,
+    })
 }
 
 async fn personal_records(
@@ -1104,7 +1147,7 @@ async fn personal_records(
     person: &PersonId,
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
-) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+) -> Result<LoadedRecords, CanonicalError> {
     let caller = caller(state, headers).await?;
     let id = DefinitionId::parse(metric_id).map_err(|_| {
         ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
@@ -1126,10 +1169,12 @@ async fn personal_records(
     let person_id = person.to_string();
     let mut cursor = None;
     let mut collected = Vec::new();
+    let mut more = false;
     for _page in 0..DRILLDOWN_PAGE_CAP {
         if collected.len() >= DRILLDOWN_ROW_CAP {
             break;
         }
+        more = false;
         let page = state
             .drilldowns()
             .records(
@@ -1152,11 +1197,15 @@ async fn personal_records(
         match page.next_cursor {
             Some(token) if !token.is_empty() && cursor.as_ref() != Some(&token) => {
                 cursor = Some(token);
+                more = true;
             }
             _ => break,
         }
     }
-    Ok(collected)
+    Ok(LoadedRecords {
+        records: collected,
+        capped: more,
+    })
 }
 
 fn rows_of(
@@ -2712,6 +2761,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(page["count"], 2, "{page}");
+        assert_eq!(page["count_capped"], false, "{page}");
         assert_eq!(page["records"][0]["ref"], "T-2", "{page}");
         assert!(page["records"][0].get("amount").is_none(), "{page}");
         let cursor = page["next_cursor"].as_str().unwrap_or("");
@@ -3012,10 +3062,15 @@ mod tests {
     }
 
     async fn a_designer_who_is_also_an_analyst(state: AppState) -> (axum::Router, Uuid, Uuid) {
+        a_designer_who_is_also_an_analyst_on(&Arc::new(state)).await
+    }
+
+    async fn a_designer_who_is_also_an_analyst_on(
+        state: &Arc<AppState>,
+    ) -> (axum::Router, Uuid, Uuid) {
         use crate::domain::scoring::roles::{PersonRole, RoleKind, RoleSource};
 
-        let state = Arc::new(state);
-        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), state);
         let formula_id = Uuid::now_v7();
         let analyst = state
             .scoring()
@@ -3122,6 +3177,27 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{main}");
         assert_eq!(main["context"]["resource_name"], "role", "{main}");
+        assert!(
+            main.to_string()
+                .contains("this person has no main role with a score"),
+            "{main}"
+        );
+
+        let (status, unknown) = send(
+            app.clone(),
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&role={}",
+                Uuid::now_v7()
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert!(
+            unknown.to_string().contains("that role has no score"),
+            "{unknown}"
+        );
 
         let (status, additional) = send(
             app,
@@ -3132,6 +3208,215 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{additional}");
         assert_eq!(additional["count"], 1, "{additional}");
+    }
+
+    #[tokio::test]
+    async fn the_records_of_an_additional_role_are_missing_when_the_main_role_is_gone() {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let state = Arc::new(
+            state()
+                .with_scoring_today(day("2026-12-03"))
+                .with_preset_records(vec![score_record(
+                    REPORT,
+                    metric,
+                    "T-1",
+                    "First",
+                    "2026-10-01",
+                )]),
+        );
+        let (app, analyst, designer) = a_designer_who_is_also_an_analyst_on(&state).await;
+        let uri = format!("/v1/scoring/records?person={REPORT}&metric={metric}&role={analyst}");
+        let (status, before) = send(app.clone(), "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{before}");
+
+        let deleted = state
+            .scoring()
+            .delete_role(designer, day("2026-12-03"))
+            .await;
+        assert!(deleted.is_ok(), "{deleted:?}");
+
+        let (status, profile) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}&role={analyst}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{profile}");
+        assert_eq!(profile["person"]["scored"], false, "{profile}");
+
+        let (status, after) = send(app, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{after}");
+        assert_eq!(after["context"]["resource_name"], "role", "{after}");
+    }
+
+    async fn an_app_with_two_records_of_one_person() -> (axum::Router, &'static str) {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let state = state()
+            .with_scoring_today(day("2026-12-03"))
+            .with_preset_records(vec![
+                score_record(REPORT, metric, "T-2", "Second", "2026-10-02"),
+                score_record(REPORT, metric, "T-1", "First task", "2026-10-01"),
+            ]);
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        (app, metric)
+    }
+
+    #[tokio::test]
+    async fn a_broken_cursor_is_refused() {
+        let (app, metric) = an_app_with_two_records_of_one_person().await;
+
+        for cursor in ["1", "not-a-cursor", "e30"] {
+            let (status, refused) = send(
+                app.clone(),
+                "GET",
+                &format!("/v1/scoring/records?person={REPORT}&metric={metric}&cursor={cursor}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{cursor}: {refused}");
+            assert_eq!(
+                refused["context"]["field_violations"][0]["field"], "cursor",
+                "{refused}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cursor_for_another_search_is_refused() {
+        let (app, metric) = an_app_with_two_records_of_one_person().await;
+        let (status, page) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let cursor = page["next_cursor"].as_str().unwrap_or("");
+
+        let (status, same) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}&limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{same}");
+        assert_eq!(same["records"][0]["ref"], "T-1", "{same}");
+
+        let (status, refused) = send(
+            app,
+            "GET",
+            &format!(
+                "/v1/scoring/records?person={REPORT}&metric={metric}&limit=1&q=task&cursor={cursor}"
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            refused["context"]["field_violations"][0]["field"], "cursor",
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_capped_read_says_it_is_capped() {
+        let rows: Vec<serde_json::Value> = (0..250)
+            .map(|index| {
+                serde_json::json!({"values": {"id": format!("T-{index}"), "title": "Task", "date": "2026-10-02", "value": 1}})
+            })
+            .collect();
+        let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&served);
+        let stub = axum::Router::new().route(
+            "/v1/metric-drilldown",
+            axum::routing::post(move |axum::Json(_): axum::Json<serde_json::Value>| {
+                let page = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let rows: Vec<serde_json::Value> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| {
+                        let mut row = row.clone();
+                        row["values"]["id"] = serde_json::json!(format!("P{page}-{index}"));
+                        row
+                    })
+                    .collect();
+                async move {
+                    axum::Json(
+                        serde_json::json!({"rows": rows, "next_cursor": format!("page-{}", page + 1)}),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, stub).await;
+        });
+        let state = state()
+            .with_scoring_today(day("2026-12-03"))
+            .with_analytics_url(format!("http://{address}"));
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+        let metric = "00000000-0000-4000-8000-000000000101";
+
+        let (status, page) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["count"], 10_000, "{page}");
+        assert_eq!(page["count_capped"], true, "{page}");
     }
 
     #[tokio::test]

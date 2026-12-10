@@ -67,7 +67,7 @@ pub(super) fn decode(written: &str) -> Result<Envelope, CursorError> {
     Ok(envelope)
 }
 
-pub(super) fn fingerprint(selection: &impl Serialize) -> String {
+pub(crate) fn fingerprint(selection: &impl Serialize) -> String {
     let bytes = serde_json::to_vec(selection).unwrap_or_default();
 
     Sha256::digest(bytes)
