@@ -280,6 +280,10 @@ The table holds one row. `source` and `field_name` name the profile field that a
 
 Each published run is one row. `document` holds the window, the comparison window, the roster, the role rows of the run and one report for each scored role. The run row and the role row changes of the run are stored in one transaction. At each publish, the service keeps the newest runs and deletes the others. `scoring.runs_kept` sets the number, and the default is 90.
 
+#### Upgrade from the scoring of one formula
+
+The migration `m20261209_000015_scoring_roles` drops the tables `scoring_config_version` and `scoring_run` and copies no row. The saved formula and the stored runs of the previous scoring are removed. The roles IC and Manager start with their default formulas. The first run after the upgrade has no previous score.
+
 ### 3.8 Deployment Topology
 
 TBD
