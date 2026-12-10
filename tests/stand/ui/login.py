@@ -1,19 +1,6 @@
-"""How the UI journeys sign in: a Keycloak password, or a personal API token.
+"""Select the password form without changing the OIDC request's other fields."""
 
-A stand whose tenant realm has no password form gives a token instead, in
-`INSIGHT_STAND_LOGIN_TOKEN`. The authenticator then serves `/auth/token-login`
-and opens a session for the owner of the token.
-"""
-
-import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-
-TOKEN_ENV = "INSIGHT_STAND_LOGIN_TOKEN"
-TOKEN_LOGIN_PATH = "/auth/token-login"
-
-
-def login_token() -> str | None:
-    return (os.environ.get(TOKEN_ENV) or "").strip() or None
 
 
 def password_form_url(authorize_url: str) -> str:

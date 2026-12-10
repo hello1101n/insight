@@ -12,10 +12,9 @@ import re
 from collections.abc import Callable
 
 import pytest
-from insight_stand import PersonaSession
+from insight_stand import TOKEN_ENV, PersonaSession, login_token
 from playwright.sync_api import Page, expect
 
-from .login import TOKEN_ENV, login_token
 from .pages.keycloak_login_page import KeycloakLoginPage
 from .pages.login_page import LoginPage
 from .pages.portal_shell import PortalShell
