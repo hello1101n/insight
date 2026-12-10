@@ -1266,11 +1266,20 @@ impl CustomSurfaces {
             Ok(None) if request.version.is_some() => {
                 refuse("that scoring config version was not found")
             }
-            Ok(None) => CallToolResult::structured(json!({
-                "version": null,
-                "saved": false,
-                "config": formula_for_role(request.role_id),
-            })),
+            Ok(None) => {
+                let config = if request.role_id == crate::domain::scoring::IC_ROLE_ID
+                    || request.role_id == crate::domain::scoring::MANAGER_ROLE_ID
+                {
+                    json!(formula_for_role(request.role_id))
+                } else {
+                    serde_json::Value::Null
+                };
+                CallToolResult::structured(json!({
+                    "version": null,
+                    "saved": false,
+                    "config": config,
+                }))
+            }
             Err(error) => {
                 tracing::error!(%error, "the scoring config could not be read");
                 refuse("the request could not be completed")
@@ -1422,7 +1431,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "update_role",
-        description = "Renames a role. The name is unique, ignoring case, and is 1 to 80 characters. The formula stays. Only an administrator can call this."
+        description = "Changes a role. Pass role_id. name is optional and stays unique, ignoring case. Set replace_formula true to set formula_id, or to clear it when formula_id is null. Omit replace_formula and the formula stays. The people who hold the role keep it. Only an administrator can call this."
     )]
     async fn update_role(
         &self,
@@ -1440,7 +1449,7 @@ impl CustomSurfaces {
         match self
             .state
             .scoring()
-            .update_role(role.role_id, Some(&role.name), link)
+            .update_role(role.role_id, role.name.as_deref(), link)
             .await
         {
             Ok(updated) => CallToolResult::structured(json!({
@@ -1646,8 +1655,9 @@ struct RoleName {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RoleRename {
     role_id: uuid::Uuid,
-    /// The new name. It is unique, ignoring case.
-    name: String,
+    /// The new name. Omit it to keep the current name. It is unique, ignoring case.
+    #[serde(default)]
+    name: Option<String>,
     /// When true, `formula_id` replaces the role's formula. Null clears it.
     #[serde(default)]
     replace_formula: bool,

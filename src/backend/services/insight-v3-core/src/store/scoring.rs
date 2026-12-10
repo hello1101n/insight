@@ -349,7 +349,7 @@ struct RunRow {
     created_at: NaiveDateTime,
 }
 
-// INVARIANT: every statement inserts a new config version or a new run. Nothing updates a stored row.
+// INVARIANT: insert_config and insert_run add a row. save_catalog replaces the role, assignment, and rule rows in one transaction.
 #[async_trait]
 impl ScoringStore for MariaScoring {
     async fn insert_config(

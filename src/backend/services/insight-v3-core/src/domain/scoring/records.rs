@@ -34,6 +34,43 @@ pub(crate) struct RecordQuery<'a> {
     pub(crate) cursor: Option<&'a str>,
 }
 
+pub(crate) fn from_fields(
+    person: &str,
+    metric: &str,
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Option<ScoreRecord> {
+    let text = |names: &[&str]| {
+        names.iter().find_map(|name| {
+            let value = values.get(*name)?;
+            value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_i64().map(|number| number.to_string()))
+                .or_else(|| value.as_f64().map(|number| number.to_string()))
+        })
+    };
+    let date = NaiveDate::parse_from_str(
+        text(&["date", "day", "created_at"])?
+            .get(..10)
+            .unwrap_or(""),
+        "%Y-%m-%d",
+    )
+    .ok()?;
+    let amount = values
+        .get("value")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(1.0);
+    Some(ScoreRecord {
+        person_id: person.to_owned(),
+        metric_id: metric.to_owned(),
+        reference: text(&["ref", "id", "key", "number"]).unwrap_or_else(|| "row".to_owned()),
+        title: text(&["title", "name", "summary", "message", "subject"])
+            .unwrap_or_else(|| "Record".to_owned()),
+        date,
+        amount,
+    })
+}
+
 pub(crate) fn page_records(records: &[ScoreRecord], asked: &RecordQuery<'_>) -> RecordPage {
     let person = asked.person;
     let metric = asked.metric;

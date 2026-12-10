@@ -53,6 +53,14 @@ export function ScoringScreen({ person }: { person: string }) {
     });
   }
 
+  function openRole(role: string | undefined) {
+    void navigate({
+      to: "/people/$person/team/$view",
+      params: { person, view: "score" },
+      search: (prev) => ({ ...prev, role }),
+    });
+  }
+
   if (focus || ownProfile) {
     return (
       <ScoreDetailView
@@ -60,7 +68,7 @@ export function ScoringScreen({ person }: { person: string }) {
         pending={detail.isPending}
         error={detail.error}
         hideRank={ownProfile || detail.data?.has_reports === false}
-        onOpenRole={selectRole}
+        onOpenRole={openRole}
         onBack={() => {
           void navigate({
             to: "/people/$person/team/$view",

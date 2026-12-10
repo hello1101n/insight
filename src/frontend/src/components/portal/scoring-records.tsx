@@ -108,7 +108,7 @@ function Records({ target }: { target: ScoringRecordsTarget }) {
       ) : null}
       {page.hasNextPage ? (
         <Button type="button" className={cn("self-start")} onClick={() => void page.fetchNextPage()}>
-          {t("scoring.all_scores")}
+          {t("scoring.records_more")}
         </Button>
       ) : null}
     </div>

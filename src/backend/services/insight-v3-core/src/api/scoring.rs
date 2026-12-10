@@ -851,8 +851,9 @@ async fn read_metric_records(
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
     let person_id = person.to_string();
     let needle = query.q.unwrap_or_default();
+    let loaded = load_records(&state, &headers, &prepared, &person, &query.metric).await?;
     let page = crate::domain::scoring::records::page_records(
-        &state.preset_records(),
+        &loaded,
         &crate::domain::scoring::records::RecordQuery {
             person: &person_id,
             metric: &query.metric,
@@ -880,6 +881,190 @@ async fn read_metric_records(
         "next_cursor": page.next_cursor,
     }))
     .into_response())
+}
+
+async fn load_records(
+    state: &AppState,
+    headers: &HeaderMap,
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+    person: &PersonId,
+    metric: &str,
+) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+    let preset = state.preset_records();
+    if !preset.is_empty() {
+        return Ok(preset);
+    }
+    let Some(source) = metric_source(prepared, metric) else {
+        return Ok(Vec::new());
+    };
+    match source {
+        crate::domain::scoring::MetricSource::Builtin { metric_key } => {
+            builtin_records(
+                state,
+                headers,
+                metric,
+                &metric_key,
+                person,
+                prepared.from,
+                prepared.to,
+            )
+            .await
+        }
+        crate::domain::scoring::MetricSource::Personal { metric_id } => {
+            personal_records(
+                state,
+                headers,
+                metric,
+                &metric_id,
+                person,
+                prepared.from,
+                prepared.to,
+            )
+            .await
+        }
+    }
+}
+
+fn metric_source(
+    prepared: &crate::domain::scoring::publish::PreparedRun,
+    metric: &str,
+) -> Option<crate::domain::scoring::MetricSource> {
+    prepared.reports.iter().find_map(|item| {
+        item.report.people.iter().find_map(|person| {
+            person.pillars.iter().find_map(|pillar| {
+                pillar
+                    .metrics
+                    .iter()
+                    .find(|entry| entry.id == metric)
+                    .map(|entry| entry.source.clone())
+            })
+        })
+    })
+}
+
+async fn builtin_records(
+    state: &AppState,
+    headers: &HeaderMap,
+    metric: &str,
+    metric_key: &str,
+    person: &PersonId,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+    let base = state.analytics_url();
+    if base.is_empty() {
+        tracing::error!("analytics_url is empty, so the metric records cannot be read");
+        return Err(CanonicalError::internal(
+            "analytics_url is empty, so the metric records cannot be read",
+        )
+        .create());
+    }
+    let bearer = Bearer::forwarded(headers)?;
+    let http = insight_http_client::client_builder()
+        .map_err(|error| {
+            tracing::error!(%error, "Building the analytics client failed.");
+            ScoringApiError::internal()
+        })?
+        .timeout(ANALYTICS_TIMEOUT)
+        .build()
+        .map_err(|error| {
+            tracing::error!(%error, "Building the analytics client failed.");
+            ScoringApiError::internal()
+        })?;
+    let inclusive = inclusive_end(&to.format("%Y-%m-%d").to_string())?;
+    let response = http
+        .post(format!("{base}/v1/metric-drilldown"))
+        .header(axum::http::header::AUTHORIZATION, bearer.header_value())
+        .json(&json!({
+            "metric_key": metric_key,
+            "entity": { "type": "person", "id": person.to_string() },
+            "period": { "from": from.format("%Y-%m-%d").to_string(), "to": inclusive },
+            "limit": 100,
+        }))
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the analytics drilldown did not connect");
+            ScoringApiError::internal()
+        })?;
+    if !response.status().is_success() {
+        tracing::error!(status = %response.status(), "analytics refused the metric records");
+        return Err(ScoringApiError::internal());
+    }
+    let answer: Value = response.json().await.map_err(|error| {
+        tracing::error!(%error, "the analytics drilldown was not json");
+        ScoringApiError::internal()
+    })?;
+    Ok(rows_of(&answer, &person.to_string(), metric))
+}
+
+async fn personal_records(
+    state: &AppState,
+    headers: &HeaderMap,
+    metric: &str,
+    metric_id: &str,
+    person: &PersonId,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<crate::domain::scoring::records::ScoreRecord>, CanonicalError> {
+    let caller = caller(state, headers).await?;
+    let id = DefinitionId::parse(metric_id).map_err(|_| {
+        ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
+    })?;
+    let stored = state
+        .personal_metrics(caller)
+        .scoring_metrics(std::slice::from_ref(&id))
+        .await
+        .map_err(|error| share_error(&error))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ScoringApiError::missing("metric", "that metric is not in the formula".to_owned())
+        })?;
+    let window = score_window(
+        &from.format("%Y-%m-%d").to_string(),
+        &to.format("%Y-%m-%d").to_string(),
+    )?;
+    let page = state
+        .drilldowns()
+        .records(
+            &stored,
+            &crate::domain::drilldown::Records {
+                person: *person,
+                window,
+                cursor: None,
+                limit: 100,
+            },
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the personal metric records were not read");
+            ScoringApiError::internal()
+        })?;
+    let person_id = person.to_string();
+    Ok(page
+        .rows
+        .iter()
+        .filter_map(|row| {
+            crate::domain::scoring::records::from_fields(&person_id, metric, &row.values)
+        })
+        .collect())
+}
+
+fn rows_of(
+    answer: &Value,
+    person: &str,
+    metric: &str,
+) -> Vec<crate::domain::scoring::records::ScoreRecord> {
+    answer["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let values = row["values"].as_object()?;
+            crate::domain::scoring::records::from_fields(person, metric, values)
+        })
+        .collect()
 }
 
 fn metric_in_run(prepared: &crate::domain::scoring::publish::PreparedRun, metric: &str) -> bool {
@@ -937,11 +1122,11 @@ async fn read_builtin(
             .timeout(ANALYTICS_TIMEOUT)
             .build()
             .map_err(|error| {
-                tracing::error!(%error, "the analytics client could not be built");
+                tracing::error!(%error, "Building the analytics client failed.");
                 ScoringApiError::internal()
             })?,
         Err(error) => {
-            tracing::error!(%error, "the analytics client could not be built");
+            tracing::error!(%error, "Building the analytics client failed.");
             return Err(ScoringApiError::internal());
         }
     };
@@ -1567,7 +1752,7 @@ fn person_body(
                 "unit": metric.unit,
                 "raw": metric.raw,
                 "percentile": metric.percentile,
-                "median": show_ranks.then_some(metric.median),
+                "median": metric.median,
                 "weight": metric.weight,
                 "better": metric.better,
                 "source": metric.source,
@@ -2382,6 +2567,67 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{hidden}");
+    }
+
+    #[tokio::test]
+    async fn metric_records_come_from_the_analytics_drilldown() {
+        let metric = "00000000-0000-4000-8000-000000000101";
+        let stub = axum::Router::new().route(
+            "/v1/metric-drilldown",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({
+                    "rows": [
+                        {"values": {"id": "T-1", "title": "First", "date": "2026-10-02", "value": 1}},
+                        {"values": {"id": "T-0", "title": "Before", "date": "2026-01-01", "value": 1}}
+                    ]
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the stub binds: {error}"));
+        let address = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the stub has an address: {error}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, stub).await;
+        });
+        let state = state()
+            .with_scoring_today(day("2026-12-03"))
+            .with_analytics_url(format!("http://{address}"));
+        let app = register_routes(
+            axum::Router::new(),
+            &OpenApiRegistryImpl::new(),
+            &Arc::new(state),
+        );
+        let (status, _) = send(
+            app.clone(),
+            "PUT",
+            "/v1/scoring/config",
+            Some(sample(2, 100)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+
+        let (status, page) = send(
+            app,
+            "GET",
+            &format!("/v1/scoring/records?person={REPORT}&metric={metric}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["count"], 1, "{page}");
+        assert_eq!(page["records"][0]["ref"], "T-1", "{page}");
+        assert_eq!(page["records"][0]["title"], "First", "{page}");
     }
 
     fn score_record(
