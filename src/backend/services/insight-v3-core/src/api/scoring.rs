@@ -790,12 +790,6 @@ async fn read_scores(
     let _caller = caller(&state, &headers).await?;
     let (document, prepared) = published_run(&state).await?;
     let selected = optional_role(query.role.as_deref())?;
-    if prepared.reports.is_empty() {
-        return Err(ScoringApiError::missing(
-            "scoring",
-            "no scoring run is published".to_owned(),
-        ));
-    }
 
     let view = score_view(&state, &headers, document, prepared).await?;
     let person = shown_person(query.person.as_deref(), &view)?;
@@ -3515,6 +3509,29 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
         assert_eq!(unknown["context"]["resource_name"], "role", "{unknown}");
+    }
+
+    #[tokio::test]
+    async fn a_run_with_no_reports_lists_nobody() {
+        let state = Arc::new(state());
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let created = state.scoring().create_role("Designer", None).await;
+        assert!(created.is_ok(), "{created:?}");
+        let (status, run) = send(
+            app.clone(),
+            "POST",
+            "/v1/scoring/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+        assert_eq!(run["roles"], 0, "{run}");
+
+        let (status, list) = send(app, "GET", "/v1/scoring", None).await;
+
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["run_id"], run["run_id"], "{list}");
+        assert_eq!(list["people"], serde_json::json!([]), "{list}");
     }
 
     fn score_record(
