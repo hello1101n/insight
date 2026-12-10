@@ -100,6 +100,7 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         role_id: Option<uuid::Uuid>,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
+    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError>;
     async fn add_additional(
         &self,
         person_id: &str,
@@ -305,6 +306,10 @@ impl ScoringStore for MemoryScoring {
         state
             .catalog
             .set_main(person_id, role_id, on, run_published)
+    }
+
+    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError> {
+        self.lock().catalog.clear_main(person_id, on)
     }
 
     async fn add_additional(
@@ -613,6 +618,11 @@ impl ScoringStore for MariaScoring {
             catalog.set_main(person_id, role_id, on, run_published)
         })
         .await
+    }
+
+    async fn clear_main(&self, person_id: &str, on: chrono::NaiveDate) -> Result<bool, StoreError> {
+        self.mutate(|catalog| catalog.clear_main(person_id, on))
+            .await
     }
 
     async fn add_additional(

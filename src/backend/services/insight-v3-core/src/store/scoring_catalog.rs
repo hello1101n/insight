@@ -131,6 +131,27 @@ impl Catalog {
         Ok(())
     }
 
+    pub(crate) fn clear_main(
+        &mut self,
+        person_id: &str,
+        on: NaiveDate,
+    ) -> Result<bool, StoreError> {
+        let person_id = person_id.trim();
+        if person_id.is_empty() {
+            return Err(StoreError::Invalid);
+        }
+        let Some(row) = self.assignments.iter_mut().find(|row| {
+            row.person_id == person_id
+                && row.kind == RoleKind::Main
+                && row.valid_to.is_none()
+                && row.source == RoleSource::Admin
+        }) else {
+            return Ok(false);
+        };
+        row.valid_to = Some(on);
+        Ok(true)
+    }
+
     pub(crate) fn add_additional(
         &mut self,
         person_id: &str,

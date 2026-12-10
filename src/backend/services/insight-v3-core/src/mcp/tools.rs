@@ -1515,7 +1515,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_person_main_role",
-        description = "Sets one person's main role, or clears it when role_id is null. An administrator value wins over the rule and the default. The open main row closes and a new row opens. If no scoring run was published, the first main row has no start date. Only an administrator can call this."
+        description = "Sets one person's main role. An administrator value wins over the rule and the default. The open main row closes and a new row opens. If the person already holds that role as main, the row stays and only its source changes to administrator. A null role_id is an administrator choice of no main role. It does not send the person back to the rule; call clear_person_main_role for that. If no scoring run was published, the first main row has no start date. Only an administrator can call this."
     )]
     async fn set_person_main_role(
         &self,
@@ -1576,6 +1576,29 @@ impl CustomSurfaces {
             })
             .collect::<Vec<_>>();
         CallToolResult::structured(json!({ "rows": rows }))
+    }
+
+    #[tool(
+        name = "clear_person_main_role",
+        description = "Sends one person back to the main role rule. It closes the open administrator main row, so the next scoring run applies the rule again. If the open main row is not an administrator row, nothing changes and the answer says so. Only an administrator can call this."
+    )]
+    async fn clear_person_main_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRef>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let on = chrono::Utc::now().date_naive();
+        match self.state.scoring().clear_main(&body.person_id, on).await {
+            Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
+            Ok(false) => CallToolResult::structured(json!({
+                "cleared": false,
+                "reason": "the person has no open administrator main row",
+            })),
+            Err(error) => scoring_refusal(&error),
+        }
     }
 
     #[tool(
@@ -1727,7 +1750,7 @@ struct RuleBody {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct PersonMain {
     person_id: String,
-    /// Null clears the main role. An administrator value wins over the rule.
+    /// Null is an administrator choice of no main role, not a return to the rule. An administrator value wins over the rule.
     role_id: Option<uuid::Uuid>,
 }
 

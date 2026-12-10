@@ -2716,6 +2716,7 @@ mod person_role_rows {
     use chrono::NaiveDate;
 
     use super::*;
+    use crate::domain::scoring::roles::{PersonField, resolve_main_roles};
 
     const PERSON: &str = "probe-person";
 
@@ -2744,6 +2745,17 @@ mod person_role_rows {
         let surfaces = surfaces();
 
         let refused = surfaces.list_person_roles(parts(None), who(PERSON)).await;
+
+        assert_refused(&refused, "only an administrator");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_persons_main_role_needs_an_administrator() {
+        let surfaces = surfaces();
+
+        let refused = surfaces
+            .clear_person_main_role(parts(None), who(PERSON))
+            .await;
 
         assert_refused(&refused, "only an administrator");
     }
@@ -2794,5 +2806,96 @@ mod person_role_rows {
         );
 
         assert_eq!(listed["rows"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn clearing_sends_the_person_back_to_the_rule_on_the_next_resolution() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let scoring = surfaces.state().scoring();
+        let Ok(mut rule) = scoring.rule().await else {
+            panic!("the rule reads");
+        };
+        rule.default_role_id = Some(analyst);
+        let _ = scoring.save_rule(&rule).await;
+        let _ = scoring.set_main(PERSON, None, day(2026, 3, 2)).await;
+
+        let cleared = assert_accepted(
+            &surfaces
+                .clear_person_main_role(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(cleared["cleared"], true, "{cleared}");
+        let Ok(rows) = scoring.assignments().await else {
+            panic!("assignments read");
+        };
+        let admin: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.valid_to.is_none()
+                    && row.kind == crate::domain::scoring::roles::RoleKind::Main
+                    && row.source == crate::domain::scoring::roles::RoleSource::Admin
+            })
+            .collect();
+        assert!(admin.is_empty(), "{rows:?}");
+        let people = [PersonField {
+            person_id: PERSON.to_owned(),
+            value: None,
+        }];
+        let Ok(resolved) = resolve_main_roles(&rule, &people, &[]) else {
+            panic!("the rule resolves");
+        };
+        let _ = scoring.apply_resolutions(&resolved, day(2026, 3, 3)).await;
+
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+        let open: Vec<_> = listed["rows"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter(|row| row["valid_to"].is_null())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(open.len(), 1, "{listed}");
+        assert_eq!(open[0]["role_id"], json!(analyst));
+        assert_eq!(open[0]["source"], "default");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_main_role_the_rule_gave_changes_nothing_and_says_so() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let scoring = surfaces.state().scoring();
+        let Ok(mut rule) = scoring.rule().await else {
+            panic!("the rule reads");
+        };
+        rule.default_role_id = Some(analyst);
+        let _ = scoring.save_rule(&rule).await;
+        let people = [PersonField {
+            person_id: PERSON.to_owned(),
+            value: None,
+        }];
+        let Ok(resolved) = resolve_main_roles(&rule, &people, &[]) else {
+            panic!("the rule resolves");
+        };
+        let _ = scoring.apply_resolutions(&resolved, day(2026, 3, 2)).await;
+        let Ok(before) = scoring.assignments().await else {
+            panic!("assignments read");
+        };
+
+        let answer = assert_accepted(
+            &surfaces
+                .clear_person_main_role(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(answer["cleared"], false, "{answer}");
+        assert!(answer["reason"].is_string(), "{answer}");
+        assert_eq!(scoring.assignments().await.ok(), Some(before));
     }
 }

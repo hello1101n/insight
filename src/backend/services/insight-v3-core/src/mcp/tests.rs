@@ -276,6 +276,7 @@ async fn an_authorized_client_initializes_and_lists_the_tools_over_http() -> R {
             "add_person_additional_role",
             "add_to_folder",
             "arrange_dashboard",
+            "clear_person_main_role",
             "create_alert",
             "create_folder",
             "create_role",
