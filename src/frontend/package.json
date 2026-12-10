@@ -102,6 +102,7 @@
       "uuid@8": ">=11.1.1 <12",
       "@babel/core": ">=7.29.6 <8",
       "cross-spawn@7": ">=7.1.2 <8",
+      "source-map-js@<1.2.2": "1.2.2",
       "@gears-frontx/ui-kit": "0.7.1"
     },
     "patchedDependencies": {
