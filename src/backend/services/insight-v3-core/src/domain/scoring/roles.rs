@@ -135,7 +135,12 @@ pub(crate) fn apply_main_resolution(
 ) -> Vec<PersonRole> {
     let mut next = rows.to_vec();
     let open = open_main_index(&next, &resolved.person_id);
-    if open.is_some_and(|index| next[index].role_id == resolved.role_id) {
+    if let Some(index) = open
+        && next[index].role_id == resolved.role_id
+    {
+        if let Some(source) = resolved.source {
+            next[index].source = source;
+        }
         return next;
     }
     if let Some(index) = open {

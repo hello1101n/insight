@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use serde_json::json;
@@ -8,6 +8,7 @@ use super::calculate::{score, view_for};
 use super::formula::{
     DELIVERY_PILLAR_ID, ENGAGEMENT_PILLAR_ID, IC_FORMULA_ID, MANAGER_FORMULA_ID, QUALITY_PILLAR_ID,
 };
+use super::publish::{PreparedRun, RoleInput, RunBuild, prepare_run};
 use super::roles::{
     AdminMain, MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleCase, RoleKind, RoleSource,
     after_role_deleted, apply_main_resolution, change_allowed, normalize_rule, peers_of,
@@ -850,6 +851,74 @@ fn deleting_a_role_closes_it_and_blocks_the_rule() {
     let resolved = resolved_of(&people, &kept, &[admin("ada", None)]);
     assert_eq!(role_of(&resolved, "ada"), None);
     assert_eq!(resolved[0].source, Some(RoleSource::Admin));
+}
+
+#[test]
+fn an_admin_choice_of_the_rule_role_becomes_admin() {
+    let by_rule = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(IC_ROLE_ID),
+        source: Some(RoleSource::Rule),
+    };
+    let by_admin = ResolvedMain {
+        source: Some(RoleSource::Admin),
+        ..by_rule.clone()
+    };
+    let rows = apply_main_resolution(&[], &by_rule, day(2026, 1, 1));
+
+    let chosen = apply_main_resolution(&rows, &by_admin, day(2026, 2, 1));
+
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].id, rows[0].id);
+    assert_eq!(chosen[0].source, RoleSource::Admin);
+    assert_eq!(chosen[0].valid_from, None);
+
+    let lead = rule(Some("job_title"), vec![case("lead", MANAGER_ROLE_ID)], None);
+    let fields = HashMap::from([("ada".to_owned(), "Lead".to_owned())]);
+    let run = run_with(&lead, &chosen, &[person("ada", &[])], &[], &fields);
+
+    let open = open_main(&run.assignments, "ada");
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].role_id, Some(IC_ROLE_ID));
+    assert_eq!(open[0].source, RoleSource::Admin);
+}
+
+fn run_with(
+    rule: &MainRoleRule,
+    existing: &[PersonRole],
+    now: &[InputPerson],
+    prior: &[InputPerson],
+    fields: &HashMap<String, String>,
+) -> PreparedRun {
+    let roles = [
+        RoleInput {
+            id: IC_ROLE_ID,
+            name: "IC".to_owned(),
+            formula: Some(one_metric(Better::More)),
+        },
+        RoleInput {
+            id: MANAGER_ROLE_ID,
+            name: "Manager".to_owned(),
+            formula: Some(one_metric(Better::More)),
+        },
+    ];
+
+    let Ok(run) = prepare_run(&RunBuild {
+        from: day(2026, 6, 1),
+        to: day(2026, 6, 30),
+        compare_from: day(2026, 5, 1),
+        compare_to: day(2026, 5, 31),
+        roster: now,
+        prior,
+        fields,
+        rule,
+        roles: &roles,
+        existing,
+        on: day(2026, 7, 1),
+    }) else {
+        panic!("the rule is valid");
+    };
+    run
 }
 
 fn main_row(person: &str, role: Option<Uuid>) -> PersonRole {
