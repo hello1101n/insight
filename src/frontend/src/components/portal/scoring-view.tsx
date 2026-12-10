@@ -403,6 +403,17 @@ function titleRole(detail: ScoreDetail): string | null {
   return detail.main_role?.name ?? null;
 }
 
+function roleButtonText(
+  t: (key: string, values?: Record<string, unknown>) => string,
+  role: { name: string; score?: number | null; band?: string | null },
+  main: boolean,
+): string {
+  const score = role.score == null ? "—" : role.score;
+  const band = role.score == null || !role.band ? t("scoring.not_scored") : role.band;
+  const key = main ? "scoring.role_button_main" : "scoring.role_button";
+  return t(key, { name: role.name, score, band });
+}
+
 function RoleButtons({
   detail,
   onOpenRole,
@@ -411,42 +422,32 @@ function RoleButtons({
   onOpenRole?: (role: string | undefined) => void;
 }) {
   const { t } = useTranslation();
-  if (detail.is_additional) {
-    if (!detail.main_role) return null;
-    const name = detail.main_role.name;
-    return (
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          aria-label={t("scoring.open_role_profile", { name })}
-          onClick={() => onOpenRole?.(undefined)}
-        >
-          {name}
-        </Button>
-      </div>
-    );
-  }
-  if (detail.additional_roles.length === 0) return null;
+  const buttons = detail.is_additional
+    ? [
+        ...(detail.main_role ? [{ role: detail.main_role, main: true, open: undefined as string | undefined }] : []),
+        ...detail.additional_roles
+          .filter((role) => role.id !== detail.role?.id)
+          .map((role) => ({ role, main: false, open: role.id })),
+      ]
+    : detail.additional_roles.map((role) => ({ role, main: false, open: role.id }));
+  if (buttons.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium text-muted-foreground">{t("scoring.additional_roles")}</h2>
+      <h2 className="text-sm font-medium text-muted-foreground">
+        {t(detail.is_additional ? "scoring.other_roles" : "scoring.additional_roles")}
+      </h2>
       <div className="flex flex-wrap gap-2">
-        {detail.additional_roles.map((role) => {
-          const score = role.score ?? "—";
-          const band = role.band ?? t("scoring.not_scored");
-          return (
-            <Button
-              key={role.id}
-              type="button"
-              variant="outline"
-              aria-label={t("scoring.open_role_profile", { name: role.name })}
-              onClick={() => onOpenRole?.(role.id)}
-            >
-              {t("scoring.role_button", { name: role.name, score, band })}
-            </Button>
-          );
-        })}
+        {buttons.map(({ role, main, open }) => (
+          <Button
+            key={role.id}
+            type="button"
+            variant="outline"
+            aria-label={t("scoring.open_role_profile", { name: role.name })}
+            onClick={() => onOpenRole?.(open)}
+          >
+            {roleButtonText(t, role, main)}
+          </Button>
+        ))}
       </div>
     </section>
   );

@@ -108,10 +108,13 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
         reviewer = admin.call("create_role", {"name": reviewer_name, "formula_id": ic_formula})
     config = operator.client.get(v3_path("/v1/scoring/config"))
     assert config.status_code == 200, config.text[:400]
+    document = config.json()["config"]
+    for pillar, weight in zip(document["pillars"], (80, 10, 10), strict=True):
+        pillar["weight"] = weight
     saved = operator.client.put(
         v3_path("/v1/scoring/config"),
         params={"role": reviewer["id"]},
-        json_body=config.json()["config"],
+        json_body=document,
     )
     assert saved.status_code == 200, saved.text[:400]
     admin.call(
@@ -124,6 +127,11 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
     )
     admin.call("set_person_main_role", {"person_id": cleared["person_id"], "role_id": None})
     admin.call("recalculate_scores")
+    detail = lead.client.get(v3_path("/v1/scoring"), params={"person": lead.person.uuid})
+    assert detail.status_code == 200, detail.text[:400]
+    by_name = {role["name"]: role for role in detail.json()["additional_roles"]}
+    assert by_name["Manager"]["id"] != by_name[reviewer_name]["id"]
+    assert by_name["Manager"]["score"] != by_name[reviewer_name]["score"], by_name
 
     page = browser_page_for("dev_lead")
     PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
@@ -146,7 +154,10 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
     expect(manager).to_contain_text(re.compile(r"Manager · \d+ · "))
     reviewer_button = page.get_by_role("button", name=f"Open the {reviewer_name} role profile")
     expect(reviewer_button).to_be_visible()
-    expect(reviewer_button).to_contain_text(reviewer_name)
+    expect(reviewer_button).to_contain_text(re.compile(rf"{reviewer_name} · \d+ · "))
+    manager_score = manager.inner_text().split("·")[1].strip()
+    reviewer_score = reviewer_button.inner_text().split("·")[1].strip()
+    assert manager_score != reviewer_score, (manager.inner_text(), reviewer_button.inner_text())
     manager.focus()
     page.keyboard.press("Enter")
     expect(
@@ -155,7 +166,12 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
             name=re.compile(rf"Work profile · {re.escape(lead.person.display_name)} · Manager"),
         )
     ).to_be_visible()
-    page.get_by_role("button", name="Open the IC role profile").click()
+    expect(page.get_by_role("heading", name="Other roles")).to_be_visible()
+    main_role = page.get_by_role("button", name="Open the IC role profile")
+    expect(main_role).to_contain_text(re.compile(r"IC · \d+ · .+ · Main"))
+    other = page.get_by_role("button", name=f"Open the {reviewer_name} role profile")
+    expect(other).to_contain_text(re.compile(rf"{reviewer_name} · \d+ · "))
+    main_role.click()
     expect(page.get_by_role("heading", name=re.compile(r" · IC$"))).to_be_visible()
 
     page.get_by_role("button", name="← All profiles").click()

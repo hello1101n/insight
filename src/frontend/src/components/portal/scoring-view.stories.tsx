@@ -91,7 +91,7 @@ const DETAIL: ScoreDetail = {
   ],
   roles: [],
   role: null,
-  main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+  main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC", score: 61, band: "Solid" },
   additional_roles: [
     { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager", score: 70, band: "Strong" },
     { id: "00000000-0000-4000-8000-0000000000a3", name: "Reviewer", score: 54, band: "Solid" },

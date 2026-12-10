@@ -408,21 +408,43 @@ describe("ScoringScreen", () => {
     expect(portalRouter.search.role).toBe(reviewer);
   });
 
-  it("marks an additional role page and links back to the main role", async () => {
+  it("marks an additional role page and lists the other roles with a score", async () => {
     const user = userEvent.setup();
     const manager = "00000000-0000-4000-8000-0000000000a2";
+    const reviewer = "00000000-0000-4000-8000-0000000000a3";
+    const ic = "00000000-0000-4000-8000-0000000000a1";
     portalRouter.set({ focus: REPORT, role: manager });
     mocks.detail = {
-      data: { ...detail(), is_additional: true, role: { id: manager, name: "Manager" } },
+      data: {
+        ...detail(),
+        is_additional: true,
+        role: { id: manager, name: "Manager" },
+        main_role: { id: ic, name: "IC", score: 61, band: "Solid" },
+        additional_roles: [
+          { id: manager, name: "Manager", score: 70, band: "Strong" },
+          { id: reviewer, name: "Reviewer", score: null, band: null },
+        ],
+      },
       isPending: false,
       isError: false,
       error: null,
     };
     render(<ScoringScreen person={MANAGER} />);
 
+    const pillars = screen.getByRole("heading", { name: "Score pillars" });
+    const others = screen.getByRole("heading", { name: "Other roles" });
+    const how = screen.getByRole("button", { name: "How it was calculated" });
+    expect(pillars.compareDocumentPosition(others) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(others.compareDocumentPosition(how) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Work profile · Bea Report · Manager" })).toBeInTheDocument();
     expect(screen.queryByText("Main role · IC")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open the IC role profile" }));
+    expect(screen.queryByRole("button", { name: "Open the Manager role profile" })).not.toBeInTheDocument();
+    expect(screen.getByText("IC · 61 · Solid · Main")).toBeInTheDocument();
+    expect(screen.getByText("Reviewer · — · Not scored")).toBeInTheDocument();
+
+    const back = screen.getByRole("button", { name: "Open the IC role profile" });
+    back.focus();
+    await user.keyboard("{Enter}");
     expect(portalRouter.search.role).toBeUndefined();
   });
 

@@ -1652,7 +1652,7 @@ fn detail_json(
         "bands": report.bands,
         "roles": roles_json(prepared, catalog),
         "role": selected.map(|id| role_json(id, catalog)),
-        "main_role": main_role_json(assignments, &person.id, catalog, live),
+        "main_role": main_role_scored(assignments, &person.id, catalog, live, viewed),
         "additional_roles": additional_json(assignments, &person.id, catalog, live, viewed),
         "is_additional": is_additional(assignments, &person.id, selected),
         "person": body,
@@ -1758,6 +1758,31 @@ fn is_additional(
     };
     crate::domain::scoring::publish::open_main(assignments, person).and_then(|row| row.role_id)
         != Some(role)
+}
+
+fn main_role_scored(
+    assignments: &[crate::domain::scoring::roles::PersonRole],
+    person: &str,
+    catalog: &[crate::store::scoring_catalog::RoleRecord],
+    live: &HashSet<Uuid>,
+    viewed: &[(Uuid, Report)],
+) -> Value {
+    let Some(role) = crate::domain::scoring::publish::open_main(assignments, person)
+        .and_then(|row| row.role_id)
+        .filter(|role| live.contains(role))
+    else {
+        return Value::Null;
+    };
+    let found = viewed
+        .iter()
+        .find(|(id, _)| *id == role)
+        .and_then(|(_, report)| report.people.iter().find(|item| item.id == person));
+    json!({
+        "id": role,
+        "name": role_name(role, catalog),
+        "score": found.and_then(|item| item.score),
+        "band": found.and_then(|item| item.band.clone()),
+    })
 }
 
 fn main_role_json(
