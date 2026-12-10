@@ -1378,19 +1378,15 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         let first = uuid::Uuid::now_v7();
+        let formula = serde_json::to_value(crate::domain::scoring::default_formula())
+            .unwrap_or_else(|error| panic!("{error}"));
 
         store
-            .insert_config(role.id, first, &json!({"name": "first"}), "admin", None)
+            .insert_config(role.id, first, &formula, "admin", None)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         let late = store
-            .insert_config(
-                role.id,
-                uuid::Uuid::now_v7(),
-                &json!({"name": "late"}),
-                "admin",
-                Some(7),
-            )
+            .insert_config(role.id, uuid::Uuid::now_v7(), &formula, "admin", Some(7))
             .await;
 
         assert!(matches!(late, Err(super::StoreError::Conflict)), "{late:?}");
