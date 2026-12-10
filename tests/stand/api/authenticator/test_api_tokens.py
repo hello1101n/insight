@@ -295,10 +295,18 @@ def test_a_list_request_outside_the_page_contract_is_refused(
 @pytest.mark.parametrize(
     ("body", "status", "field"),
     [
-        ({"label": "   ", "lifetime_days": 1}, 400, "label"),
-        ({"label": "x" * 256, "lifetime_days": 1}, 400, "label"),
-        ({"label": "stand-scratch-refused", "lifetime_days": 0}, 400, "lifetime_days"),
-        ({"label": "stand-scratch-refused", "lifetime_days": 366}, 400, "lifetime_days"),
+        ({"label": "   ", "lifetime_days": 1, "scopes": ["sql:read"]}, 400, "label"),
+        ({"label": "x" * 256, "lifetime_days": 1, "scopes": ["sql:read"]}, 400, "label"),
+        (
+            {"label": "stand-scratch-refused", "lifetime_days": 0, "scopes": ["sql:read"]},
+            400,
+            "lifetime_days",
+        ),
+        (
+            {"label": "stand-scratch-refused", "lifetime_days": 366, "scopes": ["sql:read"]},
+            400,
+            "lifetime_days",
+        ),
         ({"label": "stand-scratch-refused", "lifetime_days": 1, "scopes": []}, 400, "scopes"),
         (
             {"label": "stand-scratch-refused", "lifetime_days": 1, "scopes": ["sql:write"]},
@@ -306,7 +314,7 @@ def test_a_list_request_outside_the_page_contract_is_refused(
             "scopes",
         ),
         ({"label": "stand-scratch-refused", "lifetime_days": 1}, 422, None),
-        ({"label": "stand-scratch-refused"}, 422, None),
+        ({"label": "stand-scratch-refused", "scopes": ["sql:read"]}, 422, None),
         (
             {
                 "label": "stand-scratch-refused",
