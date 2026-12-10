@@ -21,6 +21,7 @@ halves drifting onto different routes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -96,6 +97,17 @@ class Operation:
     @property
     def template(self) -> str:
         return _templated(self.path)
+
+
+OPTIONAL_SERVICES: Final[dict[str, str]] = {"v3": "custom_catalogue"}
+
+
+def deployed_operations(has_capability: Callable[[str], bool]) -> tuple[Operation, ...]:
+    return tuple(
+        op
+        for op in ALL_OPERATIONS
+        if op.service not in OPTIONAL_SERVICES or has_capability(OPTIONAL_SERVICES[op.service])
+    )
 
 
 def _a(method: str, suffix: str) -> Operation:
