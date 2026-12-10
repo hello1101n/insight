@@ -175,6 +175,7 @@ pub(crate) fn register_routes(
             StatusCode::OK,
             "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null",
         )
+        .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
@@ -210,14 +211,19 @@ pub(crate) fn register_routes(
             ParamSpec::query("role")
                 .description("One role id. Omit it to save for the individual contributor role."),
         )
-        .param(ParamSpec::query("expected_version").description(
-            "The version the caller read last. The save is refused when a newer one exists.",
-        ))
+        .param(
+            ParamSpec::query("expected_version")
+                .param_type("integer")
+                .description(
+                    "The version the caller read last. The save is refused with 409 when a newer one exists.",
+                ),
+        )
         .json_request::<Formula>(openapi, "The scoring formula")
         .json_response(StatusCode::OK, "The new version number")
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
+        .error_409(openapi)
         .error_500(openapi)
         .handler(save_config)
         .register(Router::new(), openapi)
