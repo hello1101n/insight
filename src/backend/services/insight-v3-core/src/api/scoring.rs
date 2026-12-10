@@ -3833,7 +3833,7 @@ mod tests {
         async fn on_mariadb() -> Option<AppState> {
             let db = crate::live_mariadb::database_or_skip().await?;
 
-            Some(state().with_scoring(Arc::new(MariaScoring::new(db))))
+            Some(state().with_scoring(Arc::new(MariaScoring::new(db, 90))))
         }
 
         #[tokio::test]

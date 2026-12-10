@@ -300,6 +300,7 @@ impl Gear for InsightV3CoreGear {
         }
         let mut app = app.with_scoring(Arc::new(crate::store::scoring::MariaScoring::new(
             db_for_scoring,
+            config.scoring().runs_kept,
         )));
         if !config.analytics_url().is_empty() {
             app = app.with_analytics_url(config.analytics_url().to_owned());

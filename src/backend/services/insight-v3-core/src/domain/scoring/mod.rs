@@ -24,6 +24,8 @@ pub(crate) use formula::{
     manager_formula,
 };
 
+pub(crate) const DEFAULT_RUNS_KEPT: u64 = 90;
+
 const MAX_PILLARS: usize = 8;
 const MAX_METRICS: usize = 12;
 const MAX_BANDS: usize = 8;

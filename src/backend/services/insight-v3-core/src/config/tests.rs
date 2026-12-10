@@ -33,6 +33,7 @@ fn valid_config() -> GearConfig {
         tenant_id: String::new(),
         alerts: AlertsConfig::default(),
         scoring_nightly: ScoringNightlyConfig::default(),
+        scoring: ScoringConfig::default(),
         external_sources: Vec::new(),
     }
 }
@@ -917,6 +918,27 @@ fn the_nightly_job_defaults_to_03_00_utc() {
 
     assert!(validated.scoring_nightly().enabled);
     assert_eq!(validated.scoring_nightly().pattern, "0 3 * * *");
+}
+
+#[test]
+fn scoring_keeps_ninety_runs_by_default() {
+    let validated = valid_config()
+        .validate()
+        .unwrap_or_else(|error| panic!("the default config is valid: {error}"));
+
+    assert_eq!(validated.scoring().runs_kept, 90);
+}
+
+#[test]
+fn scoring_that_keeps_no_runs_is_refused() {
+    let mut config = valid_config();
+    config.scoring.runs_kept = 0;
+
+    let Err(error) = config.validate() else {
+        panic!("a run limit of zero should be refused");
+    };
+
+    assert!(error.to_string().contains("scoring.runs_kept"), "{error}");
 }
 
 #[test]

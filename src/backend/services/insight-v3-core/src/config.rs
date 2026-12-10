@@ -214,6 +214,20 @@ impl Default for ScoringNightlyConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+pub(crate) struct ScoringConfig {
+    pub(crate) runs_kept: u64,
+}
+
+impl Default for ScoringConfig {
+    fn default() -> Self {
+        Self {
+            runs_kept: crate::domain::scoring::DEFAULT_RUNS_KEPT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub(crate) struct AlertsConfig {
     pub(crate) enabled: bool,
     pub(crate) redis_url: SecretString,
@@ -303,6 +317,7 @@ pub(crate) struct GearConfig {
     pub(crate) mcp: McpConfig,
     pub(crate) alerts: AlertsConfig,
     pub(crate) scoring_nightly: ScoringNightlyConfig,
+    pub(crate) scoring: ScoringConfig,
     pub(crate) external_sources: Vec<ExternalSourceConfig>,
 }
 
@@ -335,6 +350,7 @@ impl Default for GearConfig {
             mcp: McpConfig::default(),
             alerts: AlertsConfig::default(),
             scoring_nightly: ScoringNightlyConfig::default(),
+            scoring: ScoringConfig::default(),
             external_sources: Vec::new(),
         }
     }
@@ -392,6 +408,7 @@ pub(crate) struct ValidatedConfig {
     mcp: McpConfig,
     alerts: AlertsConfig,
     scoring_nightly: ScoringNightlyConfig,
+    scoring: ScoringConfig,
     external_sources: ExternalSourceRegistry,
 }
 
@@ -448,6 +465,10 @@ impl ValidatedConfig {
 
     pub(crate) fn scoring_nightly(&self) -> &ScoringNightlyConfig {
         &self.scoring_nightly
+    }
+
+    pub(crate) fn scoring(&self) -> &ScoringConfig {
+        &self.scoring
     }
 
     pub(crate) fn external_sources(&self) -> &ExternalSourceRegistry {
@@ -573,6 +594,7 @@ impl GearConfig {
         )?;
         let alerts = validate_alerts(self.alerts)?;
         let scoring_nightly = validate_scoring_nightly(self.scoring_nightly, &alerts)?;
+        let scoring = validate_scoring(self.scoring)?;
         let external_sources = ExternalSourceRegistry::new(&self.external_sources)
             .map_err(ConfigError::ExternalSources)?;
 
@@ -600,6 +622,7 @@ impl GearConfig {
             mcp: self.mcp,
             alerts,
             scoring_nightly,
+            scoring,
             external_sources,
         })
     }
@@ -716,6 +739,14 @@ fn validate_scoring_nightly(
             nightly.pattern
         ))),
     }
+}
+
+fn validate_scoring(scoring: ScoringConfig) -> Result<ScoringConfig, ConfigError> {
+    if scoring.runs_kept == 0 {
+        return Err(ConfigError::ScoringRunsKept);
+    }
+
+    Ok(scoring)
 }
 
 fn validate_alerts(mut alerts: AlertsConfig) -> Result<AlertsConfig, ConfigError> {
@@ -853,6 +884,8 @@ pub(crate) enum ConfigError {
     DatasetsDatabaseIsTheWarehouse,
     #[error("gears.insight-v3-core.config.alerts.min_interval_secs must be 1 to max_interval_secs")]
     AlertIntervals,
+    #[error("gears.insight-v3-core.config.scoring.runs_kept must be positive")]
+    ScoringRunsKept,
     #[error("gears.insight-v3-core.config.alerts capacity settings must be positive")]
     AlertCapacity,
     #[error(

@@ -125,6 +125,8 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
     ) -> Result<(), StoreError>;
 }
 
+const TRIM_RUNS: &str = "DELETE FROM scoring_role_run WHERE id NOT IN (SELECT id FROM (SELECT id FROM scoring_role_run ORDER BY created_at DESC, id DESC LIMIT ?) AS kept)";
+
 #[derive(Debug, Default)]
 struct MemoryState {
     configs: Vec<StoredConfig>,
@@ -132,12 +134,26 @@ struct MemoryState {
     catalog: crate::store::scoring_catalog::Catalog,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct MemoryScoring {
     state: Mutex<MemoryState>,
+    runs_kept: u64,
+}
+
+impl Default for MemoryScoring {
+    fn default() -> Self {
+        Self::keeping(crate::domain::scoring::DEFAULT_RUNS_KEPT)
+    }
 }
 
 impl MemoryScoring {
+    pub(crate) fn keeping(runs_kept: u64) -> Self {
+        Self {
+            state: Mutex::default(),
+            runs_kept,
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
         self.state
             .lock()
@@ -228,12 +244,17 @@ impl ScoringStore for MemoryScoring {
     }
 
     async fn insert_run(&self, id: &str, document: &Value, by: &str) -> Result<(), StoreError> {
-        self.lock().runs.push(StoredRun {
+        let mut state = self.lock();
+        state.runs.push(StoredRun {
             id: id.to_owned(),
             document: document.clone(),
             created_by: by.to_owned(),
             created_at: chrono::DateTime::UNIX_EPOCH.naive_utc(),
         });
+
+        let kept = usize::try_from(self.runs_kept).unwrap_or(usize::MAX);
+        let excess = state.runs.len().saturating_sub(kept);
+        state.runs.drain(..excess);
         Ok(())
     }
 
@@ -357,11 +378,12 @@ impl ScoringStore for MemoryScoring {
 #[derive(Debug, Clone)]
 pub(crate) struct MariaScoring {
     db: DatabaseConnection,
+    runs_kept: u64,
 }
 
 impl MariaScoring {
-    pub(crate) fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub(crate) fn new(db: DatabaseConnection, runs_kept: u64) -> Self {
+        Self { db, runs_kept }
     }
 }
 
@@ -394,7 +416,7 @@ struct RunRow {
     created_at: NaiveDateTime,
 }
 
-// INVARIANT: insert_config adds a row and links the role to the formula in one transaction. insert_run adds a row. save_catalog replaces the role, assignment, and rule rows in one transaction.
+// INVARIANT: insert_config adds a row and links the role to the formula in one transaction. insert_run adds a row and trims the older runs beyond runs_kept in one transaction. save_catalog replaces the role, assignment, and rule rows in one transaction.
 #[async_trait]
 impl ScoringStore for MariaScoring {
     async fn insert_config(
@@ -524,7 +546,8 @@ impl ScoringStore for MariaScoring {
             tracing::error!(%error, "a scoring run could not be encoded");
             StoreError::Failed
         })?;
-        self.db
+        let transaction = self.db.begin().await.map_err(failed)?;
+        transaction
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,
                 "INSERT INTO scoring_role_run (id, document, created_by, created_at)
@@ -533,6 +556,15 @@ impl ScoringStore for MariaScoring {
             ))
             .await
             .map_err(failed)?;
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                TRIM_RUNS,
+                [self.runs_kept.into()],
+            ))
+            .await
+            .map_err(failed)?;
+        transaction.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -1119,6 +1151,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn insert_run_keeps_the_newest_runs() {
+        let store = MemoryScoring::keeping(2);
+
+        for id in ["run-1", "run-2", "run-3"] {
+            store
+                .insert_run(id, &json!({"id": id}), "admin")
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+
+        let kept: Vec<String> = store.lock().runs.iter().map(|run| run.id.clone()).collect();
+        assert_eq!(kept, ["run-2", "run-3"]);
+    }
+
+    #[tokio::test]
     async fn the_store_has_a_run_only_once_one_is_stored() {
         let store = MemoryScoring::default();
         let before = store
@@ -1316,7 +1363,7 @@ mod tests {
             return;
         };
         let _turn = crate::live_mariadb::TURN.lock().await;
-        let store = super::MariaScoring::new(db);
+        let store = super::MariaScoring::new(db, 90);
         let created = store
             .create_role("Probe role", None)
             .await
@@ -1368,12 +1415,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn insert_run_keeps_the_newest_runs_in_mariadb() {
+        let Some(db) = crate::live_mariadb::database_or_skip().await else {
+            return;
+        };
+        let _turn = crate::live_mariadb::TURN.lock().await;
+        let store = super::MariaScoring::new(db.clone(), 2);
+        let ids: Vec<String> = (0..3).map(|_| crate::live_mariadb::unique("run")).collect();
+
+        for id in &ids {
+            store
+                .insert_run(id, &json!({"id": id}), "admin")
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+
+        let rows = sea_orm::ConnectionTrait::query_all_raw(
+            &db,
+            sea_orm::Statement::from_string(
+                sea_orm::DbBackend::MySql,
+                "SELECT id FROM scoring_role_run".to_owned(),
+            ),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+        let stored: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.try_get::<String>("", "id").ok())
+            .collect();
+        assert_eq!(stored.len(), 2, "{stored:?}");
+        assert!(!stored.contains(&ids[0]));
+        assert!(stored.contains(&ids[1]));
+        assert!(stored.contains(&ids[2]));
+        let latest = store
+            .latest_run()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(latest.map(|run| run.id), Some(ids[2].clone()));
+    }
+
+    #[tokio::test]
     async fn a_main_role_set_after_a_stored_run_starts_on_its_date() {
         let Some(db) = crate::live_mariadb::database_or_skip().await else {
             return;
         };
         let _turn = crate::live_mariadb::TURN.lock().await;
-        let store = super::MariaScoring::new(db);
+        let store = super::MariaScoring::new(db, 90);
         let role = store
             .create_role(&crate::live_mariadb::unique("Role"), None)
             .await
@@ -1411,7 +1498,7 @@ mod tests {
             return;
         };
         let _turn = crate::live_mariadb::TURN.lock().await;
-        let store = super::MariaScoring::new(db);
+        let store = super::MariaScoring::new(db, 90);
         let role = store
             .create_role(&crate::live_mariadb::unique("Role"), None)
             .await
