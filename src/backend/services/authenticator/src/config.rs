@@ -270,6 +270,7 @@ pub struct AuthenticatorConfig {
     pub admin_revoke_roles: Vec<String>,
     #[serde(rename = "override_enabled")]
     pub dev_impersonation_enabled: bool,
+    pub token_login_enabled: bool,
 
     pub redis_url: String,
     pub signing_keys_path: String,
@@ -393,6 +394,7 @@ impl Default for AuthenticatorConfig {
             backchannel_token_max_age_seconds: 300,
             admin_revoke_roles: vec!["session_admin".to_owned()],
             dev_impersonation_enabled: false,
+            token_login_enabled: false,
             redis_url: String::new(),
             signing_keys_path: String::new(),
             identity_url: String::new(),
@@ -930,6 +932,14 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
             serde_yaml::from_str("override_enabled: true").expect("parses");
         assert!(cfg.dev_impersonation_enabled);
         assert!(!AuthenticatorConfig::default().dev_impersonation_enabled);
+    }
+
+    #[test]
+    fn token_login_is_off_unless_the_operator_turns_it_on() {
+        let cfg: AuthenticatorConfig =
+            serde_yaml::from_str("token_login_enabled: true").expect("parses");
+        assert!(cfg.token_login_enabled);
+        assert!(!AuthenticatorConfig::default().token_login_enabled);
     }
 
     #[test]
