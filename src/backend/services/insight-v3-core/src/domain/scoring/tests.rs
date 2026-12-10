@@ -12,8 +12,8 @@ use super::formula::{
 use super::publish::{PreparedRun, ReportChoice, RoleInput, RunBuild, prepare_run, select_report};
 use super::roles::{
     AdminMain, MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleCase, RoleKind, RoleSource,
-    after_role_deleted, apply_main_resolution, change_allowed, normalize_rule, peers_of,
-    resolve_main_roles, score_assigned_roles,
+    after_role_deleted, apply_main_resolution, apply_run_resolutions, change_allowed,
+    normalize_rule, peers_of, resolve_main_roles, score_assigned_roles,
 };
 use super::scale::Scale;
 use super::{
@@ -928,6 +928,30 @@ fn deleting_a_role_closes_it_and_blocks_the_rule() {
 }
 
 #[test]
+fn a_run_keeps_an_admin_choice_of_the_role_its_rule_gives() {
+    let chosen = PersonRole {
+        source: RoleSource::Admin,
+        ..main_row("ada", Some(IC_ROLE_ID))
+    };
+    let by_default = ResolvedMain {
+        person_id: "ada".to_owned(),
+        role_id: Some(IC_ROLE_ID),
+        source: Some(RoleSource::Default),
+    };
+    let default_ic = rule(None, vec![], Some(IC_ROLE_ID));
+
+    let next = apply_run_resolutions(
+        std::slice::from_ref(&chosen),
+        &[by_default],
+        &default_ic,
+        day(2026, 7, 1),
+        true,
+    );
+
+    assert_eq!(next, vec![chosen]);
+}
+
+#[test]
 fn an_admin_choice_of_the_rule_role_becomes_admin() {
     let by_rule = ResolvedMain {
         person_id: "ada".to_owned(),
@@ -1124,7 +1148,7 @@ fn run_of(
         .collect();
     let by_role = assemble_by_role(&formulas, roster, values);
 
-    let Ok(run) = prepare_run(&RunBuild {
+    let Ok(planned) = prepare_run(&RunBuild {
         from: day(2026, 6, 1),
         to: day(2026, 6, 30),
         compare_from: day(2026, 5, 1),
@@ -1141,7 +1165,7 @@ fn run_of(
     }) else {
         panic!("the rule is valid");
     };
-    run
+    planned.run
 }
 
 fn report_for(run: &PreparedRun, role: Uuid) -> &super::calculate::Report {
@@ -1208,7 +1232,7 @@ fn run_with(
         })
         .collect();
 
-    let Ok(run) = prepare_run(&RunBuild {
+    let Ok(planned) = prepare_run(&RunBuild {
         from: day(2026, 6, 1),
         to: day(2026, 6, 30),
         compare_from: day(2026, 5, 1),
@@ -1225,7 +1249,7 @@ fn run_with(
     }) else {
         panic!("the rule is valid");
     };
-    run
+    planned.run
 }
 
 fn main_row(person: &str, role: Option<Uuid>) -> PersonRole {

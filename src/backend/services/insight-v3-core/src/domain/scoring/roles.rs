@@ -169,6 +169,23 @@ pub(crate) fn apply_main_resolution(
     next
 }
 
+pub(crate) fn apply_run_resolutions(
+    rows: &[PersonRole],
+    resolved: &[ResolvedMain],
+    rule: &MainRoleRule,
+    on: NaiveDate,
+    run_published: bool,
+) -> Vec<PersonRole> {
+    let mut next = rows.to_vec();
+    for item in resolved {
+        if admin_holds_main(&next, &item.person_id) || !rule_gives(rule, item) {
+            continue;
+        }
+        next = apply_main_resolution(&next, item, on, run_published);
+    }
+    next
+}
+
 pub(crate) fn after_role_deleted(
     rows: &[PersonRole],
     current: &MainRoleRule,
@@ -341,6 +358,22 @@ fn admin_index(admin: &[AdminMain]) -> HashMap<&str, Option<Uuid>> {
         index.insert(entry.person_id.as_str(), entry.role_id);
     }
     index
+}
+
+fn admin_holds_main(rows: &[PersonRole], person: &str) -> bool {
+    open_main_index(rows, person).is_some_and(|index| rows[index].source == RoleSource::Admin)
+}
+
+fn rule_gives(rule: &MainRoleRule, resolved: &ResolvedMain) -> bool {
+    match resolved.source {
+        Some(RoleSource::Admin) => false,
+        Some(RoleSource::Rule) => rule
+            .cases
+            .iter()
+            .any(|case| Some(case.role_id) == resolved.role_id),
+        Some(RoleSource::Default) => rule.default_role_id == resolved.role_id,
+        None => true,
+    }
 }
 
 fn open_main_index(rows: &[PersonRole], person: &str) -> Option<usize> {

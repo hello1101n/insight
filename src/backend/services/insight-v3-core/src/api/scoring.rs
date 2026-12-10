@@ -24,7 +24,9 @@ use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
 use crate::domain::scoring::calculate::{PersonReport, Report, view_for};
-use crate::domain::scoring::publish::{PreparedRun, ReportChoice, main_role_id, select_report};
+use crate::domain::scoring::publish::{
+    PlannedRun, PreparedRun, ReportChoice, main_role_id, select_report,
+};
 use crate::domain::scoring::roles::{MainRoleRule, PersonRole};
 use crate::domain::scoring::{
     ConfigError, Formula, IC_ROLE_ID, InputPerson, MANAGER_ROLE_ID, default_formula,
@@ -401,17 +403,30 @@ pub(crate) async fn run_calculation_on(
             .with_quota_violation("scoring runs", "concurrency limit reached")
             .create()
         })?;
+
+    let inputs = read_run(state, &caller, today).await?;
+    publish_run(state, &inputs, by, today).await
+}
+
+#[derive(Debug)]
+struct RunInputs {
+    window: crate::api::scoring_nightly::ScoringWindow,
+    roles: Vec<crate::domain::scoring::publish::RoleInput>,
+    readings: Cohort,
+    rule: MainRoleRule,
+    existing: Vec<PersonRole>,
+    run_published: bool,
+    fields: HashMap<String, String>,
+}
+
+async fn read_run(
+    state: &AppState,
+    caller: &Caller,
+    today: chrono::NaiveDate,
+) -> Result<RunInputs, CanonicalError> {
     let window = crate::api::scoring_nightly::scoring_window(today);
-    let mut roles = state
-        .scoring()
-        .list_roles()
-        .await
-        .map_err(|error| store_error(&error))?;
-    if roles.is_empty() {
-        roles = builtin_roles();
-    }
-    let role_inputs = formulas_for(state, &roles).await?;
-    let readings = cohort(state, &caller, &role_inputs, &window).await?;
+    let roles = run_roles(state).await?;
+    let readings = cohort(state, caller, &roles, &window).await?;
     let rule = state
         .scoring()
         .rule()
@@ -427,57 +442,108 @@ pub(crate) async fn run_calculation_on(
         .has_run()
         .await
         .map_err(|error| store_error(&error))?;
-    let fields = role_fields(state, &caller, &readings.roster, &rule).await?;
-    let prepared =
-        crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
-            from: chrono::NaiveDate::parse_from_str(&window.from, "%Y-%m-%d")
-                .map_err(|error| ScoringApiError::invalid_field("from", error.to_string()))?,
-            to: chrono::NaiveDate::parse_from_str(&window.to, "%Y-%m-%d")
-                .map_err(|error| ScoringApiError::invalid_field("to", error.to_string()))?,
-            compare_from: chrono::NaiveDate::parse_from_str(&window.compare_from, "%Y-%m-%d")
-                .map_err(|error| {
-                    ScoringApiError::invalid_field("compare_from", error.to_string())
-                })?,
-            compare_to: chrono::NaiveDate::parse_from_str(&window.compare_to, "%Y-%m-%d")
-                .map_err(|error| ScoringApiError::invalid_field("compare_to", error.to_string()))?,
-            roster: &readings.roster,
-            roster_by_role: &readings.now,
-            prior_by_role: &readings.prior,
-            fields: &fields,
-            rule: &rule,
-            roles: &role_inputs,
-            existing: &existing,
-            on: today,
-            run_published,
-        })
-        .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))?;
-    state
+    let fields = role_fields(state, caller, &readings.roster, &rule).await?;
+
+    Ok(RunInputs {
+        window,
+        roles,
+        readings,
+        rule,
+        existing,
+        run_published,
+        fields,
+    })
+}
+
+async fn run_roles(
+    state: &AppState,
+) -> Result<Vec<crate::domain::scoring::publish::RoleInput>, CanonicalError> {
+    let mut roles = state
         .scoring()
-        .save_assignments(prepared.assignments.clone())
+        .list_roles()
         .await
         .map_err(|error| store_error(&error))?;
-    let scored: u32 = prepared.reports.iter().map(|role| role.report.scored).sum();
-    let id = Uuid::now_v7().to_string();
-    let mut document = serde_json::to_value(&prepared).map_err(|error| {
-        tracing::error!(%error, "a scoring run could not be encoded");
-        ScoringApiError::internal()
-    })?;
-    if let Some(object) = document.as_object_mut() {
-        object.insert("run_id".to_owned(), Value::String(id.clone()));
+    if roles.is_empty() {
+        roles = builtin_roles();
     }
+
+    formulas_for(state, &roles).await
+}
+
+async fn publish_run(
+    state: &AppState,
+    inputs: &RunInputs,
+    by: &str,
+    today: chrono::NaiveDate,
+) -> Result<Value, CanonicalError> {
+    let planned = prepare(inputs, today)?;
+
+    state
+        .scoring()
+        .apply_resolutions(&planned.resolutions, today)
+        .await
+        .map_err(|error| store_error(&error))?;
+
+    let id = Uuid::now_v7().to_string();
+    let document = run_document(&planned.run, &id)?;
     state
         .scoring()
         .insert_run(&id, &document, by)
         .await
         .map_err(|error| store_error(&error))?;
-    Ok(json!({
+
+    Ok(run_summary(&planned.run, &id))
+}
+
+fn prepare(inputs: &RunInputs, today: chrono::NaiveDate) -> Result<PlannedRun, CanonicalError> {
+    let window = &inputs.window;
+
+    crate::domain::scoring::publish::prepare_run(&crate::domain::scoring::publish::RunBuild {
+        from: window_day("from", &window.from)?,
+        to: window_day("to", &window.to)?,
+        compare_from: window_day("compare_from", &window.compare_from)?,
+        compare_to: window_day("compare_to", &window.compare_to)?,
+        roster: &inputs.readings.roster,
+        roster_by_role: &inputs.readings.now,
+        prior_by_role: &inputs.readings.prior,
+        fields: &inputs.fields,
+        rule: &inputs.rule,
+        roles: &inputs.roles,
+        existing: &inputs.existing,
+        on: today,
+        run_published: inputs.run_published,
+    })
+    .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))
+}
+
+fn window_day(field: &str, raw: &str) -> Result<chrono::NaiveDate, CanonicalError> {
+    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|error| ScoringApiError::invalid_field(field, error.to_string()))
+}
+
+fn run_document(prepared: &PreparedRun, id: &str) -> Result<Value, CanonicalError> {
+    let mut document = serde_json::to_value(prepared).map_err(|error| {
+        tracing::error!(%error, "a scoring run could not be encoded");
+        ScoringApiError::internal()
+    })?;
+    if let Some(object) = document.as_object_mut() {
+        object.insert("run_id".to_owned(), Value::String(id.to_owned()));
+    }
+
+    Ok(document)
+}
+
+fn run_summary(prepared: &PreparedRun, id: &str) -> Value {
+    let scored: u32 = prepared.reports.iter().map(|role| role.report.scored).sum();
+
+    json!({
         "run_id": id,
-        "from": window.from,
-        "to": window.to,
-        "roster_size": readings.roster.len(),
+        "from": prepared.from,
+        "to": prepared.to,
+        "roster_size": prepared.roster.len(),
         "scored": scored,
         "roles": prepared.reports.len(),
-    }))
+    })
 }
 
 fn builtin_roles() -> Vec<crate::store::scoring_catalog::RoleRecord> {
@@ -3339,6 +3405,152 @@ mod tests {
             state.scoring().latest_run().await.ok().flatten().is_none(),
             "no run is stored"
         );
+    }
+
+    fn readings_of(people: &[&str]) -> PresetReadings {
+        PresetReadings {
+            now: people.iter().map(|person| engineer(person, 2.0)).collect(),
+            prior: people.iter().map(|person| engineer(person, 1.0)).collect(),
+        }
+    }
+
+    async fn an_admin_change_while_the_run_waits(state: AppState) {
+        use crate::domain::scoring::roles::RoleSource;
+
+        let today = day("2026-12-03");
+        let person = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&person]));
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        let chosen = state
+            .scoring()
+            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        state
+            .scoring()
+            .set_main(&person, Some(chosen.id), today)
+            .await
+            .unwrap_or_else(|error| panic!("the admin choice is saved: {error}"));
+
+        let published = super::publish_run(&state, &inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let rows = state
+            .scoring()
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open = crate::domain::scoring::publish::open_main(&rows, &person)
+            .map(|row| (row.role_id, row.source));
+        let held: Vec<_> = rows.iter().filter(|row| row.person_id == person).collect();
+        assert_eq!(open, Some((Some(chosen.id), RoleSource::Admin)), "{held:?}");
+    }
+
+    async fn a_role_deleted_while_the_run_waits(state: AppState) {
+        let today = day("2026-12-03");
+        let holder = Uuid::now_v7().to_string();
+        let newcomer = Uuid::now_v7().to_string();
+        let state = state.with_preset_scores(readings_of(&[&holder, &newcomer]));
+        let gone = state
+            .scoring()
+            .create_role(&crate::live_mariadb::unique("Role"), None)
+            .await
+            .unwrap_or_else(|error| panic!("the role is created: {error}"));
+        state
+            .scoring()
+            .set_main(&holder, Some(gone.id), day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the main role is saved: {error}"));
+        state
+            .scoring()
+            .add_additional(&newcomer, gone.id, day("2026-01-05"))
+            .await
+            .unwrap_or_else(|error| panic!("the additional role is saved: {error}"));
+        let mut rule = state
+            .scoring()
+            .rule()
+            .await
+            .unwrap_or_else(|error| panic!("the rule loads: {error}"));
+        rule.default_role_id = Some(gone.id);
+        state
+            .scoring()
+            .save_rule(&rule)
+            .await
+            .unwrap_or_else(|error| panic!("the rule is saved: {error}"));
+        let system = Caller::administrator(PersonId::new(Uuid::nil()));
+        let inputs = super::read_run(&state, &system, today)
+            .await
+            .unwrap_or_else(|error| panic!("the run reads: {error:?}"));
+
+        state
+            .scoring()
+            .delete_role(gone.id, today)
+            .await
+            .unwrap_or_else(|error| panic!("the role is deleted: {error}"));
+
+        let published = super::publish_run(&state, &inputs, "system", today).await;
+
+        assert!(published.is_ok(), "{published:?}");
+        let rows = state
+            .scoring()
+            .assignments()
+            .await
+            .unwrap_or_else(|error| panic!("the rows load: {error}"));
+        let open: Vec<_> = rows
+            .iter()
+            .filter(|row| row.role_id == Some(gone.id) && row.valid_to.is_none())
+            .collect();
+        assert!(open.is_empty(), "{open:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_does_not_undo_an_admin_change_made_while_it_ran() {
+        an_admin_change_while_the_run_waits(state()).await;
+    }
+
+    #[tokio::test]
+    async fn a_run_does_not_reopen_rows_of_a_role_deleted_while_it_ran() {
+        a_role_deleted_while_the_run_waits(state()).await;
+    }
+
+    mod mariadb {
+        use std::sync::Arc;
+
+        use super::{
+            a_role_deleted_while_the_run_waits, an_admin_change_while_the_run_waits, state,
+        };
+        use crate::api::AppState;
+        use crate::store::scoring::MariaScoring;
+
+        async fn on_mariadb() -> Option<AppState> {
+            let db = crate::live_mariadb::database_or_skip().await?;
+
+            Some(state().with_scoring(Arc::new(MariaScoring::new(db))))
+        }
+
+        #[tokio::test]
+        async fn a_run_does_not_undo_an_admin_change_made_while_it_ran() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            an_admin_change_while_the_run_waits(state).await;
+        }
+
+        #[tokio::test]
+        async fn a_run_does_not_reopen_rows_of_a_role_deleted_while_it_ran() {
+            let Some(state) = on_mariadb().await else {
+                return;
+            };
+            let _turn = crate::live_mariadb::TURN.lock().await;
+
+            a_role_deleted_while_the_run_waits(state).await;
+        }
     }
 
     #[tokio::test]

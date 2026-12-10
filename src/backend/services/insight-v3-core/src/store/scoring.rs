@@ -112,9 +112,15 @@ pub(crate) trait ScoringStore: Send + Sync + std::fmt::Debug {
         role_id: uuid::Uuid,
         on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
+    #[cfg(test)]
     async fn save_assignments(
         &self,
         rows: Vec<crate::domain::scoring::roles::PersonRole>,
+    ) -> Result<(), StoreError>;
+    async fn apply_resolutions(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
     ) -> Result<(), StoreError>;
 }
 
@@ -321,11 +327,24 @@ impl ScoringStore for MemoryScoring {
             .remove_additional(person_id, role_id, on)
     }
 
+    #[cfg(test)]
     async fn save_assignments(
         &self,
         rows: Vec<crate::domain::scoring::roles::PersonRole>,
     ) -> Result<(), StoreError> {
         self.lock().catalog.save_assignments(rows);
+        Ok(())
+    }
+
+    async fn apply_resolutions(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        let run_published = !state.runs.is_empty();
+
+        state.catalog.apply_resolutions(resolved, on, run_published);
         Ok(())
     }
 }
@@ -616,12 +635,25 @@ impl ScoringStore for MariaScoring {
             .await
     }
 
+    #[cfg(test)]
     async fn save_assignments(
         &self,
         rows: Vec<crate::domain::scoring::roles::PersonRole>,
     ) -> Result<(), StoreError> {
         self.mutate(|catalog| {
             catalog.save_assignments(rows);
+            Ok(())
+        })
+        .await
+    }
+
+    async fn apply_resolutions(
+        &self,
+        resolved: &[crate::domain::scoring::roles::ResolvedMain],
+        on: chrono::NaiveDate,
+    ) -> Result<(), StoreError> {
+        self.mutate_with_runs(|catalog, run_published| {
+            catalog.apply_resolutions(resolved, on, run_published);
             Ok(())
         })
         .await

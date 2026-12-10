@@ -7,8 +7,8 @@ use uuid::Uuid;
 use super::assemble::RosterPerson;
 use super::calculate::Report;
 use super::roles::{
-    MainRoleRule, PersonField, PersonRole, RoleKind, RoleSource, RuleError, change_allowed,
-    resolve_main_roles, score_assigned_roles,
+    MainRoleRule, PersonField, PersonRole, ResolvedMain, RoleKind, RuleError,
+    apply_run_resolutions, change_allowed, resolve_main_roles, score_assigned_roles,
 };
 use super::{Formula, InputPerson};
 
@@ -28,6 +28,12 @@ pub(crate) struct PreparedRun {
     pub(crate) roster: Vec<RosterPerson>,
     pub(crate) assignments: Vec<PersonRole>,
     pub(crate) reports: Vec<RoleReport>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PlannedRun {
+    pub(crate) run: PreparedRun,
+    pub(crate) resolutions: Vec<ResolvedMain>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +58,7 @@ pub(crate) struct RunBuild<'a> {
     pub(crate) run_published: bool,
 }
 
-pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError> {
+pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PlannedRun, RuleError> {
     let from = build.from;
     let to = build.to;
     let compare_from = build.compare_from;
@@ -73,12 +79,8 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
             value: fields.get(&person.id).cloned(),
         })
         .collect();
-    let admin = admin_mains(existing);
-    let resolved = resolve_main_roles(rule, &people, &admin)?;
-    let mut assignments = existing.to_vec();
-    for item in &resolved {
-        assignments = super::roles::apply_main_resolution(&assignments, item, on, run_published);
-    }
+    let resolutions = resolve_main_roles(rule, &people, &[])?;
+    let assignments = apply_run_resolutions(existing, &resolutions, rule, on, run_published);
     let fresh = fresh_pairs(&assignments, from);
     let scored = score_assigned_roles(
         &roles
@@ -90,7 +92,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
         &assignments,
         &fresh,
     );
-    Ok(PreparedRun {
+    let run = PreparedRun {
         from,
         to,
         compare_from,
@@ -104,19 +106,9 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PreparedRun, RuleError
                 report: role.report,
             })
             .collect(),
-    })
-}
+    };
 
-fn admin_mains(rows: &[PersonRole]) -> Vec<super::roles::AdminMain> {
-    rows.iter()
-        .filter(|row| {
-            row.valid_to.is_none() && row.kind == RoleKind::Main && row.source == RoleSource::Admin
-        })
-        .map(|row| super::roles::AdminMain {
-            person_id: row.person_id.clone(),
-            role_id: row.role_id,
-        })
-        .collect()
+    Ok(PlannedRun { run, resolutions })
 }
 
 fn fresh_pairs(rows: &[PersonRole], window_start: NaiveDate) -> HashSet<(String, Uuid)> {

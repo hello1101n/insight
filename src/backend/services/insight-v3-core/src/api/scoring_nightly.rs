@@ -11,6 +11,7 @@ pub(crate) const SYSTEM: &str = "system";
 
 const WINDOW: Days = Days::new(90);
 
+#[derive(Debug)]
 pub(crate) struct ScoringWindow {
     pub(crate) from: String,
     pub(crate) to: String,

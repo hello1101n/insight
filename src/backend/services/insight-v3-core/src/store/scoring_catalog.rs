@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::domain::scoring::roles::{
     MainRoleRule, PersonRole, ResolvedMain, RoleKind, RoleSource, after_role_deleted,
-    apply_main_resolution,
+    apply_main_resolution, apply_run_resolutions,
 };
 use crate::domain::scoring::{IC_ROLE_ID, SEED_RULE_ID};
 use crate::store::scoring::StoreError;
@@ -184,6 +184,17 @@ impl Catalog {
         Ok(())
     }
 
+    pub(crate) fn apply_resolutions(
+        &mut self,
+        resolved: &[ResolvedMain],
+        on: NaiveDate,
+        run_published: bool,
+    ) {
+        self.assignments =
+            apply_run_resolutions(&self.assignments, resolved, &self.rule, on, run_published);
+    }
+
+    #[cfg(test)]
     pub(crate) fn save_assignments(&mut self, rows: Vec<PersonRole>) {
         self.assignments = rows;
     }
