@@ -47,6 +47,9 @@ def _records_with_a_second_page(session: PersonaSession, listing: dict) -> tuple
             for metric in pillar["metrics"]:
                 target = {"person": person["person_id"], "metric": metric["metric_id"]}
                 records = session.client.get(RECORDS, params={**target, "limit": "1"})
+                assert records.status_code < 500, (
+                    f"status={records.status_code} {records.text[:400]}"
+                )
                 if records.status_code != 200:
                     continue
 
