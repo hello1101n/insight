@@ -60,7 +60,7 @@ spec:
   template:
     spec:
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       serviceAccountName: {{ include "insight.fullname" . }}-schedule-db-provision
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:

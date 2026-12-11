@@ -16,11 +16,12 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
+use crate::domain::access::PersonId;
 use crate::domain::kinds::dataset::declaration::{
     BUCKET_COLUMN, Declaration, FieldType as DeclaredType,
 };
-use crate::domain::personal::SettingsError;
-use crate::domain::query::time_window::{Grain, MaximumRange};
+use crate::domain::personal::{PersonalSettings, SettingsError};
+use crate::domain::query::time_window::{Grain, MaximumRange, Window};
 
 pub(crate) use agg::Agg;
 pub(crate) use compiler::{
@@ -59,6 +60,26 @@ pub(crate) fn carried_column(column: &str) -> String {
 
 pub(crate) fn is_carried(name: &str) -> bool {
     name.starts_with(CARRIED_PREFIX)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RecordKeys {
+    pub(crate) carried: Vec<&'static str>,
+    pub(crate) named: Option<RecordName>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordName {
+    pub(crate) column: &'static str,
+    pub(crate) as_name: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PersonalRead<'a> {
+    pub(crate) settings: &'a PersonalSettings,
+    pub(crate) person: PersonId,
+    pub(crate) window: &'a Window,
+    pub(crate) keys: &'a RecordKeys,
 }
 
 #[derive(Debug)]

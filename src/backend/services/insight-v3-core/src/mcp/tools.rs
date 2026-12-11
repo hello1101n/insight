@@ -1239,30 +1239,15 @@ impl ServerHandler for CustomSurfaces {
     }
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-struct ScoringWindow {
-    /// First day of the window, `YYYY-MM-DD`.
-    from: String,
-    /// The day after the last day of the window, `YYYY-MM-DD`.
-    to: String,
-    /// First day of the previous window. Set it with `compare_to`.
-    compare_from: Option<String>,
-    /// The day after the last day of the previous window.
-    compare_to: Option<String>,
-    /// A saved config version. Omit it to use the latest saved config, or the built-in default.
-    config_version: Option<u64>,
-    /// A new scoring version label, for example 1.1. A value that differs from the config's saves a copy of the config with it. Omit it to keep the current label.
-    scoring_version: Option<String>,
-    /// Return the summary and do not store a run.
-    #[serde(default)]
-    dry_run: bool,
-}
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoWindow {}
 
 #[tool_router(router = scoring_tool_router)]
 impl CustomSurfaces {
     #[tool(
         name = "get_scoring_config",
-        description = "Reads the latest scoring config, or one version when `version` is set. A config names the pillars, the factors (a built-in metric key or a personal metric id), the weights, the direction, the winsorised org-relative scale, the band thresholds and the context-only metrics. Nothing is saved until set_scoring_config. When no version is saved, the answer is the built-in default and `saved` is false."
+        description = "Reads the formula of one role. Pass role_id. Pass version to read one saved version. The formula names pillars and metrics. A metric source is a built-in metric key or a personal metric id. better is more or less. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. Bands cover 0 to 100 with no gap. When no version is saved, the answer is the built-in formula for the IC role or the Manager role, and saved is false. Only an administrator can call this."
     )]
     async fn get_scoring_config(
         &self,
@@ -1273,8 +1258,8 @@ impl CustomSurfaces {
             return refusal;
         }
         let stored = match request.version {
-            Some(version) => self.state.scoring().config(version).await,
-            None => self.state.scoring().latest_config().await,
+            Some(version) => self.state.scoring().config(request.role_id, version).await,
+            None => self.state.scoring().latest_config(request.role_id).await,
         };
         match stored {
             Ok(Some(config)) => CallToolResult::structured(json!({
@@ -1286,11 +1271,20 @@ impl CustomSurfaces {
             Ok(None) if request.version.is_some() => {
                 refuse("that scoring config version was not found")
             }
-            Ok(None) => CallToolResult::structured(json!({
-                "version": null,
-                "saved": false,
-                "config": crate::domain::scoring::default_config(),
-            })),
+            Ok(None) => {
+                let config = if request.role_id == crate::domain::scoring::IC_ROLE_ID
+                    || request.role_id == crate::domain::scoring::MANAGER_ROLE_ID
+                {
+                    json!(formula_for_role(request.role_id))
+                } else {
+                    serde_json::Value::Null
+                };
+                CallToolResult::structured(json!({
+                    "version": null,
+                    "saved": false,
+                    "config": config,
+                }))
+            }
             Err(error) => {
                 tracing::error!(%error, "the scoring config could not be read");
                 refuse("the request could not be completed")
@@ -1300,7 +1294,7 @@ impl CustomSurfaces {
 
     #[tool(
         name = "set_scoring_config",
-        description = "Saves a new scoring config version and leaves every older version unchanged. Pillar weights sum to 100. Factor weights inside a pillar sum to 100. A factor source is {\"kind\":\"builtin\",\"metric_key\":\"git.review_wait_share\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. direction is higher_is_better or lower_is_better. normalization is org_relative, the only scale: a winsorised percentile of the whole tenant. decomposition is shapley. winsor_low and winsor_high are from 0 to 100 and span at least 50, for example 5 and 95. min_factors and min_peers drop people and factors that are too thin to rank. context metrics are shown and not scored. Bands start at 0 and increase, for example Building 0, Developing 30, Solid 50, Strong 70. Optional scoring_version is the label the page shows, for example 1.1; omit it to keep the current label. Optional expected_version is the version you read. A different current version is refused."
+        description = "Saves a new formula version for one role and leaves every older version unchanged. Pass role_id. Pillar weights sum to 100. Metric weights inside a pillar sum to 100. A metric source is {\"kind\":\"builtin\",\"metric_key\":\"tasks.closed_task\"} or {\"kind\":\"personal\",\"metric_id\":\"<id>\"}. A personal metric must be shared with everyone. better is more or less. Bands are contiguous and cover 0 to 100. The first band starts at 0. The last band ends at 100. Optional expected_version is the version you read. A different current version is refused. Only an administrator can call this."
     )]
     async fn set_scoring_config(
         &self,
@@ -1314,6 +1308,7 @@ impl CustomSurfaces {
         match crate::api::scoring::store_config(
             &self.state,
             &caller,
+            request.role_id,
             request.config,
             request.expected_version,
         )
@@ -1325,14 +1320,41 @@ impl CustomSurfaces {
     }
 
     #[tool(
-        name = "list_scoring_configs",
-        description = "Lists saved scoring config versions, newest first. Each version stays as it was saved. A run records the version it used."
+        name = "delete_role",
+        description = "Deletes one role. A person who had it as the main role then has no main role, so the rule does not assign a role at the next calculation. A person who had it as an additional role loses that role. The rule drops every case and the default that named the role. Only an administrator can call this."
     )]
-    async fn list_scoring_configs(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+    async fn delete_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(role): Parameters<RoleId>,
+    ) -> CallToolResult {
+        let _caller = match subject(&parts) {
+            Ok(caller) => caller,
+            Err(refusal) => return refusal,
+        };
+        let on = chrono::Utc::now().date_naive();
+        match self.state.scoring().delete_role(role.role_id, on).await {
+            Ok(()) => CallToolResult::structured(json!({ "deleted": true })),
+            Err(error) => {
+                tracing::error!(%error, "the role could not be deleted");
+                refuse("the request could not be completed")
+            }
+        }
+    }
+
+    #[tool(
+        name = "list_scoring_configs",
+        description = "Lists saved formula versions of one role, newest first. Pass role_id. Each version stays as it was saved. Only an administrator can call this."
+    )]
+    async fn list_scoring_configs(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(role): Parameters<RoleId>,
+    ) -> CallToolResult {
         if let Err(refusal) = subject(&parts) {
             return refusal;
         }
-        match self.state.scoring().list_configs().await {
+        match self.state.scoring().list_configs(role.role_id).await {
             Ok(configs) => CallToolResult::structured(json!({
                 "versions": configs.iter().map(|config| json!({
                     "version": config.version,
@@ -1348,39 +1370,312 @@ impl CustomSurfaces {
 
     #[tool(
         name = "recalculate_scores",
-        description = "Calculates one scoring run for the whole tenant and stores it. The page then shows each caller only the people they can see, with rank and median computed on that set. from and to bound the window, to is the day after the last day. compare_from and compare_to are optional, set together, and must have the same length. dry_run returns the summary and stores nothing. A run that scores nobody is not stored. Personal metrics must be shared with everyone. scoring_version is optional: a new label saves a copy of the config with that label, and the run uses it."
+        description = "Calculates one scoring run for every role that has a formula and stores it. The run reads the configured window, 90 days by default, and a window of the same length before it. This tool takes no window and no role. A run with nobody scored is still stored. Only an administrator can call this."
     )]
     async fn recalculate_scores(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(window): Parameters<ScoringWindow>,
+        Parameters(request): Parameters<NoWindow>,
     ) -> CallToolResult {
         let caller = match subject(&parts) {
             Ok(caller) => caller,
             Err(refusal) => return refusal,
         };
-        let request = crate::api::scoring::RecalculateRequest {
-            from: window.from,
-            to: window.to,
-            compare_from: window.compare_from,
-            compare_to: window.compare_to,
-            config_version: window.config_version,
-            scoring_version: window.scoring_version,
-            dry_run: window.dry_run,
-        };
-        match crate::api::scoring::run_calculation(&self.state, caller, request).await {
+        let _ = request;
+        match crate::api::scoring::run_calculation(&self.state, caller).await {
             Ok(body) => CallToolResult::structured(body),
             Err(error) => refuse(&error.to_string()),
+        }
+    }
+
+    #[tool(
+        name = "list_roles",
+        description = "Lists every role, with its id, its name and its formula id. A role with no formula is not scored. Only an administrator can call this."
+    )]
+    async fn list_roles(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        match self.state.scoring().list_roles().await {
+            Ok(roles) => CallToolResult::structured(json!({
+                "roles": roles.iter().map(|role| json!({
+                    "id": role.id,
+                    "name": role.name,
+                    "formula_id": role.formula_id,
+                })).collect::<Vec<_>>(),
+            })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "create_role",
+        description = "Creates a role. The name is unique, ignoring case, and is 1 to 80 characters. A new role has no formula until set_scoring_config saves one. Only an administrator can call this."
+    )]
+    async fn create_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(role): Parameters<RoleName>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        match self.state.scoring().create_role(&role.name).await {
+            Ok(created) => CallToolResult::structured(json!({
+                "id": created.id,
+                "name": created.name,
+            })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "update_role",
+        description = "Changes a role. Pass role_id. name is optional and stays unique, ignoring case. Set replace_formula true to set formula_id, or to clear it when formula_id is null. formula_id is the id of a formula that set_scoring_config saved for this role; another value is refused. A scoring run uses the latest saved version of that formula. Omit replace_formula and the formula stays. The people who hold the role keep it. Only an administrator can call this."
+    )]
+    async fn update_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(role): Parameters<RoleRename>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let link = if role.replace_formula {
+            crate::store::scoring_catalog::FormulaLink::Set(role.formula_id)
+        } else {
+            crate::store::scoring_catalog::FormulaLink::Unchanged
+        };
+        match self
+            .state
+            .scoring()
+            .update_role(role.role_id, role.name.as_deref(), link)
+            .await
+        {
+            Ok(updated) => CallToolResult::structured(json!({
+                "id": updated.id,
+                "name": updated.name,
+            })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "get_main_role_rule",
+        description = "Reads the rule that assigns a main role. An administrator value wins. Then the first case whose regex matches the named field, ignoring case. Then the default role. A person with no match and no default has no main role. Only an administrator can call this."
+    )]
+    async fn get_main_role_rule(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        match self.state.scoring().rule().await {
+            Ok(rule) => CallToolResult::structured(rule_json(&rule)),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "set_main_role_rule",
+        description = "Saves the rule that assigns a main role. An empty regex is refused. An invalid regex is refused. The search is case-insensitive and is not a full match. No field means the cases are not read. The default role is used when no case matches. Only an administrator can call this."
+    )]
+    async fn set_main_role_rule(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<RuleBody>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let current = match self.state.scoring().rule().await {
+            Ok(rule) => rule,
+            Err(error) => return scoring_refusal(&error),
+        };
+        let mut rule = crate::domain::scoring::roles::MainRoleRule {
+            id: current.id,
+            source: body.source,
+            field: body.field,
+            cases: body
+                .cases
+                .into_iter()
+                .map(|case| crate::domain::scoring::roles::RoleCase {
+                    regex: case.regex,
+                    role_id: case.role_id,
+                })
+                .collect(),
+            default_role_id: body.default_role_id,
+        };
+        if let Err(error) = crate::domain::scoring::roles::normalize_rule(&mut rule) {
+            return refuse(&error.to_string());
+        }
+        match self.state.scoring().save_rule(&rule).await {
+            Ok(()) => CallToolResult::structured(rule_json(&rule)),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "set_person_main_role",
+        description = "Sets one person's main role. An administrator value wins over the rule and the default. The open main row closes and a new row opens. If the person already holds that role as main, the row stays and only its source changes to administrator. A null role_id is an administrator choice of no main role. It does not send the person back to the rule; call clear_person_main_role for that. If no scoring run was published, the first main row has no start date. Only an administrator can call this."
+    )]
+    async fn set_person_main_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonMain>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        let on = chrono::Utc::now().date_naive();
+        match self
+            .state
+            .scoring()
+            .set_main(&person.to_string(), body.role_id, on)
+            .await
+        {
+            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "list_person_roles",
+        description = "Lists every role row of one person, open and closed: the role id and name, the kind (main or additional), the source (admin, rule or default), valid_from and valid_to. A row with no role is an administrator choice of no main role. Only an administrator can call this."
+    )]
+    async fn list_person_roles(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRef>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        let person_id = person.to_string();
+        let (rows, roles) = match tokio::try_join!(
+            self.state.scoring().person_assignments(&person_id),
+            self.state.scoring().list_roles()
+        ) {
+            Ok(read) => read,
+            Err(error) => return scoring_refusal(&error),
+        };
+        let rows = rows
+            .iter()
+            .map(|row| {
+                let name = row
+                    .role_id
+                    .and_then(|id| roles.iter().find(|role| role.id == id))
+                    .map(|role| role.name.as_str());
+                json!({
+                    "role_id": row.role_id,
+                    "role_name": name,
+                    "kind": row.kind,
+                    "source": row.source,
+                    "valid_from": row.valid_from,
+                    "valid_to": row.valid_to,
+                })
+            })
+            .collect::<Vec<_>>();
+        CallToolResult::structured(json!({ "rows": rows }))
+    }
+
+    #[tool(
+        name = "clear_person_main_role",
+        description = "Sends one person back to the main role rule. The open administrator main row stays open with its role and start date, and its source changes to rule. The next scoring run applies the rule: the same role keeps the row, and another role closes it and opens a new row. If the open main row is not an administrator row, nothing changes and the answer says so. Only an administrator can call this."
+    )]
+    async fn clear_person_main_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRef>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        match self.state.scoring().clear_main(&person.to_string()).await {
+            Ok(true) => CallToolResult::structured(json!({ "cleared": true })),
+            Ok(false) => CallToolResult::structured(json!({
+                "cleared": false,
+                "reason": "the person has no open administrator main row",
+            })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "add_person_additional_role",
+        description = "Gives one person an additional role. The person keeps their main role. A person is a peer of a role when they have a main role and they hold that role as main or additional. A second add of the same open role does nothing. Only an administrator can call this."
+    )]
+    async fn add_person_additional_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRoleLink>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        let on = chrono::Utc::now().date_naive();
+        match self
+            .state
+            .scoring()
+            .add_additional(&person.to_string(), body.role_id, on)
+            .await
+        {
+            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Err(error) => scoring_refusal(&error),
+        }
+    }
+
+    #[tool(
+        name = "remove_person_additional_role",
+        description = "Closes one person's additional role. The main role stays. The person is no longer a peer of that role unless it is their main role. Only an administrator can call this."
+    )]
+    async fn remove_person_additional_role(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(body): Parameters<PersonRoleLink>,
+    ) -> CallToolResult {
+        if let Err(refusal) = subject(&parts) {
+            return refusal;
+        }
+        let person = match role_person(&body.person_id) {
+            Ok(person) => person,
+            Err(refusal) => return refusal,
+        };
+        let on = chrono::Utc::now().date_naive();
+        match self
+            .state
+            .scoring()
+            .remove_additional(&person.to_string(), body.role_id, on)
+            .await
+        {
+            Ok(()) => CallToolResult::structured(json!({ "saved": true })),
+            Err(error) => scoring_refusal(&error),
         }
     }
 }
 
 #[derive(Debug, JsonSchema)]
 struct SaveScoringConfig {
+    /// The role this formula belongs to.
+    role_id: uuid::Uuid,
     /// The version you last read. Omit it to append the next version.
     expected_version: Option<u64>,
     #[schemars(flatten)]
-    config: crate::domain::scoring::ScoringConfig,
+    config: crate::domain::scoring::Formula,
 }
 
 impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
@@ -1395,12 +1690,22 @@ impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
                 Some(serde_json::from_value(version.clone()).map_err(serde::de::Error::custom)?)
             }
         };
+        let role_id = match value.get("role_id") {
+            Some(role) => serde_json::from_value(role.clone()).map_err(serde::de::Error::custom)?,
+            None => {
+                return Err(serde::de::Error::custom(
+                    "role_id is the role this formula belongs to",
+                ));
+            }
+        };
         if let Some(object) = value.as_object_mut() {
             object.remove("expected_version");
+            object.remove("role_id");
         }
-        let config = crate::domain::scoring::ScoringConfig::deserialize(value)
+        let config = crate::domain::scoring::Formula::deserialize(value)
             .map_err(serde::de::Error::custom)?;
         Ok(Self {
+            role_id,
             expected_version,
             config,
         })
@@ -1408,9 +1713,113 @@ impl<'de> serde::Deserialize<'de> for SaveScoringConfig {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct RoleId {
+    role_id: uuid::Uuid,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct VersionRequest {
+    /// The role whose formula to read.
+    role_id: uuid::Uuid,
     /// A config version. Omit it to read the latest.
     version: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RoleName {
+    /// The role name. It is unique, ignoring case.
+    name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RoleRename {
+    role_id: uuid::Uuid,
+    /// The new name. Omit it to keep the current name. It is unique, ignoring case.
+    #[serde(default)]
+    name: Option<String>,
+    /// When true, `formula_id` replaces the role's formula. Null clears it.
+    #[serde(default)]
+    replace_formula: bool,
+    #[serde(default)]
+    formula_id: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RuleCaseBody {
+    /// A case-insensitive search. An empty or invalid pattern is refused.
+    regex: String,
+    role_id: uuid::Uuid,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RuleBody {
+    /// The profile source. Omit it to read every source.
+    source: Option<String>,
+    /// The profile field the cases read. Omit it and the cases are not read.
+    field: Option<String>,
+    cases: Vec<RuleCaseBody>,
+    /// The role used when no case matches. Null leaves the person with no main role.
+    default_role_id: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PersonMain {
+    person_id: String,
+    /// Null is an administrator choice of no main role, not a return to the rule. An administrator value wins over the rule.
+    role_id: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PersonRef {
+    /// The person whose role rows are read or changed.
+    person_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PersonRoleLink {
+    person_id: String,
+    role_id: uuid::Uuid,
+}
+
+fn formula_for_role(role_id: uuid::Uuid) -> crate::domain::scoring::Formula {
+    if role_id == crate::domain::scoring::MANAGER_ROLE_ID {
+        return crate::domain::scoring::manager_formula();
+    }
+    crate::domain::scoring::default_formula()
+}
+
+fn rule_json(rule: &crate::domain::scoring::roles::MainRoleRule) -> serde_json::Value {
+    json!({
+        "id": rule.id,
+        "source": rule.source,
+        "field": rule.field,
+        "cases": rule.cases.iter().map(|case| json!({
+            "regex": case.regex,
+            "role_id": case.role_id,
+        })).collect::<Vec<_>>(),
+        "default_role_id": rule.default_role_id,
+    })
+}
+
+fn role_person(raw: &str) -> Result<PersonId, CallToolResult> {
+    PersonId::parse(raw).ok_or_else(|| refuse("person_id is not a person id"))
+}
+
+fn scoring_refusal(error: &crate::store::scoring::StoreError) -> CallToolResult {
+    use crate::store::scoring::StoreError;
+    match error {
+        StoreError::NameTaken => refuse("that role name is already taken"),
+        StoreError::Missing => refuse("that role was not found"),
+        StoreError::Invalid => refuse("the value is not valid"),
+        StoreError::UnknownFormula => {
+            refuse("formula_id is not the id of a formula saved for that role")
+        }
+        StoreError::Conflict => refuse("the formula changed since you read it"),
+        StoreError::Failed => {
+            tracing::error!("a scoring store call failed");
+            refuse("the request could not be completed")
+        }
+    }
 }
 
 fn subject(parts: &Parts) -> Result<Caller, CallToolResult> {

@@ -133,6 +133,8 @@ pub(crate) struct AppState {
     analytics_url: String,
     scoring_service: Option<Arc<scoring::ScoringService>>,
     preset_scores: std::sync::Mutex<Option<crate::domain::scoring::PresetReadings>>,
+    scoring_today: std::sync::Mutex<Option<chrono::NaiveDate>>,
+    scoring_window_days: u32,
 }
 
 #[derive(Debug)]
@@ -248,6 +250,8 @@ impl AppState {
             analytics_url: String::new(),
             scoring_service: None,
             preset_scores: std::sync::Mutex::new(None),
+            scoring_today: std::sync::Mutex::new(None),
+            scoring_window_days: crate::domain::scoring::DEFAULT_WINDOW_DAYS,
         }
     }
 
@@ -257,6 +261,15 @@ impl AppState {
     ) -> Self {
         self.scoring = scoring;
         self
+    }
+
+    pub(crate) fn with_scoring_window_days(mut self, days: u32) -> Self {
+        self.scoring_window_days = days;
+        self
+    }
+
+    pub(crate) fn scoring_window_days(&self) -> u32 {
+        self.scoring_window_days
     }
 
     pub(crate) fn with_analytics_url(mut self, analytics_url: String) -> Self {
@@ -291,6 +304,22 @@ impl AppState {
 
     pub(crate) fn scoring_service(&self) -> Option<&scoring::ScoringService> {
         self.scoring_service.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_scoring_today(self, today: chrono::NaiveDate) -> Self {
+        *self
+            .scoring_today
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(today);
+        self
+    }
+
+    pub(crate) fn scoring_today(&self) -> chrono::NaiveDate {
+        self.scoring_today
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(|| chrono::Utc::now().date_naive())
     }
 
     pub(crate) fn preset_scores(&self) -> Option<crate::domain::scoring::PresetReadings> {

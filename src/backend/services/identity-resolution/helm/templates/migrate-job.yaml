@@ -26,7 +26,7 @@ spec:
       {{- end }}
       {{- end }}
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -43,8 +43,7 @@ spec:
               exec /app/identity-resolution -c /tmp/migrate.yaml migrate
           envFrom:
             # Provides the APP__gears__identity-resolution__config__* leaf
-            # overrides (database_url, tenant_default_id,
-            # bootstrap_admin_person_id). Optional: on a fresh install this
+            # overrides (database_url, tenant_default_id). Optional: on a fresh install this
             # release resource does not exist yet when the pre-install hook
             # runs; the migrate-env hook Secret below covers that case.
             - secretRef:

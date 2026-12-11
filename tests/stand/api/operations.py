@@ -21,10 +21,17 @@ halves drifting onto different routes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from insight_stand import analytics_path, authenticator_path, connectors_path, identity_path
+from insight_stand import (
+    analytics_path,
+    authenticator_path,
+    connectors_path,
+    identity_path,
+    v3_path,
+)
 
 # Concrete stand-ins for path parameters. The 401 sweep runs before any
 # authentication, so the gateway never reaches a handler and these are never
@@ -92,6 +99,17 @@ class Operation:
         return _templated(self.path)
 
 
+OPTIONAL_SERVICES: Final[dict[str, str]] = {"v3": "custom_catalogue"}
+
+
+def deployed_operations(has_capability: Callable[[str], bool]) -> tuple[Operation, ...]:
+    return tuple(
+        op
+        for op in ALL_OPERATIONS
+        if op.service not in OPTIONAL_SERVICES or has_capability(OPTIONAL_SERVICES[op.service])
+    )
+
+
 def _a(method: str, suffix: str) -> Operation:
     return Operation(method=method, path=analytics_path(suffix), service="analytics")
 
@@ -102,6 +120,10 @@ def _t(method: str, suffix: str) -> Operation:
 
 def _i(method: str, suffix: str) -> Operation:
     return Operation(method=method, path=identity_path(suffix), service="identity")
+
+
+def _v(method: str, suffix: str) -> Operation:
+    return Operation(method=method, path=v3_path(suffix), service="v3")
 
 
 #: analytics — 20 operations.
@@ -220,8 +242,24 @@ CONNECTORS_OPERATIONS: Final[tuple[Operation, ...]] = tuple(
     )
 )
 
+SCORING_OPERATIONS: Final[tuple[Operation, ...]] = (
+    _v("GET", "/v1/scoring"),
+    _v("GET", "/v1/scoring/config"),
+    _v("PUT", "/v1/scoring/config"),
+    _v("POST", "/v1/scoring/runs"),
+)
+
+PERSONAL_METRIC_OPERATIONS: Final[tuple[Operation, ...]] = (
+    _v("POST", f"/v1/personal-metrics/{SOME_ID}/records"),
+)
+
 ALL_OPERATIONS: Final[tuple[Operation, ...]] = (
-    ANALYTICS_OPERATIONS + AUTHENTICATOR_OPERATIONS + CONNECTORS_OPERATIONS + IDENTITY_OPERATIONS
+    ANALYTICS_OPERATIONS
+    + AUTHENTICATOR_OPERATIONS
+    + CONNECTORS_OPERATIONS
+    + IDENTITY_OPERATIONS
+    + SCORING_OPERATIONS
+    + PERSONAL_METRIC_OPERATIONS
 )
 
 #: Suffixes of the identity operations behind `require_admin`, enumerated

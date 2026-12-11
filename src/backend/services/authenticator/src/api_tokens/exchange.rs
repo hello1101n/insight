@@ -80,10 +80,26 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) correlation_id: &'a str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rejected {
+    Unauthenticated,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     Unauthenticated,
     MissingScope,
     Unavailable,
+}
+
+impl From<Rejected> for Refusal {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Unauthenticated => Self::Unauthenticated,
+            Rejected::Unavailable => Self::Unavailable,
+        }
+    }
 }
 
 struct Exchanged {
@@ -133,43 +149,7 @@ async fn exchange(
     asked: Asked,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
-    let token = authorization
-        .and_then(bearer_token)
-        .ok_or(Refusal::Unauthenticated)?;
-    let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
-
-    let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
-    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, env.slots.acquire()).await else {
-        tracing::warn!(
-            timeout_ms = LOOKUP_TIMEOUT.as_millis(),
-            "API token exchange refused: no lookup slot freed in time"
-        );
-        return Err(Refusal::Unavailable);
-    };
-
-    let stored = match tokio::time::timeout_at(deadline, store::holder(env.db, key_id, now)).await {
-        Ok(Ok(Some(stored))) => stored,
-        Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
-            return Err(Refusal::Unavailable);
-        }
-        Err(_) => {
-            tracing::warn!(
-                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
-                "API token exchange refused: MariaDB lookup passed its time bound"
-            );
-            return Err(Refusal::Unavailable);
-        }
-    };
-
-    if !secret_matches(token, key_id, &stored.hash, deadline).await? {
-        tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
-        return Err(Refusal::Unauthenticated);
-    }
-    let holder = stored.holder;
-
-    require_admin_owner(env, &holder, deadline).await?;
+    let holder = authenticate(env.db, env.slots, env.resolver, authorization, now).await?;
     if !holder.scopes.holds(asked.scope) {
         tracing::info!(
             token_id = %holder.token_id,
@@ -284,12 +264,59 @@ fn mcp_scope(resource: &McpResource, holder: &TokenHolder) -> String {
     resource.scope.to_owned()
 }
 
+pub(crate) async fn authenticate(
+    db: &DatabaseConnection,
+    slots: &Semaphore,
+    resolver: &dyn PersonResolver,
+    authorization: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<TokenHolder, Rejected> {
+    let token = authorization
+        .and_then(bearer_token)
+        .ok_or(Rejected::Unauthenticated)?;
+    let key_id = presented_key_id(token).ok_or(Rejected::Unauthenticated)?;
+
+    let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
+    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, slots.acquire()).await else {
+        tracing::warn!(
+            timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+            "API token exchange refused: no lookup slot freed in time"
+        );
+        return Err(Rejected::Unavailable);
+    };
+
+    let stored = match tokio::time::timeout_at(deadline, store::holder(db, key_id, now)).await {
+        Ok(Ok(Some(stored))) => stored,
+        Ok(Ok(None)) => return Err(Rejected::Unauthenticated),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
+            return Err(Rejected::Unavailable);
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+                "API token exchange refused: MariaDB lookup passed its time bound"
+            );
+            return Err(Rejected::Unavailable);
+        }
+    };
+
+    if !secret_matches(token, key_id, &stored.hash, deadline).await? {
+        tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
+        return Err(Rejected::Unauthenticated);
+    }
+    let holder = stored.holder;
+
+    require_admin_owner(resolver, &holder, deadline).await?;
+    Ok(holder)
+}
+
 async fn secret_matches(
     token: &str,
     key_id: Uuid,
     stored: &[u8],
     deadline: tokio::time::Instant,
-) -> Result<bool, Refusal> {
+) -> Result<bool, Rejected> {
     let presented = SecretString::from(token.to_owned());
     let derive =
         tokio::task::spawn_blocking(move || TokenHash::derive(key_id, presented.expose_secret()));
@@ -297,28 +324,28 @@ async fn secret_matches(
         Ok(Ok(hash)) => Ok(hash.matches(stored)),
         Ok(Err(error)) => {
             tracing::error!(%error, "API token exchange refused: the hash task stopped");
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
         Err(_) => {
             tracing::warn!(
                 timeout_ms = LOOKUP_TIMEOUT.as_millis(),
                 "API token exchange refused: the hash passed its time bound"
             );
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
     }
 }
 
 async fn require_admin_owner(
-    env: &ExchangeEnv<'_>,
+    resolver: &dyn PersonResolver,
     holder: &TokenHolder,
     deadline: tokio::time::Instant,
-) -> Result<(), Refusal> {
+) -> Result<(), Rejected> {
     let owner = Owner {
         tenant_id: holder.tenant_id,
         person_id: holder.person_id,
     };
-    let check = has_admin_role(env.resolver, owner);
+    let check = has_admin_role(resolver, owner);
     match tokio::time::timeout_at(deadline, check).await {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => {
@@ -327,18 +354,18 @@ async fn require_admin_owner(
                 person_id = %holder.person_id,
                 "API token exchange refused: the owner has no admin role in the tenant"
             );
-            Err(Refusal::Unauthenticated)
+            Err(Rejected::Unauthenticated)
         }
         Ok(Err(error)) => {
             tracing::warn!(%error, "API token exchange refused: the admin role check failed");
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
         Err(_) => {
             tracing::warn!(
                 timeout_ms = LOOKUP_TIMEOUT.as_millis(),
                 "API token exchange refused: the admin role check passed its time bound"
             );
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
     }
 }

@@ -120,6 +120,26 @@ describe("drawable", () => {
       pr: url,
     });
   });
+
+  it("puts the link of a record on the column that names it, before the person", () => {
+    const link = "https://tracker.example.com/issue/EX-7";
+    const row = {
+      values: {
+        time: "2026-09-02 10:00:00",
+        issue: "EX-7",
+        person: "Alice Example",
+      },
+      link,
+    };
+
+    expect(
+      drawable(row, [
+        column("time", "date"),
+        column("issue", "string"),
+        column("person", "string"),
+      ]).links
+    ).toEqual({ issue: link });
+  });
 });
 
 describe("pointText", () => {

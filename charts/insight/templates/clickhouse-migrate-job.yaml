@@ -70,7 +70,7 @@ spec:
       # Suppress the legacy `<SVC>_SERVICE_HOST/PORT/…` Docker-link env-vars
       # kubelet auto-injects for every Service in the namespace at pod-start.
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

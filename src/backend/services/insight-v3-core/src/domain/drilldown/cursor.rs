@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use toolkit_security::crypto::hash::Sha256;
 
@@ -42,32 +42,52 @@ pub(crate) enum CursorError {
     Selection,
 }
 
+pub(crate) trait Sealed {
+    fn version(&self) -> u8;
+}
+
+impl Sealed for Envelope {
+    fn version(&self) -> u8 {
+        self.version
+    }
+}
+
+pub(crate) fn seal(cursor: &impl Serialize) -> String {
+    let bytes = serde_json::to_vec(cursor).unwrap_or_default();
+
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub(crate) fn open<T: DeserializeOwned + Sealed>(
+    written: &str,
+    version: u8,
+) -> Result<T, CursorError> {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(written)
+        .map_err(|_| CursorError::Malformed)?;
+    let cursor: T = serde_json::from_slice(&bytes).map_err(|_| CursorError::Malformed)?;
+    if cursor.version() != version {
+        return Err(CursorError::Version);
+    }
+
+    Ok(cursor)
+}
+
 pub(super) fn encode(fingerprint: &str, snapshot: &str, window: &Window, key: CursorKey) -> String {
-    let envelope = Envelope {
+    seal(&Envelope {
         version: VERSION,
         fingerprint: fingerprint.to_owned(),
         snapshot: snapshot.to_owned(),
         window: window.clone(),
         key,
-    };
-    let bytes = serde_json::to_vec(&envelope).unwrap_or_default();
-
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    })
 }
 
 pub(super) fn decode(written: &str) -> Result<Envelope, CursorError> {
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(written)
-        .map_err(|_| CursorError::Malformed)?;
-    let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|_| CursorError::Malformed)?;
-    if envelope.version != VERSION {
-        return Err(CursorError::Version);
-    }
-
-    Ok(envelope)
+    open(written, VERSION)
 }
 
-pub(super) fn fingerprint(selection: &impl Serialize) -> String {
+pub(crate) fn fingerprint(selection: &impl Serialize) -> String {
     let bytes = serde_json::to_vec(selection).unwrap_or_default();
 
     Sha256::digest(bytes)

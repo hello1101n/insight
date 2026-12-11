@@ -4,23 +4,27 @@ use toolkit_canonical_errors::CanonicalError;
 use uuid::Uuid;
 
 use super::AppState;
-use super::scoring::{RecalculateRequest, run_calculation_by};
+use super::scoring::run_calculation_on;
 use crate::domain::access::{Caller, PersonId};
 
 pub(crate) const SYSTEM: &str = "system";
 
-const WINDOW: Days = Days::new(90);
+#[derive(Debug)]
+pub(crate) struct ScoringWindow {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) compare_from: String,
+    pub(crate) compare_to: String,
+}
 
-pub(crate) fn nightly_request(today: NaiveDate) -> RecalculateRequest {
-    let from = today - WINDOW;
-    RecalculateRequest {
+pub(crate) fn scoring_window(today: NaiveDate, days: u32) -> ScoringWindow {
+    let window = Days::new(u64::from(days));
+    let from = today - window;
+    ScoringWindow {
         from: day(from),
         to: day(today),
-        compare_from: Some(day(from - WINDOW)),
-        compare_to: Some(day(from)),
-        config_version: None,
-        scoring_version: None,
-        dry_run: false,
+        compare_from: day(from - window),
+        compare_to: day(from),
     }
 }
 
@@ -29,7 +33,7 @@ pub(crate) async fn run_nightly(
     today: NaiveDate,
 ) -> Result<Value, CanonicalError> {
     let system = Caller::administrator(PersonId::new(Uuid::nil()));
-    run_calculation_by(state, system, SYSTEM, nightly_request(today)).await
+    run_calculation_on(state, system, SYSTEM, today).await
 }
 
 fn day(date: NaiveDate) -> String {
@@ -40,7 +44,7 @@ fn day(date: NaiveDate) -> String {
 mod tests {
     use chrono::NaiveDate;
 
-    use super::nightly_request;
+    use super::scoring_window;
 
     fn day(raw: &str) -> NaiveDate {
         NaiveDate::parse_from_str(raw, "%Y-%m-%d").unwrap_or_else(|error| panic!("{raw}: {error}"))
@@ -48,14 +52,21 @@ mod tests {
 
     #[test]
     fn the_nightly_window_is_90_full_days_against_the_90_before() {
-        let request = nightly_request(day("2026-12-03"));
+        let window = scoring_window(day("2026-12-03"), 90);
 
-        assert_eq!(request.from, "2026-09-04");
-        assert_eq!(request.to, "2026-12-03");
-        assert_eq!(request.compare_from.as_deref(), Some("2026-06-06"));
-        assert_eq!(request.compare_to.as_deref(), Some("2026-09-04"));
-        assert_eq!(request.config_version, None);
-        assert_eq!(request.scoring_version, None);
-        assert!(!request.dry_run);
+        assert_eq!(window.from, "2026-09-04");
+        assert_eq!(window.to, "2026-12-03");
+        assert_eq!(window.compare_from, "2026-06-06");
+        assert_eq!(window.compare_to, "2026-09-04");
+    }
+
+    #[test]
+    fn a_30_day_setting_gives_a_30_day_window_against_the_30_before() {
+        let window = scoring_window(day("2026-12-03"), 30);
+
+        assert_eq!(window.from, "2026-11-03");
+        assert_eq!(window.to, "2026-12-03");
+        assert_eq!(window.compare_from, "2026-10-04");
+        assert_eq!(window.compare_to, "2026-11-03");
     }
 }

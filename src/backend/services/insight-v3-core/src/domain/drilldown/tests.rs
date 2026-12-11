@@ -5,8 +5,8 @@ use super::order::{OrderKey, is_reserved, presented};
 use super::paged::wrap;
 use super::*;
 use crate::domain::query::metric_query::{
-    ColumnKind, FilterBind, MetricQuery, People, RECORD_COLUMN, TWIN_COLUMN, TableEngine,
-    carried_column,
+    ColumnKind, FilterBind, MetricQuery, People, PersonalRead, RECORD_COLUMN, TWIN_COLUMN,
+    TableEngine, carried_column,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 
@@ -470,7 +470,7 @@ fn the_wrapper_reads_the_metric_as_a_subquery_and_asks_one_row_past_the_page() {
     let inner = grouped_over_a_table();
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, binds) = wrap(&inner, &order, &[], None, 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
 
     assert!(sql.starts_with("SELECT __m.*, "), "{sql}");
     assert!(sql.contains(" FROM (SELECT "), "{sql}");
@@ -495,7 +495,7 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
     };
 
-    let (sql, binds) = wrap(&inner, &order, &[], Some(&key), 2, &columns()[..2]);
+    let (sql, binds) = wrap(&inner, &order, &[], None, Some(&key), 2, &columns()[..2]);
 
     assert!(sql.contains(") AS __m WHERE tuple("), "{sql}");
     assert!(matches!(
@@ -503,6 +503,88 @@ fn a_resumed_page_binds_the_metrics_own_values_before_the_cursors() {
         [FilterBind::Str(repo), FilterBind::Bool(false), FilterBind::Str(day), FilterBind::Str(tie), FilterBind::Str(total)]
             if repo == "app" && day == "2026-09-01" && tie == "2026-09-01" && total == "2"
     ));
+}
+
+#[test]
+fn a_search_is_one_predicate_over_each_shown_column_bound_before_the_cursor() {
+    let inner = grouped_over_a_table();
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+    let key = CursorKey {
+        flag: false,
+        value: KeyValue::Text("2026-09-01".to_owned()),
+        ties: vec!["2026-09-01".to_owned(), "2".to_owned()],
+    };
+
+    let (sql, binds) = wrap(
+        &inner,
+        &order,
+        &[],
+        Some("Fix"),
+        Some(&key),
+        2,
+        &columns()[..2],
+    );
+
+    assert!(
+        sql.contains(
+            ") AS __m WHERE (positionCaseInsensitiveUTF8(ifNull(toString(__m.`day`), ''), ?) > 0 \
+             OR positionCaseInsensitiveUTF8(ifNull(toString(__m.`total`), ''), ?) > 0) \
+             AND tuple("
+        ),
+        "{sql}"
+    );
+    assert!(
+        matches!(
+            binds.as_slice(),
+            [FilterBind::Str(repo), FilterBind::Str(day), FilterBind::Str(total), FilterBind::Bool(false), ..]
+                if repo == "app" && day == "Fix" && total == "Fix"
+        ),
+        "{binds:?}"
+    );
+}
+
+#[test]
+fn a_read_with_no_search_has_no_search_predicate() {
+    let inner = grouped_over_a_table();
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 2, &columns()[..2]);
+
+    assert!(!sql.contains("positionCaseInsensitiveUTF8"), "{sql}");
+}
+
+#[test]
+fn the_fingerprint_of_a_record_page_moves_with_its_search_but_not_with_its_case() {
+    use crate::domain::personal::{Direction, MetricFormat, PersonalMetric, PersonalSettings};
+
+    let held = PersonalMetric {
+        id: "lines_merged".to_owned(),
+        name: "Lines merged".to_owned(),
+        settings: PersonalSettings {
+            person_field: "author".to_owned(),
+            value_field: "lines".to_owned(),
+            unit: None,
+            format: MetricFormat::Number,
+            direction: Direction::HigherIsBetter,
+            description: "Lines merged in the period".to_owned(),
+        },
+        body: json!({ "table": "events", "fields": [] }),
+    };
+    let digest = |search: Option<&str>| {
+        let asked = Records {
+            person: crate::domain::access::PersonId::new(uuid::Uuid::from_u128(1)),
+            window: Window::legacy(),
+            search: search.map(str::to_owned),
+            cursor: None,
+            limit: 2,
+        };
+
+        records::bound_to(&held, &asked, &sort("day", false), &columns())
+    };
+
+    assert_ne!(digest(None), digest(Some("fix")));
+    assert_ne!(digest(Some("fix")), digest(Some("fax")));
+    assert_eq!(digest(Some("fix")), digest(Some("FIX")));
 }
 
 #[test]
@@ -518,7 +600,7 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     assert_eq!(inner.hidden(), [TWIN_COLUMN]);
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(
@@ -565,7 +647,7 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
     );
     let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
 
-    let (sql, _) = wrap(&inner, &order, &[], None, 100, &columns()[..2]);
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
 
     assert!(
         sql.contains(&format!(
@@ -624,5 +706,348 @@ fn a_grouped_read_carries_no_record_keys() {
         !grouped.sql().contains(&carried_column("insight_source_id")),
         "{}",
         grouped.sql()
+    );
+}
+
+fn configured_links() -> RecordLinks {
+    use insight_external_sources::{
+        ExternalSourceConfig, ExternalSourceProvider, ExternalSourceRegistry,
+    };
+
+    let source = |id: &str, provider, web_base_url: &str| ExternalSourceConfig {
+        id: id.to_owned(),
+        provider,
+        web_base_url: web_base_url.to_owned(),
+    };
+    let sources = ExternalSourceRegistry::new(&[
+        source(
+            "source-a",
+            ExternalSourceProvider::Github,
+            "https://git.example.com",
+        ),
+        source(
+            "tracker-a",
+            ExternalSourceProvider::Youtrack,
+            "https://tracker.example.com",
+        ),
+    ])
+    .unwrap_or_else(|error| panic!("the sources must be valid: {error}"));
+
+    RecordLinks::new(sources, "insight")
+}
+
+fn counted_by_person(table: &str) -> MetricQuery {
+    serde_json::from_value(json!({
+        "table": table,
+        "time": { "column": "happened_at", "type": "datetime" },
+        "fields": [
+            { "column": "person_email", "type": "string", "as_name": "person", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "records" }
+        ],
+        "group_by": ["person"]
+    }))
+    .unwrap_or_else(|error| panic!("valid metric: {error}"))
+}
+
+struct PersonalPage {
+    relation: Option<RecordRelation>,
+    compiled: crate::domain::query::metric_query::CompiledQuery,
+    columns: Vec<Column>,
+}
+
+impl PersonalPage {
+    fn of(links: &RecordLinks, query: &MetricQuery) -> Self {
+        Self::of_value(links, query, "records")
+    }
+
+    fn of_value(links: &RecordLinks, query: &MetricQuery, value_field: &str) -> Self {
+        let settings: crate::domain::personal::PersonalSettings = serde_json::from_value(json!({
+            "person_field": "person",
+            "value_field": value_field,
+            "unit": null,
+            "format": "number",
+            "direction": "higher_is_better",
+            "description": "Records in the period"
+        }))
+        .unwrap_or_else(|error| panic!("the settings parse: {error}"));
+        let now = chrono::DateTime::parse_from_rfc3339("2026-09-10T15:00:00Z")
+            .unwrap_or_else(|error| panic!("the synthetic clock parses: {error}"))
+            .to_utc();
+        let window = RequestedRange::parse("2026-09-01/2026-09-08")
+            .and_then(|range| range.resolve(now))
+            .unwrap_or_else(|error| panic!("the window resolves: {error}"));
+
+        let relation = records::relation_of(links, query);
+        let keys = relation
+            .map(RecordRelation::record_keys)
+            .unwrap_or_default();
+        let compiled = query
+            .personal_records(
+                &PersonalRead {
+                    settings: &settings,
+                    person: crate::domain::access::PersonId::new(uuid::Uuid::from_u128(1)),
+                    window: &window,
+                    keys: &keys,
+                },
+                &People::new("identity"),
+                TableEngine::Other,
+                None,
+            )
+            .unwrap_or_else(|error| panic!("compiles: {error}"));
+        let columns = columns_of(
+            &query.personal_record_kinds(None, &keys),
+            &query.labels(),
+            &compiled,
+        );
+
+        Self {
+            relation,
+            compiled,
+            columns,
+        }
+    }
+
+    fn shown(&self) -> Vec<(&str, ColumnKind)> {
+        self.columns
+            .iter()
+            .map(|column| (column.key.as_str(), column.kind))
+            .collect()
+    }
+
+    fn row(&self, links: &RecordLinks, read: serde_json::Value) -> (Option<String>, Vec<String>) {
+        let serde_json::Value::Object(row) = read else {
+            panic!("a row is an object");
+        };
+        let link = self
+            .relation
+            .and_then(|relation| links.link(relation, &row));
+        let values = presented(row, &self.columns, self.compiled.hidden());
+
+        (link, values.keys().cloned().collect())
+    }
+}
+
+fn read_row(named: &str, reference: &str, carried: &[(&str, &str)]) -> serde_json::Value {
+    let mut row = json!({
+        "time": "2026-09-02 10:00:00",
+        "person": "Alice Example",
+        TWIN_COLUMN: "1"
+    });
+    row[named] = json!(reference);
+    for (column, value) in carried {
+        row[carried_column(column)] = json!(value);
+    }
+
+    row
+}
+
+#[test]
+fn personal_records_over_a_linked_table_name_each_record_and_link_it() {
+    let links = configured_links();
+    let cases = [
+        (
+            "insight.task_issue_state",
+            "issue",
+            "id_readable",
+            vec![
+                ("data_source", "youtrack"),
+                ("insight_source_id", "tracker-a"),
+                ("id_readable", "EX-7"),
+            ],
+            "https://tracker.example.com/issue/EX-7",
+        ),
+        (
+            "silver.class_git_pull_requests",
+            "pull_request",
+            "pr_number",
+            vec![
+                ("data_source", "insight_github"),
+                ("insight_source_id", "source-a"),
+                ("pr_number", "7"),
+                ("project_key", "group"),
+                ("repo_slug", "app"),
+            ],
+            "https://git.example.com/group/app/pull/7",
+        ),
+    ];
+
+    for (table, named, reference, carried, expected) in cases {
+        let page = PersonalPage::of(&links, &counted_by_person(table));
+
+        assert_eq!(
+            page.shown(),
+            [
+                ("time", ColumnKind::Date),
+                (named, ColumnKind::Text),
+                ("person", ColumnKind::Text)
+            ],
+            "should name the record after the time: {table}"
+        );
+        assert!(
+            page.compiled
+                .sql()
+                .contains(&format!("toString(`__f`.`{reference}`) AS `{named}`")),
+            "should read the reference as text: {table}: {}",
+            page.compiled.sql()
+        );
+
+        let hidden: Vec<String> = carried
+            .iter()
+            .map(|(column, _)| carried_column(column))
+            .chain([TWIN_COLUMN.to_owned()])
+            .collect();
+        assert_eq!(
+            page.compiled.hidden(),
+            hidden,
+            "should carry the keys: {table}"
+        );
+        assert!(
+            !page.columns.iter().any(|column| is_reserved(&column.key)),
+            "should show no reserved name: {table}"
+        );
+
+        let (link, values) = page.row(&links, read_row(named, carried[2].1, &carried));
+        assert_eq!(link.as_deref(), Some(expected), "should link: {table}");
+        let mut shown = vec![named, "person", "time"];
+        shown.sort_unstable();
+        assert_eq!(values, shown, "should show no carried key: {table}");
+    }
+}
+
+#[test]
+fn personal_records_page_by_the_carried_keys_of_a_linked_table() {
+    let page = PersonalPage::of(
+        &configured_links(),
+        &counted_by_person("insight.task_issue_state"),
+    );
+    let order = OrderKey::build(&page.columns, &sort("time", true), page.compiled.hidden());
+
+    let (sql, _) = wrap(
+        &page.compiled,
+        &order,
+        &[],
+        Some("ex-7"),
+        None,
+        50,
+        &page.columns,
+    );
+
+    let reference = carried_column("id_readable");
+    assert!(
+        sql.contains(&format!(
+            "__i.`person`, __i.`{}`",
+            carried_column("data_source")
+        )),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(&format!("ifNull(toString(__m.`{reference}`), '')")),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("positionCaseInsensitiveUTF8(ifNull(toString(__m.`issue`), ''), ?) > 0"),
+        "{sql}"
+    );
+    assert!(
+        !sql.contains(&format!("toString(__m.`{reference}`), ''), ?)")),
+        "should not search a carried key: {sql}"
+    );
+}
+
+#[test]
+fn personal_records_keep_a_column_the_metric_already_names_like_the_record() {
+    let links = configured_links();
+    let mut body = json!({
+        "table": "insight.task_issue_state",
+        "time": { "column": "happened_at", "type": "datetime" },
+        "fields": [
+            { "column": "person_email", "type": "string", "as_name": "person", "person": "email" },
+            { "column": "summary", "type": "string", "as_name": "issue" },
+            { "agg": "count", "type": "int", "as_name": "records" }
+        ],
+        "group_by": ["person"]
+    });
+    let query: MetricQuery =
+        serde_json::from_value(body.take()).unwrap_or_else(|error| panic!("valid metric: {error}"));
+
+    let page = PersonalPage::of(&links, &query);
+
+    assert_eq!(
+        page.shown(),
+        [
+            ("time", ColumnKind::Date),
+            ("person", ColumnKind::Text),
+            ("issue", ColumnKind::Text)
+        ]
+    );
+    assert!(
+        !page
+            .compiled
+            .sql()
+            .contains("toString(`__f`.`id_readable`) AS `issue`"),
+        "{}",
+        page.compiled.sql()
+    );
+    assert_eq!(page.relation, Some(RecordRelation::Issue));
+    assert!(
+        page.compiled
+            .hidden()
+            .contains(&carried_column("id_readable"))
+    );
+
+    let counted: MetricQuery = serde_json::from_value(json!({
+        "table": "insight.task_issue_state",
+        "time": { "column": "happened_at", "type": "datetime" },
+        "fields": [
+            { "column": "person_email", "type": "string", "as_name": "person", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "issue" }
+        ],
+        "group_by": ["person"]
+    }))
+    .unwrap_or_else(|error| panic!("valid metric: {error}"));
+    assert_eq!(
+        PersonalPage::of_value(&links, &counted, "issue").shown(),
+        [("time", ColumnKind::Date), ("person", ColumnKind::Text)],
+        "should not name the record like the value field"
+    );
+}
+
+#[test]
+fn personal_records_over_a_source_with_no_relation_read_as_before() {
+    let links = configured_links();
+    let page = PersonalPage::of(&links, &counted_by_person("events"));
+
+    assert_eq!(page.relation, None);
+    assert_eq!(
+        page.shown(),
+        [("time", ColumnKind::Date), ("person", ColumnKind::Text)]
+    );
+    assert_eq!(page.compiled.hidden(), [TWIN_COLUMN]);
+    let (link, values) = page.row(
+        &links,
+        json!({ "time": "2026-09-02 10:00:00", "person": "Alice Example", TWIN_COLUMN: "1" }),
+    );
+    assert_eq!(link, None);
+    assert_eq!(values, ["person", "time"]);
+
+    let over_a_dataset: MetricQuery = serde_json::from_value(json!({
+        "dataset": "task_issue_state",
+        "time": { "field": "occurred_at" },
+        "fields": [
+            { "field": "author", "type": "string", "as_name": "author" },
+            { "type": "int", "agg": "count", "as_name": "records" }
+        ],
+        "group_by": ["author"]
+    }))
+    .unwrap_or_else(|error| panic!("valid metric: {error}"));
+    assert_eq!(records::relation_of(&links, &over_a_dataset), None);
+
+    let unconfigured = RecordLinks::default();
+    assert_eq!(
+        records::relation_of(
+            &unconfigured,
+            &counted_by_person("insight.task_issue_state")
+        ),
+        None
     );
 }

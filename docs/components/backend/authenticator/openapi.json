@@ -799,6 +799,61 @@
         "x-toolkit-visibility": "exposed"
       }
     },
+    "/auth/token-login": {
+      "post": {
+        "operationId": "authenticator.token_login",
+        "responses": {
+          "204": {
+            "description": "Session cookie set"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Sign in with a personal API token of an admin and set the session cookie (served only when token_login_enabled)",
+        "tags": [
+          "auth"
+        ],
+        "x-toolkit-visibility": "exposed"
+      }
+    },
     "/internal/api-token/authz": {
       "get": {
         "operationId": "authenticator.api_token_authz",

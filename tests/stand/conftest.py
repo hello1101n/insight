@@ -49,6 +49,7 @@ from insight_stand import (  # noqa: E402  (import follows the sys.path bootstra
     ServiceTokenSession,
     StandConnectionError,
     StandEndpoint,
+    TokenOwnerError,
     artifact_dir,
     coverage,
     default_identity_url,
@@ -477,6 +478,10 @@ def session_for(stand_manifest: Manifest, stand_base_url: str) -> Callable[[str]
     Nothing here mints a token; that is the in-process rig's path, and using it
     would mean this suite never exercises the login it exists to test.
 
+    A stand with no password form sets `INSIGHT_STAND_LOGIN_TOKEN`: the session
+    then comes from `/auth/token-login`, and a persona who is not the token
+    owner skips with the reason.
+
     Cached sessions re-acquire themselves before the stand's 10-minute TTL can
     expire mid-suite.
     """
@@ -484,7 +489,10 @@ def session_for(stand_manifest: Manifest, stand_base_url: str) -> Callable[[str]
 
     def _session_for(name: str) -> PersonaSession:
         if name not in cache:
-            cache[name] = open_session(name, stand_manifest, stand_base_url)
+            try:
+                cache[name] = open_session(name, stand_manifest, stand_base_url)
+            except TokenOwnerError as exc:
+                pytest.skip(str(exc))
         return cache[name]
 
     return _session_for
