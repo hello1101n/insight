@@ -275,9 +275,9 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
     migrate = next(doc for doc in documents if doc["metadata"]["name"] == "contract-test-connectors-migrate")
     tenant_env = "APP__gears__connectors__config__tenant_id"
     assert config.get("tenant_id") == (tenant if enabled else None)
-    for job in [workload(documents, "Deployment"), migrate]:
+    for job, expected in [(workload(documents, "Deployment"), tenant if enabled else None), (migrate, tenant or None)]:
         env = {entry["name"]: entry for entry in job["spec"]["template"]["spec"]["containers"][0]["env"]}
-        assert env.get(tenant_env, {}).get("value") == (tenant if enabled else None), job["kind"]
+        assert env.get(tenant_env, {}).get("value") == expected, job["kind"]
     for kind in ["Role", "RoleBinding"]:
         roles = [doc for doc in documents if doc["kind"] == kind]
         assert len(roles) == int(enabled)
