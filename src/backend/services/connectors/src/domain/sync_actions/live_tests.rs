@@ -242,8 +242,12 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     }]));
     let started = request(&app, START, key, Value::Null).await?;
     assert_eq!(started, (StatusCode::ACCEPTED, json!({"sync_id":RUN})));
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
     assert_eq!(request(&app, START, key, Value::Null).await?, started);
     let neighbour = "20000000-0000-4000-8000-000000000002";
+    warehouse.add(handlers::provide(Vec::<Configured>::new()));
     assert_eq!(
         request_as(&app, neighbour, START, key, Value::Null)
             .await?
