@@ -83,8 +83,8 @@ vi.mock("@/components/portal/identities/account-scope", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/portal/person-accounts-view", () => ({
-  PersonAccountsView: () => <div>person accounts view</div>,
+vi.mock("@/components/portal/identities/people-scope", () => ({
+  PeopleScope: ({ query }: { query: string }) => <div>people scope {query}</div>,
 }));
 
 import { portalRouter } from "@/test/portal-router";
@@ -186,7 +186,7 @@ describe("Workbench", () => {
 
   it.each([
     ["Accounts", "/manage/identities/accounts", "account scope ann github"],
-    ["People", "/manage/identities/people", "person accounts view"],
+    ["People", "/manage/identities/people", "people scope ann"],
   ])("opens the %s scope and keeps the search and sources", async (tab, path, body) => {
     portalRouter.set({ find: "ann", src: "github", acct: "x" });
     const view = render(<Workbench />);
@@ -197,6 +197,13 @@ describe("Workbench", () => {
     expect(portalRouter.search).toEqual({ find: "ann", src: "github" });
     view.rerender(<Workbench scope={path.split("/").at(-1)} />);
     expect(screen.getByText(body)).toBeInTheDocument();
+  });
+
+  it("searches people by name or email, with no sources filter", () => {
+    render(<Workbench scope="people" />);
+
+    expect(screen.getByRole("searchbox", { name: "Search by name or email" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /sources/i })).not.toBeInTheDocument();
   });
 
   it("selects the first row on load", () => {

@@ -3,15 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/identities/person-suggestion";
-import { PersonPicker } from "@/components/portal/person-picker";
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@gears-frontx/ui-kit";
+import { Button } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow } from "@/lib/identities/review-rows";
@@ -118,14 +112,11 @@ export function SelectionBar({
       </Button>
 
       {step.kind === "pick" ? (
-        <Dialog open onOpenChange={(open) => !open && close()}>
-          <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t("identities.selection.pick_title", { count })}</DialogTitle>
-            </DialogHeader>
-            <PersonPicker onPick={(person) => setStep({ kind: "assign", person })} />
-          </DialogContent>
-        </Dialog>
+        <PersonPickDialog
+          title={t("identities.selection.pick_title", { count })}
+          onPick={(person) => setStep({ kind: "assign", person })}
+          onClose={close}
+        />
       ) : null}
 
       {step.kind === "assign"

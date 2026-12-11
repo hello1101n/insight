@@ -1,0 +1,109 @@
+import { Ellipsis } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import type { PersonAccountEntry } from "@/api/identity-client";
+import { SeparateLabel } from "@/components/portal/identities/panel-parts";
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@gears-frontx/ui-kit";
+import { accountKey } from "@/lib/identities/account-key";
+import type { Decision } from "@/lib/identities/decision";
+import { sourceLabel } from "@/lib/identities/review-rows";
+
+export function PersonAccounts({
+  accounts,
+  running,
+  onDecide,
+  onReassign,
+}: {
+  accounts: readonly PersonAccountEntry[];
+  running: boolean;
+  onDecide: (account: PersonAccountEntry, decision: Decision) => void;
+  onReassign: (account: PersonAccountEntry) => void;
+}) {
+  const { t } = useTranslation();
+  if (accounts.length === 0) {
+    return <p className="text-sm text-muted-foreground">{t("identities.person.no_accounts")}</p>;
+  }
+
+  return (
+    <ul className="flex flex-col gap-2">
+      {accounts.map((account) => (
+        <AccountLine
+          key={accountKey(account)}
+          account={account}
+          separable={accounts.length > 1}
+          running={running}
+          onDecide={(decision) => onDecide(account, decision)}
+          onReassign={() => onReassign(account)}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function AccountLine({
+  account,
+  separable,
+  running,
+  onDecide,
+  onReassign,
+}: {
+  account: PersonAccountEntry;
+  separable: boolean;
+  running: boolean;
+  onDecide: (decision: Decision) => void;
+  onReassign: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = sourceLabel(account);
+  const names = [...new Set([account.email?.trim(), account.username?.trim()])]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <li className="flex items-center gap-2 rounded-md border p-2">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-mono text-sm font-medium select-text">{label}</span>
+        {names ? (
+          <span className="truncate text-xs text-muted-foreground select-text">{names}</span>
+        ) : null}
+      </span>
+      <Badge variant="outline">
+        {t(account.bound_by_operator ? "identities.account.by_admin" : "identities.account.automatic")}
+      </Badge>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<Ellipsis />}
+              disabled={running}
+              aria-label={t("identities.person.account_actions", { label })}
+            />
+          }
+        />
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={onReassign}>
+            {t("identities.person.reassign")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => onDecide({ kind: "not_a_person" })}>
+            {t("identities.review.not_a_person", { count: 1 })}
+          </DropdownMenuItem>
+          {separable ? (
+            <DropdownMenuItem onClick={() => onDecide({ kind: "separate" })}>
+              <SeparateLabel />
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
+  );
+}

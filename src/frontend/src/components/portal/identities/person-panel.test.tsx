@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import "@/i18n";
+import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/identity-client";
+import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
+
+const hooks = vi.hoisted(() => ({
+  accounts: {
+    data: undefined as { person_id: string; accounts: PersonAccountEntry[] } | undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  },
+  excludeKeys: [] as string[],
+}));
+
+vi.mock("@/queries/identity-resolution", () => ({
+  usePersonAccounts: () => hooks.accounts,
+}));
+vi.mock("@/components/portal/identities/admin-role-control", () => ({
+  AdminRoleControl: ({ personId }: { personId: string }) => <span>admin control {personId}</span>,
+}));
+vi.mock("@/components/portal/account-picker", () => ({
+  AccountPicker: ({
+    excludeKeys,
+    onPick,
+  }: {
+    excludeKeys: string[];
+    onPick: (account: AccountMatch) => void;
+  }) => {
+    hooks.excludeKeys = excludeKeys;
+    return (
+      <button type="button" onClick={() => onPick(ZOOM)}>
+        Pick the zoom account
+      </button>
+    );
+  },
+}));
+vi.mock("@/components/portal/person-picker", () => ({
+  PersonPicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
+    <button type="button" onClick={() => onPick(DAN)}>
+      Pick Dan Ito
+    </button>
+  ),
+}));
+vi.mock("@/components/portal/identities/merge-dialog", () => ({
+  MergeDialog: ({
+    people,
+    onMerged,
+  }: {
+    people: readonly PersonSummary[];
+    onMerged: (kept: PersonSummary) => void;
+  }) => (
+    <div role="dialog">
+      merge {people.map((person) => person.display_name).join(" and ")}
+      <button type="button" onClick={() => onMerged(people[1]!)}>
+        Keep the second
+      </button>
+    </div>
+  ),
+}));
+
+import { PersonPanel } from "./person-panel";
+
+const ANN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000a0",
+  display_name: "Ann Lee",
+  status: "terminated",
+};
+const BOB: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000b0",
+  display_name: "Bob Park",
+};
+const DAN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000d0",
+  display_name: "Dan Ito",
+};
+
+function entry(over: Partial<PersonAccountEntry> = {}): PersonAccountEntry {
+  return {
+    source: "github",
+    source_id: "s1",
+    account_id: "ann-gh",
+    email: "ann@example.com",
+    username: null,
+    bound_by_operator: false,
+    ...over,
+  };
+}
+
+const GH = entry();
+const GL = entry({ source: "gitlab", account_id: "ann-gl", bound_by_operator: true });
+const ZOOM: AccountMatch = {
+  source: "zoom",
+  source_id: "s2",
+  account_id: "zm-9",
+  username: "annlee",
+  person: BOB,
+  bound_by_operator: false,
+};
+
+const CLEAN: SequenceReport = {
+  outcome: { applied: 1, already_decided: 0, items: [] },
+  failure: null,
+};
+
+function renderPanel(over: Partial<Parameters<typeof PersonPanel>[0]> = {}) {
+  const props = {
+    person: ANN,
+    running: false,
+    showTitle: true,
+    onDecide: vi.fn().mockResolvedValue(CLEAN),
+    onMerged: vi.fn(),
+    ...over,
+  };
+  render(<PersonPanel {...props} />);
+  return props;
+}
+
+const held = (account: PersonAccountEntry) => ({ ...account, bound_to: ANN.person_id });
+
+async function act(label: string, item: RegExp) {
+  await userEvent.click(screen.getByRole("button", { name: `Actions for ${label}` }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+beforeEach(() => {
+  hooks.accounts.data = { person_id: ANN.person_id, accounts: [GH, GL] };
+  hooks.accounts.isLoading = false;
+  hooks.accounts.isError = false;
+  hooks.accounts.refetch.mockReset();
+  hooks.excludeKeys = [];
+});
+
+describe("PersonPanel", () => {
+  it("names the person with their marks, their id and the admin role control", () => {
+    renderPanel();
+
+    expect(screen.getByRole("heading", { name: "Ann Lee" })).toBeInTheDocument();
+    expect(screen.getByText("terminated")).toBeInTheDocument();
+    expect(screen.getByText(`admin control ${ANN.person_id}`)).toBeInTheDocument();
+    expect(screen.getAllByText(ANN.person_id)).toHaveLength(1);
+  });
+
+  it("lists each account with who set it", () => {
+    renderPanel();
+
+    const lines = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "github · ann-ghann@example.comautomatic",
+      "gitlab · ann-glann@example.comset by an admin",
+    ]);
+    expect(screen.getByText("Accounts · 2")).toBeInTheDocument();
+  });
+
+  it("marks an account as not a person from its menu", async () => {
+    const { onDecide } = renderPanel();
+
+    await act("github · ann-gh", /^not a person$/i);
+
+    expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "not_a_person" });
+  });
+
+  it("makes a separate person of one of several accounts", async () => {
+    const { onDecide } = renderPanel();
+
+    await act("github · ann-gh", /make a separate person/i);
+
+    expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "separate" });
+  });
+
+  it("offers no separate person for the only account", async () => {
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: [GH] };
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for github · ann-gh" }));
+
+    expect(await screen.findByRole("menuitem", { name: /not a person/i })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /make a separate person/i })).not.toBeInTheDocument();
+  });
+
+  it("assigns an account to someone else after a person search", async () => {
+    const { onDecide } = renderPanel();
+
+    await act("github · ann-gh", /assign to someone else/i);
+    const pick = screen.getByRole("dialog", { name: "Assign ann@example.com to someone else" });
+    await userEvent.click(within(pick).getByRole("button", { name: "Pick Dan Ito" }));
+
+    expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "assign", person: DAN });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("adds an account from another person in one pick, and keeps owned accounts out of the search", async () => {
+    const { onDecide } = renderPanel();
+    expect(hooks.excludeKeys).toEqual(["github:s1:ann-gh", "gitlab:s1:ann-gl"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+
+    expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, bound_to: BOB.person_id }], {
+      kind: "assign",
+      person: ANN,
+    });
+  });
+
+  it("merges with a person found by search and reports whom the merge kept", async () => {
+    const { onMerged } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Merge with another person" }));
+    await userEvent.click(
+      within(screen.getByRole("dialog", { name: "Merge Ann Lee with another person" })).getByRole(
+        "button",
+        { name: "Pick Dan Ito" },
+      ),
+    );
+    const merge = screen.getByRole("dialog");
+    expect(merge).toHaveTextContent("merge Ann Lee and Dan Ito");
+
+    await userEvent.click(within(merge).getByRole("button", { name: "Keep the second" }));
+    expect(onMerged).toHaveBeenCalledWith(DAN);
+  });
+
+  it("says when the person has no accounts", () => {
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: [] };
+    renderPanel();
+
+    expect(screen.getByText("This person has no accounts.")).toBeInTheDocument();
+  });
+
+  it("offers a retry when the accounts do not load", async () => {
+    hooks.accounts.isError = true;
+    hooks.accounts.data = undefined;
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    expect(hooks.accounts.refetch).toHaveBeenCalledOnce();
+  });
+
+  it("locks the account actions and the merge while a decision runs", () => {
+    renderPanel({ running: true });
+
+    expect(screen.getByRole("button", { name: "Actions for github · ann-gh" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Merge with another person" })).toBeDisabled();
+  });
+
+  it("shows why a decision stopped", async () => {
+    renderPanel({
+      onDecide: vi.fn().mockResolvedValue({
+        outcome: { applied: 0, already_decided: 0, items: [] },
+        failure: "The account is locked.",
+      }),
+    });
+
+    await act("github · ann-gh", /^not a person$/i);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
+  });
+});

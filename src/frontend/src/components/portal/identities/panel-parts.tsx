@@ -1,11 +1,17 @@
 import { Ellipsis, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import type { PersonSummary } from "@/api/identity-client";
 import { OutcomeAlert } from "@/components/portal/outcome-alert";
+import { PersonPicker } from "@/components/portal/person-picker";
 import {
   Alert,
   AlertDescription,
   Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -76,5 +82,28 @@ export function SeparateLabel() {
         {t("identities.review.separate_description")}
       </span>
     </span>
+  );
+}
+
+export function PersonPickDialog({
+  title,
+  excludeIds,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  excludeIds?: string[];
+  onPick: (person: PersonSummary) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <PersonPicker excludeIds={excludeIds} onPick={onPick} />
+      </DialogContent>
+    </Dialog>
   );
 }

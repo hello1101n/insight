@@ -509,7 +509,17 @@
       "admin_unknown": "Admin status could not be read.",
       "admin_last": "The tenant's last admin cannot be removed.",
       "admin_failed": "The role was not changed. Try again.",
-      "admin_viewer_unknown": "Your admin status could not be checked. Retry."
+      "admin_viewer_unknown": "Your admin status could not be checked. Retry.",
+      "accounts": "Accounts · {{count}}",
+      "no_accounts": "This person has no accounts.",
+      "accounts_failed": "The accounts of this person did not load.",
+      "add_account": "Add an account",
+      "find_account": "Search accounts by email, name, id or source",
+      "reassign": "Assign to someone else",
+      "reassign_title": "Assign {{label}} to someone else",
+      "merge": "Merge with another person",
+      "merge_title": "Merge {{name}} with another person",
+      "account_actions": "Actions for {{label}}"
     },
     "history": {
       "bind": "Assigned",
@@ -767,6 +777,17 @@
       "loading": "Loading the account…",
       "load_failed": "The account did not load.",
       "not_found": "This account was not found. The link may be old."
+    },
+    "people": {
+      "list": "People",
+      "search": "Search by name or email",
+      "none": "No people to show yet.",
+      "no_matches": "No person matches the search.",
+      "failed": "The list of people did not load.",
+      "pick": "Select a person to see them.",
+      "loading": "Loading the person…",
+      "load_failed": "The person did not load.",
+      "not_found": "This person was not found. The link may be old."
     }
   },
   "settings": {

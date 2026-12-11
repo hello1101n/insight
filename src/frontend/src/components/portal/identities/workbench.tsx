@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountScope } from "@/components/portal/identities/account-scope";
+import { PeopleScope } from "@/components/portal/identities/people-scope";
 import { ReviewScope } from "@/components/portal/identities/review-scope";
-import { PersonAccountsView } from "@/components/portal/person-accounts-view";
 import { SourceFilter } from "@/components/portal/source-filter";
 import { Badge, Input, Tabs, TabsList, TabsTrigger } from "@gears-frontx/ui-kit";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
@@ -33,6 +33,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const sources = useMemo(() => parseSources(src), [src]);
   const queue = useReviewQueue(sources);
   const observedSources = useAccountSources();
+  const searchLabel = t(active === "people" ? "identities.people.search" : "identities.search");
 
   const openScope = (next: string) => {
     const search = (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src });
@@ -66,35 +67,33 @@ export function Workbench({ scope }: { scope?: string }) {
             ))}
           </TabsList>
         </Tabs>
-        {active === "review" || active === "accounts" ? (
-          <>
-            <div className="min-w-48 flex-1">
-              <Input
-                type="search"
-                icon={<Search />}
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setSearch({ find: event.target.value || undefined }, { replace: true });
-                }}
-                placeholder={t("identities.search")}
-                aria-label={t("identities.search")}
-                maxLength={MAX_SEARCH_CHARS}
-              />
-            </div>
-            <SourceFilter
-              sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
-              picked={sources}
-              failed={observedSources.isError}
-              onChange={(next) => setSearch({ src: formatSources(next) })}
-            />
-          </>
-        ) : null}
+        <div className="min-w-48 flex-1">
+          <Input
+            type="search"
+            icon={<Search />}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSearch({ find: event.target.value || undefined }, { replace: true });
+            }}
+            placeholder={searchLabel}
+            aria-label={searchLabel}
+            maxLength={MAX_SEARCH_CHARS}
+          />
+        </div>
+        {active === "people" ? null : (
+          <SourceFilter
+            sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
+            picked={sources}
+            failed={observedSources.isError}
+            onChange={(next) => setSearch({ src: formatSources(next) })}
+          />
+        )}
       </div>
 
       {active === "review" ? <ReviewScope queue={queue} query={query} /> : null}
       {active === "accounts" ? <AccountScope query={query} sources={sources} /> : null}
-      {active === "people" ? <PersonAccountsView /> : null}
+      {active === "people" ? <PeopleScope query={query} /> : null}
     </div>
   );
 }

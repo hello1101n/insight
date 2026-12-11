@@ -15,9 +15,11 @@ const PREVIEW_ROWS = 5;
 export function MergeDialog({
   people,
   onClose,
+  onMerged,
 }: {
   people: readonly PersonSummary[];
   onClose: () => void;
+  onMerged?: (kept: PersonSummary) => void;
 }) {
   const { t } = useTranslation();
   const sequence = useCorrectionSequence();
@@ -50,7 +52,9 @@ export function MergeDialog({
       ),
       (outcome) => t("identities.merge.done", { count: outcome.applied, name: keptName }),
     );
-    if (report.failure === null) onClose();
+    if (report.failure !== null) return;
+    onMerged?.(kept);
+    onClose();
   };
 
   return (

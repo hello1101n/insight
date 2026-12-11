@@ -3,13 +3,11 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch } from "@/api/identity-client";
-import { PersonCell } from "@/components/portal/person-cell";
-import { Badge, Input, Spinner } from "@gears-frontx/ui-kit";
+import { AccountSummary } from "@/components/portal/identities/account-summary";
+import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey } from "@/lib/identities/account-key";
-import { personDisplayName } from "@/lib/identities/person-display";
-import { rowActivation } from "@/lib/identities/row-activation";
 import { searchListState } from "@/lib/identities/search-list";
 import {
   listsAnyAccount,
@@ -85,7 +83,9 @@ export function AccountPicker({
           >
             {items.map((item) => (
               <li key={accountKey(item)}>
-                <AccountOption item={item} onPick={() => onPick(item)} />
+                <Item size="sm" render={<button type="button" onClick={() => onPick(item)} />}>
+                  <AccountSummary account={item} />
+                </Item>
               </li>
             ))}
           </ul>
@@ -102,58 +102,6 @@ export function AccountPicker({
           ) : null}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function AccountOption({
-  item,
-  onPick,
-}: {
-  item: AccountMatch;
-  onPick: () => void;
-}) {
-  const { t } = useTranslation();
-  const label =
-    item.email?.trim() ||
-    item.username?.trim() ||
-    item.display_name?.trim() ||
-    item.account_id;
-  return (
-    // WORKAROUND: a <button> may not nest the copy control and blocks text selection.
-    <div
-      role="button"
-      {...rowActivation(onPick)}
-      aria-label={[
-        label,
-        item.source,
-        item.person
-          ? t("identities.queue.bound_to", {
-              name: personDisplayName(item.person),
-            })
-          : item.excluded
-            ? t("identities.accounts.excluded")
-            : t("identities.accounts.unbound"),
-      ].join(", ")}
-      className="grid w-full cursor-pointer grid-cols-1 items-center gap-2 rounded-md border border-transparent p-2 text-start select-text hover:bg-muted/60 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]"
-    >
-      <div className="min-w-0">
-        <div className="truncate text-sm font-medium">{label}</div>
-        <div className="truncate font-mono text-xs text-muted-foreground">
-          {item.source} · {item.account_id}
-        </div>
-      </div>
-      {item.person ? (
-        <PersonCell person={item.person} />
-      ) : item.excluded ? (
-        <Badge variant="outline" className="justify-self-start">
-          {t("identities.accounts.excluded")}
-        </Badge>
-      ) : (
-        <span className="text-xs text-muted-foreground">
-          {t("identities.accounts.unbound")}
-        </span>
-      )}
     </div>
   );
 }

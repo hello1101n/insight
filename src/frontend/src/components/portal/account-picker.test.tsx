@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -94,7 +94,7 @@ describe("AccountPicker", () => {
     const onPick = pick();
 
     await userEvent.type(field(), "annlee");
-    await userEvent.click(screen.getByRole("button", { name: /^annlee,/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^annlee/ }));
 
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ account_id: "zm-9" }));
   });
@@ -116,8 +116,9 @@ describe("AccountPicker", () => {
     await userEvent.type(field(), "zm");
 
     expect(screen.getByText("Bob Park")).toBeInTheDocument();
-    expect(screen.getByText(/bound to nobody/i)).toBeInTheDocument();
-    expect(screen.getByText(/excluded — bot \/ CI/i)).toBeInTheDocument();
+    expect(screen.getByText("No person")).toBeInTheDocument();
+    expect(screen.getByText("Not a person")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("01900000-0000-7000-8000-0000000000b0");
   });
 
   it("drops the accounts the caller excluded", async () => {
@@ -174,7 +175,7 @@ describe("AccountPicker", () => {
     expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
   });
 
-  it("picks on Enter from the row, and not from a control inside it", async () => {
+  it("picks on Enter from the row", async () => {
     hooks.search.data = {
       pages: [
         {
@@ -191,10 +192,7 @@ describe("AccountPicker", () => {
     };
     const onPick = pick();
     await userEvent.type(field(), "annlee");
-    const row = screen.getByRole("button", { name: /^annlee,/ });
-
-    await userEvent.click(within(row).getByRole("button", { name: /copy/i }));
-    expect(onPick).not.toHaveBeenCalled();
+    const row = screen.getByRole("button", { name: /^annlee/ });
 
     row.focus();
     await userEvent.keyboard("{Enter}");
@@ -221,7 +219,7 @@ describe("AccountPicker", () => {
     await userEvent.type(field(), "annlee");
 
     expect(
-      screen.getByRole("button", { name: /^annlee, zoom, held by Bob Park$/ }),
+      screen.getByRole("button", { name: "annlee zoom · zm-9 Bob Park" }),
     ).toBeInTheDocument();
   });
 
@@ -240,7 +238,7 @@ describe("AccountPicker", () => {
 
     await userEvent.type(field(), "annlee");
 
-    expect(screen.getByText(/no observed account carries that/i)).toBeInTheDocument();
+    expect(screen.getByText("No account matches the search.")).toBeInTheDocument();
   });
 
   it("claims nothing while a further page is still unread", async () => {

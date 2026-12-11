@@ -103,6 +103,16 @@ describe("MergeDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("names the kept person once the merge is done", async () => {
+    const onMerged = vi.fn();
+    render(<MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} onMerged={onMerged} />);
+
+    await userEvent.click(screen.getByRole("radio", { name: /carol chen/i }));
+    await userEvent.click(confirm());
+
+    expect(onMerged).toHaveBeenCalledWith(CAROL);
+  });
+
   it("merges into whichever person the admin chooses to keep", async () => {
     render(<MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />);
 
