@@ -38,8 +38,12 @@ def state_change(
     )
 
 
-def status_values(case: Warehouse, status_field: str) -> None:
-    for value in (OPEN, PROGRESS, MERGED):
+def status_values(
+    case: Warehouse,
+    status_field: str,
+    values: tuple[dict[str, str], ...] = (OPEN, PROGRESS, MERGED),
+) -> None:
+    for value in values:
         case.insert(
             "youtrack_field_values",
             {
@@ -149,3 +153,27 @@ def test_the_initial_status_entry_carries_the_initial_assignee_whatever_the_fiel
         {"status_name": "Open", "event_kind": "synthetic_initial", "entity_id": "user@example.com"},
         {"status_name": "In Progress", "event_kind": "changelog", "entity_id": "second@example.com"},
     ], f"should give the initial status entry the initial assignee: {rows!r}"
+
+
+def test_an_entry_into_a_status_the_dictionary_lacks_takes_the_name_from_history(case: Warehouse) -> None:
+    bind_roles(case, "field-state")
+    status_values(case, "field-state", values=(OPEN, PROGRESS))
+    case.issue(FIRST_USER, "SingleUserIssueCustomField", extra_fields=[state_field("field-state", MERGED)])
+    user(case, "user-1", "user@example.com", "Example User")
+    case.event("assign", None, FIRST_USER, at=CREATED_MS)
+    state_change(case, "to-progress", OPEN, PROGRESS, day=0)
+    state_change(case, "to-merged", PROGRESS, MERGED, day=1)
+
+    build_entries(case)
+
+    rows = list(
+        case.rows("""
+            SELECT status_id, status_name, event_kind
+            FROM insight.task_status_entries
+            ORDER BY event_order""")
+    )
+    assert rows == [
+        {"status_id": "state-open", "status_name": "Open", "event_kind": "synthetic_initial"},
+        {"status_id": "state-progress", "status_name": "In Progress", "event_kind": "changelog"},
+        {"status_id": "state-merged", "status_name": "Merged", "event_kind": "changelog"},
+    ], f"should name a status the dictionary lacks from the history event: {rows!r}"

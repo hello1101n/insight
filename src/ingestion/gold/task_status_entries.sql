@@ -29,7 +29,8 @@ role_history AS (
         r.role                                                                AS role,
         -- INVARIANT: a YouTrack value set wider than one has no single value;
         -- `task_issue_state` and `task_status_spans` read it the same way.
-        if(fh.data_source = 'youtrack' AND length(fh.value_ids) > 1, '', fh.value_ids[1]) AS value_id
+        if(fh.data_source = 'youtrack' AND length(fh.value_ids) > 1, '', fh.value_ids[1]) AS value_id,
+        if(fh.data_source = 'youtrack' AND length(fh.value_ids) > 1, '', fh.value_displays[1]) AS value_display
     FROM {{ ref('class_task_field_history') }} AS fh FINAL
     INNER JOIN {{ ref('task_field_roles_current') }} AS r
         ON r.insight_tenant_id = fh.insight_tenant_id
@@ -54,6 +55,7 @@ timeline AS (
         event_kind,
         role,
         value_id,
+        value_display,
         ifNull(anyLast(if(role = 'assignee', toNullable(value_id), NULL)) OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
             ORDER BY
@@ -75,6 +77,7 @@ status_events AS (
         event_at,
         event_kind,
         value_id AS status_id,
+        value_display AS status_display,
         assignee_account_id,
         lagInFrame(value_id, 1, '') OVER (
             PARTITION BY insight_tenant_id, insight_source_id, issue_id
@@ -94,6 +97,7 @@ status_entries AS (
         event_at,
         event_kind,
         status_id,
+        status_display,
         assignee_account_id
     FROM status_events
     WHERE status_id != ''
@@ -130,7 +134,7 @@ SELECT
     s.issue_type_name                                                        AS issue_type_name,
     s.issue_kind                                                             AS issue_kind,
     e.status_id                                                              AS status_id,
-    st.status_name                                                           AS status_name,
+    coalesce(nullIf(st.status_name, ''), nullIf(e.status_display, ''))       AS status_name,
     st.status_category                                                       AS status_category,
     e.event_at                                                               AS entered_at,
     e.event_kind                                                             AS event_kind,

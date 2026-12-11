@@ -1155,7 +1155,7 @@ models:
         tests:
           - not_null
       - name: status_name
-        description: "Display name of the status from class_task_statuses"
+        description: "Display name of the status from class_task_statuses. When the dictionary has no name for the status, the name comes from the history event."
       - name: status_category
         description: "Category of the status from class_task_statuses"
       - name: entered_at
