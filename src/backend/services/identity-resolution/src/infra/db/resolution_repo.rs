@@ -337,18 +337,22 @@ pub async fn append_binding_if_unbound(
 }
 
 pub(super) fn is_lock_conflict(error: &DbErr) -> bool {
+    mysql_error_number(error).is_some_and(is_lock_conflict_number)
+}
+
+pub(super) fn mysql_error_number(error: &DbErr) -> Option<u16> {
     let (DbErr::Exec(RuntimeErr::SqlxError(sqlx_error))
     | DbErr::Query(RuntimeErr::SqlxError(sqlx_error))) = error
     else {
-        return false;
+        return None;
     };
     let sea_orm::sqlx::Error::Database(database_error) = sqlx_error.as_ref() else {
-        return false;
+        return None;
     };
 
     database_error
         .try_downcast_ref::<SqlxMySqlError>()
-        .is_some_and(|mysql_error| is_lock_conflict_number(mysql_error.number()))
+        .map(SqlxMySqlError::number)
 }
 
 fn is_lock_conflict_number(number: u16) -> bool {
