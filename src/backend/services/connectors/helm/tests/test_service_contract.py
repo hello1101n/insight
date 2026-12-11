@@ -381,3 +381,11 @@ def test_compose_mounts_the_authentication_ca_bundle_for_connectors() -> None:
     root = Path(__file__).resolve().parents[6]
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
     assert "./deploy/compose/authn-tls-certs:/certs:ro" in compose["services"]["connectors"]["volumes"]
+
+
+def test_compose_migrate_gives_rows_without_a_tenant_the_stack_tenant() -> None:
+    root = Path(__file__).resolve().parents[6]
+    services = yaml.safe_load((root / "docker-compose.yml").read_text())["services"]
+    stack_tenant = services["insight-v3-core"]["environment"]["APP__gears__insight_v3_core__config__tenant_id"]
+    migrate = services["connectors-migrate"]["environment"]
+    assert migrate.get("APP__gears__connectors__config__tenant_id") == stack_tenant
