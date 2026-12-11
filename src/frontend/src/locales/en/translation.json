@@ -522,8 +522,7 @@
       "current_binding": "Currently bound to",
       "unbound": "Nobody — the account is unresolved.",
       "candidates": "Candidates",
-      "history": "Decision history",
-      "no_history": "No decisions recorded yet."
+      "history": "Decision history"
     },
     "person": {
       "terminated": "terminated",
@@ -540,19 +539,21 @@
       "admin_viewer_unknown": "Your admin status could not be checked. Retry."
     },
     "history": {
-      "bind": "Bound",
+      "bind": "Assigned",
       "merge": "Merged",
-      "detach": "Detached",
-      "exclude": "Excluded",
-      "linked": "Linked",
-      "auto_seed_link": "Linked by address",
-      "auto_seed_employee_id_link": "Linked by employee ID",
-      "to": "to",
-      "by_operator": "by an operator",
-      "login_bootstrap": "First sign-in",
+      "detach": "Made a separate person",
+      "exclude": "Marked as not a person",
+      "linked": "Assigned",
+      "auto_seed_link": "Matched by email",
+      "auto_seed_employee_id_link": "Matched by employee ID",
+      "login_bootstrap": "Created at first sign-in",
       "roster_mint": "Added from the roster",
+      "to": "to",
+      "by_operator": "by an admin",
       "by_name": "by {{name}}",
-      "by_automation": "by automation"
+      "by_automation": "automatically",
+      "none": "No decisions yet.",
+      "load_failed": "The history of this account did not load."
     },
     "actions": {
       "bind": "Bind",

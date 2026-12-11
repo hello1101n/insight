@@ -1,32 +1,14 @@
 import { useTranslation } from "react-i18next";
 
-import type {
-  AttentionItem,
-  BindingHistoryEntry,
-  PersonSummary,
-} from "@/api/identity-client";
+import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { AccountActions } from "@/components/portal/account-actions";
-import { PersonId } from "@/components/portal/person-id";
-import { Badge } from "@gears-frontx/ui-kit";
+import { HistoryEvents } from "@/components/portal/identities/account-history";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import type { AccountRef } from "@/lib/identities/account-key";
 import { holderCard, isQueueItem } from "@/lib/identities/cases";
-import { personDisplayName } from "@/lib/identities/person-display";
 import { accountTrail } from "@/lib/identities/trail";
-import { formatUtcAge, formatUtcInstant } from "@/lib/format";
 import { useAccountBinding } from "@/queries/identity-resolution";
-
-const VERB_KEYS: Record<string, string> = {
-  "operator-bind": "identities.history.bind",
-  "operator-merge": "identities.history.merge",
-  "operator-detach": "identities.history.detach",
-  "operator-exclude": "identities.history.exclude",
-  "login-bootstrap": "identities.history.login_bootstrap",
-  "roster-mint": "identities.history.roster_mint",
-  "auto-seed-link": "identities.history.auto_seed_link",
-  "auto-seed-employee-id-link": "identities.history.auto_seed_employee_id_link",
-};
 
 export function AccountDetail({
   accountRef,
@@ -94,78 +76,14 @@ export function AccountDetail({
       </div>
       <section className="flex min-h-0 flex-1 flex-col">
         <SectionLabel>{t("identities.detail.history")}</SectionLabel>
-        {events.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("identities.detail.no_history")}
-          </p>
-        ) : (
-          <ol className="flex min-h-48 flex-1 flex-col gap-2 overflow-y-auto pe-1">
-            {events.map((event) => (
-              <HistoryRow
-                key={event.key}
-                entry={event.entry}
-                comment={event.comment}
-                known={boundCard ? [...candidates, boundCard] : candidates}
-              />
-            ))}
-          </ol>
-        )}
+        <div className="flex min-h-48 flex-1 flex-col overflow-y-auto pe-1">
+          <HistoryEvents
+            events={events}
+            known={boundCard ? [...candidates, boundCard] : candidates}
+          />
+        </div>
       </section>
     </div>
-  );
-}
-
-function HistoryRow({
-  entry,
-  comment,
-  known,
-}: {
-  entry: BindingHistoryEntry;
-  comment?: string;
-  known: PersonSummary[];
-}) {
-  const { t } = useTranslation();
-  const reason = entry.reason?.trim() || undefined;
-  const verbKey = reason ? VERB_KEYS[reason] : undefined;
-  const target =
-    entry.person ?? known.find((c) => c.person_id === entry.person_id);
-  return (
-    <li className="rounded-md border p-2">
-      <div className="flex items-center gap-2">
-        <Badge variant="outline">
-          {verbKey ? t(verbKey) : (reason ?? t("identities.history.linked"))}
-        </Badge>
-        <span className="ms-auto text-xs text-muted-foreground">
-          {formatUtcInstant(entry.recorded_at, "d MMM yyyy, HH:mm")}
-          <span className="opacity-70">
-            {` (${formatUtcAge(entry.recorded_at)})`}
-          </span>
-        </span>
-      </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <span>{t("identities.history.to")}</span>
-        {target ? (
-          <span className="font-medium text-foreground">
-            {personDisplayName(target)}
-          </span>
-        ) : null}
-        <PersonId id={entry.person_id} />
-        <span className="ms-auto">
-          {!entry.by_operator
-            ? t("identities.history.by_automation")
-            : entry.author
-              ? t("identities.history.by_name", {
-                  name: personDisplayName(entry.author),
-                })
-              : t("identities.history.by_operator")}
-        </span>
-      </div>
-      {comment ? (
-        <p className="mt-1.5 border-s-2 ps-2 text-xs text-foreground italic select-text">
-          {comment}
-        </p>
-      ) : null}
-    </li>
   );
 }
 
