@@ -940,8 +940,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_account_joins_the_person_an_operator_bound_its_address_to() -> anyhow::Result<()>
-    {
+    async fn a_new_account_joins_no_person_beside_an_operator_decision_for_another_person()
+    -> anyhow::Result<()> {
         let t: DateTime = "2026-01-01T00:00:00".parse()?;
         let rows = [
             carrying(
@@ -967,16 +967,17 @@ mod tests {
             ..FakeStore::default()
         };
 
-        seed(rows, &store, None).await?;
+        let summary = seed(rows, &store, None).await?;
 
         assert_eq!(
             (
                 store.person_of("G1")?,
                 store.person_of("U1")?,
-                store.person_of("C1")?
+                store.person_of("C1")?,
+                summary.skipped_contested_email
             ),
-            (Some(BOB), Some(ANN), Some(BOB)),
-            "(the new account, the automatic carrier, the operator's carrier)"
+            (None, Some(ANN), Some(BOB), 1),
+            "(the new account, the automatic carrier, the operator's carrier, skipped as contested)"
         );
         Ok(())
     }

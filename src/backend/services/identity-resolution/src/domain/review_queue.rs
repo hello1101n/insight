@@ -691,30 +691,31 @@ mod tests {
     }
 
     #[test]
-    fn an_unbound_account_is_contested_only_when_its_strongest_claims_disagree() {
+    fn an_unbound_account_is_contested_when_two_persons_carry_its_address_whoever_bound_them() {
         let anna = observed("github", "gh-1", Some("team@example.com"));
         let boris = observed("jira", "jr-1", Some("team@example.com"));
         let newcomer = observed("slack", "slk-1", Some("TEAM@example.com"));
-        let both = vec![Uuid::from_u128(5), Uuid::from_u128(6)];
+        let expected = vec![(
+            newcomer.account.clone(),
+            vec![Uuid::from_u128(5), Uuid::from_u128(6)],
+        )];
 
-        for (case, anna_binding, boris_binding, expected) in [
-            (
-                "two automatic persons",
-                seed_bound(5),
-                seed_bound(6),
-                vec![(newcomer.account.clone(), both.clone())],
-            ),
+        for (case, anna_binding, boris_binding) in [
+            ("two automatic persons", seed_bound(5), seed_bound(6)),
             (
                 "two operator decisions",
                 operator_bound(5),
                 operator_bound(6),
-                vec![(newcomer.account.clone(), both.clone())],
             ),
             (
                 "an operator decision beside an automatic binding",
                 seed_bound(5),
                 operator_bound(6),
-                Vec::new(),
+            ),
+            (
+                "a roster mint beside an automatic binding",
+                seed_bound(5),
+                roster_bound(6),
             ),
         ] {
             let bindings = HashMap::from([
@@ -1079,10 +1080,10 @@ mod tests {
                 Some(Uuid::from_u128(6)),
             ),
             (
-                "an operator decision outranks an automatic carrier",
+                "an operator decision beside an automatic carrier",
                 Some("ops@example.com"),
                 None,
-                Some(Uuid::from_u128(8)),
+                None,
             ),
             (
                 "a roster mint beside an automatic carrier",

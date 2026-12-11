@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::prelude::DateTime;
 use uuid::Uuid;
@@ -163,45 +163,12 @@ pub(crate) enum AddressClaim {
     Contested(Vec<Uuid>),
 }
 
-#[derive(Debug, Default)]
-struct Carriers {
-    operator_bound: HashSet<Uuid>,
-    automatic: HashSet<Uuid>,
-}
-
-impl Carriers {
-    fn add(&mut self, binding: &KnownBinding) {
-        let persons = if binding.is_operator_authored() {
-            &mut self.operator_bound
-        } else {
-            &mut self.automatic
-        };
-        persons.insert(binding.person_id);
-    }
-
-    fn claim(self) -> Option<AddressClaim> {
-        let persons = if self.operator_bound.is_empty() {
-            self.automatic
-        } else {
-            self.operator_bound
-        };
-
-        let mut persons: Vec<Uuid> = persons.into_iter().collect();
-        persons.sort_unstable();
-        match persons.as_slice() {
-            [] => None,
-            [person] => Some(AddressClaim::Person(*person)),
-            [_, _, ..] => Some(AddressClaim::Contested(persons)),
-        }
-    }
-}
-
 #[must_use]
 pub(crate) fn address_claims<'a>(
     accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
     known: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> HashMap<NormalizedEmail, AddressClaim> {
-    let mut carriers: HashMap<&NormalizedEmail, Carriers> = HashMap::new();
+    let mut carriers: HashMap<&NormalizedEmail, BTreeSet<Uuid>> = HashMap::new();
     for (account, emails) in accounts {
         let Some(binding) = known
             .get(account)
@@ -210,13 +177,20 @@ pub(crate) fn address_claims<'a>(
             continue;
         };
         for email in emails {
-            carriers.entry(email).or_default().add(binding);
+            carriers.entry(email).or_default().insert(binding.person_id);
         }
     }
 
     carriers
         .into_iter()
-        .filter_map(|(email, carriers)| Some((email.clone(), carriers.claim()?)))
+        .map(|(email, persons)| {
+            let persons: Vec<Uuid> = persons.into_iter().collect();
+            let claim = match persons.as_slice() {
+                [person] => AddressClaim::Person(*person),
+                _ => AddressClaim::Contested(persons),
+            };
+            (email.clone(), claim)
+        })
         .collect()
 }
 
@@ -1015,8 +989,22 @@ mod tests {
         assert_eq!(out.operator_settled_groups, 1);
     }
 
+    fn persons_by_account(out: &ResolveOutcome) -> Vec<(&str, Uuid)> {
+        let mut persons: Vec<(&str, Uuid)> = out
+            .assignments
+            .iter()
+            .flat_map(|a| {
+                a.profiles
+                    .iter()
+                    .map(move |p| (p.account.account_id.as_str(), a.person_id))
+            })
+            .collect();
+        persons.sort_unstable();
+        persons
+    }
+
     #[test]
-    fn a_newcomer_follows_the_operator_decision_on_its_address() {
+    fn an_operator_decision_beside_another_persons_binding_leaves_a_newcomer_contested() {
         let acc_a = prof("slack", "U1", Some("team@example.com"), false);
         let acc_b = prof("github", "gh1", Some("team@example.com"), false);
         let newcomer = prof("zoom", "Z9", Some("team@example.com"), false);
@@ -1028,24 +1016,10 @@ mod tests {
 
         let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
 
-        let mut persons: Vec<(&str, Uuid)> = out
-            .assignments
-            .iter()
-            .flat_map(|a| {
-                a.profiles
-                    .iter()
-                    .map(move |p| (p.account.account_id.as_str(), a.person_id))
-            })
-            .collect();
-        persons.sort_unstable();
         assert_eq!(
-            persons,
-            vec![
-                ("U1", Uuid::from_u128(5)),
-                ("Z9", Uuid::from_u128(6)),
-                ("gh1", Uuid::from_u128(6)),
-            ],
-            "the newcomer joins the operator's person and the bound accounts stay"
+            persons_by_account(&out),
+            vec![("U1", Uuid::from_u128(5)), ("gh1", Uuid::from_u128(6))],
+            "the newcomer joins no person and the bound accounts stay"
         );
         assert_eq!(
             (
@@ -1053,8 +1027,47 @@ mod tests {
                 out.reused_known,
                 out.skipped_contested_email
             ),
-            (1, 2, 0)
+            (0, 2, 1)
         );
+    }
+
+    #[test]
+    fn a_detached_account_leaves_its_address_contested_for_a_new_account() {
+        const P: u128 = 0x50;
+        const N: u128 = 0x4E;
+        let p = Uuid::from_u128(P);
+        let n = Uuid::from_u128(N);
+        let acc_a = prof("slack", "A", Some("team@example.com"), false);
+        let acc_b = prof("github", "B", Some("team@example.com"), false);
+        let acc_c = prof("zoom", "C", Some("team@example.com"), false);
+
+        for (case, binding_of_b, expected) in [
+            (
+                "before the detach",
+                seed_bound(P),
+                (vec![("A", p), ("B", p), ("C", p)], 0),
+            ),
+            (
+                "after the detach",
+                operator_bound(N),
+                (vec![("A", p), ("B", n)], 1),
+            ),
+        ] {
+            let known = HashMap::from([
+                (acc_a.account.clone(), seed_bound(P)),
+                (acc_b.account.clone(), binding_of_b),
+            ]);
+            let profiles = vec![acc_a.clone(), acc_b.clone(), acc_c.clone()];
+            let claims = claims_of(&profiles, &known);
+
+            let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
+
+            assert_eq!(
+                (persons_by_account(&out), out.skipped_contested_email),
+                expected,
+                "(persons, skipped as contested) {case}"
+            );
+        }
     }
 
     #[test]
@@ -1143,8 +1156,10 @@ mod tests {
     }
 
     #[test]
-    fn an_address_names_a_person_only_when_its_strongest_claims_agree() -> anyhow::Result<()> {
+    fn an_address_names_a_person_only_when_its_bound_carriers_share_one_person()
+    -> anyhow::Result<()> {
         const ADDRESS: &str = "sam@example.com";
+        const SHOUTED: &str = "SAM@Example.COM";
         let older: DateTime = "2026-01-01T00:00:00".parse()?;
         let newer: DateTime = "2026-02-01T00:00:00".parse()?;
         let person = |id: u128| Some(AddressClaim::Person(Uuid::from_u128(id)));
@@ -1154,67 +1169,66 @@ mod tests {
             ))
         };
 
-        let open = false;
-        let closed = true;
+        let open = |binding| (ADDRESS, false, Some(binding));
         let cases = [
             (
                 "one automatic binding",
-                vec![(open, Some(seed_bound(5)))],
+                vec![open(seed_bound(5))],
                 person(5),
             ),
             (
-                "an operator decision outranks an automatic binding",
-                vec![(open, Some(seed_bound(5))), (open, Some(operator_bound(6)))],
-                person(6),
+                "one person on accounts of every author and provenance",
+                vec![
+                    open(seed_bound(5)),
+                    open(operator_bound(5)),
+                    open(roster_bound(5)),
+                    open(login_bound(5)),
+                ],
+                person(5),
             ),
             (
-                "an operator decision outranks a roster mint",
-                vec![
-                    (open, Some(roster_bound(5))),
-                    (open, Some(operator_bound(6))),
-                ],
-                person(6),
-            ),
-            (
-                "two operator decisions on different persons",
-                vec![
-                    (open, Some(operator_bound(5))),
-                    (open, Some(operator_bound(6))),
-                ],
+                "an operator decision beside an automatic binding of another person",
+                vec![open(seed_bound(5)), open(operator_bound(6))],
                 contested(&[5, 6]),
             ),
             (
-                "a roster mint beside an automatic binding",
-                vec![(open, Some(roster_bound(6))), (open, Some(seed_bound(5)))],
+                "a roster mint beside an automatic binding of another person",
+                vec![open(roster_bound(6)), open(seed_bound(5))],
+                contested(&[5, 6]),
+            ),
+            (
+                "two operator decisions on different persons",
+                vec![open(operator_bound(5)), open(operator_bound(6))],
                 contested(&[5, 6]),
             ),
             (
                 "two unconfirmed mints",
-                vec![(open, Some(roster_bound(6))), (open, Some(login_bound(7)))],
+                vec![open(roster_bound(6)), open(login_bound(7))],
                 contested(&[6, 7]),
             ),
             (
+                "an address differing only in case",
+                vec![(SHOUTED, false, Some(seed_bound(5))), open(seed_bound(6))],
+                contested(&[5, 6]),
+            ),
+            (
                 "an exclusion beside an automatic binding",
-                vec![(open, Some(excluded_bound())), (open, Some(seed_bound(5)))],
+                vec![open(excluded_bound()), open(seed_bound(5))],
                 person(5),
             ),
-            (
-                "an excluded account",
-                vec![(open, Some(excluded_bound()))],
-                None,
-            ),
-            ("an unbound account", vec![(open, None)], None),
+            ("an excluded account", vec![open(excluded_bound())], None),
+            ("an unbound account", vec![(ADDRESS, false, None)], None),
             (
                 "a closed account",
-                vec![(closed, Some(seed_bound(5)))],
+                vec![(ADDRESS, true, Some(seed_bound(5)))],
                 person(5),
             ),
             (
                 "contested persons in sorted order",
                 vec![
-                    (open, Some(seed_bound(9))),
-                    (open, Some(seed_bound(3))),
-                    (open, Some(seed_bound(6))),
+                    open(seed_bound(9)),
+                    open(seed_bound(3)),
+                    open(seed_bound(6)),
                 ],
                 contested(&[3, 6, 9]),
             ),
@@ -1223,13 +1237,13 @@ mod tests {
         for (case, accounts, expected) in cases {
             let mut known = HashMap::new();
             let mut profiles = Vec::new();
-            for (n, (is_closed, binding)) in accounts.into_iter().enumerate() {
+            for (n, (address, is_closed, binding)) in accounts.into_iter().enumerate() {
                 let id = format!("U{n}");
                 let mut rows = Vec::new();
                 if is_closed {
                     rows.push(input("slack", &id, BINDING_VALUE_TYPE, &id, true, newer));
                 }
-                rows.push(input("slack", &id, "email", ADDRESS, false, older));
+                rows.push(input("slack", &id, "email", address, false, older));
                 let profile = build_profiles(rows).remove(0);
                 assert_eq!(profile.is_closed, is_closed, "closure is off for: {case}");
 
