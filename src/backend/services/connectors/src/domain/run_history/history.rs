@@ -325,14 +325,12 @@ pub(crate) async fn enrich(
         .await?;
     for ((tenant, name, source), mut runs) in grouped(records, Utc::now()) {
         let idx = output.connectors.iter().position(|r| {
-            r.connector == name
-                && r.tenant_id.as_deref() == Some(&tenant)
-                && r.source_id.as_deref() == Some(&source)
+            r.connector == name && r.tenant_id == tenant && r.source_id.as_deref() == Some(&source)
         });
         let idx = idx.unwrap_or_else(|| {
             output.connectors.push(ConnectorHealth {
                 connector: name,
-                tenant_id: Some(tenant),
+                tenant_id: tenant,
                 source_id: Some(source),
                 configured: false,
                 schedule: None,

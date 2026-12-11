@@ -18,7 +18,7 @@ pub(super) fn response() -> ConnectorHealthResponse {
         response.connectors.push(ConnectorHealth {
             connector: "example-tracker".to_owned(),
             source_id: source.map(str::to_owned),
-            tenant_id: source.map(|_| "example-tenant".to_owned()),
+            tenant_id: "example-tenant".to_owned(),
             configured: true,
             schedule: None,
             schedule_request: None,

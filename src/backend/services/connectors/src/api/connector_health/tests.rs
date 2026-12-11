@@ -138,7 +138,7 @@ async fn connector_summary_survives_a_history_read_error() {
         .connectors
         .push(crate::domain::connector_health::ConnectorHealth {
             connector: "example".into(),
-            tenant_id: None,
+            tenant_id: "example-tenant".into(),
             source_id: None,
             configured: true,
             schedule: None,

@@ -187,9 +187,8 @@ impl AppliedSchedule {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
-    /// Tenant of the installation this row is. The summary holds only the
-    /// rows of the caller's tenant.
-    pub tenant_id: Option<String>,
+    /// The caller's tenant. The summary holds only the rows of this tenant.
+    pub tenant_id: String,
     /// The installation's own id within that tenant. Absent with `tenant_id`.
     pub source_id: Option<String>,
     /// Present in the newest sealed snapshot of the set the controller manages.
@@ -302,7 +301,7 @@ impl From<ConnectorSummary> for ConnectorHealth {
     fn from(summary: ConnectorSummary) -> Self {
         Self {
             connector: summary.instance.connector,
-            tenant_id: none_if_empty(summary.instance.tenant_id),
+            tenant_id: summary.instance.tenant_id,
             source_id: none_if_empty(summary.instance.source_id),
             configured: summary.configured,
             schedule: summary.schedule,

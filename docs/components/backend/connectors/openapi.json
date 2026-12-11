@@ -121,15 +121,13 @@
             ]
           },
           "tenant_id": {
-            "description": "Tenant of the installation this row is. The summary holds only the\nrows of the caller's tenant.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The caller's tenant. The summary holds only the rows of this tenant.",
+            "type": "string"
           }
         },
         "required": [
           "connector",
+          "tenant_id",
           "configured"
         ],
         "type": "object"

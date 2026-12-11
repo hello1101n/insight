@@ -338,7 +338,7 @@ class ConnectorHealth(BaseModel):
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
     source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent with `tenant_id`.")
-    tenant_id: str | None = Field(None, description="Tenant of the installation this row is. The summary holds only the\nrows of the caller's tenant.")
+    tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
 
 
 class ConnectorHealthResponse(BaseModel):
