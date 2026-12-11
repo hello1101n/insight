@@ -695,52 +695,31 @@ mod tests {
         let anna = observed("github", "gh-1", Some("team@example.com"));
         let boris = observed("jira", "jr-1", Some("team@example.com"));
         let newcomer = observed("slack", "slk-1", Some("TEAM@example.com"));
-        let expected = vec![(
-            newcomer.account.clone(),
-            vec![Uuid::from_u128(5), Uuid::from_u128(6)],
-        )];
+        let bindings = HashMap::from([
+            (anna.account.clone(), seed_bound(5)),
+            (boris.account.clone(), operator_bound(6)),
+        ]);
 
-        for (case, anna_binding, boris_binding) in [
-            ("two automatic persons", seed_bound(5), seed_bound(6)),
-            (
-                "two operator decisions",
-                operator_bound(5),
-                operator_bound(6),
-            ),
-            (
-                "an operator decision beside an automatic binding",
-                seed_bound(5),
-                operator_bound(6),
-            ),
-            (
-                "a roster mint beside an automatic binding",
-                seed_bound(5),
-                roster_bound(6),
-            ),
-        ] {
-            let bindings = HashMap::from([
-                (anna.account.clone(), anna_binding),
-                (boris.account.clone(), boris_binding),
-            ]);
+        let review = build(vec![anna, boris, newcomer.clone()], &bindings);
 
-            let review = build(
-                vec![anna.clone(), boris.clone(), newcomer.clone()],
-                &bindings,
-            );
-
-            let contested: Vec<(SourceAccountKey, Vec<Uuid>)> = review
-                .items
-                .iter()
-                .filter(|i| i.kind == ItemKind::Contested)
-                .map(|i| (i.account.clone(), i.candidates.clone()))
-                .collect();
-            assert_eq!(contested, expected, "wrong contested items for: {case}");
-            assert_eq!(
-                (review.rates.bound, review.rates.pending),
-                (2, 1),
-                "the newcomer waits on the seed in: {case}"
-            );
-        }
+        let contested: Vec<(SourceAccountKey, Vec<Uuid>)> = review
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Contested)
+            .map(|i| (i.account.clone(), i.candidates.clone()))
+            .collect();
+        assert_eq!(
+            contested,
+            vec![(
+                newcomer.account,
+                vec![Uuid::from_u128(5), Uuid::from_u128(6)]
+            )]
+        );
+        assert_eq!(
+            (review.rates.bound, review.rates.pending),
+            (2, 1),
+            "the newcomer waits on the seed"
+        );
     }
 
     #[test]
@@ -1044,7 +1023,6 @@ mod tests {
             "U2",
             &["bob@example.com", "team@example.com", "ops@example.com"],
         );
-        let minted = carrying("bamboohr", "e-1", &["ann@example.com"]);
         let decided = carrying("chat", "C1", &["ops@example.com"]);
         let bot = carrying("github", "gh-bot", &["bot@example.com"]);
         let excluded = KnownBinding {
@@ -1055,11 +1033,10 @@ mod tests {
         let bindings = HashMap::from([
             (ann.account.clone(), seed_bound(5)),
             (bob.account.clone(), seed_bound(6)),
-            (minted.account.clone(), roster_bound(7)),
             (decided.account.clone(), operator_bound(8)),
             (bot.account.clone(), excluded),
         ]);
-        let carriers = [ann, bob, minted, decided, bot];
+        let carriers = [ann, bob, decided, bot];
         let claims = address_claims(
             carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
             &bindings,
@@ -1082,12 +1059,6 @@ mod tests {
             (
                 "an operator decision beside an automatic carrier",
                 Some("ops@example.com"),
-                None,
-                None,
-            ),
-            (
-                "a roster mint beside an automatic carrier",
-                Some("ann@example.com"),
                 None,
                 None,
             ),

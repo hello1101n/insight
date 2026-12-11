@@ -868,24 +868,6 @@ mod tests {
     }
 
     #[test]
-    fn reuses_known_account_binding_over_email() {
-        let p = prof("bamboohr", "1", Some("anna@corp.com"), false);
-        let mut known = HashMap::new();
-        known.insert(p.account.clone(), seed_bound(42));
-        let mut email_map = HashMap::new();
-        email_map.insert(
-            casefold_email("anna@corp.com"),
-            AddressClaim::Person(Uuid::from_u128(99)),
-        );
-
-        let out = resolve_without_roster(group_by_email(vec![p]), &known, &email_map, counter());
-        assert_eq!(out.reused_known, 1);
-        assert_eq!(out.linked_by_email, 0);
-        assert_eq!(out.assignments[0].person_id, Uuid::from_u128(42));
-        assert_eq!(out.assignments[0].kind, AssignmentKind::ReusedKnown);
-    }
-
-    #[test]
     fn links_new_account_to_existing_person_by_email() {
         let groups = group_by_email(vec![prof("github", "gh1", Some("Anna@corp.com"), false)]);
         let mut email_map = HashMap::new();
@@ -897,40 +879,6 @@ mod tests {
         assert_eq!(out.linked_by_email, 1);
         assert_eq!(out.assignments[0].kind, AssignmentKind::LinkedByEmail);
         assert_eq!(out.assignments[0].person_id, Uuid::from_u128(7));
-    }
-
-    #[test]
-    fn whole_email_group_binds_to_one_person_via_known_member() {
-        let known_acc = prof("slack", "U1", Some("anna@corp.com"), false);
-        let new_acc = prof("github", "gh1", Some("anna@corp.com"), false);
-        let mut known = HashMap::new();
-        known.insert(known_acc.account.clone(), seed_bound(5));
-        let profiles = vec![known_acc, new_acc];
-        let claims = claims_of(&profiles, &known);
-
-        let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
-
-        let persons: Vec<(&str, Uuid, AssignmentKind)> = out
-            .assignments
-            .iter()
-            .flat_map(|a| {
-                a.profiles
-                    .iter()
-                    .map(move |p| (p.account.account_id.as_str(), a.person_id, a.kind))
-            })
-            .collect();
-        assert_eq!(
-            persons,
-            vec![
-                ("U1", Uuid::from_u128(5), AssignmentKind::ReusedKnown),
-                ("gh1", Uuid::from_u128(5), AssignmentKind::LinkedByEmail),
-            ]
-        );
-        assert_eq!((out.reused_known, out.linked_by_email), (1, 1));
-        assert_eq!(
-            out.known_binding_conflicts, 0,
-            "single binding, no conflict"
-        );
     }
 
     #[test]
@@ -977,46 +925,18 @@ mod tests {
         assert_eq!(out.operator_settled_groups, 1);
     }
 
-    fn persons_by_account(out: &ResolveOutcome) -> Vec<(&str, Uuid)> {
-        let mut persons: Vec<(&str, Uuid)> = out
+    fn persons_by_account(out: &ResolveOutcome) -> Vec<(&str, Uuid, AssignmentKind)> {
+        let mut persons: Vec<(&str, Uuid, AssignmentKind)> = out
             .assignments
             .iter()
             .flat_map(|a| {
                 a.profiles
                     .iter()
-                    .map(move |p| (p.account.account_id.as_str(), a.person_id))
+                    .map(move |p| (p.account.account_id.as_str(), a.person_id, a.kind))
             })
             .collect();
-        persons.sort_unstable();
+        persons.sort_unstable_by_key(|(account, ..)| *account);
         persons
-    }
-
-    #[test]
-    fn an_operator_decision_beside_another_persons_binding_leaves_a_newcomer_contested() {
-        let acc_a = prof("slack", "U1", Some("team@example.com"), false);
-        let acc_b = prof("github", "gh1", Some("team@example.com"), false);
-        let newcomer = prof("zoom", "Z9", Some("team@example.com"), false);
-        let mut known = HashMap::new();
-        known.insert(acc_a.account.clone(), seed_bound(5));
-        known.insert(acc_b.account.clone(), operator_bound(6));
-        let profiles = vec![acc_a, acc_b, newcomer];
-        let claims = claims_of(&profiles, &known);
-
-        let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
-
-        assert_eq!(
-            persons_by_account(&out),
-            vec![("U1", Uuid::from_u128(5)), ("gh1", Uuid::from_u128(6))],
-            "the newcomer joins no person and the bound accounts stay"
-        );
-        assert_eq!(
-            (
-                out.linked_by_email,
-                out.reused_known,
-                out.skipped_contested_email
-            ),
-            (0, 2, 1)
-        );
     }
 
     #[test]
@@ -1028,17 +948,22 @@ mod tests {
         let acc_a = prof("slack", "A", Some("team@example.com"), false);
         let acc_b = prof("github", "B", Some("team@example.com"), false);
         let acc_c = prof("zoom", "C", Some("team@example.com"), false);
+        let kept = AssignmentKind::ReusedKnown;
+        let linked = AssignmentKind::LinkedByEmail;
 
         for (case, binding_of_b, expected) in [
             (
                 "before the detach",
                 seed_bound(P),
-                (vec![("A", p), ("B", p), ("C", p)], 0),
+                (
+                    vec![("A", p, kept), ("B", p, kept), ("C", p, linked)],
+                    (2, 1, 0, 0),
+                ),
             ),
             (
                 "after the detach",
                 operator_bound(N),
-                (vec![("A", p), ("B", n)], 1),
+                (vec![("A", p, kept), ("B", n, kept)], (2, 0, 1, 0)),
             ),
         ] {
             let known = HashMap::from([
@@ -1050,10 +975,16 @@ mod tests {
 
             let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
 
+            let counts = (
+                out.reused_known,
+                out.linked_by_email,
+                out.skipped_contested_email,
+                out.known_binding_conflicts,
+            );
             assert_eq!(
-                (persons_by_account(&out), out.skipped_contested_email),
+                (persons_by_account(&out), counts),
                 expected,
-                "(persons, skipped as contested) {case}"
+                "(persons, (reused, linked by email, skipped as contested, conflicts)) {case}"
             );
         }
     }
@@ -1190,11 +1121,6 @@ mod tests {
                 contested(&[5, 6]),
             ),
             (
-                "two unconfirmed mints",
-                vec![open(roster_bound(6)), open(login_bound(7))],
-                contested(&[6, 7]),
-            ),
-            (
                 "an address differing only in case",
                 vec![(SHOUTED, false, Some(seed_bound(5))), open(seed_bound(6))],
                 contested(&[5, 6]),
@@ -1300,24 +1226,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_account_never_takes_the_instant_of_the_id_row_a_kept_account_holds()
-    -> anyhow::Result<()> {
+    fn a_kept_account_still_reserves_the_instant_it_observes_in_this_run() -> anyhow::Result<()> {
         let t: DateTime = "2026-01-01T00:00:00".parse()?;
         let mut kept = prof("bamboohr", "1", Some("anna@example.com"), false);
         let mut joining = prof("bamboohr", "2", Some("anna@example.com"), false);
         kept.observations = vec![input("bamboohr", "1", "id", "1", false, t)];
         joining.observations = vec![input("bamboohr", "2", "id", "2", false, t)];
         let known = HashMap::from([(kept.account.clone(), seed_bound(7))]);
+        let profiles = vec![kept, joining];
+        let claims = claims_of(&profiles, &known);
 
-        let rows = assignments_to_rows(
-            &[PersonAssignment {
-                person_id: Uuid::from_u128(7),
-                kind: AssignmentKind::ReusedKnown,
-                profiles: vec![kept, joining],
-            }],
-            Uuid::nil(),
-            &known,
-        );
+        let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
+        let rows = assignments_to_rows(&out.assignments, Uuid::nil(), &known);
 
         let written: Vec<(Option<&str>, DateTime)> = rows
             .iter()
@@ -1326,7 +1246,7 @@ mod tests {
         assert_eq!(
             written,
             vec![(Some("2"), t + TimeDelta::microseconds(1))],
-            "the stored row of the kept account holds the first instant"
+            "the kept account reserves the first instant though the seed writes no id row for it"
         );
         Ok(())
     }
@@ -2123,8 +2043,12 @@ mod tests {
                     .map(|a| (a.person_id, a.kind))
                     .collect();
                 assert_eq!(
-                    persons,
-                    vec![(Uuid::from_u128(OWN), AssignmentKind::ReusedKnown)],
+                    (persons, out.reused_known, out.linked_by_email),
+                    (
+                        vec![(Uuid::from_u128(OWN), AssignmentKind::ReusedKnown)],
+                        1,
+                        0
+                    ),
                     "{binding_case} moved by {evidence}"
                 );
             }

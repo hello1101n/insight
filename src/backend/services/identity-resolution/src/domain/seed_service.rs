@@ -295,7 +295,7 @@ mod tests {
     impl FakeStore {
         fn person_of(&self, account_id: &str) -> anyhow::Result<Option<Uuid>> {
             Ok(self
-                .bindings()?
+                .bindings_applied_over_known()?
                 .into_iter()
                 .find(|(account, _)| account.account_id == account_id)
                 .map(|(_, binding)| binding.person_id))
@@ -309,8 +309,9 @@ mod tests {
                 .clone())
         }
 
-        // INVARIANT: an applied `id` row is newer than every known binding, so it wins.
-        fn bindings(&self) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
+        fn bindings_applied_over_known(
+            &self,
+        ) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
             let applied = self
                 .applied_rows()?
                 .into_iter()
@@ -719,7 +720,7 @@ mod tests {
 
         seed_from_rows(rows.clone(), &first, &ctx, system, None, counter()).await?;
         let second = FakeStore {
-            known: first.bindings()?,
+            known: first.bindings_applied_over_known()?,
             ..FakeStore::default()
         };
         let mut unseen = 0xFFFF_0000_u128;
@@ -735,7 +736,22 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(new_keys, Vec::new(), "the second run wrote new rows");
-        assert_eq!(second.bindings()?, first.bindings()?, "an account moved");
+        let rewritten_ids: Vec<String> = second
+            .applied_rows()?
+            .into_iter()
+            .filter(|row| row.value_type == BINDING_VALUE_TYPE)
+            .filter_map(|row| row.value_id)
+            .collect();
+        assert_eq!(
+            rewritten_ids,
+            Vec::<String>::new(),
+            "the second run wrote an id row for an account that kept its person"
+        );
+        assert_eq!(
+            second.bindings_applied_over_known()?,
+            first.bindings_applied_over_known()?,
+            "an account moved"
+        );
         Ok(())
     }
 
@@ -767,7 +783,9 @@ mod tests {
         .await?;
 
         assert_eq!(
-            store.bindings()?.get(&key("directory", "U1")),
+            store
+                .bindings_applied_over_known()?
+                .get(&key("directory", "U1")),
             Some(&decision)
         );
         Ok(())
@@ -1016,7 +1034,7 @@ mod tests {
         );
 
         let second = FakeStore {
-            known: first.bindings()?,
+            known: first.bindings_applied_over_known()?,
             ..FakeStore::default()
         };
         seed_from_rows(
@@ -1035,7 +1053,7 @@ mod tests {
         );
 
         let third = FakeStore {
-            known: second.bindings()?,
+            known: second.bindings_applied_over_known()?,
             ..FakeStore::default()
         };
         seed_from_rows(run_2, &third, &ctx, system, roster.as_ref(), unseen()).await?;
@@ -1044,7 +1062,11 @@ mod tests {
             .difference(&second.row_keys()?)
             .cloned()
             .collect();
-        assert_eq!(third.bindings()?, second.bindings()?, "an account moved");
+        assert_eq!(
+            third.bindings_applied_over_known()?,
+            second.bindings_applied_over_known()?,
+            "an account moved"
+        );
         assert_eq!(new_keys, Vec::new(), "the third run wrote new rows");
         Ok(())
     }
@@ -1117,36 +1139,30 @@ mod tests {
     }
 
     #[test]
-    fn resolved_roster_binding_replaces_the_previous_holder() -> anyhow::Result<()> {
+    fn a_roster_account_retains_its_person_only_while_its_membership_is_active()
+    -> anyhow::Result<()> {
         let at: DateTime = "2026-01-01T00:00:00".parse()?;
-        let account = SourceAccountKey {
-            source_type: "bamboohr".to_owned(),
-            source_id: Uuid::from_u128(1),
-            account_id: "e-1".to_owned(),
-        };
-        let known = HashMap::from([(
-            account,
-            KnownBinding {
-                person_id: Uuid::from_u128(1),
-                author: Author::System,
-                provenance: crate::domain::provenance::Provenance::Resolved,
-            },
-        )]);
-        let assignments = vec![crate::domain::seed::PersonAssignment {
-            person_id: Uuid::from_u128(2),
-            kind: crate::domain::seed::AssignmentKind::ReusedKnown,
-            profiles: build_profiles(vec![
-                input("bamboohr", "e-1", "id", "e-1", at),
-                input("bamboohr", "e-1", "roster_membership", "active", at),
-            ]),
-        }];
-        let Some(roster) = RosterSource::parse("bamboohr") else {
-            panic!("bamboohr is a roster source");
-        };
+        let known = HashMap::from([(key("bamboohr", "e-1"), bound(SAM, Provenance::Resolved))]);
+        let profiles = build_profiles(vec![
+            input("bamboohr", "e-1", "id", "e-1", at),
+            input("bamboohr", "e-1", "roster_membership", "inactive", at),
+            input("bamboohr", "e-2", "id", "e-2", at),
+            input("bamboohr", "e-2", "roster_membership", "active", at),
+        ]);
+        let roster = RosterSource::parse("bamboohr");
+        let outcome = resolve_assignments(
+            group_by_email(profiles),
+            &known,
+            &HashMap::new(),
+            RosterEmployeeIds::default(),
+            roster.as_ref(),
+            counter(),
+        );
 
         assert_eq!(
-            retained_roster_people(&known, &assignments, Some(&roster)),
-            Some(HashSet::from([Uuid::from_u128(2)]))
+            retained_roster_people(&known, &outcome.assignments, roster.as_ref()),
+            Some(HashSet::from([Uuid::from_u128(1)])),
+            "a member who left releases its person and a new member holds its minted one"
         );
         Ok(())
     }
