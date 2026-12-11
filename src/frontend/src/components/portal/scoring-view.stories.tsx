@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
 import { ScoreDetailView, ScoreListView } from "@/components/portal/scoring-view";
+import { roleChoices } from "@/lib/portal/score-role-choices";
 import i18n from "@/i18n";
 
 void i18n.changeLanguage("en");
@@ -196,13 +197,15 @@ function member(
   return { ...row(id, name, score, rank, 0, []), main_role: role, pillars: [] };
 }
 
+const FOURTH = "00000000-0000-4000-8000-000000000004";
+
 const ONLY_IC = roster(
   [IC_ROLE, MANAGER_ROLE],
   [
     member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
     member(REPORT, "Bea Example", 70, 2, IC_ROLE),
     member(INDIRECT, "Cio Example", 61, 3, IC_ROLE),
-    member("00000000-0000-4000-8000-000000000004", "Dea Example", 44, 4, IC_ROLE),
+    member(FOURTH, "Dea Example", 44, 4, IC_ROLE),
   ],
 );
 
@@ -212,7 +215,7 @@ const IC_AND_MANAGER = roster(
     member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
     member(REPORT, "Bea Example", 61, 2, IC_ROLE),
     member(INDIRECT, "Cio Example", 70, 3, MANAGER_ROLE),
-    member("00000000-0000-4000-8000-000000000004", "Dea Example", 44, 4, MANAGER_ROLE),
+    member(FOURTH, "Dea Example", 44, 4, MANAGER_ROLE),
   ],
 );
 
@@ -222,7 +225,7 @@ const IC_AND_PM = roster(
     member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
     member(REPORT, "Bea Example", 61, 2, PM_ROLE),
     member(INDIRECT, "Cio Example", 44, 3, IC_ROLE),
-    member("00000000-0000-4000-8000-000000000004", "Dea Example", 55, 4, PM_ROLE),
+    member(FOURTH, "Dea Example", 55, 4, PM_ROLE),
   ],
 );
 
@@ -232,14 +235,28 @@ const THREE_ROLES = roster(
     member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
     member(REPORT, "Bea Example", 61, 2, MANAGER_ROLE),
     member(INDIRECT, "Cio Example", 44, 3, PM_ROLE),
-    member("00000000-0000-4000-8000-000000000004", "Dea Example", 52, 4, IC_ROLE),
+    member(FOURTH, "Dea Example", 52, 4, IC_ROLE),
   ],
 );
+
+const MANAGER_FILTER_ON_ONLY_IC: ScoreList = {
+  ...ONLY_IC,
+  role: MANAGER_ROLE,
+  people: [{ ...ONLY_IC.people[1]!, is_additional: true }],
+  scored: 1,
+};
+
+function roleStory(list: ScoreList, visibleSet: ScoreList = list): ListStory {
+  return {
+    args: { list, roleChoices: roleChoices(list, visibleSet) },
+    parameters: { layout: "fullscreen", frameFill: true },
+  };
+}
 
 const listMeta: Meta<typeof ScoreListView> = {
   title: "Portal/Scoring",
   component: ScoreListView,
-  args: { list: LIST, onOpen: () => undefined },
+  args: { list: LIST, roleChoices: roleChoices(LIST, LIST), onOpen: () => undefined },
   decorators: [
     (Story, context) => {
       const fill = context.parameters.frameFill === true;
@@ -264,15 +281,15 @@ type ListStory = StoryObj<typeof ScoreListView>;
 
 export const ManagerList: ListStory = {};
 
-const roleFrame = { layout: "fullscreen" as const, frameFill: true };
+export const OnlyIc: ListStory = roleStory(ONLY_IC);
 
-export const OnlyIc: ListStory = { args: { list: ONLY_IC }, parameters: roleFrame };
+export const IcAndManager: ListStory = roleStory(IC_AND_MANAGER);
 
-export const IcAndManager: ListStory = { args: { list: IC_AND_MANAGER }, parameters: roleFrame };
+export const IcAndPm: ListStory = roleStory(IC_AND_PM);
 
-export const IcAndPm: ListStory = { args: { list: IC_AND_PM }, parameters: roleFrame };
+export const ThreeRoles: ListStory = roleStory(THREE_ROLES);
 
-export const ThreeRoles: ListStory = { args: { list: THREE_ROLES }, parameters: roleFrame };
+export const AdditionalRoleFilter: ListStory = roleStory(MANAGER_FILTER_ON_ONLY_IC, ONLY_IC);
 
 export const PersonScore: ListStory = {
   render: () => (
