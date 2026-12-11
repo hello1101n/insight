@@ -79,6 +79,20 @@ spec:
             - name: INSIGHT_TENANT_ID
               value: {{ include "insight.tenantId" . | quote }}
             {{- end }}
+            {{- if $tenants }}
+            {{- $extraNames := list }}
+            {{- range .Values.keycloakConfig.extraEnv }}
+            {{- $extraNames = append $extraNames .name }}
+            {{- end }}
+            {{- /* SAFETY: a tenant realm lists its user profile component. Without
+                   remote state, full management deletes the realm keys it does not list. */}}
+            {{- range $name := list "IMPORT_MANAGED_COMPONENT" "IMPORT_MANAGED_SUB_COMPONENT" }}
+            {{- if not (has $name $extraNames) }}
+            - name: {{ $name }}
+              value: no-delete
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.keycloakConfig.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -15,7 +15,12 @@ BROKERED_IDPS_KEY = "APP__gears__authenticator__config__idp__brokered_idps"
 
 TENANT_A = "aaaaaaaa-0000-4000-8000-00000000000a"
 TENANT_B = "bbbbbbbb-0000-4000-8000-00000000000b"
-SOURCE_TYPES = {"upstream": "corp-directory", "partner": "partner-directory", "github": "github"}
+SOURCE_TYPES = {
+    "upstream": "corp-directory",
+    "partner": "partner-directory",
+    "outsider": "outsider-directory",
+    "github": "github",
+}
 
 
 def brokered_tenants() -> list[dict]:
@@ -68,6 +73,7 @@ def test_each_tenant_identity_provider_reaches_the_gear_under_its_own_tenant() -
         TENANT_B: {
             "upstream": {"source_type": "corp-directory", "external_id_claim": "idp_sub"},
             "partner": {"source_type": "partner-directory", "external_id_claim": "idp_sub"},
+            "outsider": {"source_type": "outsider-directory", "external_id_claim": "idp_sub"},
             "github": {"source_type": "github", "external_id_claim": "idp_sub"},
         },
     }

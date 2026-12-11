@@ -28,3 +28,6 @@ data:
   login-page-expired.ftl: |
     {{- required "theme/insight/login/login-page-expired.ftl is missing from the chart"
           (.Files.Get "theme/insight/login/login-page-expired.ftl") | nindent 4 }}
+  login.ftl: |
+    {{- required "theme/insight/login/login.ftl is missing from the chart"
+          (.Files.Get "theme/insight/login/login.ftl") | nindent 4 }}
