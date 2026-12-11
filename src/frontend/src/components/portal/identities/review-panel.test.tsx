@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import "@/i18n";
+import type { AttentionItem, CorrectionResponse, PersonSummary } from "@/api/identity-client";
+import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
+import { reviewRows, type ReviewRow } from "@/lib/identities/review-rows";
+
+import { ReviewPanel } from "./review-panel";
+
+const hooks = vi.hoisted(() => ({
+  owned: 2,
+  bindingAsked: [] as unknown[],
+}));
+
+vi.mock("@/queries/identity-resolution", () => ({
+  usePersonAccounts: (personId: string | null) => ({
+    data: personId ? { person_id: personId, accounts: Array.from({ length: hooks.owned }) } : undefined,
+  }),
+  useAccountBinding: (ref: unknown) => {
+    hooks.bindingAsked.push(ref);
+    return { data: undefined, isLoading: true, isError: false, refetch: vi.fn() };
+  },
+}));
+
+vi.mock("@/components/portal/person-picker", () => ({
+  PersonPicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
+    <button type="button" onClick={() => onPick(DAN)}>
+      Pick Dan Ito
+    </button>
+  ),
+}));
+
+vi.mock("@/components/portal/identities/merge-dialog", () => ({
+  MergeDialog: ({ people }: { people: readonly PersonSummary[] }) => (
+    <div role="dialog">merge {people.map((person) => person.display_name).join(", ")}</div>
+  ),
+}));
+
+const BOB: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000b0",
+  display_name: "Bob Park",
+  job_title: "Engineer",
+};
+const CAROL: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000c0",
+  display_name: "Carol Chen",
+};
+const DAN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000d0",
+  display_name: "Dan Ito",
+};
+
+function item(over: Partial<AttentionItem>): AttentionItem {
+  return {
+    kind: "contested",
+    source: "github",
+    source_id: "s1",
+    account_id: "dev-1",
+    email: "ann@example.com",
+    username: null,
+    candidates: [BOB, CAROL],
+    ...over,
+  };
+}
+
+function rowOf(items: AttentionItem[]): ReviewRow {
+  const [row] = reviewRows(items);
+  if (!row) throw new Error("no row");
+  return row;
+}
+
+const CLEAN: SequenceReport = {
+  outcome: { applied: 1, already_decided: 0, items: [] },
+  failure: null,
+};
+
+function renderPanel(row: ReviewRow, over: Partial<Parameters<typeof ReviewPanel>[0]> = {}) {
+  const onDecide = vi.fn().mockResolvedValue(CLEAN);
+  render(<ReviewPanel row={row} running={false} onDecide={onDecide} {...over} />);
+  return onDecide;
+}
+
+const suggestions = () =>
+  within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("listitem");
+
+const TWO_ACCOUNTS = [
+  item({ account_id: "dev-1" }),
+  item({ account_id: "ann-k", source: "gitlab" }),
+];
+
+beforeEach(() => {
+  hooks.owned = 2;
+  hooks.bindingAsked = [];
+});
+
+describe("ReviewPanel", () => {
+  it("names the row and says why it needs review", () => {
+    renderPanel(rowOf(TWO_ACCOUNTS));
+
+    expect(screen.getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Two or more people have this email. Choose whose accounts these are."),
+    ).toBeInTheDocument();
+  });
+
+  it("assigns every account of the row to a suggested person in one click", async () => {
+    const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+
+    const card = suggestions().find((each) => each.textContent?.includes("Carol Chen"));
+    await userEvent.click(within(card!).getByRole("button", { name: "Assign 2 accounts" }));
+
+    expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "assign", person: CAROL });
+  });
+
+  it("decides only the accounts that stay ticked, and the buttons count them", async () => {
+    const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+
+    const [first, second] = screen.getAllByRole("checkbox", {
+      name: "Include ann@example.com in the decision",
+    });
+    await userEvent.click(first!);
+    expect(first).not.toBeChecked();
+    expect(second).toBeChecked();
+
+    expect(screen.getAllByRole("button", { name: "Assign" })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+    expect(onDecide).toHaveBeenCalledWith([TWO_ACCOUNTS[1]], { kind: "not_a_person" });
+  });
+
+  it("offers no decision once every account is unticked", async () => {
+    renderPanel(rowOf(TWO_ACCOUNTS));
+
+    for (const box of screen.getAllByRole("checkbox", { name: /^include/i })) {
+      await userEvent.click(box);
+    }
+
+    expect(screen.getByText("Select at least one account to decide.")).toBeInTheDocument();
+    for (const name of [/^assign/i, /^not a person/i]) {
+      for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
+    }
+  });
+
+  it("offers to keep the accounts with the person who already has every one", () => {
+    const held = TWO_ACCOUNTS.map((account) => ({ ...account, bound_to: BOB.person_id }));
+    renderPanel(rowOf(held));
+
+    expect(screen.getByRole("button", { name: "Keep with Bob Park" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign 2 accounts" })).toBeInTheDocument();
+  });
+
+  it("adds a person found under Someone else as the first suggestion", async () => {
+    const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+
+    expect(suggestions().map((each) => each.textContent)).toEqual([
+      "DIDan ItoAssign 2 accounts",
+      "BPBob ParkEngineerAssign 2 accounts",
+      "CCCarol ChenAssign 2 accounts",
+    ]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Assign 2 accounts" })[0]!);
+    expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "assign", person: DAN });
+  });
+
+  it("marks the ticked accounts as not a person without a dialog", async () => {
+    const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+
+    expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "not_a_person" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("offers a merge only when two or more people are suggested", async () => {
+    renderPanel(rowOf([item({ candidates: [BOB] })]));
+    expect(screen.queryByRole("button", { name: "Same person: merge" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+    await userEvent.click(screen.getByRole("button", { name: "Same person: merge" }));
+
+    expect(screen.getByRole("dialog")).toHaveTextContent("merge Dan Ito, Bob Park");
+  });
+
+  it("locks every decision while one runs", () => {
+    renderPanel(rowOf(TWO_ACCOUNTS), { running: true });
+
+    for (const button of screen.getAllByRole("button", { name: /^assign|^not a person|merge/i })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it("shows why a decision stopped, with the outcome of each account", async () => {
+    const outcome: CorrectionResponse = {
+      applied: 0,
+      already_decided: 0,
+      items: [{ source: "github", source_id: "s1", account_id: "dev-1", outcome: "refused" }],
+    };
+    const onDecide = vi.fn().mockResolvedValue({ outcome, failure: "1 account was refused." });
+    renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(/refused/i);
+  });
+
+  it("shows the reason alone when a decision stopped before any account", async () => {
+    const onDecide = vi.fn().mockResolvedValue({
+      outcome: { applied: 0, already_decided: 0, items: [] },
+      failure: "The account is locked.",
+    });
+    renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
+  });
+
+  describe("Make a separate person", () => {
+    const held = item({ bound_to: BOB.person_id });
+
+    it.each([
+      ["one account that shares its person with other accounts", held],
+      ["one account with no person", item({})],
+    ])("moves %s to a new person", async (_case, account) => {
+      const onDecide = renderPanel(rowOf([account]));
+
+      await userEvent.click(screen.getByRole("button", { name: "More" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+
+      expect(onDecide).toHaveBeenCalledWith([account], { kind: "separate" });
+    });
+
+    it.each([
+      ["the only account of its person", [held], 1],
+      ["two ticked accounts", [held, { ...held, account_id: "dev-2" }], 3],
+    ])("is not offered for %s", (_case, accounts, owned) => {
+      hooks.owned = owned;
+      renderPanel(rowOf(accounts));
+
+      expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("reads an account's history only when it is opened", async () => {
+    renderPanel(rowOf(TWO_ACCOUNTS));
+    expect(hooks.bindingAsked).toHaveLength(0);
+
+    await userEvent.click(screen.getAllByRole("button", { name: "History" })[1]!);
+
+    expect(hooks.bindingAsked).toContainEqual(expect.objectContaining({ account_id: "ann-k" }));
+  });
+
+  it("shows each account with its source, id and HR facts", () => {
+    renderPanel(
+      rowOf([
+        item({
+          display_name: "Ann Lee",
+          job_title: "Designer",
+          department: "Product",
+          manager_email: "max@example.com",
+        }),
+      ]),
+    );
+
+    const accounts = screen.getByText("Accounts with this email").parentElement as HTMLElement;
+    expect(accounts).toHaveTextContent("github · dev-1");
+    expect(accounts).toHaveTextContent("Ann Lee · Designer · Product · reports to max@example.com");
+  });
+});

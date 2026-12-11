@@ -18,8 +18,8 @@ vi.mock("@/queries/identity-me", () => ({
   useIsAdmin: () => adminGate.value,
 }));
 
-vi.mock("@/components/portal/identities-view", () => ({
-  IdentitiesView: () => <div data-testid="identities-view" />,
+vi.mock("@/components/portal/identities/workbench", () => ({
+  Workbench: () => <div data-testid="identities-view" />,
 }));
 
 vi.mock("@/components/portal/api-tokens-view", () => ({

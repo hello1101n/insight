@@ -66,6 +66,11 @@ export function accountLabel(account: LabelledAccount): string {
   );
 }
 
+export function isInactive(account: { status?: string | null }): boolean {
+  const status = account.status?.trim().toLowerCase();
+  return Boolean(status) && status !== "active";
+}
+
 export function reviewReason(kind: string): ReviewReason {
   return REASON_OF_KIND.get(kind) ?? "other";
 }

@@ -18,6 +18,11 @@ import {
   useExcludeAccount,
 } from "@/queries/identity-resolution";
 
+export type DecideAccounts = (
+  accounts: readonly DecidedAccount[],
+  decision: Decision,
+) => Promise<SequenceReport>;
+
 export function useDecide() {
   const { t } = useTranslation();
   const sequence = useCorrectionSequence();
@@ -52,10 +57,7 @@ export function useDecide() {
     }
   };
 
-  const decide = (
-    accounts: readonly DecidedAccount[],
-    decision: Decision,
-  ): Promise<SequenceReport> =>
+  const decide: DecideAccounts = (accounts, decision) =>
     sequence.run(
       correctionCalls(accounts, decision).map((call) => () => send(call)),
       (outcome) => doneTitle(decision, outcome.applied),
