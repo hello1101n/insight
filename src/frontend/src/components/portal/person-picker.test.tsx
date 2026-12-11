@@ -78,6 +78,17 @@ describe("PersonPicker", () => {
     expect(document.body).not.toHaveTextContent(BOB.person_id);
   });
 
+  it("keeps the whole result row one focus stop, marks included", async () => {
+    list.state.data = { pages: [page([{ ...BOB, provisional: true }])] };
+    render(<PersonPicker onPick={vi.fn()} />);
+
+    await userEvent.type(screen.getByRole("searchbox"), "bob");
+
+    const result = screen.getByRole("button", { name: /bob park/i });
+    expect(result).toHaveTextContent(/created automatically/i);
+    expect(result.querySelectorAll("[tabindex], button, a, input")).toHaveLength(0);
+  });
+
   it("stops at the length the service accepts", () => {
     render(<PersonPicker onPick={vi.fn()} />);
 

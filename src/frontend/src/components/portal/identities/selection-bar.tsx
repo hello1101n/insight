@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
-import { PersonLine } from "@/components/portal/identities/person-suggestion";
+import { PersonLine } from "@/components/portal/person-cell";
 import { Button } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";

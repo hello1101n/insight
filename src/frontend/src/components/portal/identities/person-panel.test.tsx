@@ -23,7 +23,7 @@ vi.mock("@/queries/identity-resolution", () => ({
 vi.mock("@/components/portal/identities/admin-role-control", () => ({
   AdminRoleControl: ({ personId }: { personId: string }) => <span>admin control {personId}</span>,
 }));
-vi.mock("@/components/portal/account-picker", () => ({
+vi.mock("@/components/portal/identities/account-picker", () => ({
   AccountPicker: ({
     excludeKeys,
     onPick,

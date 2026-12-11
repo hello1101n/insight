@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonFace } from "@/components/portal/identities/person-suggestion";
+import { PersonFace } from "@/components/portal/person-cell";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
@@ -98,7 +98,7 @@ export function PersonPicker({
                   size="sm"
                   render={<button type="button" onClick={() => onPick(person)} />}
                 >
-                  <PersonFace person={person} />
+                  <PersonFace person={person} insideButton />
                 </Item>
               </li>
             ))}

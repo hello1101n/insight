@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonAccountEntry, PersonSummary } from "@/api/identity-client";
-import { AccountPicker } from "@/components/portal/account-picker";
+import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import {

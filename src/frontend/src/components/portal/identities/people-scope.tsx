@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
-import { PersonFace } from "@/components/portal/identities/person-suggestion";
+import { PersonFace } from "@/components/portal/person-cell";
 import { PickList, type PickListHandle } from "@/components/portal/identities/pick-list";
 import { SplitView } from "@/components/portal/identities/split-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
@@ -123,7 +123,7 @@ export function PeopleScope({ query }: { query: string }) {
               if (wide) focusFirstAction(panel.current);
               else select(key);
             }}
-            renderRow={(person) => <PersonFace person={person} />}
+            renderRow={(person) => <PersonFace person={person} insideButton />}
             next={{
               hasNext: roster.hasNextPage,
               loading: roster.isFetchingNextPage,

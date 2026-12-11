@@ -6,11 +6,16 @@ import {
   Avatar,
   AvatarFallback,
   Badge,
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@gears-frontx/ui-kit";
-import { personDisplayName } from "@/lib/identities/person-display";
+import { personDisplayName, personName } from "@/lib/identities/person-display";
 import { getInitials } from "@/lib/insight/get-initials";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +74,13 @@ export function PersonCell({
   );
 }
 
-export function PersonMarks({ person }: { person: PersonSummary }) {
+export function PersonMarks({
+  person,
+  insideButton = false,
+}: {
+  person: PersonSummary;
+  insideButton?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <>
@@ -80,7 +91,7 @@ export function PersonMarks({ person }: { person: PersonSummary }) {
               <Badge
                 variant="outline"
                 className="cursor-help"
-                tabIndex={0}
+                tabIndex={insideButton ? undefined : 0}
               />
             }
           >
@@ -97,5 +108,48 @@ export function PersonMarks({ person }: { person: PersonSummary }) {
         </Badge>
       ) : null}
     </>
+  );
+}
+
+export function PersonFace({
+  person,
+  note,
+  insideButton = false,
+}: {
+  person: PersonSummary;
+  note?: string;
+  insideButton?: boolean;
+}) {
+  const { t } = useTranslation();
+  const name = personName(person);
+  const detail = [person.job_title, person.email]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value) && value !== name)
+    .join(" · ");
+
+  return (
+    <>
+      <ItemMedia aria-hidden>
+        <Avatar size="sm">
+          <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
+        </Avatar>
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>
+          {name ?? t("identities.person.unnamed")}
+          <PersonMarks person={person} insideButton={insideButton} />
+          {note ? <Badge variant="outline">{note}</Badge> : null}
+        </ItemTitle>
+        {detail ? <ItemDescription lineClamp={1}>{detail}</ItemDescription> : null}
+      </ItemContent>
+    </>
+  );
+}
+
+export function PersonLine({ person }: { person: PersonSummary }) {
+  return (
+    <Item size="sm">
+      <PersonFace person={person} />
+    </Item>
   );
 }

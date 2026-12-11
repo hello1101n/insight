@@ -8,7 +8,8 @@ import {
   SectionLabel,
   SeparateMenu,
 } from "@/components/portal/identities/panel-parts";
-import { PersonLine, PersonSuggestion } from "@/components/portal/identities/person-suggestion";
+import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
+import { PersonLine } from "@/components/portal/person-cell";
 import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
