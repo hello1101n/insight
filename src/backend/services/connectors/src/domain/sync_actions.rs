@@ -64,6 +64,7 @@ pub(crate) async fn start(
     instance: &Instance,
     request_id: Uuid,
 ) -> Result<Receipt, Error> {
+    connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let _slot = state
         .schedule_slots
         .try_acquire()
@@ -90,7 +91,6 @@ async fn submit(
         return receipt_for(&existing, instance, &label);
     }
 
-    connector_schedules::require_configured(&state.ch, tenant, instance).await?;
     let cron_name = instance.workflow_name(&label)?;
     let cron = state
         .cluster
@@ -365,6 +365,48 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("missing labels"))?;
         assert_eq!(labels[INSTANCE_LABEL], "example-main-sync");
         assert_eq!(labels[CONTROLLER], "example-controller");
+        Ok(())
+    }
+
+    #[derive(Debug, serde::Serialize, clickhouse::Row)]
+    struct Configured {
+        connector: String,
+    }
+
+    #[tokio::test]
+    async fn a_caller_whose_tenant_lacks_the_instance_is_refused_before_it_takes_a_sync_slot()
+    -> anyhow::Result<()> {
+        let warehouse = clickhouse::test::Mock::new();
+        warehouse.add(clickhouse::test::handlers::provide(Vec::<Configured>::new()));
+        let state = AppState {
+            db: sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::MySql).into_connection(),
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            identity: crate::infra::identity::IdentityClient::new("")?,
+            cluster: crate::infra::cluster::Cluster::disabled(),
+            schedule_slots: tokio::sync::Semaphore::new(0),
+            ingestion_read_slots: tokio::sync::Semaphore::new(1),
+        };
+        let instance = Instance::parse("example", "main")?;
+
+        let result = start(
+            &state,
+            crate::infra::cluster_stub::TENANT,
+            &instance,
+            Uuid::now_v7(),
+        )
+        .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Schedule(connector_schedules::Error::NotFound { .. }))
+            ),
+            "a caller outside the tenant of the instance must be refused for the instance, \
+             not for full sync slots: {result:?}"
+        );
         Ok(())
     }
 

@@ -548,9 +548,10 @@ service finds the CronWorkflow and the run in the tenant of the caller's session
 addresses one connector and source.
 
 `POST /v1/connectors/{connector}/{source_id}/syncs` takes a UUID in `Idempotency-Key`. A retry
-returns the same Workflow's sync ID while the Workflow exists. The service takes the instance lock
-used by schedule edits and reconcile, verifies the configured instance and CronWorkflow, and
-rejects a paused schedule or an active run. It submits a namespaced `ingestion-pipeline` Workflow
+returns the same Workflow's sync ID while the Workflow exists. The service first verifies that the
+caller's tenant has the configured instance. Then it takes a sync slot and the instance lock used
+by schedule edits and reconcile, verifies the CronWorkflow, and rejects a paused schedule or an
+active run. It submits a namespaced `ingestion-pipeline` Workflow
 with the instance parameters and the same connection mutex as a scheduled run. The pipeline can
 coalesce a scheduled run after a qualifying manual run succeeds.
 
