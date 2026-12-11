@@ -36,14 +36,18 @@ impl MigrationTrait for Migration {
 
 pub(crate) async fn claim_unowned(db: &DatabaseConnection, tenant: Uuid) -> Result<(), DbErr> {
     for table in ["connector_schedules", "connector_suspensions"] {
-        let sql = format!(
-            "UPDATE {table} SET insight_tenant_id = ? WHERE insight_tenant_id = UNHEX(REPEAT('00', 16))"
+        let claim = format!(
+            "UPDATE {table} SET insight_tenant_id = ?
+             WHERE insight_tenant_id = UNHEX(REPEAT('00', 16))
+               AND (connector, source_id) NOT IN (
+                 SELECT connector, source_id FROM {table} WHERE insight_tenant_id = ?
+               )"
         );
         let claimed = db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::MySql,
-                &sql,
-                [tenant.into()],
+                &claim,
+                [tenant.into(), tenant.into()],
             ))
             .await?
             .rows_affected();
@@ -55,8 +59,29 @@ pub(crate) async fn claim_unowned(db: &DatabaseConnection, tenant: Uuid) -> Resu
                 "Rows without a tenant moved to the install tenant."
             );
         }
+
+        let left = unowned(db, table).await?;
+        if left > 0 {
+            tracing::warn!(
+                table,
+                rows = left,
+                %tenant,
+                "Rows without a tenant stay on the nil tenant. The install tenant holds rows with the same connector and source id."
+            );
+        }
     }
     Ok(())
+}
+
+async fn unowned(db: &DatabaseConnection, table: &str) -> Result<i64, DbErr> {
+    let count = format!(
+        "SELECT COUNT(*) AS n FROM {table} WHERE insight_tenant_id = UNHEX(REPEAT('00', 16))"
+    );
+    let row = db
+        .query_one_raw(Statement::from_string(DbBackend::MySql, count))
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound(format!("no row count for {table}")))?;
+    row.try_get("", "n")
 }
 
 #[cfg(test)]
