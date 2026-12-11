@@ -193,3 +193,6 @@ fn read_error(error: clickhouse::error::Error) -> CanonicalError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_tests;
