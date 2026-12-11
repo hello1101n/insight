@@ -19,7 +19,7 @@ vi.mock("@/queries/identity-me", () => ({
 }));
 
 vi.mock("@/components/portal/identities/workbench", () => ({
-  Workbench: () => <div data-testid="identities-view" />,
+  Workbench: () => <div data-testid="identities-workbench" />,
 }));
 
 vi.mock("@/components/portal/api-tokens-view", () => ({
@@ -136,7 +136,7 @@ describe("identities gate", () => {
     gate({ isAdmin: true });
     render(<ManageView item="identities" />);
 
-    expect(screen.getByTestId("identities-view")).toBeInTheDocument();
+    expect(screen.getByTestId("identities-workbench")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -145,7 +145,7 @@ describe("identities gate", () => {
     gate({ isError: true, retry });
     render(<ManageView item="identities" />);
 
-    expect(screen.queryByTestId("identities-view")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("identities-workbench")).not.toBeInTheDocument();
     expect(screen.queryByText(/admin surface/i)).not.toBeInTheDocument();
     expect(screen.getByText(/could not verify/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /retry/i }));

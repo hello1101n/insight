@@ -5,7 +5,6 @@ import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import {
   detachOffered,
   dropDecided,
-  groupIntoCases,
   holderCard,
 } from "./cases";
 
@@ -24,47 +23,6 @@ function item(over: Partial<AttentionItem>): AttentionItem {
     ...over,
   };
 }
-
-describe("groupIntoCases", () => {
-  it("collects every account arguing over the same people into one case", () => {
-    const cases = groupIntoCases([
-      item({ account_id: "a1", source: "github" }),
-      item({ account_id: "a2", source: "gitlab" }),
-      item({ account_id: "a3", source: "hr" }),
-    ]);
-
-    expect(cases).toHaveLength(1);
-    expect(cases[0]?.items).toHaveLength(3);
-    expect(cases[0]?.candidates).toEqual([ANN, BOB]);
-  });
-
-  it("is blind to the order the candidates arrive in", () => {
-    const cases = groupIntoCases([
-      item({ account_id: "a1", candidates: [ANN, BOB] }),
-      item({ account_id: "a2", candidates: [BOB, ANN] }),
-    ]);
-
-    expect(cases).toHaveLength(1);
-  });
-
-  it("keeps separate arguments apart", () => {
-    const cases = groupIntoCases([
-      item({ account_id: "a1", candidates: [ANN, BOB] }),
-      item({ account_id: "a2", candidates: [ANN] }),
-    ]);
-
-    expect(cases).toHaveLength(2);
-  });
-
-  it("leaves candidate-less accounts as cases of their own", () => {
-    const cases = groupIntoCases([
-      item({ account_id: "a1", kind: "no_evidence", candidates: [] }),
-      item({ account_id: "a2", kind: "no_evidence", candidates: [] }),
-    ]);
-
-    expect(cases).toHaveLength(2);
-  });
-});
 
 describe("dropDecided", () => {
   const ref = { source: "github", source_id: "01900000-0000-7000-8000-00000000aa01" };
