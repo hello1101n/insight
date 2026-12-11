@@ -247,7 +247,6 @@ SCORING_OPERATIONS: Final[tuple[Operation, ...]] = (
     _v("GET", "/v1/scoring/config"),
     _v("PUT", "/v1/scoring/config"),
     _v("POST", "/v1/scoring/runs"),
-    _v("GET", "/v1/scoring/records"),
 )
 
 ALL_OPERATIONS: Final[tuple[Operation, ...]] = (
