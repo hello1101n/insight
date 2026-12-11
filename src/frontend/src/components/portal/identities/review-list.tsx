@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -60,6 +60,7 @@ export function ReviewList({
 }) {
   const { t } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
+  const [spoken, setSpoken] = useState("");
   const entries = useMemo<Entry[]>(
     () =>
       sections.flatMap((section) => [
@@ -94,7 +95,13 @@ export function ReviewList({
     selectOnArrow,
     onSelect,
     onOpen,
-    onSpace: (key) => onCheck([key], !checked.has(key)),
+    onSpace: (key) => {
+      const on = !checked.has(key);
+      const entry = entries.find((each) => entryKey(each) === key);
+      const label = entry?.kind === "row" ? entry.row.label : key;
+      onCheck([key], on);
+      setSpoken(t(on ? "identities.review.ticked_row" : "identities.review.unticked_row", { label }));
+    },
   });
 
   return (
@@ -104,6 +111,9 @@ export function ReviewList({
       aria-label={t("identities.review.list")}
       className="min-h-0 flex-1 overflow-y-auto"
     >
+      <p role="status" className="sr-only">
+        {spoken}
+      </p>
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((item) => {
           const entry = entries[item.index];
@@ -205,7 +215,12 @@ function RowLine({
         }
       >
         <ItemContent>
-          <ItemTitle>{row.label}</ItemTitle>
+          <ItemTitle>
+            {row.label}
+            {checked ? (
+              <span className="sr-only">{`, ${t("identities.review.ticked")}`}</span>
+            ) : null}
+          </ItemTitle>
           <ItemDescription lineClamp="none" className="truncate">
             {detail}
           </ItemDescription>

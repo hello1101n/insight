@@ -194,6 +194,21 @@ describe("ReviewList", () => {
     expect(row(/bo@example\.com/)).toHaveAttribute("tabindex", "-1");
   });
 
+  it("says on the focused row whether it is selected, and says when Space changes it", async () => {
+    renderList({ checked: new Set([KEYS[0] ?? ""]) });
+
+    expect(row(/bo@example\.com/)).toHaveAccessibleName(/bo@example\.com, selected/);
+    expect(row(/ann@example\.com/)).not.toHaveAccessibleName(/selected/);
+
+    row(/bo@example\.com/).focus();
+    await userEvent.keyboard(" ");
+    expect(screen.getByRole("status")).toHaveTextContent("bo@example.com not selected");
+
+    row(/ann@example\.com/).focus();
+    await userEvent.keyboard(" ");
+    expect(screen.getByRole("status")).toHaveTextContent("ann@example.com selected");
+  });
+
   it("opens a row once while Enter is held", async () => {
     const { onOpen } = renderList();
 
