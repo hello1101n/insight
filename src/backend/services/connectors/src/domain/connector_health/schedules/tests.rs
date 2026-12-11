@@ -45,7 +45,7 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
         let mut response = response();
         response.connectors[0].configured = false;
 
-        enrich(&db, &stub.cluster, &mut response).await?;
+        enrich(&db, &stub.cluster, "tenant01", &mut response).await?;
 
         let wire = serde_json::to_value(response)?;
         assert!(
@@ -71,7 +71,7 @@ async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request(
         ])
         .into_connection();
     let mut first = response();
-    enrich(&db, &stub.cluster, &mut first).await?;
+    enrich(&db, &stub.cluster, "tenant01", &mut first).await?;
     assert_eq!(
         first.connectors[0]
             .schedule_request
@@ -92,7 +92,7 @@ async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request(
     manual["spec"]["schedules"] = json!(["0 9 * * *"]);
     stub.replace(manual, Scenario::Accept).await;
     let mut second = response();
-    enrich(&db, &stub.cluster, &mut second).await?;
+    enrich(&db, &stub.cluster, "tenant01", &mut second).await?;
     assert_eq!(
         second.connectors[0]
             .schedule_request
@@ -200,14 +200,14 @@ async fn unreadable_cluster_or_database_is_reported_without_a_guessed_status() -
         .append_query_results([Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new()])
         .into_connection();
     assert!(matches!(
-        enrich(&db, &Cluster::disabled(), &mut response()).await,
+        enrich(&db, &Cluster::disabled(), "tenant01", &mut response()).await,
         Err(Error::Cluster(_))
     ));
     let db = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_errors([DbErr::Custom("synthetic failure".to_owned())])
         .into_connection();
     assert!(matches!(
-        enrich(&db, &Cluster::disabled(), &mut response()).await,
+        enrich(&db, &Cluster::disabled(), "tenant01", &mut response()).await,
         Err(Error::Database(_))
     ));
     Ok(())
@@ -244,7 +244,7 @@ async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
                 Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
             ])
             .into_connection();
-        enrich(&db, &stub.cluster, &mut rows).await?;
+        enrich(&db, &stub.cluster, "tenant01", &mut rows).await?;
         let bad = rows.connectors[0]
             .schedule_request
             .as_ref()

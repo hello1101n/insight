@@ -187,10 +187,8 @@ impl AppliedSchedule {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ConnectorHealth {
     pub connector: String,
-    /// Tenant of the installation this row is. Absent together with
-    /// `source_id` on history recorded before the ledger carried the identity
-    /// that no single instance could be shown to own — unattributed, which is a
-    /// different answer from attributed to something named "".
+    /// Tenant of the installation this row is. The summary holds only the
+    /// rows of the caller's tenant.
     pub tenant_id: Option<String>,
     /// The installation's own id within that tenant. Absent with `tenant_id`.
     pub source_id: Option<String>,
@@ -230,12 +228,10 @@ impl toolkit::api::api_dto::ResponseApiDto for ConnectorHealthResponse {}
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SyncHistoryResponse {
     pub connector: String,
-    /// Tenant of the installation the window was narrowed to, echoed back.
-    /// Absent where the caller asked for the connector rather than one
-    /// installation of it, in which case the window spans every instance under
-    /// that name.
-    pub tenant_id: Option<String>,
-    /// The installation's own id within that tenant. Absent with `tenant_id`.
+    /// The caller's tenant. The window holds only the syncs of this tenant.
+    pub tenant_id: String,
+    /// The installation the window was narrowed to, echoed back. Absent when
+    /// the window spans every instance of the connector in the tenant.
     pub source_id: Option<String>,
     /// A bounded window, newest first — not the full retained history.
     pub syncs: Vec<SyncFact>,
@@ -265,7 +261,7 @@ impl ConnectorHealthResponse {
 impl SyncHistoryResponse {
     pub(crate) fn build(
         connector: String,
-        tenant_id: Option<String>,
+        tenant_id: String,
         source_id: Option<String>,
         syncs: Vec<LastSync>,
         window: u32,
