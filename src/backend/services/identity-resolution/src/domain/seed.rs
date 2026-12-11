@@ -795,6 +795,9 @@ pub fn assignments_to_rows(
     for assignment in assignments {
         for profile in &assignment.profiles {
             let reason = reason_for(assignment, profile, known);
+            let keeps_its_person = known
+                .get(&profile.account)
+                .is_some_and(|binding| binding.person_id == assignment.person_id);
             for obs in &profile.observations {
                 let (value_id, value_full_text, value) = route_value(&obs.value_type, &obs.value);
                 if value_id.is_none() && value_full_text.is_none() && value.is_none() {
@@ -808,6 +811,11 @@ pub fn assignments_to_rows(
                     &obs.value_type,
                     obs.synced_at,
                 );
+                // INVARIANT: a skipped `id` row still claims its slot. Otherwise a new account of
+                // the person can take the instant of the stored row, and INSERT IGNORE drops it.
+                if keeps_its_person && obs.value_type == BINDING_VALUE_TYPE {
+                    continue;
+                }
 
                 rows.push(SeedObservationRow {
                     value_type: obs.value_type.clone(),
@@ -1322,6 +1330,38 @@ mod tests {
         );
         assert_eq!(rows[0].created_at, t, "the first row keeps its own instant");
         assert_eq!(rows[1].created_at, t + TimeDelta::microseconds(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_account_never_takes_the_instant_of_the_id_row_a_kept_account_holds()
+    -> anyhow::Result<()> {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let mut kept = prof("bamboohr", "1", Some("anna@example.com"), false);
+        let mut joining = prof("bamboohr", "2", Some("anna@example.com"), false);
+        kept.observations = vec![input("bamboohr", "1", "id", "1", false, t)];
+        joining.observations = vec![input("bamboohr", "2", "id", "2", false, t)];
+        let known = HashMap::from([(kept.account.clone(), seed_bound(7))]);
+
+        let rows = assignments_to_rows(
+            &[PersonAssignment {
+                person_id: Uuid::from_u128(7),
+                kind: AssignmentKind::ReusedKnown,
+                profiles: vec![kept, joining],
+            }],
+            Uuid::nil(),
+            &known,
+        );
+
+        let written: Vec<(Option<&str>, DateTime)> = rows
+            .iter()
+            .map(|row| (row.value_id.as_deref(), row.created_at))
+            .collect();
+        assert_eq!(
+            written,
+            vec![(Some("2"), t + TimeDelta::microseconds(1))],
+            "the stored row of the kept account holds the first instant"
+        );
         Ok(())
     }
 
@@ -1969,9 +2009,18 @@ mod tests {
         };
         let mut known = HashMap::new();
         known.insert(account.clone(), roster_bound(0x5A_11));
+        let mut renamed = rostered("bamboohr", "e-1", false);
+        renamed.observations.push(input(
+            "bamboohr",
+            "e-1",
+            "display_name",
+            "Sam Example",
+            false,
+            epoch(),
+        ));
 
         let out = resolve_assignments(
-            group_by_email(vec![rostered("bamboohr", "e-1", false)]),
+            group_by_email(vec![renamed]),
             &known,
             &HashMap::new(),
             RosterEmployeeIds::default(),
@@ -1995,39 +2044,57 @@ mod tests {
     }
 
     #[test]
-    fn an_operators_decision_is_never_re_stamped_as_unconfirmed() {
-        let account = SourceAccountKey {
-            source_type: "bamboohr".to_owned(),
-            source_id: Uuid::from_u128(1),
-            account_id: "e-1".to_owned(),
-        };
-        let mut known = HashMap::new();
-        known.insert(
-            account.clone(),
-            KnownBinding {
-                person_id: Uuid::from_u128(0x5A_11),
-                author: Author::Operator(Uuid::from_u128(0xAD_1119)),
-                provenance: Provenance::RosterMint,
-            },
-        );
+    fn the_seed_writes_an_id_row_only_for_an_account_it_gives_a_person() -> anyhow::Result<()> {
+        const PERSON: u128 = 0x5A_11;
+        let changed: DateTime = "2026-02-01T00:00:00".parse()?;
+        let mut account = prof("bamboohr", "e-1", Some("sam@example.com"), false);
+        account.observations = vec![
+            input("bamboohr", "e-1", BINDING_VALUE_TYPE, "e-1", false, changed),
+            input("bamboohr", "e-1", "display_name", "Sam", false, changed),
+        ];
+        let claims = HashMap::from([(
+            casefold_email("sam@example.com"),
+            AddressClaim::Person(Uuid::from_u128(PERSON)),
+        )]);
 
-        let out = resolve_assignments(
-            group_by_email(vec![rostered("bamboohr", "e-1", false)]),
-            &known,
-            &HashMap::new(),
-            RosterEmployeeIds::default(),
-            RosterSource::parse("bamboohr").as_ref(),
-            counter(),
-        );
-        let rows = assignments_to_rows(&out.assignments, Uuid::nil(), &known);
+        for (case, binding, writes_id) in [
+            (
+                "an admin-bound account",
+                Some(operator_bound(PERSON)),
+                false,
+            ),
+            ("a roster-minted account", Some(roster_bound(PERSON)), false),
+            (
+                "an ordinarily bound account",
+                Some(seed_bound(PERSON)),
+                false,
+            ),
+            ("an account the run links", None, true),
+        ] {
+            let known: HashMap<_, _> = binding
+                .map(|binding| (account.account.clone(), binding))
+                .into_iter()
+                .collect();
 
-        for row in &rows {
-            assert_eq!(
-                row.reason.as_deref(),
-                Some(""),
-                "an operator has decided; nothing is owed a second look"
+            let out = resolve_without_roster(
+                group_by_email(vec![account.clone()]),
+                &known,
+                &claims,
+                counter(),
             );
+            let rows = assignments_to_rows(&out.assignments, Uuid::nil(), &known);
+
+            let written: Vec<(&str, Uuid)> = rows
+                .iter()
+                .map(|row| (row.value_type.as_str(), row.person_id))
+                .collect();
+            let mut expected = vec![("display_name", Uuid::from_u128(PERSON))];
+            if writes_id {
+                expected.insert(0, (BINDING_VALUE_TYPE, Uuid::from_u128(PERSON)));
+            }
+            assert_eq!(written, expected, "wrong rows for: {case}");
         }
+        Ok(())
     }
 
     #[test]

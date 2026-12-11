@@ -294,17 +294,11 @@ mod tests {
 
     impl FakeStore {
         fn person_of(&self, account_id: &str) -> anyhow::Result<Option<Uuid>> {
-            let applied = self
-                .applied
-                .lock()
-                .map_err(|_| anyhow::anyhow!("applied rows poisoned"))?;
-            Ok(applied
-                .iter()
-                .find(|row| {
-                    row.value_type == BINDING_VALUE_TYPE
-                        && row.value_id.as_deref() == Some(account_id)
-                })
-                .map(|row| row.person_id))
+            Ok(self
+                .bindings()?
+                .into_iter()
+                .find(|(account, _)| account.account_id == account_id)
+                .map(|(_, binding)| binding.person_id))
         }
 
         fn applied_rows(&self) -> anyhow::Result<Vec<SeedObservationRow>> {
@@ -315,8 +309,9 @@ mod tests {
                 .clone())
         }
 
+        // INVARIANT: an applied `id` row is newer than every known binding, so it wins.
         fn bindings(&self) -> anyhow::Result<HashMap<SourceAccountKey, KnownBinding>> {
-            Ok(self
+            let applied = self
                 .applied_rows()?
                 .into_iter()
                 .filter(|row| row.value_type == BINDING_VALUE_TYPE)
@@ -332,8 +327,8 @@ mod tests {
                         provenance: Provenance::of_reason(row.reason.as_deref()),
                     };
                     Some((account, binding))
-                })
-                .collect())
+                });
+            Ok(self.known.clone().into_iter().chain(applied).collect())
         }
 
         fn row_keys(&self) -> anyhow::Result<HashSet<RowKey>> {
@@ -741,6 +736,40 @@ mod tests {
             .collect();
         assert_eq!(new_keys, Vec::new(), "the second run wrote new rows");
         assert_eq!(second.bindings()?, first.bindings()?, "an account moved");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_admin_stays_the_author_of_a_binding_after_the_source_changes_the_account()
+    -> anyhow::Result<()> {
+        let changed: DateTime = "2026-02-01T00:00:00".parse()?;
+        let mut rows = carrying("directory", "U1", &["ann@example.com"], changed);
+        rows.push(input("directory", "U1", "display_name", "Ann", changed));
+        let decision = KnownBinding {
+            person_id: ANN,
+            author: Author::Operator(Uuid::from_u128(0xAD)),
+            provenance: Provenance::Resolved,
+        };
+        let store = FakeStore {
+            known: HashMap::from([(key("directory", "U1"), decision)]),
+            ..FakeStore::default()
+        };
+        let ctx = job_ctx(Uuid::from_u128(9))?;
+
+        seed_from_rows(
+            rows,
+            &store,
+            &ctx,
+            Author::System.wire_id(),
+            None,
+            counter(),
+        )
+        .await?;
+
+        assert_eq!(
+            store.bindings()?.get(&key("directory", "U1")),
+            Some(&decision)
+        );
         Ok(())
     }
 
