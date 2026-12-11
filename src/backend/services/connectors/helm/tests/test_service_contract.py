@@ -171,9 +171,9 @@ def test_umbrella_uses_existing_password_secrets_for_both_workloads(connectors_u
         }
         assert "database_url" not in env
         assert "envFrom" not in container or all("secretRef" not in item for item in container["envFrom"])
+        assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
         if kind == "Deployment":
             assert env["reconcile_workflow_name"]["value"] == "contract-test-reconcile-loop"
-            assert env["tenant_id"]["value"] == "11111111-2222-4333-8444-555555555555"
             assert env["clickhouse_url"]["value"] == "https://warehouse.example.test:8124"
             assert env["clickhouse_user"]["value"] == "insight_connectors"
             assert env["clickhouse_password"]["valueFrom"]["secretKeyRef"] == {
@@ -272,15 +272,12 @@ def test_cluster_integration_requires_a_tenant_only_when_enabled(enabled: bool, 
     configmap = next(doc for doc in documents if doc["kind"] == "ConfigMap")
     config = yaml.safe_load(configmap["data"]["insight.yaml"])["gears"]["connectors"]["config"]
     assert config["cluster"]["enabled"] is enabled
-    container = workload(documents, "Deployment")["spec"]["template"]["spec"]["containers"][0]
-    env = {entry["name"]: entry for entry in container["env"]}
+    migrate = next(doc for doc in documents if doc["metadata"]["name"] == "contract-test-connectors-migrate")
     tenant_env = "APP__gears__connectors__config__tenant_id"
-    if enabled:
-        assert config["tenant_id"] == tenant
-        assert env[tenant_env]["value"] == tenant
-    else:
-        assert "tenant_id" not in config
-        assert tenant_env not in env
+    assert config.get("tenant_id") == (tenant if enabled else None)
+    for job in [workload(documents, "Deployment"), migrate]:
+        env = {entry["name"]: entry for entry in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env.get(tenant_env, {}).get("value") == (tenant if enabled else None), job["kind"]
     for kind in ["Role", "RoleBinding"]:
         roles = [doc for doc in documents if doc["kind"] == kind]
         assert len(roles) == int(enabled)

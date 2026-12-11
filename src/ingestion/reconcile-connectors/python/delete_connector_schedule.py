@@ -6,7 +6,7 @@ import sys
 from collections.abc import Mapping
 
 from read_connector_schedules import ScheduleReadError
-from schedule_database import connect
+from schedule_database import connect, install_tenant
 from schedule_lock import LOCK_TIMEOUT_SECS, instance_lock
 
 
@@ -19,7 +19,8 @@ def run(env: Mapping[str, str], connector: str, source_id: str) -> None:
         connection.cursor() as cursor,
     ):
         cursor.execute(
-            "DELETE FROM connector_schedules WHERE connector = %s AND source_id = %s", (connector, source_id)
+            "DELETE FROM connector_schedules WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s",
+            (install_tenant(env), connector, source_id),
         )
 
 
