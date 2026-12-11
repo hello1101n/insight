@@ -92,6 +92,32 @@ describe("reviewRows", () => {
     expect(rows.map((row) => row.reason)).toEqual([reason]);
   });
 
+  it.each([
+    ["contested", "binding_conflict", "shared_email"],
+    ["binding_conflict", "provisioned_at_login", "email_on_another_person"],
+    ["provisioned_at_login", "binding_conflict", "email_on_another_person"],
+  ])(
+    "counts an account the list names as %s and %s once, under its higher reason",
+    (first, second, reason) => {
+      const rows = reviewRows([
+        item({ kind: first, email: "x@example.com", candidates: [ANN] }),
+        item({ kind: "no_source_id", account_id: "acct-2", email: "x@example.com" }),
+        item({ kind: second, email: "x@example.com", candidates: [BOB] }),
+      ]);
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.reason).toBe(reason);
+      expect(rows[0]?.accounts.map((account) => account.account_id)).toEqual([
+        "acct-1",
+        "acct-2",
+      ]);
+      expect(rows[0]?.people.map(({ person }) => person.display_name).sort()).toEqual([
+        "Ann Lee",
+        "Bob Park",
+      ]);
+    },
+  );
+
   it("suggests every distinct person once, the person who has the accounts first", () => {
     const [row] = reviewRows([
       item({ account_id: "a1", email: "x@example.com", candidates: [ANN, BOB] }),

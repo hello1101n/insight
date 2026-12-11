@@ -78,6 +78,25 @@ function reviewReason(kind: string): ReviewReason {
   return REASON_OF_KIND.get(kind) ?? "other";
 }
 
+function priority(item: AttentionItem): number {
+  return REVIEW_REASONS_BY_PRIORITY.indexOf(reviewReason(item.kind));
+}
+
+function oneItemPerAccount(items: readonly AttentionItem[]): AttentionItem[] {
+  const byAccount = new Map<string, AttentionItem>();
+  for (const item of items) {
+    const key = accountKey(item);
+    const seen = byAccount.get(key);
+    if (!seen) {
+      byAccount.set(key, item);
+      continue;
+    }
+    const [kept, other] = priority(item) < priority(seen) ? [item, seen] : [seen, item];
+    byAccount.set(key, { ...kept, candidates: [...kept.candidates, ...other.candidates] });
+  }
+  return [...byAccount.values()];
+}
+
 function rowKey(item: AttentionItem): string {
   const email = item.email?.trim().toLowerCase();
   return email ? `email:${email}` : `account:${accountKey(item)}`;
@@ -109,7 +128,7 @@ function suggestedPeople(accounts: readonly AttentionItem[]): SuggestedPerson[] 
 
 export function reviewRows(items: readonly AttentionItem[]): ReviewRow[] {
   const grouped = new Map<string, AttentionItem[]>();
-  for (const item of items) {
+  for (const item of oneItemPerAccount(items)) {
     const key = rowKey(item);
     const accounts = grouped.get(key);
     if (accounts) accounts.push(item);
