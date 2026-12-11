@@ -263,7 +263,7 @@ Each read loads only the rows that it uses:
 | Read | Rows | Index |
 |------|------|-------|
 | The list view, a run, a role delete | The open rows | `scoring_person_role_open (valid_to)` |
-| The profile view, the metric records | The open rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
+| The profile view | The open rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
 | `list_person_roles`, a role change of one person | All rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
 
 The previous score and the peers of the comparison window use the open rows.
