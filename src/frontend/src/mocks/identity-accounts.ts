@@ -46,6 +46,10 @@ function emailHolder(email: string | null): PersonSummary | null {
   return [...state.people.values()].find((person) => person.email?.toLowerCase() === needle) ?? null;
 }
 
+export function mockPeople(): PersonSummary[] {
+  return [...state.people.values()];
+}
+
 export function attention(sources: readonly string[], kinds: readonly string[]): AttentionItem[] {
   return state.accounts
     .filter((each) => each.review !== null)
@@ -208,6 +212,7 @@ export function merge(sourcePersonId: string, targetPersonId: string): Correctio
       ...new Set(each.candidates.map((id) => (id === sourcePersonId ? targetPersonId : id))),
     ];
   }
+  state.people.delete(sourcePersonId);
   return answer(
     moved.map((each) => ({
       source: each.source,

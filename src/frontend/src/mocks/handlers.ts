@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { AppliedSchedule } from "@/api/connector-health-client";
 import { CONNECTORS_BASE } from "@/api/connectors-client";
 import { FEEDBACK_MESSAGE_MAX } from "@/api/feedback-client";
+import type { PersonSummary } from "@/api/identity-client";
 import type { MetricDrilldownRequest } from "@/api/metric-drilldown-client";
 import type { MetricResultsRequest } from "@/api/metric-results-client";
 import { isPersonId } from "@/lib/metrics/entity";
@@ -21,32 +22,46 @@ import {
 } from "./metric-drilldown-factory";
 import { buildMetricResultsResponse } from "./metric-results-factory";
 import { buildIngestionIntensity } from "./ingestion-factory";
+import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
 import { pageOf } from "./paging";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
 
-function peopleItem(person: (typeof PEOPLE)[number]) {
-  const [firstName, ...lastName] = person.name.split(" ");
+function peopleItem(person: PersonSummary) {
+  const rostered = PEOPLE.find((p) => p.person_id === person.person_id);
+  const name = person.display_name ?? "";
+  const [firstName, ...lastName] = name.split(" ");
+  const attributes = {
+    department: rostered?.department,
+    division: rostered?.department,
+    job_title: person.job_title ?? undefined,
+    status: "Active",
+  };
   return {
     person_id: person.person_id,
-    display_name: person.name,
-    first_name: firstName ?? null,
+    display_name: person.display_name ?? null,
+    first_name: firstName || null,
     last_name: lastName.join(" ") || null,
     username: null,
-    email: person.email,
-    attributes: {
-      department: person.department,
-      division: person.department,
-      job_title: person.role,
-      status: "Active",
-    },
-    manager_person_id: person.supervisor_person_id,
+    email: person.email ?? null,
+    attributes: Object.fromEntries(
+      Object.entries(attributes).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined
+      )
+    ),
+    manager_person_id: rostered?.supervisor_person_id ?? null,
     manager_name:
-      PEOPLE.find((p) => p.person_id === person.supervisor_person_id)?.name ??
-      null,
+      PEOPLE.find((p) => p.person_id === rostered?.supervisor_person_id)
+        ?.name ?? null,
   };
+}
+
+function personText(person: PersonSummary): string[] {
+  return [person.display_name, person.email, person.job_title].flatMap(
+    (value) => (value ? [value.toLowerCase()] : [])
+  );
 }
 
 const MOCK_SESSION = {
@@ -218,23 +233,15 @@ export const handlers = [
     const params = new URL(request.url).searchParams;
     const q = params.get("q")?.trim() ?? "";
     const terms = q ? q.toLowerCase().split(/\s+/) : [];
-    const items = PEOPLE.filter((p) =>
-      terms.every((term) =>
-        isPersonId(term)
-          ? p.person_id.toLowerCase() === term
-          : [p.name, p.email, p.role].some((v) =>
-              v.toLowerCase().includes(term)
-            )
+    const items = mockPeople()
+      .filter((person) =>
+        terms.every((term) =>
+          isPersonId(term)
+            ? person.person_id.toLowerCase() === term
+            : personText(person).some((value) => value.includes(term))
+        )
       )
-    )
-      .map((p) => ({
-        person_id: p.person_id,
-        email: p.email,
-        username: null,
-        display_name: p.name,
-        job_title: p.role,
-        status: "active",
-      }))
+      .map((person) => ({ username: null, status: "active", ...person }))
       .sort((left, right) =>
         (left.display_name ?? "").localeCompare(right.display_name ?? "")
       );
@@ -264,22 +271,26 @@ export const handlers = [
     const params = new URL(request.url).searchParams;
     const q = params.get("q")?.trim().toLowerCase() ?? "";
     const terms = q ? q.split(/\s+/) : [];
-    const items = PEOPLE.filter((person) =>
-      terms.every((term) =>
-        [person.name, person.email, person.role, person.department].some(
-          (value) => value.toLowerCase().includes(term)
+    const items = mockPeople()
+      .map(peopleItem)
+      .filter((person) =>
+        terms.every((term) =>
+          [
+            person.display_name,
+            person.email,
+            person.attributes.job_title,
+            person.attributes.department,
+          ].some((value) => value?.toLowerCase().includes(term))
         )
       )
-    )
-      .map(peopleItem)
       .sort((left, right) =>
-        left.display_name.localeCompare(right.display_name)
+        (left.display_name ?? "").localeCompare(right.display_name ?? "")
       );
     return HttpResponse.json(pageOf(items, params, q));
   }),
   http.get("/api/identity/v1/people/:personId", ({ params }) => {
     const personId = String(params.personId).toLowerCase();
-    const person = PEOPLE.find(
+    const person = mockPeople().find(
       (candidate) => candidate.person_id.toLowerCase() === personId
     );
     return person

@@ -202,6 +202,18 @@ export function initialAccounts(): MockAccount[] {
       review: "no_evidence",
     }),
     account({
+      source: "hr",
+      source_id: HR,
+      account_id: "1042",
+      email: "alice.kim@example.com",
+      display_name: "Alice Kim",
+      job_title: "Contractor",
+      department: "Engineering",
+      status: "Active",
+      person_id: id(aliceTwin),
+      history: seeded(id(aliceTwin), "roster-mint"),
+    }),
+    account({
       source: "gitlab",
       source_id: GITLAB,
       account_id: "pm.lee",

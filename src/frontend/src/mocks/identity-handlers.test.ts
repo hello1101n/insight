@@ -192,6 +192,16 @@ describe("the identity mock", () => {
       expect((await listed("acct-1"))[0]?.person).toMatchObject({ person_id: answer.new_person_id, provisional: true });
     });
 
+    it("gives the duplicate person an account, so a merge of it has something to move", async () => {
+      const answer = await post("merge", {
+        source_person_id: "01900000-0000-7000-8000-0000000000d2",
+        target_person_id: ALICE?.person_id,
+        comment: "",
+      });
+
+      expect(answer.items.map((item) => item.account_id)).toEqual(["1042"]);
+    });
+
     it("moves every account of a merged person to the person kept", async () => {
       const answer = await post("merge", {
         source_person_id: BOB?.person_id,

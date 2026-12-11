@@ -1,14 +1,30 @@
 import { setupServer } from "msw/node";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { FEEDBACK_MESSAGE_MAX } from "@/api/feedback-client";
 
 import { handlers } from "./handlers";
+import { resetIdentityMock } from "./identity-accounts";
 
 const server = setupServer(...handlers);
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
+beforeEach(() => resetIdentityMock());
+
+async function namesFound(path: string): Promise<string[]> {
+  const response = await fetch(new URL(`/api/identity/v1/${path}`, window.location.href));
+  const body = (await response.json()) as { items: Array<{ display_name: string | null }> };
+  return body.items.map((person) => person.display_name ?? "");
+}
+
+async function postIdentity(path: string, body: unknown): Promise<{ new_person_id?: string | null }> {
+  const response = await fetch(
+    new URL(`/api/identity/v1/resolution/${path}`, window.location.href),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+  );
+  return (await response.json()) as { new_person_id?: string | null };
+}
 
 it("rejects unsupported metric result entity types", async () => {
   const response = await fetch(
@@ -83,6 +99,29 @@ it("names each person's manager in the people mock", async () => {
   expect(body.items).toContainEqual(
     expect.objectContaining({ display_name: "Bob Park", manager_name: "Carol Chen" })
   );
+});
+
+it.each(["people?q=alice", "persons?q=alice"])(
+  "lists the duplicate person of the identity mock in %s",
+  async (path) => {
+    expect(await namesFound(path)).toEqual(["Alice Kim", "Alice Kim"]);
+  }
+);
+
+it("lists a person that a decision made, and drops a merged person", async () => {
+  const made = await postIdentity("detach", {
+    account: { source: "hr", source_id: "01900000-0000-7000-8000-00000000aa03", id: "874" },
+    comment: "",
+  });
+  expect(made.new_person_id).toBeTruthy();
+  expect(await namesFound("people?q=ravi%20menon")).toEqual(["Ravi Menon", "Ravi Menon"]);
+
+  await postIdentity("merge", {
+    source_person_id: "01900000-0000-7000-8000-0000000000d2",
+    target_person_id: "2517cd48-4961-52b3-a401-b0e5a03858a4",
+    comment: "",
+  });
+  expect(await namesFound("persons?q=alice")).toEqual(["Alice Kim"]);
 });
 
 it("returns canonical person detail from the people mock", async () => {
