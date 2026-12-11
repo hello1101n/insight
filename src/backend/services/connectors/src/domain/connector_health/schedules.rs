@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::{AppliedSchedule, ConnectorHealthResponse};
 use crate::domain::connector_schedules::dto::{ScheduleStatus, status};
-use crate::domain::connector_schedules::{Instance, apply, workflow};
+use crate::domain::connector_schedules::{Instance, Tenant, apply, workflow};
 use crate::infra::cluster::Cluster;
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -77,9 +77,10 @@ fn request(
 pub(crate) async fn enrich(
     db: &DatabaseConnection,
     cluster: &Cluster,
-    tenant: &str,
+    tenant: Tenant,
     response: &mut ConnectorHealthResponse,
 ) -> Result<(), Error> {
+    let tenant = tenant.to_string();
     let mut requests = read(db, response).await?;
     let objects = cluster.list().await?;
     let objects: HashMap<_, _> = objects
@@ -104,7 +105,7 @@ pub(crate) async fn enrich(
             stored.as_ref(),
             &objects,
             &cluster.namespace,
-            tenant,
+            &tenant,
         ) {
             Ok((request, schedule)) => {
                 row.schedule_request = Some(request);

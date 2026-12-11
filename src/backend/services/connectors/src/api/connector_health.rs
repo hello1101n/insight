@@ -15,6 +15,7 @@ use crate::domain::connector_health::{
     ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
     SyncHistoryResponse, read_health, read_syncs,
 };
+use crate::domain::connector_schedules::Tenant;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
@@ -40,7 +41,7 @@ pub async fn get_connector_health(
     if let Err(error) = crate::domain::connector_health::schedules::enrich(
         &state.db,
         &state.cluster,
-        &tenant,
+        tenant,
         &mut response,
     )
     .await
@@ -56,7 +57,13 @@ pub async fn get_connector_health(
 
     if state.cluster.client.is_some() {
         response.sync_actions_available = true;
-        enrich_history(&state.db, &state.cluster.namespace, &tenant, &mut response).await;
+        enrich_history(
+            &state.db,
+            &state.cluster.namespace,
+            &tenant.to_string(),
+            &mut response,
+        )
+        .await;
     }
     if let Some(error) = ledger_error {
         if response.connectors.is_empty() {
@@ -77,7 +84,7 @@ pub async fn get_connector_syncs(
     Query(scope): Query<SyncScopeQuery>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     require_admin(&state, &headers, admin_only).await?;
-    let tenant = caller_tenant(&ctx)?;
+    let tenant = caller_tenant(&ctx)?.to_string();
     let scoped = state.ch.scoped(&ctx).map_err(read_error)?;
 
     let name = ConnectorName::parse(&connector).ok_or_else(unnamed_connector)?;
@@ -134,14 +141,12 @@ fn history_note(error: &sea_orm::DbErr) -> String {
     "Sync run history is unavailable.".into()
 }
 
-fn caller_tenant(ctx: &SecurityContext) -> Result<String, CanonicalError> {
-    let tenant = ctx.subject_tenant_id();
-    if tenant.is_nil() {
-        return Err(ConnectorHealthError::permission_denied()
+fn caller_tenant(ctx: &SecurityContext) -> Result<Tenant, CanonicalError> {
+    Tenant::parse(ctx.subject_tenant_id()).ok_or_else(|| {
+        ConnectorHealthError::permission_denied()
             .with_reason("the caller has no tenant")
-            .create());
-    }
-    Ok(tenant.to_string())
+            .create()
+    })
 }
 
 fn parse_source(scope: &SyncScopeQuery) -> Result<Option<SourceId>, CanonicalError> {
