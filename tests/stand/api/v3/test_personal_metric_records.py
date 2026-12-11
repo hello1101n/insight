@@ -23,6 +23,7 @@ pytestmark = [
 DATASETS = v3_path("/v1/datasets/example_lines")
 METRICS = v3_path("/v1/metrics")
 NOTE = "Example lines row"
+NOT_VISIBLE = "the caller cannot see every person asked for"
 ROWS = 101
 PAGE_ROWS = 100
 
@@ -262,4 +263,5 @@ def test_another_tenant_reads_no_record_of_this_tenant(
     )
 
     assert hidden.status_code == 403, f"status={hidden.status_code} {hidden.text[:400]}"
+    assert NOT_VISIBLE in hidden.text, hidden.text[:400]
     assert "rows" not in hidden.json(), hidden.text[:400]
