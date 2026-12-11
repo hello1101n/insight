@@ -314,7 +314,7 @@ describe("MergeDialog", () => {
     expect(screen.getByText(/1 account was refused/i)).toBeInTheDocument();
     expect(toastsOf(hooks.toast.add, "error")).toEqual([
       expect.objectContaining({
-        title: "1 account was refused — it kept its binding.",
+        title: "1 account was refused. It stays with its person.",
         description: "2 accounts changed before the stop.",
       }),
     ]);

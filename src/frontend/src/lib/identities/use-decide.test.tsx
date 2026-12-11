@@ -124,7 +124,7 @@ describe("useDecide", () => {
       result.current.decide(ACCOUNTS.slice(0, 2), { kind: "assign", person: CAROL }),
     );
 
-    expect(report.failure).toBe("1 account was refused — it kept its binding.");
+    expect(report.failure).toBe("1 account was refused. It stays with its person.");
     expect(toastsOf(verbs.toast.add, "success")).toEqual([]);
   });
 
