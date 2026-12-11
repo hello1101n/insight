@@ -394,6 +394,20 @@ describe("Workbench", () => {
       expect(within(screen.getByRole("dialog")).getByRole("heading")).toHaveTextContent("bo@example.com");
     });
 
+    it("moves the focus with the arrow keys and opens a row only on Enter", async () => {
+      render(<Workbench />);
+
+      row(/^ann@example\.com/).focus();
+      await userEvent.keyboard("{ArrowDown}");
+
+      expect(row(/^bo@example\.com/)).toHaveFocus();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(portalRouter.search.acct).toBeUndefined();
+
+      await userEvent.keyboard("{Enter}");
+      expect(within(screen.getByRole("dialog")).getByRole("heading")).toHaveTextContent("bo@example.com");
+    });
+
     it("opens the next row in the dialog after a decision", async () => {
       portalRouter.set({ acct: accountKey(BO) });
       render(<Workbench />);

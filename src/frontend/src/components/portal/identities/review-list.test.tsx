@@ -47,6 +47,7 @@ function renderList(over: Partial<Parameters<typeof ReviewList>[0]> = {}) {
   const props = {
     sections: SECTIONS,
     selectedKey: KEYS[0] ?? null,
+    selectOnArrow: true,
     checked: new Set<string>(),
     onSelect: vi.fn(),
     onCheck: vi.fn(),
@@ -179,6 +180,18 @@ describe("ReviewList", () => {
 
     expect(onCheck).toHaveBeenCalledWith([KEYS[0]], false);
     expect(onOpen).toHaveBeenCalledWith(KEYS[0]);
+  });
+
+  it("moves only the focus and the tab stop when arrows do not select", async () => {
+    const { onSelect } = renderList({ selectOnArrow: false });
+
+    row(/bo@example\.com/).focus();
+    await userEvent.keyboard("{ArrowDown}");
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(row(/ann@example\.com/)).toHaveFocus();
+    expect(row(/ann@example\.com/)).toHaveAttribute("tabindex", "0");
+    expect(row(/bo@example\.com/)).toHaveAttribute("tabindex", "-1");
   });
 
   it("opens a row once while Enter is held", async () => {

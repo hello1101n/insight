@@ -132,6 +132,7 @@ export function AccountScope({
               rows={accounts}
               rowKey={accountKey}
               selectedKey={selectedKey}
+              selectOnArrow={wide}
               onSelect={select}
               onOpen={(key) => {
                 if (wide) focusFirstAction(panel.current);

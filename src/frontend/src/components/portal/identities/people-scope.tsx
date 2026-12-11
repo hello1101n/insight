@@ -119,6 +119,7 @@ export function PeopleScope({ query }: { query: string }) {
             rows={people}
             rowKey={personKey}
             selectedKey={selectedKey}
+            selectOnArrow={wide}
             onSelect={select}
             onOpen={(key) => {
               if (wide) focusFirstAction(panel.current);

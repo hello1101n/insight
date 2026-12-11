@@ -43,6 +43,7 @@ export function ReviewList({
   ref,
   sections,
   selectedKey,
+  selectOnArrow,
   checked,
   onSelect,
   onCheck,
@@ -51,6 +52,7 @@ export function ReviewList({
   ref?: React.Ref<ListHandle>;
   sections: readonly ReviewSection[];
   selectedKey: string | null;
+  selectOnArrow: boolean;
   checked: ReadonlySet<string>;
   onSelect: (key: string) => void;
   onCheck: (keys: readonly string[], on: boolean) => void;
@@ -89,6 +91,7 @@ export function ReviewList({
     keys: rowKeys,
     indexOf: (key) => entries.findIndex((entry) => entryKey(entry) === key),
     selectedKey,
+    selectOnArrow,
     onSelect,
     onOpen,
     onSpace: (key) => onCheck([key], !checked.has(key)),

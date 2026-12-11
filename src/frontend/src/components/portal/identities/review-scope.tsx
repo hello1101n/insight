@@ -200,6 +200,7 @@ function Workspace({
                   ref={list}
                   sections={sections}
                   selectedKey={selected?.key ?? null}
+                  selectOnArrow={wide}
                   checked={checked}
                   onSelect={(key) => selectRow(byKey(key))}
                   onCheck={check}

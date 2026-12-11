@@ -21,6 +21,7 @@ export function PickList<T>({
   rows,
   rowKey,
   selectedKey,
+  selectOnArrow,
   onSelect,
   onOpen,
   renderRow,
@@ -31,6 +32,7 @@ export function PickList<T>({
   rows: readonly T[];
   rowKey: (row: T) => string;
   selectedKey: string | null;
+  selectOnArrow: boolean;
   onSelect: (key: string) => void;
   onOpen: (key: string) => void;
   renderRow: (row: T) => React.ReactNode;
@@ -60,6 +62,7 @@ export function PickList<T>({
     keys,
     indexOf: (key) => keys.indexOf(key),
     selectedKey,
+    selectOnArrow,
     onSelect,
     onOpen,
   });

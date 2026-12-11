@@ -1,5 +1,5 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { useImperativeHandle } from "react";
+import { useImperativeHandle, useState } from "react";
 
 export interface ListHandle {
   focusRow: (key: string) => void;
@@ -18,6 +18,7 @@ export function useKeyboardList({
   keys,
   indexOf,
   selectedKey,
+  selectOnArrow,
   onSelect,
   onOpen,
   onSpace,
@@ -28,11 +29,14 @@ export function useKeyboardList({
   keys: readonly string[];
   indexOf: (key: string) => number;
   selectedKey: string | null;
+  selectOnArrow: boolean;
   onSelect: (key: string) => void;
   onOpen: (key: string) => void;
   onSpace?: (key: string) => void;
 }) {
-  const tabStop = selectedKey !== null && keys.includes(selectedKey) ? selectedKey : keys[0];
+  const [focused, setFocused] = useState<string | null>(null);
+  const tabStop =
+    [focused, selectedKey].find((key) => key !== null && keys.includes(key)) ?? keys[0];
 
   const focusRow = (key: string) => {
     const index = indexOf(key);
@@ -49,7 +53,7 @@ export function useKeyboardList({
       event.preventDefault();
       const next = keys[keys.indexOf(key) + (event.key === "ArrowDown" ? 1 : -1)];
       if (next === undefined) return;
-      onSelect(next);
+      if (selectOnArrow) onSelect(next);
       focusRow(next);
       return;
     }
@@ -67,6 +71,7 @@ export function useKeyboardList({
   return (key: string) => ({
     [ROW_KEY]: key,
     tabIndex: key === tabStop ? 0 : -1,
+    onFocus: () => setFocused(key),
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => onKeyDown(event, key),
   });
 }
