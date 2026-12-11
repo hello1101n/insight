@@ -8,7 +8,6 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        // INVARIANT: the nil tenant parks old rows until `claim_unowned` runs. No caller has the nil tenant.
         for ddl in [
             "ALTER TABLE connector_schedules
                 ADD COLUMN IF NOT EXISTS insight_tenant_id BINARY(16) NOT NULL DEFAULT UNHEX(REPEAT('00', 16)) FIRST",
