@@ -249,12 +249,17 @@ SCORING_OPERATIONS: Final[tuple[Operation, ...]] = (
     _v("POST", "/v1/scoring/runs"),
 )
 
+PERSONAL_METRIC_OPERATIONS: Final[tuple[Operation, ...]] = (
+    _v("POST", f"/v1/personal-metrics/{SOME_ID}/records"),
+)
+
 ALL_OPERATIONS: Final[tuple[Operation, ...]] = (
     ANALYTICS_OPERATIONS
     + AUTHENTICATOR_OPERATIONS
     + CONNECTORS_OPERATIONS
     + IDENTITY_OPERATIONS
     + SCORING_OPERATIONS
+    + PERSONAL_METRIC_OPERATIONS
 )
 
 #: Suffixes of the identity operations behind `require_admin`, enumerated
