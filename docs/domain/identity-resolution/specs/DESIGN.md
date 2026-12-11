@@ -58,7 +58,7 @@ Identity Resolution maps disparate identity signals — emails, usernames, emplo
 The implemented architecture is a **journal model** with one source of truth and derived read paths:
 
 - Connectors emit identity observations into ClickHouse `identity_inputs` (evidence; unchanged from v2.0).
-- The **persons-seed** (a subcommand of the Rust `identity-resolution` service, run as a scheduled job) folds new observations into the append-only MariaDB **`persons`** observation log: reuse an account's existing binding; else link the group to the person its e-mail already maps to (`LinkedByEmail`); else mint a new person; accounts without e-mail are skipped. It never merges two existing persons. Known gap: when accounts of one e-mail group are bound to *different* persons, the current seed collapses the group onto the first binding and can thereby silently re-derive a binding — the hardening that makes it respect per-account (in particular operator-authored) bindings ships with the manual-resolution feature.
+- The **persons-seed** (a subcommand of the Rust `identity-resolution` service, run as a scheduled job) folds new observations into the append-only MariaDB **`persons`** observation log: reuse an account's existing binding; else link the group to the person its e-mail already maps to (`LinkedByEmail`); else mint a new person; accounts without e-mail are skipped. It never merges two existing persons. When the accounts of one e-mail group are bound to *different* persons, each account keeps its own person. Only an operator decision moves a bound account.
 - **Operator corrections** (merge, detach/split, bind, exclude — ADR-0003, reviewed design in constructorfabric/insight#2180) are appended to the same `persons` journal as binding observations authored by a real operator UUID — the same currency the seed reads, so durability requires no parallel store; the seed hardening above closes the one path that could overwrite them.
 - The service's **persons-sync** runner republishes the journal into ClickHouse (`identity.identity_persons`). The table has one partition for each tenant, and the sync replaces the partition of each tenant atomically. Nothing schedules it on its own: it runs as the final step of every persons-seed run and after every applied operator correction, and the `sync` subcommand remains as the manual repair tool for a snapshot that has fallen behind; the dbt `resolve_person_id` macro resolves `person_id` at build time from that mirror. The v1 macro resolves **by e-mail only** (latest `value_type='email'` observation per normalized e-mail); the manual-resolution feature upgrades it to **account-first with e-mail fallback** (§4.4) — required for corrections, which are `value_type='id'` bindings, to reach gold.
 
@@ -79,7 +79,7 @@ This domain is deliberately narrow: it owns the account-to-person binding (the `
 | Person lookups for backend consumers | `identity-resolution` service read API over `persons` (implemented; see component spec) |
 | Correct wrong groupings (merge / split / bind / exclude) | Operator correction verbs appending to the `persons` journal — ADR-0003, design in #2180 (planned, this iteration; includes the resolver upgrade and seed hardening) |
 | Surface what needs operator attention | Review queue derived from `identity_inputs` evidence joined with current `persons` bindings (pending, contested, no-evidence accounts) + resolution-rate shares; no status tables (planned, this iteration) |
-| Never link ambiguously | Planned with manual resolution: an e-mail claimed by more than one person stops being linking evidence — no auto-link, surfaced for review (today the divergent-group collapse can pick a winner silently) |
+| Never link ambiguously | An e-mail claimed by more than one person stops being linking evidence — no auto-link, surfaced for review (implemented) |
 | Configure matching rules per tenant | `match_rules` + MatchingEngine (future — not built; §4.2) |
 | GDPR hard erasure of identity data | Purge flow with `alias_gdpr_deleted` archive (future — not built) |
 
@@ -176,7 +176,7 @@ Evidence is analytical, decisions are transactional. Connector observations (`id
 
 - [ ] `p1` - **ID**: `cpt-insightspec-ir-principle-append-only-journal`
 
-The `persons` journal is never updated or deleted; every change — automated binding or operator correction — is a new appended observation carrying its author and reason. Current state is derived (latest binding per account wins); history is always intact. Operator decisions are written in the same currency the automation reads, so no parallel override store is needed; their durability rests on one seed invariant — *an account's existing binding is reused, never re-derived* — which holds today for consistently-bound groups and is extended to divergent groups by the manual-resolution seed hardening. Undo is a counter-action, never a destructive revert.
+The `persons` journal is never updated or deleted; every change — automated binding or operator correction — is a new appended observation carrying its author and reason. Current state is derived (latest binding per account wins); history is always intact. Operator decisions are written in the same currency the automation reads, so no parallel override store is needed; their durability rests on one seed invariant — *an account's existing binding is reused, never re-derived*. The invariant holds for every bound account, also in a group whose accounts are bound to different persons. Undo is a counter-action, never a destructive revert.
 
 One deliberate exception lives outside the decision journal: GDPR right-to-erasure. Append-only governs **identity decisions**; lawful erasure of stored identity values is an explicit administrative operation (future purge flow — see the purge use case in the PRD) whose execution is recorded in the `operations` journal. Erasure is not a decision about who someone is and never flows through binding semantics.
 
@@ -192,7 +192,7 @@ Identity resolution owns alias-to-person mapping and the `persons` identity-hist
 
 - [ ] `p2` - **ID**: `cpt-insightspec-ir-principle-fail-safe`
 
-Contested identities must never be decided silently. Today the seed auto-links a new account only when its e-mail unambiguously maps to one existing person (`LinkedByEmail`); the manual-resolution feature extends this principle to the contested cases: an e-mail claimed by more than one person stops being linking evidence (no auto-link, surfaced for operator review), and divergent-group collapse is replaced by surfacing. Activity of unresolved accounts appears in analytics with an honest NULL `person_id` — absent rather than misattributed — and never blocks the pipeline. The review queue is **derived from two sources joined on the account key** — the `identity_inputs` evidence (every observed account, including e-mail-less ones) and the current bindings in `persons` — never a status table: an item disappears the moment a decision removes its condition. Accounts with no usable identity evidence are skipped by binding automation but stay visible as no-evidence queue items — unresolved is a first-class, countable state, never hidden. (ADR-0002's `reason='pending-iresolution'` quarantine marker is reserved vocabulary for this flow; the current seed does not yet emit it.)
+Contested identities must never be decided silently. Today the seed auto-links a new account only when its e-mail unambiguously maps to one existing person (`LinkedByEmail`); the manual-resolution feature extends this principle to the contested cases: an e-mail claimed by more than one person stops being linking evidence (no auto-link, surfaced for operator review). Each account of a divergent group keeps its own person. Activity of unresolved accounts appears in analytics with an honest NULL `person_id` — absent rather than misattributed — and never blocks the pipeline. The review queue is **derived from two sources joined on the account key** — the `identity_inputs` evidence (every observed account, including e-mail-less ones) and the current bindings in `persons` — never a status table: an item disappears the moment a decision removes its condition. Accounts with no usable identity evidence are skipped by binding automation but stay visible as no-evidence queue items — unresolved is a first-class, countable state, never hidden. (ADR-0002's `reason='pending-iresolution'` quarantine marker is reserved vocabulary for this flow; the current seed does not yet emit it.)
 
 
 #### Conservative Matching
@@ -330,7 +330,7 @@ Folds new connector observations from `identity_inputs` into the `persons` journ
 Implemented behaviour (groups accounts by normalized current e-mail, then resolves each group in priority order):
 
 - Reads `identity_inputs` — the **full evidence set each run** (no incremental watermark yet; REC-IR-02) for the configured tenant only (the evidence carries the canonical tenant UUID). UPSERT rows carry values; DELETE rows are closure signals only. **Known gap**: by the write contract DELETE rows arrive with an empty `value`, and the current reader's non-empty filter drops them — closure/tombstone handling is inert until the reader fix ships with the manual-resolution feature. Groups observations per source account and accounts by e-mail.
-- Branch 1 — reuse: a group containing an already-bound account reuses that binding. **Known gap**: if the group's accounts are bound to *different* persons, the whole group currently collapses onto the first binding (with `known_binding_conflicts` counted and logged) — which can silently re-bind the other accounts.
+- Branch 1 — reuse: a group containing an already-bound account reuses that binding. When the group's accounts are bound to *different* persons, each bound account keeps its own person. The run counts and logs the divergence in `known_binding_conflicts` when no operator decision explains it.
 - Branch 2 — `LinkedByEmail`: an unbound group whose e-mail already maps to an existing person is linked to that person automatically.
 - Branch 2b — `LinkedByEmployeeId`: when the e-mail names no person, a group links to the person that its `employee_id` names. Only the roster source (`roster_source_type`) teaches an ID. An ID that two persons hold links nobody. The journal reason is `auto-seed-employee-id-link`.
 - Branch 3 — mint: a new person for a group with a new e-mail (at least one active profile); groups with no e-mail, or wholly closed, are skipped.
@@ -565,7 +565,7 @@ sequenceDiagram
     loop For each e-mail group of accounts
         alt Group has a bound account
             Seed ->> P: reuse binding; INSERT IGNORE observations
-            Note over Seed: divergent bindings in one group currently collapse<br/>onto the first (known_binding_conflicts++) - hardening<br/>with manual resolution makes per-account bindings win
+            Note over Seed: divergent bindings in one group stay per account<br/>(known_binding_conflicts++ when no operator decided)
         else Unbound, e-mail maps to an existing person
             Seed ->> P: LinkedByEmail - link group to that person
         else Unbound, new e-mail (active profile)
@@ -787,10 +787,10 @@ transactional apply is the tenant-scoped rebuild of the derived
 4. Build the e-mail claims from the accounts of step 2 and the bindings of step 3 (`domain/seed.rs::address_claims`). The seed does not read the `email` rows of `persons` for this step. Rules:
    - An account carries each non-empty UPSERT `email` value that it ever stated, not only its latest one. A closed account also carries its e-mails. The seed lowercases each e-mail and does not trim it (ADR-0011).
    - Only a bound account claims its e-mails for its person. An unbound account claims nothing. An account bound to the excluded sentinel claims nothing.
-   - An operator decision outranks an automatic binding. An automatic binding is a binding that no operator wrote, an unconfirmed mint included. When an operator-bound account carries an e-mail, the seed ignores the automatic bindings that carry it.
-   - The analytics model `person_map` has no operator tier. When an operator decision and an automatic binding of another person carry an e-mail, analytics resolves that e-mail to nobody.
-   - An e-mail names a person when all the claims that remain name that one person.
-   - An e-mail is **contested** when the claims that remain name two or more persons. A contested e-mail is no evidence for a link or a mint.
+   - All claims have the same rank. An operator decision, an automatic link and an unconfirmed mint each claim the e-mail for their person. The author of a binding does not change its claim.
+   - The seed and the analytics model `person_map` use the same rule. In both, an e-mail that accounts of two or more persons carry resolves to nobody.
+   - An e-mail names a person when all its claims name that one person.
+   - An e-mail is **contested** when its claims name two or more persons. A contested e-mail is no evidence for a link or a mint.
    - An e-mail has no claim until a bound account carries it. Login bootstrap and operator decisions can bind accounts before the first seed run. The same code path handles each run. There is no mode flag.
 5. Group accounts by normalized current e-mail; resolve each group in priority order (`domain/seed.rs::resolve_assignments`):
    - **Bound account** (step 3 set): the account keeps its person. No e-mail and no employee ID moves it to another person. Only an operator decision moves it. When the bound accounts of a group name different persons, each bound account keeps its own person. The unbound accounts of the group follow the rules below. A roster-minted account can later state an e-mail that an account of another person carries. The account then stays on its person, and the e-mail is contested until an operator merges the two persons.
@@ -1055,7 +1055,7 @@ Consequences of this shape:
 
 **Step 4 — What re-runs cannot break**:
 
-The next seed run sees every one of these accounts as *known* (a binding exists) and reuses their bindings. A later account arriving with `anna.ivanova@acme.com` auto-links to `p-1001` (`LinkedByEmail` — the e-mail is unambiguous). With the contested-evidence hardening, an e-mail claimed by *two* persons would surface for review instead of linking; and a divergent-group collapse can no longer override the operator's merge of `p-1002`.
+The next seed run sees every one of these accounts as *known* (a binding exists) and reuses their bindings. A later account arriving with `anna.ivanova@acme.com` auto-links to `p-1001` (`LinkedByEmail` — the e-mail is unambiguous). An e-mail claimed by *two* persons surfaces for review instead of linking. The seed never moves a bound account, so no run overrides the operator's merge of `p-1002`.
 
 **Step 5 — Analytics**:
 
