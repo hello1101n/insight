@@ -205,7 +205,9 @@ done
 # One source type per tenant and brokered IdP alias, as the gear's JSON map,
 # from the identity providers in `tenants`. Empty ("{}") when no provider sets
 # sourceType or externalIdClaim: the install keeps the install-wide sourceType.
-AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | if ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) == 0 then {} else ($tenants | map({"key": .tenantId, "value": ((.identityProviders // []) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries)}) | from_entries) end' "$VALUES")
+# No if/then/else, and from_entries only on a non-empty list: yq 4.44.3
+# (the functional-k3s pin) supports neither.
+AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) as $set | ($tenants | select($set > 0) | map({"key": .tenantId, "value": (((.identityProviders // []) | select(length > 0) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries) // {})}) | from_entries) // {}' "$VALUES")
 # The Secret holds it as a single-quoted YAML scalar, where a quote is doubled.
 AUTH_BROKERED_IDPS_YAML=${AUTH_BROKERED_IDPS//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
