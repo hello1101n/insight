@@ -730,8 +730,8 @@ pub fn assignments_to_rows(
                     &obs.value_type,
                     obs.synced_at,
                 );
-                // INVARIANT: a skipped `id` row still claims its slot. Otherwise a new account of
-                // the person can take the instant of the stored row, and INSERT IGNORE drops it.
+                // INVARIANT: a skipped `id` row still claims its slot, so a new account of the
+                // person in this run never gets the instant the kept account observes now.
                 if keeps_its_person && obs.value_type == BINDING_VALUE_TYPE {
                     continue;
                 }
