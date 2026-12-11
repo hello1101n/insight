@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
 import { PersonFace } from "@/components/portal/person-cell";
-import { PickList, type PickListHandle } from "@/components/portal/identities/pick-list";
+import { PickList } from "@/components/portal/identities/pick-list";
 import { SplitView } from "@/components/portal/identities/split-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
@@ -12,6 +12,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { focusFirstAction } from "@/lib/identities/panel-focus";
 import { personName } from "@/lib/identities/person-display";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
+import type { ListHandle } from "@/lib/identities/use-keyboard-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
@@ -33,7 +34,7 @@ export function PeopleScope({ query }: { query: string }) {
   const setSearch = useSetPortalSearch();
   const wide = useShellLayout() === "wide";
   const decision = useDecide();
-  const list = useRef<PickListHandle>(null);
+  const list = useRef<ListHandle>(null);
   const panel = useRef<HTMLDivElement>(null);
 
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);

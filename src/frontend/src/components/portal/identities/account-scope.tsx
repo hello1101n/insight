@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AccountMatch } from "@/api/identity-client";
 import { AccountPanel } from "@/components/portal/identities/account-panel";
 import { AccountSummary } from "@/components/portal/identities/account-summary";
-import { PickList, type PickListHandle } from "@/components/portal/identities/pick-list";
+import { PickList } from "@/components/portal/identities/pick-list";
 import { SplitView } from "@/components/portal/identities/split-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
@@ -13,6 +13,7 @@ import { type AccountRef, accountKey, parseAccountKey } from "@/lib/identities/a
 import { accountLabel } from "@/lib/identities/review-rows";
 import { focusFirstAction } from "@/lib/identities/panel-focus";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
+import type { ListHandle } from "@/lib/identities/use-keyboard-list";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 import { SEARCH_DEBOUNCE_MS, useAccountList } from "@/queries/identity-resolution";
@@ -38,7 +39,7 @@ export function AccountScope({
   const setSearch = useSetPortalSearch();
   const wide = useShellLayout() === "wide";
   const decision = useDecide();
-  const list = useRef<PickListHandle>(null);
+  const list = useRef<ListHandle>(null);
   const panel = useRef<HTMLDivElement>(null);
 
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);

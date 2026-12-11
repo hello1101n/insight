@@ -1,16 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useImperativeHandle, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Item } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
+import { type ListHandle, useKeyboardList } from "@/lib/identities/use-keyboard-list";
 
 const ROW_PX = 60;
 const NEXT_PAGE_KEY = "next-page";
-
-export interface PickListHandle {
-  focusRow: (key: string) => void;
-}
 
 interface NextPage {
   hasNext: boolean;
@@ -29,7 +26,7 @@ export function PickList<T>({
   renderRow,
   next,
 }: {
-  ref?: React.Ref<PickListHandle>;
+  ref?: React.Ref<ListHandle>;
   label: string;
   rows: readonly T[];
   rowKey: (row: T) => string;
@@ -42,7 +39,6 @@ export function PickList<T>({
   const { t } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useMemo(() => rows.map(rowKey), [rows, rowKey]);
-  const tabStop = selectedKey !== null && keys.includes(selectedKey) ? selectedKey : keys[0];
   const marker = useAutoLoadOnScroll({
     hasNextPage: next.hasNext,
     isFetchingNextPage: next.loading,
@@ -57,36 +53,16 @@ export function PickList<T>({
     overscan: 10,
     getItemKey: (index) => keys[index] ?? NEXT_PAGE_KEY,
   });
-
-  const focusRow = useCallback(
-    (key: string) => {
-      const index = keys.indexOf(key);
-      if (index === -1) return;
-      virtualizer.scrollToIndex(index, { align: "auto" });
-      requestAnimationFrame(() =>
-        scroller.current
-          ?.querySelector<HTMLElement>(`[data-pick-row="${CSS.escape(key)}"]`)
-          ?.focus(),
-      );
-    },
-    [keys, virtualizer],
-  );
-  useImperativeHandle(ref, () => ({ focusRow }), [focusRow]);
-
-  const onRowKey = (event: React.KeyboardEvent<HTMLElement>, key: string) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const target = keys[keys.indexOf(key) + (event.key === "ArrowDown" ? 1 : -1)];
-      if (target === undefined) return;
-      onSelect(target);
-      focusRow(target);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onOpen(key);
-    }
-  };
+  const rowProps = useKeyboardList({
+    ref,
+    scroller,
+    virtualizer,
+    keys,
+    indexOf: (key) => keys.indexOf(key),
+    selectedKey,
+    onSelect,
+    onOpen,
+  });
 
   return (
     <div
@@ -117,11 +93,9 @@ export function PickList<T>({
                   render={
                     <button
                       type="button"
-                      data-pick-row={key}
                       aria-current={key === selectedKey ? "true" : undefined}
-                      tabIndex={key === tabStop ? 0 : -1}
                       onClick={() => onSelect(key)}
-                      onKeyDown={(event) => onRowKey(event, key)}
+                      {...rowProps(key)}
                     />
                   }
                 >

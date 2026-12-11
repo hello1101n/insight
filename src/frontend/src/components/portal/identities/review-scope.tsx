@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse } from "@/api/identity-client";
-import { ReviewList, type ReviewListHandle } from "@/components/portal/identities/review-list";
+import { ReviewList } from "@/components/portal/identities/review-list";
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
 import { SplitView } from "@/components/portal/identities/split-view";
@@ -29,6 +29,7 @@ import {
 } from "@/lib/identities/review-rows";
 import { focusFirstAction } from "@/lib/identities/panel-focus";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
+import type { ListHandle } from "@/lib/identities/use-keyboard-list";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
 import { useReviewSelection } from "@/lib/identities/use-review-selection";
 import {
@@ -80,7 +81,7 @@ function Workspace({
   const navigate = useNavigate();
   const wide = useShellLayout() === "wide";
   const decision = useDecide();
-  const list = useRef<ReviewListHandle>(null);
+  const list = useRef<ListHandle>(null);
   const panel = useRef<HTMLDivElement>(null);
   const refocus = useRef(false);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());

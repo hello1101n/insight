@@ -2,13 +2,14 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import type { AttentionItem } from "@/api/identity-client";
 import { reviewRows, reviewSections } from "@/lib/identities/review-rows";
+import type { ListHandle } from "@/lib/identities/use-keyboard-list";
 
-import { ReviewList, type ReviewListHandle } from "./review-list";
+import { ReviewList } from "./review-list";
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
@@ -52,12 +53,14 @@ function renderList(over: Partial<Parameters<typeof ReviewList>[0]> = {}) {
     onOpen: vi.fn(),
     ...over,
   };
-  const ref = createRef<ReviewListHandle>();
+  const ref = createRef<ListHandle>();
   render(<ReviewList ref={ref} {...props} />);
   return { ...props, ref };
 }
 
 const row = (name: RegExp) => screen.getByRole("button", { name });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("ReviewList", () => {
   it("lists the sections in working order with their row counts", () => {
@@ -154,6 +157,19 @@ describe("ReviewList", () => {
     expect(onSelect).toHaveBeenCalledOnce();
   });
 
+  it("keeps focus where the admin puts it after an arrow key", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((step) => frames.push(step));
+    renderList();
+
+    row(/bo@example\.com/).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    row(/^bot-1/).focus();
+    act(() => frames.splice(0).forEach((step) => step(0)));
+
+    expect(row(/^bot-1/)).toHaveFocus();
+  });
+
   it("ticks the focused row with Space and opens it with Enter", async () => {
     const { onCheck, onOpen } = renderList({ checked: new Set([KEYS[0] ?? ""]) });
 
@@ -166,10 +182,6 @@ describe("ReviewList", () => {
   });
 
   it("moves keyboard focus to the row it is asked for", () => {
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((step) => {
-      step(0);
-      return 0;
-    });
     const { ref } = renderList();
 
     act(() => ref.current?.focusRow(KEYS[2] ?? ""));

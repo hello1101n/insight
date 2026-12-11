@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useImperativeHandle, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -17,13 +17,10 @@ import {
   type ReviewSection,
   sourceLabel,
 } from "@/lib/identities/review-rows";
+import { type ListHandle, useKeyboardList } from "@/lib/identities/use-keyboard-list";
 
 const SECTION_PX = 40;
 const ROW_PX = 60;
-
-export interface ReviewListHandle {
-  focusRow: (key: string) => void;
-}
 
 type Entry =
   | { kind: "section"; section: ReviewSection }
@@ -51,7 +48,7 @@ export function ReviewList({
   onCheck,
   onOpen,
 }: {
-  ref?: React.Ref<ReviewListHandle>;
+  ref?: React.Ref<ListHandle>;
   sections: readonly ReviewSection[];
   selectedKey: string | null;
   checked: ReadonlySet<string>;
@@ -73,7 +70,6 @@ export function ReviewList({
     () => entries.flatMap((entry) => (entry.kind === "row" ? [entry.row.key] : [])),
     [entries],
   );
-  const tabStop = selectedKey !== null && rowKeys.includes(selectedKey) ? selectedKey : rowKeys[0];
 
   const virtualizer = useVirtualizer({
     count: entries.length,
@@ -86,40 +82,17 @@ export function ReviewList({
     },
   });
 
-  const focusRow = useCallback(
-    (key: string) => {
-      const index = entries.findIndex((entry) => entry.kind === "row" && entry.row.key === key);
-      if (index === -1) return;
-      virtualizer.scrollToIndex(index, { align: "auto" });
-      requestAnimationFrame(() =>
-        scroller.current
-          ?.querySelector<HTMLElement>(`[data-review-row="${CSS.escape(key)}"]`)
-          ?.focus(),
-      );
-    },
-    [entries, virtualizer],
-  );
-  useImperativeHandle(ref, () => ({ focusRow }), [focusRow]);
-
-  const onRowKey = (event: React.KeyboardEvent<HTMLElement>, key: string) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next = rowKeys[rowKeys.indexOf(key) + (event.key === "ArrowDown" ? 1 : -1)];
-      if (next === undefined) return;
-      onSelect(next);
-      focusRow(next);
-      return;
-    }
-    if (event.key === " ") {
-      event.preventDefault();
-      onCheck([key], !checked.has(key));
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onOpen(key);
-    }
-  };
+  const rowProps = useKeyboardList({
+    ref,
+    scroller,
+    virtualizer,
+    keys: rowKeys,
+    indexOf: (key) => entries.findIndex((entry) => entryKey(entry) === key),
+    selectedKey,
+    onSelect,
+    onOpen,
+    onSpace: (key) => onCheck([key], !checked.has(key)),
+  });
 
   return (
     <div
@@ -146,12 +119,11 @@ export function ReviewList({
                 <RowLine
                   row={entry.row}
                   selected={entry.row.key === selectedKey}
-                  tabStop={entry.row.key === tabStop}
                   checked={checked.has(entry.row.key)}
                   detail={rowDetail(entry.row, t)}
+                  keyboard={rowProps(entry.row.key)}
                   onSelect={() => onSelect(entry.row.key)}
                   onCheck={(on) => onCheck([entry.row.key], on)}
-                  onKeyDown={(event) => onRowKey(event, entry.row.key)}
                 />
               )}
             </div>
@@ -194,21 +166,19 @@ function SectionHeader({
 function RowLine({
   row,
   selected,
-  tabStop,
   checked,
   detail,
+  keyboard,
   onSelect,
   onCheck,
-  onKeyDown,
 }: {
   row: ReviewRow;
   selected: boolean;
-  tabStop: boolean;
   checked: boolean;
   detail: string;
+  keyboard: React.ButtonHTMLAttributes<HTMLButtonElement>;
   onSelect: () => void;
   onCheck: (on: boolean) => void;
-  onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -225,11 +195,9 @@ function RowLine({
         render={
           <button
             type="button"
-            data-review-row={row.key}
             aria-current={selected ? "true" : undefined}
-            tabIndex={tabStop ? 0 : -1}
             onClick={onSelect}
-            onKeyDown={onKeyDown}
+            {...keyboard}
           />
         }
       >
