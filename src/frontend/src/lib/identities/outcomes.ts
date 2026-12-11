@@ -1,4 +1,8 @@
-import type { CorrectionItemResult, CorrectionResponse } from "@/api/identity-client";
+import type {
+  AttentionItem,
+  CorrectionItemResult,
+  CorrectionResponse,
+} from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
 
 export function combineOutcomes(
@@ -29,4 +33,13 @@ export function decidedAccountKeys(
       .filter((item) => item.outcome === "applied" || item.outcome === "already_decided")
       .map(accountKey),
   );
+}
+
+export function dropDecided(
+  items: AttentionItem[],
+  outcomes: readonly CorrectionItemResult[],
+): AttentionItem[] {
+  const decided = decidedAccountKeys(outcomes);
+  if (decided.size === 0) return items;
+  return items.filter((item) => !decided.has(accountKey(item)));
 }

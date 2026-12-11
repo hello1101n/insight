@@ -68,8 +68,6 @@
       "reload": "Reload",
       "retry": "Retry",
       "cancel": "Cancel",
-      "scroll_to_top": "Back to the top of the list",
-      "scroll_to_bottom": "Jump to the end of the list",
       "download": "Download",
       "apply": "Apply",
       "clear": "Clear",
@@ -483,20 +481,6 @@
   "identities": {
     "title": "Identities",
     "subtitle": "Decide which person each account belongs to.",
-    "queue": {
-      "load_failed": "Unable to load the review queue",
-      "items_truncated": "Only the first accounts needing review are listed — resolve these to see the rest.",
-      "truncated": "The evidence read hit its cap — these counts and this queue cover only part of the observed accounts, not the whole tenant.",
-      "bound_to": "held by {{name}}"
-    },
-    "detail": {
-      "not_found": "This account is unknown — the link may be stale.",
-      "load_failed": "Unable to load the account",
-      "current_binding": "Currently bound to",
-      "unbound": "Nobody — the account is unresolved.",
-      "candidates": "Candidates",
-      "history": "Decision history"
-    },
     "person": {
       "terminated": "terminated",
       "unnamed": "Unnamed person",
@@ -538,29 +522,8 @@
       "none": "No decisions yet.",
       "load_failed": "The history of this account did not load."
     },
-    "actions": {
-      "bind": "Bind",
-      "confirm": "Confirm",
-      "detach": "Detach into a new person",
-      "detach_confirm": "Detach",
-      "exclude": "Exclude (bot / CI)",
-      "exclude_confirm": "Exclude",
-      "assign_other": "Assign to someone else",
-      "assign_person": "Assign to a person",
-      "skip": "Skip"
-    },
     "dialogs": {
-      "bind_title": "Bind this account?",
-      "confirm_title": "Confirm the current binding?",
-      "bind_description": "The account is bound to this person.",
-      "detach_title": "Detach into a new person?",
-      "detach_description": "A new person is created and the account is bound to them.",
-      "exclude_title": "Exclude this account?",
-      "exclude_description": "Bots, CI and service accounts are excluded from every person metric.",
-      "failed": "The correction was not applied. Try again.",
-      "confirm_description": "The account stays bound to the current person.",
-      "rebind_description": "The account is re-bound to this person.",
-      "leaves_queue": "This account then leaves the queue."
+      "failed": "The correction was not applied. Try again."
     },
     "outcomes": {
       "applied_one": "{{count}} applied",
@@ -570,8 +533,6 @@
       "refused_one": "{{count}} refused",
       "refused_other": "{{count}} refused",
       "new_person": "New person:",
-      "toast_applied_one": "Done — 1 account updated.",
-      "toast_applied_other": "Done — {{count}} accounts updated.",
       "toast_already": "Already decided — nothing changed.",
       "toast_refused_one": "1 account was refused — it kept its binding.",
       "toast_refused_other": "{{count}} accounts were refused — they kept their bindings.",
@@ -589,26 +550,6 @@
       "description": "Managing identity resolution needs the administrator role. Ask an existing administrator to grant it if this is part of your job.",
       "unverified": "Could not verify the administrator role"
     },
-    "person_accounts": {
-      "accounts": "Accounts bound to this person",
-      "no_accounts": "No account is bound to this person.",
-      "by_operator": "decided by an operator",
-      "by_automation": "bound automatically",
-      "load_failed": "Unable to load this person’s accounts"
-    },
-    "person_window": {
-      "bind_section": "Bind an account to this person",
-      "find_account": "Find an account by source, address, handle, id or observed name…",
-      "detach": "Detach",
-      "exclude": "Exclude",
-      "detach_account": "Detach {{account}} on {{source}} from this person",
-      "exclude_account": "Exclude {{account}} on {{source}}",
-      "detach_title": "Take this account off this person?",
-      "detach_description": "A new person is created and the account is bound to them. This person keeps their other accounts.",
-      "bind_title": "Bind this account to this person?",
-      "bind_description": "The account is bound to this person.",
-      "bind_from_description": "The account is taken from {{name}} and bound to this person."
-    },
     "sources": {
       "title": "Sources",
       "search": "Find a source",
@@ -617,24 +558,9 @@
       "failed": "Sources could not be loaded"
     },
     "accounts": {
-      "placeholder": "Find an account by source, address, handle, id or observed name…",
       "no_matches": "No account matches the search.",
-      "unbound": "bound to nobody",
       "failed": "Account search failed. Try again.",
-      "none_observed": "Nothing to list here yet",
-      "none_observed_description": "Accounts appear once a connector reports them. If you expected some, the identity build may not have run yet.",
-      "no_matches_description": "Only accounts a connector has seen can be found here.",
       "loading_more": "Loading…",
-      "excluded": "excluded — bot / CI",
-      "unmatched": "Unmatched",
-      "none_unmatched": "No unmatched accounts",
-      "all_accounts": "All accounts",
-      "matched_by_email": "matched by email",
-      "reasons": {
-        "no_evidence": "No address to match on",
-        "no_source_id": "No person has this address",
-        "contested": "More than one person claims it"
-      },
       "list": "Accounts",
       "withheld": "Suggestions are not available for these results.",
       "no_person": "No person",

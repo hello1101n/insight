@@ -65,3 +65,11 @@ export function correctionCalls(
       }));
   }
 }
+
+export function detachOffered(
+  holderId: string | null,
+  holderAccountCount: number | undefined
+): boolean {
+  if (holderId == null) return true;
+  return holderAccountCount !== undefined && holderAccountCount > 1;
+}

@@ -289,17 +289,6 @@ async function postCorrection(
   return outcome;
 }
 
-export async function bindAccount(args: {
-  account: WireAccountRef;
-  person_id: string;
-  comment?: string;
-}): Promise<CorrectionResponse> {
-  return postCorrection("bind", {
-    bindings: [{ account: args.account, person_id: args.person_id }],
-    comment: args.comment ?? "",
-  });
-}
-
 export interface WireBinding {
   account: WireAccountRef;
   person_id: string;

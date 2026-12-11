@@ -22,14 +22,14 @@ import {
   listsAnyone,
   useAccountList,
   useAccountSources,
-  useBindAccount,
+  useBindAccounts,
   usePersonList,
 } from "./identity-resolution";
 
 const searchPersons = vi.mocked(identityClient.searchPersons);
 const listPeople = vi.mocked(identityClient.listPeople);
 
-const bindAccount = vi.mocked(identityClient.bindAccount);
+const bindAccounts = vi.mocked(identityClient.bindAccounts);
 
 const ATTENTION_KEY = [
   "identity",
@@ -81,19 +81,23 @@ beforeEach(() => {
   session.value = { scope: "tenant-a" };
 });
 
-describe("useBindAccount cache behavior", () => {
+describe("useBindAccounts cache behavior", () => {
   it("drops the decided row from the cached queue under the real key", async () => {
     const { queryClient, wrapper } = harness();
     queryClient.setQueryData(ATTENTION_KEY, {
       items: [item("a1"), item("a2")],
       rates: { persons: 2, observed: 2, bound: 0, pending: 2, no_source_id: 0, no_evidence: 0, excluded: 0 },
     });
-    bindAccount.mockResolvedValueOnce(outcome("applied"));
+    bindAccounts.mockResolvedValueOnce(outcome("applied"));
 
-    const { result } = renderHook(() => useBindAccount(), { wrapper });
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
     result.current.mutate({
-      account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
-      person_id: "01900000-0000-7000-8000-0000000000b0",
+      bindings: [
+        {
+          account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
+          person_id: "01900000-0000-7000-8000-0000000000b0",
+        },
+      ],
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -109,12 +113,16 @@ describe("useBindAccount cache behavior", () => {
       items: [item("a1")],
       rates: { persons: 1, observed: 1, bound: 0, pending: 1, no_source_id: 0, no_evidence: 0, excluded: 0 },
     });
-    bindAccount.mockResolvedValueOnce(outcome("refused"));
+    bindAccounts.mockResolvedValueOnce(outcome("refused"));
 
-    const { result } = renderHook(() => useBindAccount(), { wrapper });
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
     result.current.mutate({
-      account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
-      person_id: "01900000-0000-7000-8000-0000000000b0",
+      bindings: [
+        {
+          account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
+          person_id: "01900000-0000-7000-8000-0000000000b0",
+        },
+      ],
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -127,12 +135,16 @@ describe("useBindAccount cache behavior", () => {
   it("invalidates the resolution reads and the person-search cache", async () => {
     const { queryClient, wrapper } = harness();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    bindAccount.mockResolvedValueOnce(outcome("applied"));
+    bindAccounts.mockResolvedValueOnce(outcome("applied"));
 
-    const { result } = renderHook(() => useBindAccount(), { wrapper });
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
     result.current.mutate({
-      account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
-      person_id: "01900000-0000-7000-8000-0000000000b0",
+      bindings: [
+        {
+          account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
+          person_id: "01900000-0000-7000-8000-0000000000b0",
+        },
+      ],
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -492,12 +504,16 @@ describe("the prune across cached limits", () => {
         rates: { persons: 2, observed: 2, bound: 0, pending: 2, no_source_id: 0, no_evidence: 0, excluded: 0 },
       });
     }
-    bindAccount.mockResolvedValue(outcome("applied"));
+    bindAccounts.mockResolvedValue(outcome("applied"));
 
-    const { result } = renderHook(() => useBindAccount(), { wrapper });
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
     result.current.mutate({
-      account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
-      person_id: "01900000-0000-7000-8000-0000000000b0",
+      bindings: [
+        {
+          account: { source: REF.source, source_id: REF.source_id, id: REF.account_id },
+          person_id: "01900000-0000-7000-8000-0000000000b0",
+        },
+      ],
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 

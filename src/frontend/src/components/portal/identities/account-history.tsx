@@ -53,7 +53,7 @@ export function AccountHistory({
   );
 }
 
-export function HistoryEvents({
+function HistoryEvents({
   events,
   known,
 }: {

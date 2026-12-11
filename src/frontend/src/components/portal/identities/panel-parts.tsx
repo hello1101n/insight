@@ -17,8 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
-import { detachOffered } from "@/lib/identities/cases";
-import type { DecidedAccount } from "@/lib/identities/decision";
+import { type DecidedAccount, detachOffered } from "@/lib/identities/decision";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import { usePersonAccounts } from "@/queries/identity-resolution";
 

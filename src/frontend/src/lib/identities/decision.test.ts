@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { MAX_BINDINGS_PER_CALL } from "@/api/identity-client";
 
-import { correctionCalls, type DecidedAccount } from "./decision";
+import { correctionCalls, type DecidedAccount, detachOffered } from "./decision";
 
 const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
 const ANN = { person_id: "01900000-0000-7000-8000-0000000000a1", display_name: "Ann Lee" };
@@ -74,4 +74,46 @@ describe("correctionCalls", () => {
       expect(correctionCalls([], decision)).toEqual([]);
     },
   );
+});
+
+describe("detachOffered", () => {
+  it.each<{
+    rule: string;
+    holderId: string | null;
+    count: number | undefined;
+    expected: boolean;
+  }>([
+    {
+      rule: "an account nobody holds can be detached before its count is read",
+      holderId: null,
+      count: undefined,
+      expected: true,
+    },
+    {
+      rule: "an account nobody holds can be detached whatever the count says",
+      holderId: null,
+      count: 1,
+      expected: true,
+    },
+    {
+      rule: "a held account is not detached while the holder's count is unread",
+      holderId: HOLDER,
+      count: undefined,
+      expected: false,
+    },
+    {
+      rule: "a holder's only account is not detached",
+      holderId: HOLDER,
+      count: 1,
+      expected: false,
+    },
+    {
+      rule: "one of a holder's several accounts can be detached",
+      holderId: HOLDER,
+      count: 2,
+      expected: true,
+    },
+  ])("$rule", ({ holderId, count, expected }) => {
+    expect(detachOffered(holderId, count)).toBe(expected);
+  });
 });

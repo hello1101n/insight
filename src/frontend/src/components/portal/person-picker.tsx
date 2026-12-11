@@ -1,13 +1,12 @@
 import { Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonFace } from "@/components/portal/identities/person-suggestion";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { Card, Input, Item, Spinner } from "@gears-frontx/ui-kit";
-import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
+import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
@@ -23,28 +22,19 @@ export function PersonPicker({
   onPick,
   excludeIds = [],
   onlyIds,
-  browseWhenEmpty = false,
-  asSurface = false,
-  initialQuery = "",
-  onSettled,
   source = "identities",
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
   onlyIds?: ReadonlySet<string>;
-  browseWhenEmpty?: boolean;
-  asSurface?: boolean;
-  initialQuery?: string;
-  onSettled?: (query: string) => void;
   source?: PersonListSource;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState(initialQuery);
-  const debounced = useDebouncedTerms(query, onSettled);
+  const [query, setQuery] = useState("");
+  const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
 
-  const intent = browseWhenEmpty ? "browse" : "match";
-  const asked = listsAnyone(debounced, intent);
-  const list = usePersonList(debounced, intent, source);
+  const asked = listsAnyone(debounced, "match");
+  const list = usePersonList(debounced, "match", source);
 
   const excluded = new Set(excludeIds);
   const results = asked
@@ -68,12 +58,7 @@ export function PersonPicker({
   });
 
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-2",
-        asSurface && "min-h-0 flex-1",
-      )}
-    >
+    <div className="flex flex-col gap-2">
       <div className="w-full shrink-0">
         <Input
           type="search"
@@ -99,79 +84,38 @@ export function PersonPicker({
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
       {results.length > 0 || unreadPage ? (
-        <ListShell asSurface={asSurface}>
-          <div
-            ref={scroller}
+        <div ref={scroller} className="max-h-64 overflow-y-auto">
+          <ul
+            aria-busy={answersPreviousTerm}
             className={cn(
-              "overflow-y-auto",
-              asSurface ? "min-h-0 flex-1 p-2" : "max-h-64",
+              "flex flex-col gap-1",
+              answersPreviousTerm && "opacity-60"
             )}
           >
-            <ul
-              aria-busy={answersPreviousTerm}
-              className={cn(
-                "flex flex-col gap-1",
-                answersPreviousTerm && "opacity-60"
-              )}
+            {results.map((person) => (
+              <li key={person.person_id}>
+                <Item
+                  size="sm"
+                  render={<button type="button" onClick={() => onPick(person)} />}
+                >
+                  <PersonFace person={person} />
+                </Item>
+              </li>
+            ))}
+          </ul>
+          {unreadPage ? (
+            <p
+              ref={loadMore}
+              aria-live="polite"
+              className="p-2 text-sm text-muted-foreground"
             >
-              {results.map((person) => (
-                <li key={person.person_id}>
-                  <Item
-                    size="sm"
-                    render={<button type="button" onClick={() => onPick(person)} />}
-                  >
-                    <PersonFace person={person} />
-                  </Item>
-                </li>
-              ))}
-            </ul>
-            {unreadPage ? (
-              <p
-                ref={loadMore}
-                aria-live="polite"
-                className="p-2 text-sm text-muted-foreground"
-              >
-                {list.isFetchingNextPage
-                  ? t("identities.picker.loading_more")
-                  : null}
-              </p>
-            ) : null}
-          </div>
-          {asSurface ? (
-            <ScrollToEnds scroller={scroller} rows={results.length} />
+              {list.isFetchingNextPage
+                ? t("identities.picker.loading_more")
+                : null}
+            </p>
           ) : null}
-        </ListShell>
+        </div>
       ) : null}
     </div>
-  );
-}
-
-function useDebouncedTerms(
-  query: string,
-  onSettled: ((query: string) => void) | undefined
-): string {
-  const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
-  const settled = useRef(onSettled);
-  useEffect(() => {
-    settled.current = onSettled;
-  }, [onSettled]);
-  useEffect(() => {
-    settled.current?.(debounced);
-  }, [debounced]);
-  return debounced;
-}
-
-function ListShell({
-  asSurface,
-  children,
-}: {
-  asSurface: boolean;
-  children: React.ReactNode;
-}) {
-  if (!asSurface) return children;
-  return (
-    <Card className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {children}
-    </Card>
   );
 }

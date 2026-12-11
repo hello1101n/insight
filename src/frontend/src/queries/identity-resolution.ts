@@ -12,7 +12,6 @@ import {
 } from "@tanstack/react-query";
 
 import {
-  bindAccount,
   bindAccounts,
   detachAccount,
   excludeAccount,
@@ -33,7 +32,7 @@ import {
   type PersonSearchResponse,
 } from "@/api/identity-client";
 import type { AccountRef } from "@/lib/identities/account-key";
-import { dropDecided } from "@/lib/identities/cases";
+import { dropDecided } from "@/lib/identities/outcomes";
 import { normalizeSources } from "@/lib/identities/sources";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
@@ -128,7 +127,6 @@ function useCorrection<TArgs>(
   });
 }
 
-export const useBindAccount = () => useCorrection(bindAccount);
 export const useBindAccounts = () => useCorrection(bindAccounts);
 export const useMergePersons = () => useCorrection(mergePersons);
 export const useDetachAccount = () => useCorrection(detachAccount);
