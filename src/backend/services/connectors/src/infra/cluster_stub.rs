@@ -10,6 +10,14 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use crate::domain::connector_schedules::Tenant;
+
+pub(crate) const TENANT: Tenant = match Tenant::parse(Uuid::from_u128(2)) {
+    Some(tenant) => tenant,
+    None => panic!("the test tenant is nil"),
+};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum Scenario {
@@ -62,7 +70,7 @@ impl Stub {
         connector: &str,
         source: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::start_in("tenant01", scenario, connector, source).await
+        Self::start_in(&TENANT.to_string(), scenario, connector, source).await
     }
 
     pub(crate) async fn start_in(

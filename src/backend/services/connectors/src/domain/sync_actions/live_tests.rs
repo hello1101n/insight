@@ -220,9 +220,12 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
             db: db.clone(),
         }),
     );
-    db.execute_unprepared(
-        "INSERT INTO connector_suspensions(connector,source_id,manual_paused) VALUES ('example','main',TRUE)",
-    ).await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::MySql,
+        "INSERT INTO connector_suspensions(insight_tenant_id,connector,source_id,manual_paused) VALUES (?,'example','main',TRUE)",
+        [Uuid::parse_str(TENANT)?.into()],
+    ))
+    .await?;
     warehouse.add(handlers::provide([Configured {
         connector: "example",
     }]));
@@ -234,20 +237,19 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
     ).await?;
 
     let key = Uuid::now_v7();
-    let neighbour = "20000000-0000-4000-8000-000000000002";
-    assert_eq!(
-        request_as(&app, neighbour, START, key, Value::Null)
-            .await?
-            .0,
-        StatusCode::FORBIDDEN
-    );
-    assert!(runs.lock().await.is_empty());
     warehouse.add(handlers::provide([Configured {
         connector: "example",
     }]));
     let started = request(&app, START, key, Value::Null).await?;
     assert_eq!(started, (StatusCode::ACCEPTED, json!({"sync_id":RUN})));
     assert_eq!(request(&app, START, key, Value::Null).await?, started);
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    assert_eq!(
+        request_as(&app, neighbour, START, key, Value::Null)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
 
     warehouse.add(handlers::provide([Configured {
         connector: "example",
@@ -268,7 +270,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
         request_as(&app, neighbour, &cancel, key, payload.clone())
             .await?
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     assert!(runs.lock().await[&name]["spec"]["shutdown"].is_null());
     let stale = json!({"execution_started_at":"2026-01-15T12:00:01Z"});

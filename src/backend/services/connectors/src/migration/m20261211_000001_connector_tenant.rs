@@ -1,0 +1,63 @@
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm_migration::prelude::*;
+use uuid::Uuid;
+
+#[derive(Debug, DeriveMigrationName)]
+pub struct Migration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // INVARIANT: the nil tenant parks old rows until `claim_unowned` runs. No caller has the nil tenant.
+        for ddl in [
+            "ALTER TABLE connector_schedules
+                ADD COLUMN IF NOT EXISTS insight_tenant_id BINARY(16) NOT NULL DEFAULT UNHEX(REPEAT('00', 16)) FIRST",
+            "ALTER TABLE connector_schedules ALTER COLUMN insight_tenant_id DROP DEFAULT",
+            "ALTER TABLE connector_schedules
+                DROP PRIMARY KEY, ADD PRIMARY KEY (insight_tenant_id, connector, source_id)",
+            "ALTER TABLE connector_suspensions
+                ADD COLUMN IF NOT EXISTS insight_tenant_id BINARY(16) NOT NULL DEFAULT UNHEX(REPEAT('00', 16)) FIRST",
+            "ALTER TABLE connector_suspensions ALTER COLUMN insight_tenant_id DROP DEFAULT",
+            "ALTER TABLE connector_suspensions
+                DROP PRIMARY KEY, ADD PRIMARY KEY (insight_tenant_id, connector, source_id)",
+            "CREATE OR REPLACE SQL SECURITY DEFINER VIEW connector_schedule_requests_v3 AS
+                SELECT insight_tenant_id, connector, source_id, revision, crons, resources FROM connector_schedules",
+        ] {
+            manager.get_connection().execute_unprepared(ddl).await?;
+        }
+
+        Ok(())
+    }
+
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Custom("we have only forward migrations".to_owned()))
+    }
+}
+
+pub(crate) async fn claim_unowned(db: &DatabaseConnection, tenant: Uuid) -> Result<(), DbErr> {
+    for table in ["connector_schedules", "connector_suspensions"] {
+        let sql = format!(
+            "UPDATE {table} SET insight_tenant_id = ? WHERE insight_tenant_id = UNHEX(REPEAT('00', 16))"
+        );
+        let claimed = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::MySql,
+                &sql,
+                [tenant.into()],
+            ))
+            .await?
+            .rows_affected();
+        if claimed > 0 {
+            tracing::info!(
+                table,
+                rows = claimed,
+                %tenant,
+                "Rows without a tenant moved to the install tenant."
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod live_tests;

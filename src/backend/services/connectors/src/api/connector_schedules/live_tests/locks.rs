@@ -33,7 +33,7 @@ async fn instance_locks_serialize_connections_and_a_delayed_old_save_cannot_win(
         let (status, _) = send((&h, &history), method, &uri, Some("\"0\""), &["0 3 * * *"]).await?;
         assert_eq!(status, StatusCode::PRECONDITION_FAILED);
     }
-    let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(&db)
         .await?
         .ok_or("schedule")?;
@@ -184,7 +184,7 @@ async fn reads_do_not_wait_for_the_instance_lock_and_saves_have_bounded_waits() 
     assert_eq!(save.0, StatusCode::SERVICE_UNAVAILABLE);
     assert!(started.elapsed() >= Duration::from_secs(5));
     assert!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .is_none()
@@ -245,7 +245,7 @@ async fn a_failed_lock_release_does_not_replace_a_finished_save_answer() -> R {
         json!(["0 6 * * *"])
     );
     assert_eq!(
-        Entity::find_by_id((connector.clone(), "main".to_owned()))
+        Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
             .one(&db)
             .await?
             .ok_or("row")?

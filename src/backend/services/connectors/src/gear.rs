@@ -102,6 +102,14 @@ impl RunnableCapability for ConnectorsGear {
 pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<()> {
     let config = extract_gear_config(app)?;
     let database_url = config.database_url()?;
+    let install_tenant = match config.tenant_id.as_str() {
+        "" => None,
+        raw => Some(
+            uuid::Uuid::parse_str(raw)
+                .map_err(|_| anyhow::anyhow!("gears.connectors.config.tenant_id must be a UUID"))?,
+        ),
+    }
+    .filter(|tenant| !tenant.is_nil());
     insight_migration::with_migration_session(
         database_url.expose_secret(),
         infra::db::MIGRATION_LOCK,
@@ -109,6 +117,10 @@ pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::
         |db| async move {
             use sea_orm_migration::MigratorTrait;
             crate::migration::Migrator::up(&db, None).await?;
+            if let Some(tenant) = install_tenant {
+                crate::migration::m20261211_000001_connector_tenant::claim_unowned(&db, tenant)
+                    .await?;
+            }
             Ok(())
         },
     )

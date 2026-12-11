@@ -65,7 +65,7 @@ async fn cancelled(db: &DatabaseConnection, method: &str, step: &'static str, re
     tokio::time::timeout(Duration::from_secs(3), gate.finished.notified()).await?;
     let instance = Instance::parse(&connector, "main")?;
     lock::acquire(db, &instance).await?.release().await?;
-    let row = Entity::find_by_id((connector.clone(), "main".to_owned()))
+    let row = Entity::find_by_id((TENANT.id(), connector.clone(), "main".to_owned()))
         .one(db)
         .await?
         .ok_or("saved row")?;

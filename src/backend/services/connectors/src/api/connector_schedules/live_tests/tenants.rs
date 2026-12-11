@@ -55,7 +55,7 @@ async fn rows(
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::MySql,
-            &format!("SELECT COUNT(*) AS n FROM {table} WHERE connector = ?"),
+            format!("SELECT COUNT(*) AS n FROM {table} WHERE connector = ?"),
             [connector.into()],
         ))
         .await?
