@@ -672,6 +672,8 @@ services:
       APP__gears__authenticator__config__mcp_oauth__enabled: "${MCP_ENABLED:-false}"
       APP__gears__authenticator__config__mcp_oauth__public_url: "${MCP_PUBLIC_URL:-}"
       APP__gears__authenticator__config__mcp_oauth__allow_insecure_private_network: "true"
+      # `POST /auth/token-login` for the UI smoke on a stand with no password form.
+      APP__gears__authenticator__config__token_login_enabled: "${AUTHENTICATOR_TOKEN_LOGIN_ENABLED:-false}"
       # Audit events to the platform topic (step 10.8). Delivery failures are
       # dropped + counted, so a stack without Redpanda still works.
       APP__gears__authenticator__config__audit__brokers: "${AUDIT_BROKERS:-redpanda:9092}"

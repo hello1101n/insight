@@ -13,6 +13,7 @@ pub(super) fn wrap(
     inner: &CompiledQuery,
     order: &OrderKey,
     narrowing: &[Equality],
+    search: Option<&str>,
     resume: Option<&CursorKey>,
     limit: usize,
     columns: &[Column],
@@ -28,6 +29,11 @@ pub(super) fn wrap(
         .iter()
         .map(|equality| equality.predicate(&mut binds))
         .collect();
+    if let Some(needle) = search
+        && let Some(found) = search_predicate(needle, columns, &mut binds)
+    {
+        predicates.push(found);
+    }
     if let Some(key) = resume {
         predicates.push(order.cursor_predicate(key, &mut binds));
     }
@@ -43,6 +49,29 @@ pub(super) fn wrap(
     );
 
     (sql, binds)
+}
+
+fn search_predicate(
+    needle: &str,
+    columns: &[Column],
+    binds: &mut Vec<FilterBind>,
+) -> Option<String> {
+    if columns.is_empty() {
+        return None;
+    }
+
+    let matches: Vec<String> = columns
+        .iter()
+        .map(|column| {
+            binds.push(FilterBind::Str(needle.to_owned()));
+            format!(
+                "positionCaseInsensitiveUTF8(ifNull(toString({INNER}.`{}`), ''), ?) > 0",
+                column.key
+            )
+        })
+        .collect();
+
+    Some(format!("({})", matches.join(" OR ")))
 }
 
 /// INVARIANT: numbered before the cursor is compared, in a layer of their

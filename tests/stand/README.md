@@ -111,6 +111,19 @@ uv run --project tests --frozen pytest tests/stand -ra \
   --stand-manifest /path/to/stand-manifest.json
 ```
 
+### Token sign-in
+
+A stand whose tenant realm has no password form needs a personal API token:
+
+1. Enable `authenticator.tokenLoginEnabled` on the stand. On compose, set
+   `AUTHENTICATOR_TOKEN_LOGIN_ENABLED=true`.
+2. Create a personal API token for an admin persona.
+3. Export it as `INSIGHT_STAND_LOGIN_TOKEN`.
+
+The API and UI suites then sign in at `/auth/token-login`. The endpoint accepts
+only an admin token, so the suites run only the tests of the token owner. Tests
+of other personas skip with the reason. Run them on a stand with a password form.
+
 The manifest is the seed's own record of what it wrote. A completed
 `--step all` publishes it to a ConfigMap that outlives the seed Job, so read it
 from there:
@@ -140,7 +153,7 @@ The six zone modules `ui/test_portal_{home,dashboards,explore,people,reports,man
 contain 43 explicit page test functions. Adding a page means writing a function
 with its navigation steps and expected page id. Each requests `ceo_portal` or
 `admin_operator_portal`, signed in through the manifest persona's Keycloak
-password form. Capability markers skip pages a stand lacks, with a reason.
+password form, or with a token (see "Token sign-in"). Capability markers skip pages a stand lacks, with a reason.
 All page tests and `ui/test_portal_navigation.py` carry `stand_smoke` and
 `reliability`; run them with `-m stand_smoke`.
 
@@ -328,6 +341,7 @@ it":
 - **JWT verification** — an expired token, a wrong audience, an untrusted
   issuer, a signature from a key the JWKS never published. Minting tokens is
   ruled out here by design (see `../lib/insight_stand/session.py`): this suite
-  proves the *session*, won by a real login, and the rig proves the token.
+  proves the *session*, won by a real login or a personal API token at
+  `/auth/token-login`, and the rig proves the token.
   The refusal itself is covered — `api/test_gateway.py` sweeps 401 over every
   operation.

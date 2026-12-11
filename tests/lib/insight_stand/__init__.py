@@ -7,7 +7,9 @@ This package holds:
   and seeded facts.
 * `stand` — where the stand is: base-URL resolution for a host-side or
   in-network runner.
-* `session` — `LoginSession`, the one way a request proves who it is.
+* `session` — how a person proves who they are: `LoginSession` (the Keycloak
+  password form) or `TokenLoginSession` (a personal API token at
+  `/auth/token-login`, for a stand with no password form).
 * `api` — the gateway-fronted HTTP client.
 * `wait` — bounded polling for eventually-consistent state.
 
@@ -49,6 +51,7 @@ from .errors import (
     PersonaError,
     StandConnectionError,
     StandError,
+    TokenOwnerError,
 )
 from .manifest import (
     BOOLEAN_CAPABILITIES,
@@ -78,6 +81,7 @@ from .personas import (
     REALM_EXPORT_PATH,
     ROLE_TO_REALM_ROLES,
     PersonaSession,
+    check_token_owner,
     expected_realm_roles,
     open_session,
     persona_password,
@@ -108,8 +112,14 @@ from .service_token import (
 from .session import (
     CALLBACK_PATH,
     LOGIN_PATH,
+    ME_PATH,
     SESSION_COOKIE_NAME,
+    TOKEN_ENV,
+    TOKEN_LOGIN_PATH,
     LoginSession,
+    TokenLoginSession,
+    login_token,
+    session_owner,
 )
 from .stand import (
     ARTIFACT_DIR_ENV,
@@ -142,6 +152,7 @@ __all__: Sequence[str] = (
     "MANIFEST_PATH",
     "MANIFEST_PATH_ENV",
     "MEMBER_ROLE",
+    "ME_PATH",
     "OTHER_TENANT_FIXTURE",
     "PASSWORD_ENV",
     "REALM_EXPORT_ENV",
@@ -156,6 +167,8 @@ __all__: Sequence[str] = (
     "SQL_PREFIX",
     "SUPPORTED_GOLDEN_METRICS_VERSION",
     "SUPPORTED_MANIFEST_VERSION",
+    "TOKEN_ENV",
+    "TOKEN_LOGIN_PATH",
     "TOKEN_URL_ENV",
     "V3_PREFIX",
     "ApiClient",
@@ -184,9 +197,12 @@ __all__: Sequence[str] = (
     "StandError",
     "StandSession",
     "Tenants",
+    "TokenLoginSession",
+    "TokenOwnerError",
     "analytics_path",
     "artifact_dir",
     "authenticator_path",
+    "check_token_owner",
     "connectors_path",
     "default_audience",
     "default_identity_url",
@@ -198,6 +214,7 @@ __all__: Sequence[str] = (
     "identity_path",
     "issued_names",
     "load_manifest",
+    "login_token",
     "open_service_session",
     "open_session",
     "persona_password",
@@ -207,6 +224,7 @@ __all__: Sequence[str] = (
     "resolve_by_realm_role",
     "resolve_endpoint",
     "scratch_name",
+    "session_owner",
     "v3_path",
     "verify_realm_roles",
     "wait_for",

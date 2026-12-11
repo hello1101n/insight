@@ -2692,20 +2692,348 @@ async fn every_personal_tool_refuses_a_call_without_a_caller() {
     }
 }
 
+#[tokio::test]
+async fn recalculating_scores_without_an_administrator_is_refused_and_stores_no_run() {
+    let surfaces = surfaces();
+
+    let refused = surfaces
+        .recalculate_scores(parts(None), Parameters(super::NoWindow {}))
+        .await;
+
+    assert_refused(&refused, "only an administrator");
+    let stored = surfaces.state().scoring().has_run().await;
+    assert!(matches!(stored, Ok(false)), "{stored:?}");
+}
+
 #[test]
 fn a_config_save_keeps_expected_version_beside_the_config() {
-    let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+    let Ok(mut body) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
+    body["role_id"] = json!("00000000-0000-4000-8000-0000000000a1");
     body["expected_version"] = json!(2);
     let Ok(saved) = serde_json::from_value::<super::SaveScoringConfig>(body) else {
         panic!("expected_version sits beside the config");
     };
     assert_eq!(saved.expected_version, Some(2));
 
-    let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_config()) else {
+    let Ok(mut extra) = serde_json::to_value(crate::domain::scoring::default_formula()) else {
         panic!("the default config encodes");
     };
+    extra["role_id"] = json!("00000000-0000-4000-8000-0000000000a1");
     extra["not_a_field"] = json!(true);
     assert!(serde_json::from_value::<super::SaveScoringConfig>(extra).is_err());
+}
+
+#[tokio::test]
+async fn update_role_refuses_a_formula_that_is_not_saved_for_the_role() {
+    let surfaces = surfaces();
+    let Ok(created) = surfaces.state().scoring().create_role("Analyst").await else {
+        panic!("a role is created");
+    };
+
+    let refused = surfaces
+        .update_role(
+            administrator(),
+            Parameters(RoleRename {
+                role_id: created.id,
+                name: None,
+                replace_formula: true,
+                formula_id: Some(uuid::Uuid::now_v7()),
+            }),
+        )
+        .await;
+
+    assert_refused(&refused, "formula_id");
+    let roles = surfaces.state().scoring().list_roles().await.ok();
+    let link = roles
+        .unwrap_or_default()
+        .iter()
+        .find(|role| role.id == created.id)
+        .map(|role| role.formula_id);
+    assert_eq!(link, Some(None));
+}
+
+mod person_role_rows {
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::domain::scoring::roles::{PersonField, resolve_main_roles};
+
+    const PERSON: &str = "00000000-0000-4000-8000-0000000000e1";
+    const OTHER_PERSON: &str = "00000000-0000-4000-8000-0000000000e2";
+
+    fn day(year: i32, month: u32, date: u32) -> NaiveDate {
+        let Some(day) = NaiveDate::from_ymd_opt(year, month, date) else {
+            panic!("a valid date");
+        };
+        day
+    }
+
+    fn who(person_id: &str) -> Parameters<PersonRef> {
+        Parameters(PersonRef {
+            person_id: person_id.to_owned(),
+        })
+    }
+
+    async fn role(surfaces: &CustomSurfaces, name: &str) -> uuid::Uuid {
+        let Ok(created) = surfaces.state().scoring().create_role(name).await else {
+            panic!("a role is created");
+        };
+        created.id
+    }
+
+    #[tokio::test]
+    async fn listing_a_persons_role_rows_needs_an_administrator() {
+        let surfaces = surfaces();
+
+        let refused = surfaces.list_person_roles(parts(None), who(PERSON)).await;
+
+        assert_refused(&refused, "only an administrator");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_persons_main_role_needs_an_administrator() {
+        let surfaces = surfaces();
+
+        let refused = surfaces
+            .clear_person_main_role(parts(None), who(PERSON))
+            .await;
+
+        assert_refused(&refused, "only an administrator");
+    }
+
+    #[tokio::test]
+    async fn the_role_rows_of_a_person_show_role_kind_source_and_dates() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let reviewer = role(&surfaces, "Reviewer").await;
+        let scoring = surfaces.state().scoring();
+        let _ = scoring
+            .set_main(PERSON, Some(analyst), day(2026, 3, 2))
+            .await;
+        let _ = scoring
+            .add_additional(PERSON, reviewer, day(2026, 3, 9))
+            .await;
+        let _ = scoring
+            .set_main(OTHER_PERSON, Some(reviewer), day(2026, 3, 2))
+            .await;
+
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+
+        let Some(rows) = listed["rows"].as_array() else {
+            panic!("rows is an array: {listed}");
+        };
+        assert_eq!(rows.len(), 2, "{listed}");
+        assert_eq!(rows[0]["role_id"], json!(analyst));
+        assert_eq!(rows[0]["role_name"], "Analyst");
+        assert_eq!(rows[0]["kind"], "main");
+        assert_eq!(rows[0]["source"], "admin");
+        assert!(rows[0]["valid_from"].is_null());
+        assert!(rows[0]["valid_to"].is_null());
+        assert_eq!(rows[1]["role_name"], "Reviewer");
+        assert_eq!(rows[1]["kind"], "additional");
+        assert_eq!(rows[1]["valid_from"], "2026-03-09");
+    }
+
+    fn main_of(person_id: &str, role_id: uuid::Uuid) -> Parameters<PersonMain> {
+        Parameters(PersonMain {
+            person_id: person_id.to_owned(),
+            role_id: Some(role_id),
+        })
+    }
+
+    fn link(person_id: &str, role_id: uuid::Uuid) -> Parameters<PersonRoleLink> {
+        Parameters(PersonRoleLink {
+            person_id: person_id.to_owned(),
+            role_id,
+        })
+    }
+
+    #[tokio::test]
+    async fn each_role_tool_refuses_a_person_id_that_is_not_a_person_id() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+
+        for raw in ["probe-person", "42", ""] {
+            let answers = [
+                (
+                    "set_person_main_role",
+                    surfaces
+                        .set_person_main_role(administrator(), main_of(raw, analyst))
+                        .await,
+                ),
+                (
+                    "list_person_roles",
+                    surfaces.list_person_roles(administrator(), who(raw)).await,
+                ),
+                (
+                    "clear_person_main_role",
+                    surfaces
+                        .clear_person_main_role(administrator(), who(raw))
+                        .await,
+                ),
+                (
+                    "add_person_additional_role",
+                    surfaces
+                        .add_person_additional_role(administrator(), link(raw, analyst))
+                        .await,
+                ),
+                (
+                    "remove_person_additional_role",
+                    surfaces
+                        .remove_person_additional_role(administrator(), link(raw, analyst))
+                        .await,
+                ),
+            ];
+
+            for (tool, answer) in &answers {
+                assert_eq!(answer.is_error, Some(true), "{tool} should refuse: {raw:?}");
+                assert!(
+                    error_text(answer).contains("person_id"),
+                    "{tool} should name person_id for {raw:?}: {answer:?}"
+                );
+            }
+        }
+
+        let rows = surfaces.state().scoring().assignments().await.ok();
+        assert_eq!(rows, Some(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_role_tool_stores_and_reads_the_canonical_person_id() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let reviewer = role(&surfaces, "Reviewer").await;
+        let spelled = format!(" {} ", PERSON.to_uppercase());
+
+        assert_accepted(
+            &surfaces
+                .set_person_main_role(administrator(), main_of(&spelled, analyst))
+                .await,
+        );
+        assert_accepted(
+            &surfaces
+                .add_person_additional_role(administrator(), link(&spelled, reviewer))
+                .await,
+        );
+
+        let Ok(rows) = surfaces.state().scoring().assignments().await else {
+            panic!("assignments read");
+        };
+        let stored: Vec<&str> = rows.iter().map(|row| row.person_id.as_str()).collect();
+        assert_eq!(stored, [PERSON, PERSON]);
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(&spelled))
+                .await,
+        );
+        assert_eq!(listed["rows"].as_array().map(Vec::len), Some(2), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn a_person_with_no_rows_lists_none() {
+        let listed = assert_accepted(
+            &surfaces()
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(listed["rows"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn clearing_sends_the_person_back_to_the_rule_on_the_next_resolution() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let scoring = surfaces.state().scoring();
+        let Ok(mut rule) = scoring.rule().await else {
+            panic!("the rule reads");
+        };
+        rule.default_role_id = Some(analyst);
+        let _ = scoring.save_rule(&rule).await;
+        let _ = scoring.set_main(PERSON, None, day(2026, 3, 2)).await;
+
+        let cleared = assert_accepted(
+            &surfaces
+                .clear_person_main_role(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(cleared["cleared"], true, "{cleared}");
+        let Ok(rows) = scoring.assignments().await else {
+            panic!("assignments read");
+        };
+        let admin: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.valid_to.is_none()
+                    && row.kind == crate::domain::scoring::roles::RoleKind::Main
+                    && row.source == crate::domain::scoring::roles::RoleSource::Admin
+            })
+            .collect();
+        assert!(admin.is_empty(), "{rows:?}");
+        let people = [PersonField {
+            person_id: PERSON.to_owned(),
+            value: None,
+        }];
+        let Ok(resolved) = resolve_main_roles(&rule, &people, &[]) else {
+            panic!("the rule resolves");
+        };
+        let _ = scoring.apply_resolutions(&resolved, day(2026, 3, 3)).await;
+
+        let listed = assert_accepted(
+            &surfaces
+                .list_person_roles(administrator(), who(PERSON))
+                .await,
+        );
+        let open: Vec<_> = listed["rows"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter(|row| row["valid_to"].is_null())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(open.len(), 1, "{listed}");
+        assert_eq!(open[0]["role_id"], json!(analyst));
+        assert_eq!(open[0]["source"], "default");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_main_role_the_rule_gave_changes_nothing_and_says_so() {
+        let surfaces = surfaces();
+        let analyst = role(&surfaces, "Analyst").await;
+        let scoring = surfaces.state().scoring();
+        let Ok(mut rule) = scoring.rule().await else {
+            panic!("the rule reads");
+        };
+        rule.default_role_id = Some(analyst);
+        let _ = scoring.save_rule(&rule).await;
+        let people = [PersonField {
+            person_id: PERSON.to_owned(),
+            value: None,
+        }];
+        let Ok(resolved) = resolve_main_roles(&rule, &people, &[]) else {
+            panic!("the rule resolves");
+        };
+        let _ = scoring.apply_resolutions(&resolved, day(2026, 3, 2)).await;
+        let Ok(before) = scoring.assignments().await else {
+            panic!("assignments read");
+        };
+
+        let answer = assert_accepted(
+            &surfaces
+                .clear_person_main_role(administrator(), who(PERSON))
+                .await,
+        );
+
+        assert_eq!(answer["cleared"], false, "{answer}");
+        assert!(answer["reason"].is_string(), "{answer}");
+        assert_eq!(scoring.assignments().await.ok(), Some(before));
+    }
 }

@@ -36,7 +36,7 @@ spec:
         app.kubernetes.io/component: clickhouse-field-value-map
     spec:
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

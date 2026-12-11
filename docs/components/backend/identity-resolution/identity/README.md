@@ -29,10 +29,15 @@ The umbrella emits Secret `insight-identity-resolution-config`
 automatically when `identityResolution.deploy=true`. It carries
 `APP__gears__identity-resolution__config__database_url` (derived from
 auto-generated MariaDB credentials in `insight-db-creds`), the
-ClickHouse coordinates for the persons-seed reader, `tenant_default_id`
-(from `authenticator.oidc.defaultTenantId`) and, when set,
-`bootstrap_admin_person_id` (from
-`identityResolution.bootstrapAdminPersonId`).
+ClickHouse coordinates for the persons-seed reader and `tenant_default_id`
+(from `authenticator.oidc.defaultTenantId`).
+
+The admins of each tenant come from `tenants[].admins` in the umbrella
+values. The hook Job `<release>-identity-resolution-seed-admins` runs
+`identity-resolution seed-admins --file <json>` after each install and
+upgrade. For each admin, it binds the IdP account to a person in the
+tenant and grants that person the `admin` role. The chart refuses the
+removed key `identityResolution.bootstrapAdminPersonId`.
 
 ## API surface
 
@@ -44,7 +49,7 @@ ClickHouse coordinates for the persons-seed reader, `tenant_default_id`
 | `GET /healthz` | Process liveness. 200 `text/plain "ok"`. |
 
 Tenant resolution comes from the signed gateway JWT's `tenant_id` claim
-(NGINX_BFF R1); the config default feeds only the first-admin bootstrap.
+(NGINX_BFF R1). Requests never use the config default `tenant_default_id`.
 
 ## Local run
 

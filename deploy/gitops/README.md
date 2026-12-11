@@ -303,33 +303,38 @@ placeholder syntax in realm YAML comments — config-cli substitution
 scans comments and fails the import.
 
 Each tenant has its own Keycloak realm (#4455). Declare the tenants in
-`keycloakConfig.tenants` of the env values: realm name, tenant UUID,
-host and identity providers. The chart renders each realm into the
+the top-level `tenants` value of the env values (#4384): realm name,
+tenant UUID, host, identity providers and first admins. The chart
+renders each realm into the
 `<release>-keycloak-tenant-realms` ConfigMap, and the hook Job applies
 it beside the env realm files. Set `keycloakConfig.filesLocations: ""`
 when the env has no realm files of its own.
 
 ```yaml
-keycloakConfig:
-  tenants:
-    - realm: acme
-      tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
-      host: acme.insight.example
-      identityProviders:
-        - alias: entra
-          providerId: oidc
-          idpSubClaim: oid
-          config:
-            # from the discovery document of the provider; Keycloak does not resolve them
-            issuer: https://login.microsoftonline.com/<tid>/v2.0
-            authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
-            tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
-            jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
-            useJwksUrl: "true"
-            validateSignature: "true"
-            clientId: $(env:ACME_ENTRA_CLIENT_ID)
-            clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
-            defaultScope: openid email profile
+tenants:
+  - realm: acme
+    tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
+    host: acme.insight.example
+    identityProviders:
+      - alias: entra
+        providerId: oidc
+        idpSubClaim: oid
+        sourceType: ms-entra          # optional: see "Source type of each provider"
+        externalIdClaim: idp_sub
+        config:
+          # from the discovery document of the provider; Keycloak does not resolve them
+          issuer: https://login.microsoftonline.com/<tid>/v2.0
+          authorizationUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/<tid>/oauth2/v2.0/token
+          jwksUrl: https://login.microsoftonline.com/<tid>/discovery/v2.0/keys
+          useJwksUrl: "true"
+          validateSignature: "true"
+          clientId: $(env:ACME_ENTRA_CLIENT_ID)
+          clientSecret: $(env:ACME_ENTRA_CLIENT_SECRET)
+          defaultScope: openid email profile
+    admins:
+      - idp: entra
+        externalId: 3f2a1b4c-0000-4000-8000-000000000000   # the oid of the admin: the idpSubClaim above
 ```
 
 The rendered realm of a tenant:
@@ -349,22 +354,124 @@ The rendered realm of a tenant:
   two Keycloak users, and the tenant of each user does not change.
 - reads the secret of its `insight-authenticator` client from
   `clientSecretEnv` (default `INSIGHT_AUTHENTICATOR_CLIENT_SECRET`), so
-  each tenant host can have its own client secret.
+  each tenant host can have its own client secret. The authenticator
+  reads the same variable. Add it to `authenticator.extraEnv` with
+  `valueFrom.secretKeyRef`, else the render fails. Other tenants use
+  `authenticator.oidc.clientSecret`.
 - does not link accounts by e-mail. `trustEmail` is `false` unless the
   provider entry sets it. With `true`, one e-mail in two providers of the
   tenant becomes one user, and `idp_sub` changes at each sign-in.
 
-An install without `keycloakConfig.tenants` keeps one realm from the env
+The chart refuses `keycloakConfig.tenants` and
+`authenticator.oidc.brokeredIdps`. Move them to `tenants`.
+
+`admins` names the first admins of the tenant. `idp` is the alias of a
+provider of the same tenant. `externalId` is the value of the
+`idpSubClaim` of that provider for the person, because the login is
+looked up by that value. In Entra ID, `sub` and the object ID (`oid`) are
+different values. Quote a numeric value, for example a GitHub user ID.
+After each install and upgrade, the hook Job
+`<release>-identity-resolution-seed-admins` reads the list. For each
+admin, it binds the account to a person in the tenant and grants that
+person the `admin` role. If the account has a binding in the tenant,
+the Job uses that person. The Job never removes a binding or a role.
+The Job does not grant `admin` again to a person who held it before.
+To restore a revoked admin, grant the role in the UI. To restore a
+tenant with no admin, list another account in `admins`. The Job skips
+an account excluded as not-a-person and logs an error.
+The admin then signs in with no connector data. The chart refuses
+`identityResolution.bootstrapAdminPersonId` and
+`authenticator.oidc.resolveBy: email` with `admins`.
+
+### Source type of each provider
+
+A tenant with more than one identity provider sets `sourceType` and
+`externalIdClaim` on each provider. The authenticator looks up a login by
+the source type of its tenant and provider alias. The realm stamps the
+alias as the `idp_alias` claim. Then:
+
+- set the two fields on every provider of every tenant, or on none;
+- leave `authenticator.oidc.sourceType` empty;
+- use `resolveBy: external_id`.
+
+A login without an alias, for example a user of the realm itself, is
+refused. Without the fields, every login uses
+`authenticator.oidc.sourceType` and `externalIdClaim`.
+
+An install without `tenants` keeps one realm from the env
 realm files. The Job then sets `INSIGHT_TENANT_ID` from
 `authenticator.oidc.defaultTenantId` for those files. With tenants, the
 Job does not set it.
+
+### One host per tenant
+
+Each tenant signs in on its own host (#4456). With
+`tenants`, the chart gives the authenticator one entry in
+`idp.hosts` for each tenant:
+
+- the issuer `https://<host><path of keycloak.hostname>/realms/<realm>`;
+- the client `insight-authenticator` and the callback
+  `https://<host>/auth/callback`;
+- the tenant UUID.
+
+The authenticator then applies these rules:
+
+1. The Host of `/auth/login` selects the realm. A host that is not in the
+   map gets `403`.
+2. The callback must arrive on the host of the sign-in. Else the sign-in
+   gets no session.
+3. The `tenant_id` of the token must be the tenant of the host. Else the
+   sign-in gets no session, and the audit log records
+   `login_denied_host_binding` with the reason `tenant_mismatch`.
+
+The chart puts the host map and the CSRF origins in the ConfigMap
+`insight-authenticator-hosts`. It renders this ConfigMap in GitOps mode
+too, so `compose-app-secrets.sh` does not write these keys. The map holds
+no secret. A tenant with its own `clientSecretEnv` gets
+`client_secret_env` in its entry. The authenticator reads the client
+secret from that variable:
+
+```yaml
+authenticator:
+  extraEnv:
+    - name: ACME_AUTHENTICATOR_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: {name: insight-keycloak-config, key: ACME_AUTHENTICATOR_CLIENT_SECRET}
+```
+
+The authenticator reads the discovery document of each issuer, so each
+tenant host must resolve inside the cluster too.
+`authenticator.oidc.issuerUrl` and `redirectUri` are not used with
+tenants, and they can be empty. The chart adds `https://<host>` of each tenant
+to the CSRF origins of the authenticator. The authenticator accepts the
+origin of a tenant host only on that host. Tenant hosts share one site, so
+`SameSite` does not stop a page of one tenant that posts to another.
+
+Serve all tenant hosts on the routes and on the TLS listener:
+
+```yaml
+gateway:
+  route:
+    hosts: ["*.insight.example"]
+keycloak:
+  route:
+    hosts: ["*.insight.example"]
+```
+
+The render fails when a tenant host is not a hostname of
+`gateway.route` or `keycloak.route`. A route without hostnames serves all
+hosts. The shared Gateway is not part of the chart. Give its `https`
+listener a certificate for `*.insight.example`, for example a cert-manager
+`Certificate` with that DNS name. A wildcard certificate needs a DNS-01
+issuer. Add a DNS record for `*.insight.example` that points to the
+Gateway.
 
 ### Move a one-realm install to tenants
 
 Do these steps in one change. If you skip one, the upgrade hook fails or
 the users lose their accounts.
 
-1. Add the tenant to `keycloakConfig.tenants` with `realm: insight-broker`.
+1. Add the tenant to `tenants` with `realm: insight-broker`.
    The realm name keeps the Keycloak users, the issuer and the redirect
    URI that the upstream provider has registered.
 2. Set `host` to the host of the install. The upstream redirect URI
@@ -376,10 +483,47 @@ the users lose their accounts.
    file that names it fails the import.
 5. Put each provider secret in `insight-keycloak-config` under the name
    that its `$(env:...)` placeholder in `config` uses.
+6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
+   authenticator now selects the realm by host and ignores
+   `authenticator.oidc.issuerUrl`.
+7. Copy `trustEmail` of each provider from the old realm. Only a provider
+   with `trustEmail: true` links a first sign-in to an account with the
+   same e-mail.
 
-The rendered realm sets `browserFlow: browser`. A custom browser flow of
-the old realm, for example one that redirects to a default provider, stays
-in Keycloak but is not used.
+The rendered realm has no password form. It binds its own flows. The
+import deletes the flows of the old realm that nothing references:
+
+- `insight-tenant-browser`: the Keycloak session, then the identity
+  provider. A tenant with one provider redirects to it. A tenant with more
+  providers shows their buttons on `login.ftl` of the `insight` theme.
+- `insight-tenant-first-broker-login`: creates the user at the first
+  sign-in, with no profile review.
+- `insight-tenant-first-broker-login-link`: the same, and links an account
+  with the same e-mail. Providers with `trustEmail: true` use it.
+
+A first sign-in through a provider without `trustEmail` fails when a user
+with the same e-mail exists. Keycloak shows an error page and links
+nothing. Set `trustEmail: true` only for a provider that verifies e-mails.
+
+The realm also sets these values:
+
+- `sslRequired: external`.
+- `registrationEmailAsUsername: true`. A new user gets the e-mail as its
+  username, so `idp-auto-link` links by e-mail only.
+- A user profile in which only the e-mail is required. Only an admin can
+  change the e-mail.
+- `VERIFY_PROFILE` and `UPDATE_PASSWORD` are off.
+- `bruteForceProtected: false`. No user has a password, and posts of wrong
+  passwords would lock out users who sign in with a provider. A moved
+  realm keeps the value of its old realm file unless the import sets it.
+- The client allows the `offline_access` scope. An offline session ends
+  after 8 h, the session lifetime of the authenticator.
+
+The Job imports tenant realms with `IMPORT_MANAGED_COMPONENT=no-delete`.
+Without remote state, the import keeps the realm keys.
+
+Do not bind a realm without the `insight` theme. The stock `login.ftl`
+shows a password form.
 
 CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py`. The
 guard does these checks:
@@ -388,12 +532,23 @@ guard does these checks:
    from `deploy/compose/keycloak/tests/two-tenants.values.yaml`. Each
    realm declares one UUID tenant in `attributes.insightTenantId`. Each
    identity provider pins that tenant. No mapper takes the tenant from
-   upstream claims, and no flow redirects to one provider.
+   upstream claims. The browser flow has no password form, and each
+   provider is reachable.
 2. It confirms that the check refuses broken realms, for example an
-   identity provider that pins another tenant or no tenant.
-3. It imports the two tenant realms into a throwaway Keycloak with one
-   upstream provider. Then it signs in one e-mail to tenant A, tenant B
-   and tenant A again, and asserts one user per realm with its own tenant.
+   identity provider that pins another tenant, or a redirect to one of
+   several providers.
+3. It imports the two tenant realms into a throwaway Keycloak with the
+   `insight` theme and one upstream provider. Tenant A must redirect to
+   its provider. The login page of tenant B must show each provider and
+   no form.
+4. It signs in one e-mail with no name to tenant A, tenant B and tenant A
+   again. It asserts one user per realm with its own tenant, and no
+   profile form.
+5. It signs in through a provider with `trustEmail: true` and asserts the
+   link to the user with the same e-mail. A sign-in through a provider
+   without it must fail and link nothing.
+6. It signs in with the `offline_access` scope and asserts an offline
+   token that expires within the offline session lifespan.
 
 ## Secret management
 

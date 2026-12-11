@@ -228,6 +228,69 @@ A tag is a row of its own with one spelling, unique by the same collation as fol
 
 A pin is a row of (person, dashboard name), so each person has their own list, in the order they pinned. Deleting a dashboard drops its pins, and a rename carries them to the new name, as it carries the folder and tags. Implements `cpt-insightspec-v3-fr-dashboard-pins`.
 
+- [ ] `p2` - **ID**: `cpt-insightspec-v3-db-scoring`
+
+#### Scoring store (MariaDB)
+
+Roles, the role rows of each person, the main role rule, formulas and scoring runs. The schema is in two migrations: [m20261209_000015_scoring_roles.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261209_000015_scoring_roles.rs) and [m20261210_000016_scoring_open_rows.rs](../../../../src/backend/services/insight-v3-core/src/store/definitions/migration/m20261210_000016_scoring_open_rows.rs).
+
+Each write to these tables locks the one row of `scoring_main_role_rule` first. Thus the role changes and the run have one order.
+
+#### Table: scoring_role
+
+**ID**: `cpt-insightspec-v3-dbtable-scoring-role`
+
+A role is a row with an id and a unique name. `formula_id` names the formula that scores the role. A role with no `formula_id` is not scored. The migration adds the roles IC and Manager.
+
+#### Table: scoring_formula_version
+
+**ID**: `cpt-insightspec-v3-dbtable-scoring-formula-version`
+
+Each save of a formula for a role adds one row. `(role_id, version)` is unique, and the first version of a role is 1. `document` holds the formula as JSON. The `id` in that document is the value that `scoring_role.formula_id` names. A run scores a role with the latest version whose document `id` equals the `formula_id` of the role. The service does not change or delete a row.
+
+#### Table: scoring_person_role
+
+**ID**: `cpt-insightspec-v3-dbtable-scoring-person-role`
+
+A row gives one role to one person for a period. `kind` is `main` or `additional`. `source` is `admin`, `rule` or `default`. A main row with no `role_id` is an administrator choice of no main role.
+
+A row is open while `valid_to` is NULL. A change closes the open row with the date of the change and adds a new row. The service deletes no row, so the table keeps the full role history of each person.
+
+`valid_from` is NULL in the first main row of a person when no run is stored. For a role row that starts after the start of the published window, the run gives no previous score.
+
+Each read loads only the rows that it uses:
+
+| Read | Rows | Index |
+|------|------|-------|
+| The list view, a run, a role delete | The open rows | `scoring_person_role_open (valid_to)` |
+| The profile view | The open rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
+| `list_person_roles`, a role change of one person | All rows of one person | `scoring_person_role_person (person_id, kind, valid_to)` |
+
+The previous score and the peers of the comparison window use the open rows.
+
+#### Table: scoring_main_role_rule
+
+**ID**: `cpt-insightspec-v3-dbtable-scoring-main-role-rule`
+
+The table holds one row. `source` and `field_name` name the profile field that a run reads for each person. `cases` is a JSON list of a regex and a role. The first case that matches the field value gives the main role. `default_role_id` gives the main role when no case matches. An administrator main row has priority over the rule.
+
+#### Table: scoring_role_run
+
+**ID**: `cpt-insightspec-v3-dbtable-scoring-role-run`
+
+Each published run is one row. `document` holds these items:
+
+- the window and the comparison window;
+- the roster;
+- the role rows of the run;
+- one report for each scored role.
+
+The run row and the role row changes of the run are stored in one transaction. At each publish, the service keeps the newest runs and deletes the others. `scoring.runs_kept` sets the number, and the default is 90.
+
+#### Upgrade from the scoring of one formula
+
+The migration `m20261209_000015_scoring_roles` drops the tables `scoring_config_version` and `scoring_run` and copies no row. The saved formula and the stored runs of the previous scoring are removed. The roles IC and Manager start with their default formulas. No run is stored after the upgrade, so the first main row of a person has `valid_from` NULL. The first run calculates the previous score from its comparison window and gives the change.
+
 ### 3.8 Deployment Topology
 
 TBD

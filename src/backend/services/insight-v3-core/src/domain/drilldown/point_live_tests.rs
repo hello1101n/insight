@@ -66,7 +66,15 @@ async fn labels(
     };
     let order = OrderKey::build(&columns, &sort, compiled.hidden());
 
-    let (sql, binds) = wrap(&compiled, &order, &narrowing.equalities, None, 10, &columns);
+    let (sql, binds) = wrap(
+        &compiled,
+        &order,
+        &narrowing.equalities,
+        None,
+        None,
+        10,
+        &columns,
+    );
     let rows = runner
         .page(&sql, &binds)
         .await
