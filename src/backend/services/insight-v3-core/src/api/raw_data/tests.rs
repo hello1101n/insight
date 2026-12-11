@@ -122,11 +122,20 @@ async fn app_as(mock: &Mock, is_admin: bool) -> Router {
     )
 }
 
-fn with_bearer(mut request: Request<Body>) -> Request<Body> {
-    request.headers_mut().insert(
-        axum::http::header::AUTHORIZATION,
-        HeaderValue::from_static("Bearer synthetic-gateway-token"),
-    );
+fn with_bearer(request: Request<Body>) -> Request<Body> {
+    with_named_bearer(
+        request,
+        &crate::api::data_write::synthetic_bearer("user", None),
+    )
+}
+
+fn with_named_bearer(mut request: Request<Body>, bearer: &str) -> Request<Body> {
+    let Ok(value) = HeaderValue::from_str(bearer) else {
+        panic!("the synthetic bearer is a valid header: {bearer}");
+    };
+    request
+        .headers_mut()
+        .insert(axum::http::header::AUTHORIZATION, value);
     request
 }
 
@@ -249,6 +258,30 @@ async fn the_bearer_of_an_administrator_stores_a_record_without_the_instance_tok
 }
 
 #[tokio::test]
+async fn a_personal_token_stores_a_record_only_with_the_data_write_scope() {
+    let cases = [
+        ("v3:api v3:mcp", StatusCode::FORBIDDEN),
+        ("v3:mcp v3:data-write", StatusCode::NO_CONTENT),
+    ];
+
+    for (scope, status) in cases {
+        let mock = Mock::new();
+        if status == StatusCode::NO_CONTENT {
+            let _recording = mock.add(handlers::record::<CapturedRawDataRow>());
+        }
+        let bearer = crate::api::data_write::synthetic_bearer("api_token", Some(scope));
+
+        let response = app_as(&mock, true)
+            .await
+            .oneshot(with_named_bearer(post(record_body(), None), &bearer))
+            .await
+            .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+        assert_eq!(response.status(), status, "{scope}");
+    }
+}
+
+#[tokio::test]
 async fn the_bearer_of_a_member_is_refused_before_clickhouse() {
     let mock = Mock::new();
 
@@ -312,6 +345,40 @@ async fn oversized_request_is_rejected_before_an_insert() {
         .unwrap_or_else(|error| panic!("router must respond: {error}"));
 
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_saturated_gate_refuses_a_bearer_before_asking_identity() {
+    let mock = Mock::new();
+    let datasets = a_ready_dataset(mock.url(), "ds_synthetic_events_1").await;
+    let admission = IngestAdmission::new(&SecretString::from(TEST_TOKEN.to_owned()));
+    let _permits: Vec<_> = (0..MAX_CONCURRENT_WRITES)
+        .map(|_| {
+            admission
+                .write_slots
+                .clone()
+                .try_acquire_owned()
+                .unwrap_or_else(|error| panic!("test must saturate the gate: {error}"))
+        })
+        .collect();
+    let openapi = OpenApiRegistryImpl::new();
+    let app = register_routes(
+        Router::new(),
+        &openapi,
+        state_as(&mock, datasets, false),
+        admission,
+    );
+
+    let response = app
+        .oneshot(with_bearer(post(unpollable_body(), None)))
+        .await
+        .unwrap_or_else(|error| panic!("router must respond: {error}"));
+
+    assert_eq!(
+        response.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "a member's bearer would get 403 if identity were asked first"
+    );
 }
 
 #[tokio::test]

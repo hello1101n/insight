@@ -111,21 +111,24 @@ pub(crate) fn protect(router: Router, admission: IngestAdmission, state: Arc<App
         ))
 }
 
-async fn admit(gate: &Gate, headers: &HeaderMap) -> Result<(), CanonicalError> {
+fn screen(gate: &Gate, headers: &HeaderMap) -> Result<Credential, CanonicalError> {
     match presented(headers) {
         Credential::InstanceToken => {
             if gate.admission.verifier.authorizes(headers) {
-                return Ok(());
+                return Ok(Credential::InstanceToken);
             }
             Err(unauthenticated())
         }
 
-        Credential::Bearer => super::require_admin(&gate.state, headers, admin_only)
-            .await
-            .map(|_| ()),
+        Credential::Bearer => Ok(Credential::Bearer),
 
         Credential::Absent => Err(unauthenticated()),
     }
+}
+
+async fn admit_bearer(gate: &Gate, headers: &HeaderMap) -> Result<(), CanonicalError> {
+    super::require_admin(&gate.state, headers, admin_only).await?;
+    super::data_write::require_data_write(headers, data_write_withheld)
 }
 
 async fn authenticate(
@@ -134,14 +137,20 @@ async fn authenticate(
     request: Request,
     next: Next,
 ) -> Response {
-    if let Err(refusal) = admit(&gate, &headers).await {
-        return no_store(refusal.into_response());
-    }
-    let Ok(permit) = gate.admission.write_slots.try_acquire_owned() else {
+    let credential = match screen(&gate, &headers) {
+        Ok(credential) => credential,
+        Err(refusal) => return no_store(refusal.into_response()),
+    };
+    let Ok(permit) = gate.admission.write_slots.clone().try_acquire_owned() else {
         return no_store(capacity_error().into_response());
     };
+    if credential == Credential::Bearer
+        && let Err(refusal) = admit_bearer(&gate, &headers).await
+    {
+        return no_store(refusal.into_response());
+    }
 
-    // INVARIANT: admission spans body polling, preparation, and ClickHouse I/O.
+    // INVARIANT: the permit spans the identity call, body polling, preparation, and ClickHouse I/O.
     let response = next.run(request).await;
     drop(permit);
 
@@ -165,6 +174,12 @@ fn unauthenticated() -> CanonicalError {
 fn admin_only() -> CanonicalError {
     AdmissionError::permission_denied()
         .with_reason(super::ADMIN_ONLY)
+        .create()
+}
+
+fn data_write_withheld() -> CanonicalError {
+    AdmissionError::permission_denied()
+        .with_reason(super::data_write::DATA_WRITE_REQUIRED)
         .create()
 }
 

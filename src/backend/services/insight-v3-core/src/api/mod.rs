@@ -10,6 +10,7 @@ pub(crate) mod admission;
 pub(crate) mod alerts;
 pub(crate) mod chat;
 pub(crate) mod dashboard_widgets;
+pub(crate) mod data_write;
 pub(crate) mod datasets;
 pub(crate) mod definitions;
 pub(crate) mod duplicate;

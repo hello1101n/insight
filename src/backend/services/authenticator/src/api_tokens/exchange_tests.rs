@@ -460,6 +460,10 @@ async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() 
     assert_eq!(claims["tenant_id"], TENANT.to_string());
     assert_eq!(claims["roles"], "sql_api");
     assert_eq!(claims["sub_type"], "api_token");
+    assert_eq!(
+        claims["scope"], ROW_SCOPES,
+        "the gateway JWT carries the token scopes"
+    );
     assert_eq!(claims["sid"], TOKEN_ID.to_string());
     assert!(
         claims.get("token_label").is_none(),

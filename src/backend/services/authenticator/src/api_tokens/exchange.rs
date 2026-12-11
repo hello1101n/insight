@@ -240,7 +240,7 @@ fn claims_for(
             sid: holder.token_id.to_string(),
             iss: cfg.gateway_issuer.clone(),
             aud: cfg.jwt_audience.clone(),
-            scope: None,
+            scope: Some(holder.scopes.to_column()),
             iat,
             exp: (iat + cfg.jwt_ttl_seconds).min(expires_at),
             jti: Uuid::now_v7().to_string(),
