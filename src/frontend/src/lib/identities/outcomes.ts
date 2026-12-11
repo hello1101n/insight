@@ -1,4 +1,5 @@
-import type { CorrectionResponse } from "@/api/identity-client";
+import type { CorrectionItemResult, CorrectionResponse } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
 
 export function combineOutcomes(
   results: readonly CorrectionResponse[],
@@ -18,4 +19,14 @@ export function refusedCount(result: CorrectionResponse): number {
 
 export function fullyDecided(result: CorrectionResponse): boolean {
   return result.applied + result.already_decided === result.items.length;
+}
+
+export function decidedAccountKeys(
+  items: readonly CorrectionItemResult[],
+): Set<string> {
+  return new Set(
+    items
+      .filter((item) => item.outcome === "applied" || item.outcome === "already_decided")
+      .map(accountKey),
+  );
 }

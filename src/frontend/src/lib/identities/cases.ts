@@ -1,5 +1,10 @@
-import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import type {
+  AttentionItem,
+  CorrectionItemResult,
+  PersonSummary,
+} from "@/api/identity-client";
 import { accountKey, itemKey } from "@/lib/identities/account-key";
+import { decidedAccountKeys } from "@/lib/identities/outcomes";
 
 export interface QueueCase {
   key: string;
@@ -54,18 +59,9 @@ function caseKey(item: AttentionItem): string {
 
 export function dropDecided(
   items: AttentionItem[],
-  outcomes: ReadonlyArray<{
-    source: string;
-    source_id: string;
-    account_id: string;
-    outcome: string;
-  }>,
+  outcomes: readonly CorrectionItemResult[],
 ): AttentionItem[] {
-  const decided = new Set(
-    outcomes
-      .filter((o) => o.outcome === "applied" || o.outcome === "already_decided")
-      .map(accountKey),
-  );
+  const decided = decidedAccountKeys(outcomes);
   if (decided.size === 0) return items;
   return items.filter((item) => !decided.has(accountKey(item)));
 }

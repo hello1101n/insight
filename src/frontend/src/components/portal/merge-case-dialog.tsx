@@ -24,9 +24,8 @@ export function MergeCaseDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const sequence = useCorrectionSequence(useMergePersons(), (applied) =>
-    t("identities.outcomes.toast_partial", { count: applied }),
-  );
+  const sequence = useCorrectionSequence();
+  const merge = useMergePersons();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(
     () => new Set(absorbed.map((person) => person.person_id)),
   );
@@ -59,13 +58,21 @@ export function MergeCaseDialog({
       confirmDisabled={!canConfirmMerge}
       error={sequence.failure}
       onConfirm={() =>
-        void sequence.run(
-          taking.map((person) => ({
-            source_person_id: person.person_id,
-            target_person_id: survivor.person_id,
-          })),
-          onClose,
-        )
+        void sequence
+          .run(
+            taking.map(
+              (person) => () =>
+                merge.mutateAsync({
+                  source_person_id: person.person_id,
+                  target_person_id: survivor.person_id,
+                }),
+            ),
+            (outcome) =>
+              t("identities.outcomes.toast_applied", { count: outcome.applied }),
+          )
+          .then((report) => {
+            if (report.failure === null) onClose();
+          })
       }
     >
       <div className="flex flex-col gap-3">

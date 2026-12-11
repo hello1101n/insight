@@ -610,8 +610,8 @@
       "toast_already": "Already decided — nothing changed.",
       "toast_refused_one": "1 account was refused — it kept its binding.",
       "toast_refused_other": "{{count}} accounts were refused — they kept their bindings.",
-      "toast_partial_one": "1 account had already moved.",
-      "toast_partial_other": "{{count}} accounts had already moved."
+      "landed_one": "1 account changed before the stop.",
+      "landed_other": "{{count}} accounts changed before the stop."
     },
     "picker": {
       "placeholder": "Search people by name, email, handle or person id…",
@@ -675,6 +675,16 @@
         "no_source_id": "No person has this address",
         "contested": "More than one person claims it"
       }
+    },
+    "decisions": {
+      "assigned_one": "1 account assigned to {{name}}",
+      "assigned_other": "{{count}} accounts assigned to {{name}}",
+      "kept_one": "1 account kept with its person",
+      "kept_other": "{{count}} accounts kept with their people",
+      "not_a_person_one": "1 account marked as not a person",
+      "not_a_person_other": "{{count}} accounts marked as not a person",
+      "separated_one": "1 account moved to a new person",
+      "separated_other": "{{count}} accounts moved to new people"
     }
   },
   "settings": {

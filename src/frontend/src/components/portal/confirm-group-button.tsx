@@ -28,7 +28,8 @@ export function ConfirmGroupButton({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const sequence = useCorrectionSequence(useBindAccounts());
+  const sequence = useCorrectionSequence();
+  const bind = useBindAccounts();
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState("");
 
@@ -73,10 +74,19 @@ export function ConfirmGroupButton({
           confirmDisabled={comment.trim().length === 0}
           error={sequence.failure}
           onConfirm={() =>
-            void sequence.run(
-              chunk(bindings).map((call) => ({ bindings: call, comment })),
-              close,
-            )
+            void sequence
+              .run(
+                chunk(bindings).map(
+                  (call) => () => bind.mutateAsync({ bindings: call, comment }),
+                ),
+                (outcome) =>
+                  t("identities.outcomes.toast_applied", {
+                    count: outcome.applied,
+                  }),
+              )
+              .then((report) => {
+                if (report.failure === null) close();
+              })
           }
         >
           <Textarea

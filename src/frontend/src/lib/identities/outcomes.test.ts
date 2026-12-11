@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { CorrectionResponse } from "@/api/identity-client";
-import { combineOutcomes, fullyDecided, refusedCount } from "./outcomes";
+import {
+  combineOutcomes,
+  decidedAccountKeys,
+  fullyDecided,
+  refusedCount,
+} from "./outcomes";
 
 const ACCOUNT = {
   source: "github",
@@ -79,5 +84,18 @@ describe("refusedCount", () => {
     expect(
       refusedCount(answer(["applied", "refused", "already_decided", "refused"])),
     ).toBe(2);
+  });
+});
+
+describe("decidedAccountKeys", () => {
+  it("names the accounts that were applied or already decided, never a refused one", () => {
+    const keys = decidedAccountKeys(
+      answer(["applied", "refused", "already_decided", "unknown"]).items,
+    );
+
+    expect([...keys]).toEqual([
+      `github:${ACCOUNT.source_id}:acct-0`,
+      `github:${ACCOUNT.source_id}:acct-2`,
+    ]);
   });
 });

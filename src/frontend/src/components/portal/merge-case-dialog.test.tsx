@@ -298,7 +298,7 @@ describe("MergeCaseDialog", () => {
     await userEvent.click(confirm());
 
     expect(screen.getByText("person not found")).toBeInTheDocument();
-    expect(toastsOf(hooks.toast.add, "error")).toContainEqual(expect.objectContaining({ title: "person not found", description: "2 accounts had already moved." }));
+    expect(toastsOf(hooks.toast.add, "error")).toContainEqual(expect.objectContaining({ title: "person not found", description: "2 accounts changed before the stop." }));
   });
 
   it("names what had already moved when a later call is refused", async () => {
@@ -323,7 +323,7 @@ describe("MergeCaseDialog", () => {
     expect(toastsOf(hooks.toast.add, "error")).toEqual([
       expect.objectContaining({
         title: "1 account was refused — it kept its binding.",
-        description: "2 accounts had already moved.",
+        description: "2 accounts changed before the stop.",
       }),
     ]);
   });
@@ -361,7 +361,7 @@ describe("MergeCaseDialog", () => {
       expect(toastsOf(hooks.toast.add, "error")).toEqual([
         expect.objectContaining({
           title: "person not found",
-          description: "2 accounts had already moved.",
+          description: "2 accounts changed before the stop.",
         }),
       ]),
     );

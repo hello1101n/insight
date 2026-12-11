@@ -186,7 +186,7 @@ describe("ConfirmGroupButton", () => {
     expect(toastsOf(hooks.toast.add, "success")).toHaveLength(0);
   });
 
-  it("reports a later call's failure without counting what had already landed", async () => {
+  it("reports a later call's failure and counts what had already landed", async () => {
     const { IdentityApiError } = await import("@/api/identity-client");
     const items = Array.from({ length: 1001 }, (_, i) =>
       item({ account_id: `a${i}` }),
@@ -215,7 +215,7 @@ describe("ConfirmGroupButton", () => {
     const failures = toastsOf(hooks.toast.add, "error");
     expect(failures).toHaveLength(1);
     expect(failures[0].title).toBe("person not found");
-    expect(failures[0].description).toBeUndefined();
+    expect(failures[0].description).toBe("1000 accounts changed before the stop.");
   });
 
   it("keeps the dialog open when the server refused an account", async () => {
