@@ -344,8 +344,8 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
         body = path.read_text()
         if path == schedules / "mod.rs":
             for write in (
-                "save_locked(&state, &instance, revision, change, caller)",
-                "set_suspension_locked(&state, &instance, suspended, &etag, caller)",
+                "save_locked(&state, tenant, &instance, revision, change, caller)",
+                "set_suspension_locked(&state, tenant, &instance, suspended, &etag, caller)",
             ):
                 body = re.sub(
                     r"tokio::spawn\(\s*async move \{\s*"
@@ -363,7 +363,12 @@ def test_schedule_service_has_no_background_worker_or_retry_interval() -> None:
 
     for path in source.rglob("*.rs"):
         relative = path.relative_to(source)
-        if path.is_relative_to(schedules) or any(part.endswith("tests") for part in relative.with_suffix("").parts):
+        test_only = path == source / "infra/cluster_stub.rs"
+        if (
+            path.is_relative_to(schedules)
+            or test_only
+            or any(part.endswith("tests") for part in relative.with_suffix("").parts)
+        ):
             continue
         body = path.read_text()
         if path == source / "gear.rs":
