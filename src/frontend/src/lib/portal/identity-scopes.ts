@@ -13,9 +13,3 @@ export function parseScope(scope: string | undefined): Scope | undefined {
   if (scope === undefined) return DEFAULT_SCOPE;
   return SCOPES.find((known) => known === scope) ?? LEGACY_SCOPES.get(scope);
 }
-
-export const SCOPE_LABELS: Readonly<Record<Scope, string>> = {
-  review: "To review",
-  accounts: "Accounts",
-  people: "People",
-};

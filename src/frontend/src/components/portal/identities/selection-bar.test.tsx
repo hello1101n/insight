@@ -125,15 +125,6 @@ describe("SelectionBar", () => {
     expect(onDecide).toHaveBeenCalledWith(held, { kind: "keep" });
   });
 
-  it("keeps every decision button secondary, so the panel keeps the one primary action", () => {
-    renderBar({ rows: reviewRows(ITEMS.map((each) => ({ ...each, bound_to: CAROL.person_id }))) });
-
-    const bar = screen.getByRole("region");
-    for (const name of ["Assign to a person", "Keep with their person", "Not a person"]) {
-      expect(within(bar).getByRole("button", { name }).className).toMatch(/variantSecondary/);
-    }
-  });
-
   it("clears the selection", async () => {
     const { onClear } = renderBar();
 

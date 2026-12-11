@@ -63,10 +63,5 @@ export function useDecide() {
       (outcome) => doneTitle(decision, outcome.applied),
     );
 
-  return {
-    decide,
-    running: sequence.running,
-    failure: sequence.failure,
-    clearFailure: sequence.clearFailure,
-  };
+  return { decide, running: sequence.running };
 }

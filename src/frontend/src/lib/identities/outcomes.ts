@@ -25,7 +25,7 @@ export function fullyDecided(result: CorrectionResponse): boolean {
   return result.applied + result.already_decided === result.items.length;
 }
 
-export function decidedAccountKeys(
+function decidedAccountKeys(
   items: readonly CorrectionItemResult[],
 ): Set<string> {
   return new Set(

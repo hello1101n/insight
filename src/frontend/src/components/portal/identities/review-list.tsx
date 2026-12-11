@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useImperativeHandle, useMemo, useRef } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -32,13 +33,13 @@ function entryKey(entry: Entry): string {
   return entry.kind === "row" ? entry.row.key : `section:${entry.section.reason}`;
 }
 
-function rowDetail(row: ReviewRow, many: (count: number, sources: string) => string): string {
+function rowDetail(row: ReviewRow, t: TFunction): string {
   const [only] = row.accounts;
   if (row.accounts.length === 1 && only) {
     return row.label === only.account_id ? only.source : sourceLabel(only);
   }
   const sources = [...new Set(row.accounts.map((account) => account.source))].join(", ");
-  return many(row.accounts.length, sources);
+  return t("identities.review.row_accounts", { count: row.accounts.length, sources });
 }
 
 export function ReviewList({
@@ -147,9 +148,7 @@ export function ReviewList({
                   selected={entry.row.key === selectedKey}
                   tabStop={entry.row.key === tabStop}
                   checked={checked.has(entry.row.key)}
-                  detail={rowDetail(entry.row, (count, sources) =>
-                    t("identities.review.row_accounts", { count, sources }),
-                  )}
+                  detail={rowDetail(entry.row, t)}
                   onSelect={() => onSelect(entry.row.key)}
                   onCheck={(on) => onCheck([entry.row.key], on)}
                   onKeyDown={(event) => onRowKey(event, entry.row.key)}

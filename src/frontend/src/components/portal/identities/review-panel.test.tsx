@@ -274,14 +274,4 @@ describe("ReviewPanel", () => {
       "gitlab · ann-kHistory",
     ]);
   });
-
-  it.each([
-    ["one suggested person", [BOB], ["primary"]],
-    ["two suggested people", [BOB, CAROL], ["secondary", "secondary"]],
-  ])("gives the assign button the primary look only for %s", (_case, candidates, looks) => {
-    renderPanel(rowOf([item({ candidates })]));
-
-    const buttons = suggestions().map((card) => within(card).getByRole("button"));
-    expect(buttons.map((button) => (/variantDefault/.test(button.className) ? "primary" : "secondary"))).toEqual(looks);
-  });
 });

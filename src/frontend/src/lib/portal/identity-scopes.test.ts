@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import en from "@/locales/en/translation.json";
-
-import { parseScope, SCOPE_LABELS, SCOPES } from "./identity-scopes";
-
-describe("SCOPE_LABELS", () => {
-  it("says what the console's own scopes say", () => {
-    for (const scope of SCOPES) {
-      expect(SCOPE_LABELS[scope]).toBe(en.identities.scopes[scope]);
-    }
-  });
-});
+import { parseScope } from "./identity-scopes";
 
 describe("parseScope", () => {
   it.each([

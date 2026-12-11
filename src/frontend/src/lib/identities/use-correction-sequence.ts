@@ -15,7 +15,7 @@ export interface SequenceReport {
   failure: string | null;
 }
 
-export type CorrectionThunk = () => Promise<CorrectionResponse>;
+type CorrectionThunk = () => Promise<CorrectionResponse>;
 
 export function useCorrectionSequence() {
   const { t } = useTranslation();
@@ -73,5 +73,5 @@ export function useCorrectionSequence() {
     return { outcome, failure: reason };
   };
 
-  return { running, failure, run, clearFailure: () => setFailure(null) };
+  return { running, failure, run };
 }

@@ -1,7 +1,7 @@
 import i18n from "@/i18n";
 import { resolveText, type DisplayText } from "@/i18n/localized-text";
 import { GROUPS } from "@/lib/insight/groups";
-import { parseScope, SCOPE_LABELS } from "@/lib/portal/identity-scopes";
+import { parseScope } from "@/lib/portal/identity-scopes";
 import {
   DIRECTIONS,
   MANAGE_ITEMS,
@@ -23,7 +23,7 @@ const SEPARATOR = " › ";
 
 function scopeLabel(raw: string): string {
   const scope = parseScope(raw);
-  return scope ? SCOPE_LABELS[scope] : raw;
+  return scope ? resolveText(i18n.t, { key: `identities.scopes.${scope}` }) : raw;
 }
 
 const DASHBOARD_PAGES: Record<string, DisplayText> = {

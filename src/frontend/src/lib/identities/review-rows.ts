@@ -12,8 +12,7 @@ export type ReviewReason =
   | "no_email"
   | "other";
 
-// INVARIANT: highest priority first; a row sits in the section of the first reason it has here.
-export const REVIEW_REASONS: readonly ReviewReason[] = [
+const REVIEW_REASONS_BY_PRIORITY: readonly ReviewReason[] = [
   "shared_email",
   "email_on_another_person",
   "first_sign_in",
@@ -75,7 +74,7 @@ export function isInactive(account: { status?: string | null }): boolean {
   return Boolean(status) && status !== "active";
 }
 
-export function reviewReason(kind: string): ReviewReason {
+function reviewReason(kind: string): ReviewReason {
   return REASON_OF_KIND.get(kind) ?? "other";
 }
 
@@ -86,7 +85,7 @@ function rowKey(item: AttentionItem): string {
 
 function rowReason(accounts: readonly AttentionItem[]): ReviewReason {
   const reasons = new Set(accounts.map((account) => reviewReason(account.kind)));
-  return REVIEW_REASONS.find((reason) => reasons.has(reason)) ?? "other";
+  return REVIEW_REASONS_BY_PRIORITY.find((reason) => reasons.has(reason)) ?? "other";
 }
 
 function suggestedPeople(accounts: readonly AttentionItem[]): SuggestedPerson[] {
@@ -127,7 +126,7 @@ export function reviewRows(items: readonly AttentionItem[]): ReviewRow[] {
 }
 
 export function reviewSections(rows: readonly ReviewRow[]): ReviewSection[] {
-  return REVIEW_REASONS.map((reason) => ({
+  return REVIEW_REASONS_BY_PRIORITY.map((reason) => ({
     reason,
     rows: rows.filter((row) => row.reason === reason),
   })).filter((section) => section.rows.length > 0);

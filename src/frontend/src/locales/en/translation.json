@@ -657,7 +657,7 @@
       "not_a_person_other": "Not a person: {{count}} accounts",
       "merge": "Same person: merge",
       "accounts_email": "Accounts with this email",
-      "accounts_one": "Account",
+      "single_account": "Account",
       "include": "Include {{label}} in the decision",
       "history": "History",
       "reports_to": "reports to {{manager}}",

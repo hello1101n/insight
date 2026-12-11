@@ -12,15 +12,17 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import type { Decision } from "@/lib/identities/decision";
+import { type Decision, detachOffered } from "@/lib/identities/decision";
 import { sourceLabel } from "@/lib/identities/review-rows";
 
 export function PersonAccounts({
+  personId,
   accounts,
   running,
   onDecide,
   onReassign,
 }: {
+  personId: string;
   accounts: readonly PersonAccountEntry[];
   running: boolean;
   onDecide: (account: PersonAccountEntry, decision: Decision) => void;
@@ -37,7 +39,7 @@ export function PersonAccounts({
         <AccountLine
           key={accountKey(account)}
           account={account}
-          separable={accounts.length > 1}
+          separable={detachOffered(personId, accounts.length)}
           running={running}
           onDecide={(decision) => onDecide(account, decision)}
           onReassign={() => onReassign(account)}

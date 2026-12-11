@@ -32,7 +32,7 @@ export function ReviewAccounts({
   return (
     <section className="flex flex-col gap-2">
       <SectionLabel>
-        {byEmail ? t("identities.review.accounts_email") : t("identities.review.accounts_one")}
+        {byEmail ? t("identities.review.accounts_email") : t("identities.review.single_account")}
       </SectionLabel>
       <ul className="flex flex-col gap-2">
         {accounts.map((account) => {

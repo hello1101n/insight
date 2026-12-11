@@ -90,6 +90,7 @@ export function PersonPanel({
           />
         ) : (
           <PersonAccounts
+            personId={person.person_id}
             accounts={accounts}
             running={running}
             onDecide={(account, decision) => void decide([held(account)], decision)}

@@ -12,7 +12,7 @@ export interface PickListHandle {
   focusRow: (key: string) => void;
 }
 
-export interface NextPage {
+interface NextPage {
   hasNext: boolean;
   loading: boolean;
   load: () => void;

@@ -103,7 +103,6 @@ describe("useDecide", () => {
     expect(verbs.exclude.mutateAsync).toHaveBeenCalledTimes(2);
     expect(report.failure).toBe("The account is locked.");
     expect(report.outcome.applied).toBe(1);
-    expect(result.current.failure).toBe("The account is locked.");
     expect(toastsOf(verbs.toast.add, "error")).toEqual([
       expect.objectContaining({
         title: "The account is locked.",
