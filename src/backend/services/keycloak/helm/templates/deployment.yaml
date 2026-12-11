@@ -24,12 +24,63 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+      # INVARIANT: the server loads bytecode from lib/quarkus. That volume is read-only.
+      # prepare-quarkus copies the image files. build-quarkus runs kc.sh build.
+      # The server starts with --optimized. The server writes data and /tmp.
+      initContainers:
+        - name: prepare-quarkus
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - cp
+            - -a
+            - --no-preserve=ownership
+            - /opt/keycloak/lib/quarkus/.
+            - /work/
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: quarkus
+              mountPath: /work
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        - name: build-quarkus
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - build
+            - --http-relative-path=/kc
+          env:
+            - name: KC_DB
+              value: mariadb
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: JAVA_OPTS_APPEND
+              value: "-Xms256m -Xmx512m"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: quarkus
+              mountPath: /opt/keycloak/lib/quarkus
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
       containers:
         - name: keycloak
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - start
+            - --optimized
             - --http-relative-path=/kc
           env:
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
@@ -82,17 +133,22 @@ spec:
               containerPort: 9000
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-            # No readOnlyRootFilesystem: Keycloak re-augments Quarkus into
-            # /opt/keycloak/lib/quarkus on boot, and an emptyDir there hides
-            # quarkus-application.dat from the image. See #2084.
           volumeMounts:
             # Flat ConfigMap keys land as themes/insight/login/<key>, which is
             # exactly the layout Keycloak discovers a theme from.
             - name: theme
               mountPath: /opt/keycloak/themes/insight/login
               readOnly: true
+            - name: quarkus
+              mountPath: /opt/keycloak/lib/quarkus
+              readOnly: true
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           # Health lives on the management interface (KC 25+); its path
@@ -111,3 +167,9 @@ spec:
         - name: theme
           configMap:
             name: {{ include "insight-keycloak.fullname" . }}-theme
+        - name: quarkus
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
