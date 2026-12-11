@@ -111,7 +111,10 @@ if ! [[ "$TENANT_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
   echo "ERROR: authenticator.oidc.defaultTenantId in $VALUES must be the install's tenant as a lowercase UUID (got '$TENANT_ID')" >&2
   exit 1
 fi
-IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN=$(yq -r '.identityResolution.bootstrapAdminPersonId // ""' "$VALUES")
+if [ "$(yq -r '.identityResolution.bootstrapAdminPersonId | type' "$VALUES")" != "!!null" ]; then
+  echo "ERROR: identityResolution.bootstrapAdminPersonId is removed in $VALUES: list the first admins in tenants[].admins (#4384)" >&2
+  exit 1
+fi
 IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' "$VALUES")
 CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
 AUTHENTICATOR_DB=$(yq -r '.authenticator.databaseName // "authenticator"' "$VALUES")
@@ -202,7 +205,9 @@ done
 # One source type per tenant and brokered IdP alias, as the gear's JSON map,
 # from the identity providers in `tenants`. Empty ("{}") when no provider sets
 # sourceType or externalIdClaim: the install keeps the install-wide sourceType.
-AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | if ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) == 0 then {} else ($tenants | map({"key": .tenantId, "value": ((.identityProviders // []) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries)}) | from_entries) end' "$VALUES")
+# No if/then/else, and from_entries only on a non-empty list: yq 4.44.3
+# (the functional-k3s pin) supports neither.
+AUTH_BROKERED_IDPS=$(yq -o=json -I=0 '(.tenants // []) as $tenants | ([$tenants[] | (.identityProviders // [])[] | select(has("sourceType") or has("externalIdClaim"))] | length) as $set | ($tenants | select($set > 0) | map({"key": .tenantId, "value": (((.identityProviders // []) | select(length > 0) | map({"key": .alias, "value": {"source_type": (.sourceType // ""), "external_id_claim": (.externalIdClaim // "")}}) | from_entries) // {})}) | from_entries) // {}' "$VALUES")
 # The Secret holds it as a single-quoted YAML scalar, where a quote is doubled.
 AUTH_BROKERED_IDPS_YAML=${AUTH_BROKERED_IDPS//\'/\'\'}
 # Off unless a values file says otherwise: it widens who may enter, and the
@@ -563,12 +568,7 @@ stringData:
   APP__gears__identity_resolution__config__clickhouse_cluster_mode: "${CH_CLUSTER_MODE}"
   APP__gears__identity_resolution__config__clickhouse_cluster_name: "${CH_CLUSTER_NAME}"
 EOF
-  # First-admin bootstrap inputs (migrate hook Job): mirror the
-  # chart-side block in charts/insight/templates/secrets.yaml.
   echo "  APP__gears__identity_resolution__config__tenant_default_id: \"${TENANT_ID}\""
-  if [ -n "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" ] && [ "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" != "null" ]; then
-    echo "  APP__gears__identity_resolution__config__bootstrap_admin_person_id: \"${IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN}\""
-  fi
 } | put_secret insight-identity-resolution-config
 echo "composed → $NS_APP/insight-identity-resolution-config"
 

@@ -155,10 +155,11 @@ The tenant of a request is the `tenant_id` claim of the gateway JWT.
 The oidc-authn-plugin verifies the JWT and maps the claim to
 `subject_tenant_id` in the SecurityContext. The service reads no request
 header for the tenant. A header is not signed, so it never names the
-tenant. The config `tenant_default_id` is not a request fallback. It
-names the install tenant for the persons-seed runner, the migrate-time
-first-admin bootstrap and the install-tenant check of
-`POST /internal/persons/provision` (ADR-0016).
+tenant. The config `tenant_default_id` is not a request fallback. Only
+the persons-seed runner reads it (ADR-0016).
+`POST /internal/persons/provision` writes in the tenant of the token.
+The `seed-admins` subcommand does not use it: each admin in its input
+names its own tenant.
 
 #### Fail fast at startup, not at first request
 
@@ -205,7 +206,7 @@ path in domain or api touches the driver.
 The SeaORM migrator is the migration mechanism (see ADR-0006). Migration steps live in
 `src/migration/` (one Rust file per step) and embed their SQL from
 `src/migration/sql/`. They are applied via the service's `migrate`
-subcommand, which also runs the migrate-time first-admin bootstrap.
+subcommand. The `migrate` subcommand applies migrations only.
 The history through `m20260901_000018_people` is squashed into one
 baseline, `m20261030_000001_baseline` (`sql/000_baseline.sql`); see
 the `seaql_migrations` table below for how the squashed names are kept.
@@ -268,6 +269,9 @@ framework types.
   (`service=identity-resolution`, PII-redacting request logging).
 - Migrations are applied by the service's `migrate` subcommand
   (initContainer in Kubernetes) before the serving process starts.
+- Runs the `seed-admins` subcommand (`src/admin_seed_runner.rs`). It
+  grants `admin` to the tenant admins from a JSON file (see
+  `cpt-insightspec-seq-identity-seed-admins`).
 - Maps `POST /v1/profiles` (the successor of the retired
   `GET /v1/persons/{email}` — removed, zero callers), the internal-only
   `GET /internal/persons/{by-external-id,by-email-override}` and
@@ -358,8 +362,10 @@ touching the lookup algorithm.
   is one of the documented SQL artefacts (see §3.7).
 - The SeaORM migrator (`src/migration/`) — one Rust step per change,
   SQL embedded from `src/migration/sql/`, run by the `migrate`
-  subcommand together with the first-admin bootstrap
-  (`infra/db/bootstrap.rs`).
+  subcommand.
+- `tenant_admin_seed_repo` (`infra/db/tenant_admin_seed_repo.rs`) —
+  writes the admin binding and the `admin` role for the `seed-admins`
+  subcommand, in one tenant.
 - The ClickHouse `identity_inputs` reader
   (`infra/identity_inputs.rs`) over the shared HTTP ClickHouse client
   (port 8123).
@@ -496,10 +502,8 @@ kubelet  →  initContainer: identity-resolution migrate
                                     ▼
                           SeaORM Migrator::up
                             │      (steps in src/migration/,
-                            │       SQL from src/migration/sql/)
-                            ▼
-                          first-admin bootstrap (infra/db/bootstrap.rs)
-                            │      (failure → non-zero exit, pod restart)
+                            │       SQL from src/migration/sql/;
+                            │       failure → non-zero exit, pod restart)
                             ▼
                           main container: serve
                                     │
@@ -509,10 +513,54 @@ kubelet  →  initContainer: identity-resolution migrate
 
 SeaORM's `seaql_migrations` table guarantees each step applies once
 across pod restarts; idempotency is at the script level (every DDL
-uses `CREATE TABLE IF NOT EXISTS`). When `bootstrap_admin_person_id`
-is configured, the `migrate` subcommand also seeds the first active
-`admin` assignment in `tenant_default_id` unless one already exists
-(the migrate-time first-admin bootstrap).
+uses `CREATE TABLE IF NOT EXISTS`). The `migrate` subcommand writes
+no `persons` or `person_roles` rows.
+
+#### Seed of tenant admins
+
+- [ ] `p1` - **ID**: `cpt-insightspec-seq-identity-seed-admins`
+
+The umbrella chart runs `identity-resolution seed-admins --file <json>`
+in the hook Job `<release>-identity-resolution-seed-admins`. The Job is
+a `post-install,post-upgrade` hook, so it runs after the migrate Job on
+each install and upgrade. Its input comes from `tenants[].admins`:
+
+```json
+{
+  "tenants": [
+    {
+      "tenantId": "<uuid>",
+      "admins": [{"sourceType": "ms-entra", "externalId": "<idp-subject>"}]
+    }
+  ]
+}
+```
+
+The `sourceType` of an admin is the `sourceType` of its identity
+provider, or `authenticator.oidc.sourceType`. For each admin, in the
+tenant of that admin, the runner (`src/admin_seed_runner.rs`):
+
+1. Writes an `id` binding in `persons` when the tenant has no `id`
+   binding for the source type and the external ID. The binding uses a
+   fixed seed `insight_source_id` that no connector uses. The
+   `person_id` is a UUIDv5, derived as in `login_bootstrap`. The reason
+   is `tenant-admin-seed`.
+2. Resolves the login person as `GET /internal/persons/by-external-id`
+   does.
+3. Writes an active `admin` row in `person_roles` with the reason
+   `tenant-admin-seed` when the person has no `admin` row. An ended row
+   also counts, so a revoke in the UI stays after the next upgrade. For
+   a revoked admin, the runner logs a warning with the recovery step.
+
+An account with a binding from a connector or an operator keeps its
+person. That person becomes the admin. An account decided as
+not-a-person gets no row. The runner logs an error for it and
+continues, so the hook does not fail each later upgrade. A database
+error fails the run. Each insert runs again on a lock conflict. The runner never removes or
+ends a binding or a role. The same external ID in another tenant is
+another person. The pure rules live in `src/domain/tenant_admin_seed.rs`.
+The seeded admin signs in through the IdP with no connector data,
+because the by-external-id lookup finds the seeded binding.
 
 ### 3.7 Database schemas & tables
 
@@ -756,8 +804,7 @@ Configuration is the gears-rust host config: YAML section
 | `max_depth` | `16` | Max org-tree recursion depth (cycle-safe). |
 | `clickhouse_url`, `clickhouse_database`, `clickhouse_user`, `clickhouse_password` | `""` / `identity` / `""` / `""` | ClickHouse HTTP coordinates (port 8123) for reading `identity_inputs` (persons-seed input). |
 | `clickhouse_cluster_mode`, `clickhouse_cluster_name` | `false` / `""` | Warehouse topology: whether the relations the persons-sync creates must replicate (`Replicated*` engines, read-after-write settings on the publish). The name is the chart's shared contract; the service never emits `ON CLUSTER`. |
-| `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner and the first-admin bootstrap write under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it (ADR-0016). |
-| `bootstrap_admin_person_id` | _empty_ | Optional; migrate-time first-admin bootstrap. |
+| `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it. Requests never use it, and `POST /internal/persons/provision` does not read it (ADR-0016). |
 
 ### 4.2 Logging shape
 
