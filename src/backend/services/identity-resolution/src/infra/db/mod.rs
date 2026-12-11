@@ -27,6 +27,8 @@ mod login_binding_live_tests;
 #[cfg(test)]
 mod login_lookup_live_tests;
 #[cfg(test)]
+mod login_provision_live_tests;
+#[cfg(test)]
 mod org_chart_rebuild_live_tests;
 #[cfg(test)]
 mod org_chart_skip_live_tests;
