@@ -940,6 +940,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_account_joins_the_person_an_operator_bound_its_address_to() -> anyhow::Result<()>
+    {
+        let t: DateTime = "2026-01-01T00:00:00".parse()?;
+        let rows = [
+            carrying(
+                "directory",
+                "U1",
+                &["ann@example.com", "shared@example.com"],
+                t,
+            ),
+            carrying("chat", "C1", &["bob@example.com", "shared@example.com"], t),
+            carrying("github", "G1", &["shared@example.com"], t),
+        ]
+        .concat();
+        let decision = KnownBinding {
+            person_id: BOB,
+            author: Author::Operator(Uuid::from_u128(0xAD)),
+            provenance: Provenance::Resolved,
+        };
+        let store = FakeStore {
+            known: HashMap::from([
+                (key("directory", "U1"), bound(ANN, Provenance::Resolved)),
+                (key("chat", "C1"), decision),
+            ]),
+            ..FakeStore::default()
+        };
+
+        seed(rows, &store, None).await?;
+
+        assert_eq!(
+            (
+                store.person_of("G1")?,
+                store.person_of("U1")?,
+                store.person_of("C1")?
+            ),
+            (Some(BOB), Some(ANN), Some(BOB)),
+            "(the new account, the automatic carrier, the operator's carrier)"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_github_organisation_roster_keeps_each_person_across_runs() -> anyhow::Result<()> {
         let joined: DateTime = "2026-01-01T00:00:00".parse()?;
         let stated = joined + chrono::TimeDelta::days(1);

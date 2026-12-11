@@ -165,25 +165,25 @@ pub(crate) enum AddressClaim {
 
 #[derive(Debug, Default)]
 struct Carriers {
-    confirmed: HashSet<Uuid>,
-    unconfirmed: HashSet<Uuid>,
+    operator_bound: HashSet<Uuid>,
+    automatic: HashSet<Uuid>,
 }
 
 impl Carriers {
     fn add(&mut self, binding: &KnownBinding) {
-        let persons = if binding.is_unconfirmed_mint() {
-            &mut self.unconfirmed
+        let persons = if binding.is_operator_authored() {
+            &mut self.operator_bound
         } else {
-            &mut self.confirmed
+            &mut self.automatic
         };
         persons.insert(binding.person_id);
     }
 
     fn claim(self) -> Option<AddressClaim> {
-        let persons = if self.confirmed.is_empty() {
-            self.unconfirmed
+        let persons = if self.operator_bound.is_empty() {
+            self.automatic
         } else {
-            self.confirmed
+            self.operator_bound
         };
 
         let mut persons: Vec<Uuid> = persons.into_iter().collect();
@@ -1016,10 +1016,10 @@ mod tests {
     }
 
     #[test]
-    fn contested_email_does_not_auto_link_new_accounts() {
-        let acc_a = prof("slack", "U1", Some("team@corp.com"), false);
-        let acc_b = prof("github", "gh1", Some("team@corp.com"), false);
-        let newcomer = prof("zoom", "Z9", Some("team@corp.com"), false);
+    fn a_newcomer_follows_the_operator_decision_on_its_address() {
+        let acc_a = prof("slack", "U1", Some("team@example.com"), false);
+        let acc_b = prof("github", "gh1", Some("team@example.com"), false);
+        let newcomer = prof("zoom", "Z9", Some("team@example.com"), false);
         let mut known = HashMap::new();
         known.insert(acc_a.account.clone(), seed_bound(5));
         known.insert(acc_b.account.clone(), operator_bound(6));
@@ -1028,11 +1028,33 @@ mod tests {
 
         let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
 
-        assert_eq!(out.skipped_contested_email, 1, "newcomer not auto-linked");
-        assert_eq!(out.minted, 0);
-        assert_eq!(out.reused_known, 2, "bound accounts keep their persons");
-        let assigned: usize = out.assignments.iter().map(|a| a.profiles.len()).sum();
-        assert_eq!(assigned, 2, "the newcomer is in no assignment");
+        let mut persons: Vec<(&str, Uuid)> = out
+            .assignments
+            .iter()
+            .flat_map(|a| {
+                a.profiles
+                    .iter()
+                    .map(move |p| (p.account.account_id.as_str(), a.person_id))
+            })
+            .collect();
+        persons.sort_unstable();
+        assert_eq!(
+            persons,
+            vec![
+                ("U1", Uuid::from_u128(5)),
+                ("Z9", Uuid::from_u128(6)),
+                ("gh1", Uuid::from_u128(6)),
+            ],
+            "the newcomer joins the operator's person and the bound accounts stay"
+        );
+        assert_eq!(
+            (
+                out.linked_by_email,
+                out.reused_known,
+                out.skipped_contested_email
+            ),
+            (1, 2, 0)
+        );
     }
 
     #[test]
@@ -1136,19 +1158,35 @@ mod tests {
         let closed = true;
         let cases = [
             (
-                "one confirmed binding",
+                "one automatic binding",
                 vec![(open, Some(seed_bound(5)))],
                 person(5),
             ),
             (
-                "a confirmed binding outranks a roster mint",
-                vec![(open, Some(roster_bound(6))), (open, Some(seed_bound(5)))],
-                person(5),
+                "an operator decision outranks an automatic binding",
+                vec![(open, Some(seed_bound(5))), (open, Some(operator_bound(6)))],
+                person(6),
             ),
             (
-                "a confirmed binding outranks a login bootstrap mint",
-                vec![(open, Some(login_bound(6))), (open, Some(seed_bound(5)))],
-                person(5),
+                "an operator decision outranks a roster mint",
+                vec![
+                    (open, Some(roster_bound(5))),
+                    (open, Some(operator_bound(6))),
+                ],
+                person(6),
+            ),
+            (
+                "two operator decisions on different persons",
+                vec![
+                    (open, Some(operator_bound(5))),
+                    (open, Some(operator_bound(6))),
+                ],
+                contested(&[5, 6]),
+            ),
+            (
+                "a roster mint beside an automatic binding",
+                vec![(open, Some(roster_bound(6))), (open, Some(seed_bound(5)))],
+                contested(&[5, 6]),
             ),
             (
                 "two unconfirmed mints",
@@ -1156,9 +1194,9 @@ mod tests {
                 contested(&[6, 7]),
             ),
             (
-                "two confirmed persons",
-                vec![(open, Some(seed_bound(5))), (open, Some(operator_bound(6)))],
-                contested(&[5, 6]),
+                "an exclusion beside an automatic binding",
+                vec![(open, Some(excluded_bound())), (open, Some(seed_bound(5)))],
+                person(5),
             ),
             (
                 "an excluded account",

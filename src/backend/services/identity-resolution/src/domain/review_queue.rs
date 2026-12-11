@@ -691,29 +691,55 @@ mod tests {
     }
 
     #[test]
-    fn an_unbound_account_with_a_contested_email_lists_its_candidates() {
+    fn an_unbound_account_is_contested_only_when_its_strongest_claims_disagree() {
         let anna = observed("github", "gh-1", Some("team@example.com"));
         let boris = observed("jira", "jr-1", Some("team@example.com"));
         let newcomer = observed("slack", "slk-1", Some("TEAM@example.com"));
-        let mut bindings = HashMap::new();
-        bindings.insert(anna.account.clone(), seed_bound(5));
-        bindings.insert(boris.account.clone(), operator_bound(6));
+        let both = vec![Uuid::from_u128(5), Uuid::from_u128(6)];
 
-        let review = build(vec![anna, boris, newcomer.clone()], &bindings);
+        for (case, anna_binding, boris_binding, expected) in [
+            (
+                "two automatic persons",
+                seed_bound(5),
+                seed_bound(6),
+                vec![(newcomer.account.clone(), both.clone())],
+            ),
+            (
+                "two operator decisions",
+                operator_bound(5),
+                operator_bound(6),
+                vec![(newcomer.account.clone(), both.clone())],
+            ),
+            (
+                "an operator decision beside an automatic binding",
+                seed_bound(5),
+                operator_bound(6),
+                Vec::new(),
+            ),
+        ] {
+            let bindings = HashMap::from([
+                (anna.account.clone(), anna_binding),
+                (boris.account.clone(), boris_binding),
+            ]);
 
-        let contested: Vec<&QueueItem> = review
-            .items
-            .iter()
-            .filter(|i| i.kind == ItemKind::Contested)
-            .collect();
-        assert_eq!(contested.len(), 1, "only the unbound newcomer is pending");
-        assert_eq!(contested[0].account, newcomer.account);
-        assert_eq!(
-            contested[0].candidates,
-            vec![Uuid::from_u128(5), Uuid::from_u128(6)]
-        );
-        assert_eq!(review.rates.bound, 2);
-        assert_eq!(review.rates.pending, 1);
+            let review = build(
+                vec![anna.clone(), boris.clone(), newcomer.clone()],
+                &bindings,
+            );
+
+            let contested: Vec<(SourceAccountKey, Vec<Uuid>)> = review
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::Contested)
+                .map(|i| (i.account.clone(), i.candidates.clone()))
+                .collect();
+            assert_eq!(contested, expected, "wrong contested items for: {case}");
+            assert_eq!(
+                (review.rates.bound, review.rates.pending),
+                (2, 1),
+                "the newcomer waits on the seed in: {case}"
+            );
+        }
     }
 
     #[test]
@@ -1012,8 +1038,13 @@ mod tests {
     #[test]
     fn the_address_holder_is_the_one_person_whose_accounts_claim_the_address() {
         let ann = carrying("directory", "U1", &["ann@example.com", "team@example.com"]);
-        let bob = carrying("directory", "U2", &["bob@example.com", "team@example.com"]);
+        let bob = carrying(
+            "directory",
+            "U2",
+            &["bob@example.com", "team@example.com", "ops@example.com"],
+        );
         let minted = carrying("bamboohr", "e-1", &["ann@example.com"]);
+        let decided = carrying("chat", "C1", &["ops@example.com"]);
         let bot = carrying("github", "gh-bot", &["bot@example.com"]);
         let excluded = KnownBinding {
             person_id: EXCLUDED_PERSON,
@@ -1024,9 +1055,10 @@ mod tests {
             (ann.account.clone(), seed_bound(5)),
             (bob.account.clone(), seed_bound(6)),
             (minted.account.clone(), roster_bound(7)),
+            (decided.account.clone(), operator_bound(8)),
             (bot.account.clone(), excluded),
         ]);
-        let carriers = [ann, bob, minted, bot];
+        let carriers = [ann, bob, minted, decided, bot];
         let claims = address_claims(
             carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
             &bindings,
@@ -1035,22 +1067,34 @@ mod tests {
 
         for (case, email, binding, expected) in [
             (
-                "unbound, a confirmed carrier outranks a mint",
-                Some("ann@example.com"),
+                "unbound, one person carries it",
+                Some("bob@example.com"),
                 None,
-                Some(Uuid::from_u128(5)),
+                Some(Uuid::from_u128(6)),
             ),
             (
                 "an address differing only in case",
-                Some("Ann@Example.COM"),
+                Some("Bob@Example.COM"),
                 None,
-                Some(Uuid::from_u128(5)),
+                Some(Uuid::from_u128(6)),
+            ),
+            (
+                "an operator decision outranks an automatic carrier",
+                Some("ops@example.com"),
+                None,
+                Some(Uuid::from_u128(8)),
+            ),
+            (
+                "a roster mint beside an automatic carrier",
+                Some("ann@example.com"),
+                None,
+                None,
             ),
             ("a contested address", Some("team@example.com"), None, None),
-            ("bound", Some("ann@example.com"), Some(&bound), None),
+            ("bound", Some("bob@example.com"), Some(&bound), None),
             (
                 "bound to the excluded person",
-                Some("ann@example.com"),
+                Some("bob@example.com"),
                 Some(&excluded),
                 None,
             ),
