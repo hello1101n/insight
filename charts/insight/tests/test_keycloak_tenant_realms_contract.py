@@ -211,7 +211,7 @@ def test_each_realm_links_by_e_mail_only_and_has_no_password_lockout(chart_depen
     for realm in _realms().values():
         assert realm["sslRequired"] == "external", realm["realm"]
         assert realm["registrationEmailAsUsername"] is True, realm["realm"]
-        assert "bruteForceProtected" not in realm, realm["realm"]
+        assert realm["bruteForceProtected"] is False, realm["realm"]
 
 
 def test_each_tenant_names_its_own_authenticator_client_secret(chart_dependencies: None) -> None:
