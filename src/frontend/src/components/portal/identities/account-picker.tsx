@@ -20,10 +20,12 @@ import { cn } from "@/lib/utils";
 export function AccountPicker({
   onPick,
   excludeKeys = [],
+  disabled = false,
   placeholder,
 }: {
   onPick: (account: AccountMatch) => void;
   excludeKeys?: string[];
+  disabled?: boolean;
   placeholder: string;
 }) {
   const { t } = useTranslation();
@@ -86,7 +88,13 @@ export function AccountPicker({
               <li key={accountKey(item)}>
                 <Item
                   size="sm"
-                  render={<button type="button" {...singlePress(() => onPick(item))} />}
+                  render={
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      {...singlePress(() => onPick(item))}
+                    />
+                  }
                 >
                   <AccountSummary account={item} />
                 </Item>

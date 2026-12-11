@@ -15,6 +15,7 @@ const hooks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   excludeKeys: [] as string[],
+  picked: undefined as unknown as AccountMatch,
 }));
 
 vi.mock("@/queries/identity-resolution", () => ({
@@ -26,14 +27,16 @@ vi.mock("@/components/portal/identities/admin-role-control", () => ({
 vi.mock("@/components/portal/identities/account-picker", () => ({
   AccountPicker: ({
     excludeKeys,
+    disabled,
     onPick,
   }: {
     excludeKeys: string[];
+    disabled: boolean;
     onPick: (account: AccountMatch) => void;
   }) => {
     hooks.excludeKeys = excludeKeys;
     return (
-      <button type="button" onClick={() => onPick(ZOOM)}>
+      <button type="button" disabled={disabled} onClick={() => onPick(hooks.picked)}>
         Pick the zoom account
       </button>
     );
@@ -133,6 +136,7 @@ beforeEach(() => {
   hooks.accounts.isError = false;
   hooks.accounts.refetch.mockReset();
   hooks.excludeKeys = [];
+  hooks.picked = ZOOM;
 });
 
 describe("PersonPanel", () => {
@@ -182,24 +186,57 @@ describe("PersonPanel", () => {
     expect(screen.queryByRole("menuitem", { name: /make a separate person/i })).not.toBeInTheDocument();
   });
 
-  it("assigns an account to someone else after a person search", async () => {
+  it("assigns an account to someone else after a person search and a confirm", async () => {
     const { onDecide } = renderPanel();
 
     await act("github · ann-gh", /assign to someone else/i);
     const pick = screen.getByRole("dialog", { name: "Assign ann@example.com to someone else" });
     await userEvent.click(within(pick).getByRole("button", { name: "Pick Dan Ito" }));
+    const confirm = screen.getByRole("dialog", { name: "Assign ann@example.com to Dan Ito?" });
+    expect(confirm).toHaveTextContent("This account belongs to Ann Lee now.");
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));
 
     expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "assign", person: DAN });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("adds an account from another person in one pick, and keeps owned accounts out of the search", async () => {
+  it("asks before it takes an account from another person, and keeps owned accounts out of the search", async () => {
     const { onDecide } = renderPanel();
     expect(hooks.excludeKeys).toEqual(["github:s1:ann-gh", "gitlab:s1:ann-gl"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+    const confirm = screen.getByRole("dialog", { name: "Assign annlee to Ann Lee?" });
+    expect(confirm).toHaveTextContent("This account belongs to Bob Park now.");
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));
 
     expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, bound_to: BOB.person_id }], {
+      kind: "assign",
+      person: ANN,
+    });
+  });
+
+  it("assigns nothing when the confirm is cancelled", async () => {
+    const { onDecide } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("adds an account that belongs to nobody in one pick", async () => {
+    hooks.picked = { ...ZOOM, person: null };
+    const { onDecide } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, person: null, bound_to: null }], {
       kind: "assign",
       person: ANN,
     });
@@ -244,6 +281,7 @@ describe("PersonPanel", () => {
 
     expect(screen.getByRole("button", { name: "Actions for github · ann-gh" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Merge with another person" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pick the zoom account" })).toBeDisabled();
   });
 
   it("shows why a decision stopped", async () => {

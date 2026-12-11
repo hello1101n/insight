@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PersonAccountEntry, PersonSummary } from "@/api/identity-client";
+import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/identity-client";
 import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
@@ -13,12 +13,14 @@ import {
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
 import { PersonMarks } from "@/components/portal/person-cell";
 import { PersonId } from "@/components/portal/person-id";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { accountLabel } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -27,6 +29,7 @@ import { usePersonAccounts } from "@/queries/identity-resolution";
 type Step =
   | { kind: "idle" }
   | { kind: "reassign"; account: PersonAccountEntry }
+  | { kind: "move"; account: DecidedAccount; from: PersonSummary; to: PersonSummary }
   | { kind: "merge_pick" }
   | { kind: "merge"; other: PersonSummary };
 
@@ -60,6 +63,16 @@ export function PersonPanel({
     ...account,
     bound_to: person.person_id,
   });
+  const add = (account: AccountMatch) => {
+    const from = account.person;
+    const chosen = { ...account, bound_to: from?.person_id ?? null };
+    if (from && normalizePersonId(from.person_id) !== normalizePersonId(person.person_id)) {
+      setStep({ kind: "move", account: chosen, from, to: person });
+      return;
+    }
+    void decide([chosen], { kind: "assign", person });
+  };
+  const nameOf = (other: PersonSummary) => personName(other) ?? t("identities.person.unnamed");
 
   return (
     <div className="flex flex-col gap-5">
@@ -105,12 +118,8 @@ export function PersonPanel({
         <AccountPicker
           placeholder={t("identities.person.find_account")}
           excludeKeys={accounts.map(accountKey)}
-          onPick={(account) =>
-            void decide([{ ...account, bound_to: account.person?.person_id ?? null }], {
-              kind: "assign",
-              person,
-            })
-          }
+          disabled={running}
+          onPick={add}
         />
       </section>
 
@@ -130,8 +139,24 @@ export function PersonPanel({
         <PersonPickDialog
           title={t("identities.person.reassign_title", { label: accountLabel(step.account) })}
           excludeIds={[person.person_id]}
-          onPick={(other) => void decide([held(step.account)], { kind: "assign", person: other })}
+          onPick={(other) =>
+            setStep({ kind: "move", account: held(step.account), from: person, to: other })
+          }
           onClose={close}
+        />
+      ) : null}
+      {step.kind === "move" ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && close()}
+          title={t("identities.person.move_title", {
+            label: accountLabel(step.account),
+            name: nameOf(step.to),
+          })}
+          description={t("identities.person.move_description", { name: nameOf(step.from) })}
+          confirmLabel={t("identities.person.move_confirm")}
+          isPending={running}
+          onConfirm={() => void decide([step.account], { kind: "assign", person: step.to })}
         />
       ) : null}
       {step.kind === "merge_pick" ? (

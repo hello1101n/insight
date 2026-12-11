@@ -43,13 +43,14 @@ function match(over: Partial<AccountMatch> = {}): AccountMatch {
   };
 }
 
-function pick(over: { excludeKeys?: string[] } = {}) {
+function pick(over: { excludeKeys?: string[]; disabled?: boolean } = {}) {
   const onPick = vi.fn();
   render(
     <AccountPicker
       onPick={onPick}
       placeholder={PLACEHOLDER}
       excludeKeys={over.excludeKeys}
+      disabled={over.disabled}
     />,
   );
   return onPick;
@@ -173,6 +174,26 @@ describe("AccountPicker", () => {
     await userEvent.type(field(), "annlee");
 
     expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
+  });
+
+  it("picks nothing while the caller locks it", async () => {
+    hooks.search.data = { pages: [{ items: [match()] }] };
+    const onPick = pick({ disabled: true });
+
+    await userEvent.type(field(), "annlee");
+    await userEvent.click(screen.getByRole("button", { name: /^annlee/ }));
+
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("picks once on a double click", async () => {
+    hooks.search.data = { pages: [{ items: [match()] }] };
+    const onPick = pick();
+
+    await userEvent.type(field(), "annlee");
+    await userEvent.dblClick(screen.getByRole("button", { name: /^annlee/ }));
+
+    expect(onPick).toHaveBeenCalledOnce();
   });
 
   it("picks on Enter from the row", async () => {
