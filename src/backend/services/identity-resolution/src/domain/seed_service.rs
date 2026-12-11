@@ -905,7 +905,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_roster_mint_gives_way_to_a_confirmed_binding_on_its_address() -> anyhow::Result<()> {
+    async fn a_roster_mint_keeps_its_person_beside_an_automatic_binding_on_its_address()
+    -> anyhow::Result<()> {
         let t: DateTime = "2026-01-01T00:00:00".parse()?;
         let rows = [
             carrying("bamboohr", "e-1", &["sam@example.com"], t),
@@ -931,7 +932,77 @@ mod tests {
 
         seed(rows, &store, roster.as_ref()).await?;
 
-        assert_eq!(store.person_of("e-1")?, Some(SAM));
+        assert_eq!(
+            (store.person_of("e-1")?, store.person_of("U1")?),
+            (Some(ROSTER_MINTED), Some(SAM))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_github_organisation_roster_keeps_each_person_across_runs() -> anyhow::Result<()> {
+        let joined: DateTime = "2026-01-01T00:00:00".parse()?;
+        let stated = joined + chrono::TimeDelta::days(1);
+        let run_1 = vec![
+            input("github", "M", BINDING_VALUE_TYPE, "M", joined),
+            input("github", "M", "roster_membership", "active", joined),
+            input("github", "X", "email", "x@example.com", stated),
+            input("github", "X", "email", "m@example.com", joined),
+            input("github", "X", BINDING_VALUE_TYPE, "X", joined),
+        ];
+        let mut run_2 = vec![input("github", "M", "email", "m@example.com", stated)];
+        run_2.extend(run_1.clone());
+        let roster = RosterSource::parse("github");
+        let ctx = job_ctx(Uuid::from_u128(9))?;
+        let system = Author::System.wire_id();
+        let unseen = || {
+            let mut n = 0xFFFF_0000_u128;
+            move || {
+                n += 1;
+                Uuid::from_u128(n)
+            }
+        };
+
+        let first = FakeStore::default();
+        seed_from_rows(run_1, &first, &ctx, system, roster.as_ref(), counter()).await?;
+        let member = first.person_of("M")?;
+        let other = first.person_of("X")?;
+        assert!(
+            member.is_some() && other.is_some() && member != other,
+            "run 1 gives each account its own person: {member:?}, {other:?}"
+        );
+
+        let second = FakeStore {
+            known: first.bindings()?,
+            ..FakeStore::default()
+        };
+        seed_from_rows(
+            run_2.clone(),
+            &second,
+            &ctx,
+            system,
+            roster.as_ref(),
+            unseen(),
+        )
+        .await?;
+        assert_eq!(
+            (second.person_of("M")?, second.person_of("X")?),
+            (member, other),
+            "a stated address moved a bound account"
+        );
+
+        let third = FakeStore {
+            known: second.bindings()?,
+            ..FakeStore::default()
+        };
+        seed_from_rows(run_2, &third, &ctx, system, roster.as_ref(), unseen()).await?;
+        let new_keys: Vec<_> = third
+            .row_keys()?
+            .difference(&second.row_keys()?)
+            .cloned()
+            .collect();
+        assert_eq!(third.bindings()?, second.bindings()?, "an account moved");
+        assert_eq!(new_keys, Vec::new(), "the third run wrote new rows");
         Ok(())
     }
 

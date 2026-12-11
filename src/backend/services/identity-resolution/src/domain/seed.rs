@@ -329,16 +329,13 @@ fn employee_id_claim(
 
 fn link_by_own_employee_ids(
     profiles: Vec<SeedProfile>,
-    known: &HashMap<SourceAccountKey, KnownBinding>,
     employee_ids: &RosterEmployeeIds,
     roster: Option<&RosterSource>,
     out: &mut ResolveOutcome,
 ) -> Vec<SeedProfile> {
     let mut rest = Vec::new();
     for profile in profiles {
-        let binding = known.get(&profile.account);
-        let own = employee_id_claim(std::slice::from_ref(&profile), employee_ids, roster)
-            .filter(|person| binding.is_none_or(|b| yields_to(b, Some(*person))));
+        let own = employee_id_claim(std::slice::from_ref(&profile), employee_ids, roster);
         let Some(person_id) = own else {
             rest.push(profile);
             continue;
@@ -363,78 +360,36 @@ fn resolve_group(
     mint: &mut impl FnMut() -> Uuid,
     out: &mut ResolveOutcome,
 ) {
-    // 0. Excluded accounts (bound to the sentinel) are not persons: they
-    //    contribute no new observations, and they leave the group before
-    //    any linking decision so their values claim nobody. The exclusion
-    //    itself stays in force — its journal row is already the latest.
     let (excluded, remaining): (Vec<_>, Vec<_>) = group.profiles.into_iter().partition(|p| {
         known
             .get(&p.account)
             .is_some_and(|b| b.person_id == EXCLUDED_PERSON)
     });
     out.skipped_excluded += excluded.len();
-    if remaining.is_empty() {
+
+    let (bound, unbound): (Vec<_>, Vec<_>) = remaining
+        .into_iter()
+        .partition(|p| known.contains_key(&p.account));
+    keep_own_persons(bound, known, out);
+    if unbound.is_empty() {
         return;
     }
 
-    // The group's address — shared by every profile in an e-mail group; an
-    // addressless group is a singleton with none. (`first` is always `Some`
-    // here, groups being non-empty by construction, but avoid the panicking
-    // index.)
-    let email = remaining
+    let email = unbound
         .first()
         .and_then(|p| p.latest_email.as_deref())
         .map(casefold_email)
         .filter(|e| !e.as_str().trim().is_empty());
-
-    // The person that address already names, if any. A binding automation
-    // wrote and nobody confirmed gives way to it: leaving such an account on
-    // its minted person would hand one human two persons AND give the
-    // address two claimants, which resolves to NOBODY downstream — so the
-    // human's activity would reach no metric at all.
     let claim = match email.as_ref().and_then(|e| claims.get(e)) {
         Some(AddressClaim::Contested(_)) => {
-            resolve_contested(remaining, known, employee_ids, roster, out);
+            resolve_contested(unbound, employee_ids, roster, out);
             return;
         }
         Some(AddressClaim::Person(person)) => Some(Claim::Address(*person)),
-        None => employee_id_claim(&remaining, employee_ids, roster).map(Claim::EmployeeId),
+        None => employee_id_claim(&unbound, employee_ids, roster).map(Claim::EmployeeId),
     };
-    let claimed_by = claim.map(Claim::person);
-
-    // 1. Known bindings win — and each bound account keeps its own person.
-    //    A group whose accounts are bound to different persons is an
-    //    intentional split when any binding is operator-authored (ADR-0003);
-    //    otherwise it is a conflict to surface. Either way the e-mail is
-    //    contested evidence, so unbound group members are not auto-linked.
-    let (bound, mut unbound): (Vec<_>, Vec<_>) = remaining.into_iter().partition(|p| {
-        known
-            .get(&p.account)
-            .is_some_and(|b| !yields_to(b, claimed_by))
-    });
-    if !bound.is_empty() {
-        let first_person = known[&bound[0].account].person_id;
-        if bound
-            .iter()
-            .any(|p| known[&p.account].person_id != first_person)
-        {
-            record_divergent_group(bound, &unbound, known, out);
-            return;
-        }
-
-        let mut profiles = bound;
-        profiles.append(&mut unbound);
-        out.reused_known += profiles.len();
-        out.assignments.push(PersonAssignment {
-            person_id: first_person,
-            kind: AssignmentKind::ReusedKnown,
-            profiles,
-        });
-        return;
-    }
     let group = ProfileGroup { profiles: unbound };
 
-    // 2. An address or a roster employee ID names an existing person → link.
     if let Some(claim) = claim {
         let kind = match claim {
             Claim::Address(_) => {
@@ -460,19 +415,15 @@ fn resolve_group(
         return;
     }
 
-    // 3/4. No binding and no email match. A wholly-closed group creates no
-    //      person — tested first, because a closed account never reaches the
-    //      review queue and counting it as unbindable would promise operator
-    //      work that never appears there.
+    // INVARIANT: closure is tested before the id. A closed account never reaches the review
+    // queue, so counting it as unbindable would promise operator work that never appears.
     if !group.profiles.iter().any(|p| !p.is_closed) {
         out.skipped_closed += group.profiles.len();
         return;
     }
 
-    //      Mint only if some account here states an id the seed can bind.
-    //      Without one the person would be a bag of observations no account
-    //      belongs to, and no later run could fix that: the queue surfaces
-    //      the account for an operator instead.
+    // INVARIANT: mint only for a group that states a bindable id. Otherwise the person holds
+    // no account, and no later run can bind one to it.
     if !group.profiles.iter().any(states_a_bindable_id) {
         out.skipped_no_source_id += group.profiles.len();
         return;
@@ -488,22 +439,16 @@ fn resolve_group(
 }
 
 fn resolve_contested(
-    profiles: Vec<SeedProfile>,
-    known: &HashMap<SourceAccountKey, KnownBinding>,
+    unbound: Vec<SeedProfile>,
     employee_ids: &RosterEmployeeIds,
     roster: Option<&RosterSource>,
     out: &mut ResolveOutcome,
 ) {
-    let rest = link_by_own_employee_ids(profiles, known, employee_ids, roster, out);
-    let (bound, unbound): (Vec<_>, Vec<_>) = rest
-        .into_iter()
-        .partition(|p| known.contains_key(&p.account));
-    keep_own_persons(bound, known, out);
-
-    if unbound.iter().all(|p| p.is_closed) {
-        out.skipped_closed += unbound.len();
+    let rest = link_by_own_employee_ids(unbound, employee_ids, roster, out);
+    if rest.iter().all(|p| p.is_closed) {
+        out.skipped_closed += rest.len();
     } else {
-        out.skipped_contested_email += unbound.len();
+        out.skipped_contested_email += rest.len();
     }
 }
 
@@ -531,24 +476,6 @@ fn reason_for(
         AssignmentKind::LinkedByEmployeeId => EMPLOYEE_ID_LINK_REASON,
         AssignmentKind::MintedFromRoster => ROSTER_MINT_REASON,
         AssignmentKind::ReusedKnown | AssignmentKind::Minted => "",
-    }
-}
-
-fn record_divergent_group(
-    bound: Vec<SeedProfile>,
-    unbound: &[SeedProfile],
-    known: &HashMap<SourceAccountKey, KnownBinding>,
-    out: &mut ResolveOutcome,
-) {
-    keep_own_persons(bound, known, out);
-
-    if !unbound.is_empty() {
-        out.skipped_contested_email += unbound.len();
-        tracing::warn!(
-            accounts = unbound.len(),
-            "persons-seed: e-mail contested between persons; not auto-linking \
-             new accounts"
-        );
     }
 }
 
@@ -590,14 +517,6 @@ fn keep_own_persons(
             profiles,
         });
     }
-}
-
-fn yields_to(binding: &KnownBinding, claimed_by: Option<Uuid>) -> bool {
-    let Some(person) = claimed_by else {
-        return false;
-    };
-
-    person != binding.person_id && binding.is_unconfirmed_mint()
 }
 
 fn record_addressless_group(
@@ -840,6 +759,7 @@ mod tests {
     use chrono::TimeDelta;
 
     use super::*;
+    use crate::domain::employee_id::EMPLOYEE_ID_VALUE_TYPE;
 
     fn resolve_without_roster(
         groups: Vec<ProfileGroup>,
@@ -1023,17 +943,28 @@ mod tests {
         let new_acc = prof("github", "gh1", Some("anna@corp.com"), false);
         let mut known = HashMap::new();
         known.insert(known_acc.account.clone(), seed_bound(5));
+        let profiles = vec![known_acc, new_acc];
+        let claims = claims_of(&profiles, &known);
 
-        let out = resolve_without_roster(
-            group_by_email(vec![known_acc, new_acc]),
-            &known,
-            &HashMap::new(),
-            counter(),
+        let out = resolve_without_roster(group_by_email(profiles), &known, &claims, counter());
+
+        let persons: Vec<(&str, Uuid, AssignmentKind)> = out
+            .assignments
+            .iter()
+            .flat_map(|a| {
+                a.profiles
+                    .iter()
+                    .map(move |p| (p.account.account_id.as_str(), a.person_id, a.kind))
+            })
+            .collect();
+        assert_eq!(
+            persons,
+            vec![
+                ("U1", Uuid::from_u128(5), AssignmentKind::ReusedKnown),
+                ("gh1", Uuid::from_u128(5), AssignmentKind::LinkedByEmail),
+            ]
         );
-        assert_eq!(out.assignments.len(), 1);
-        assert_eq!(out.reused_known, 2, "both accounts in the group counted");
-        assert_eq!(out.assignments[0].person_id, Uuid::from_u128(5));
-        assert_eq!(out.assignments[0].profiles.len(), 2);
+        assert_eq!((out.reused_known, out.linked_by_email), (1, 1));
         assert_eq!(
             out.known_binding_conflicts, 0,
             "single binding, no conflict"
@@ -1194,11 +1125,6 @@ mod tests {
         const ADDRESS: &str = "sam@example.com";
         let older: DateTime = "2026-01-01T00:00:00".parse()?;
         let newer: DateTime = "2026-02-01T00:00:00".parse()?;
-        let login_bound = |person: u128| KnownBinding {
-            person_id: Uuid::from_u128(person),
-            author: Author::System,
-            provenance: Provenance::LoginBootstrap,
-        };
         let person = |id: u128| Some(AddressClaim::Person(Uuid::from_u128(id)));
         let contested = |ids: &[u128]| {
             Some(AddressClaim::Contested(
@@ -2000,6 +1926,14 @@ mod tests {
         }
     }
 
+    fn login_bound(person: u128) -> KnownBinding {
+        KnownBinding {
+            person_id: Uuid::from_u128(person),
+            author: Author::System,
+            provenance: Provenance::LoginBootstrap,
+        }
+    }
+
     #[test]
     fn an_unconfirmed_mint_keeps_saying_so_when_the_source_changes_the_account() {
         let account = SourceAccountKey {
@@ -2098,80 +2032,63 @@ mod tests {
     }
 
     #[test]
-    fn an_address_reclaims_an_account_from_the_person_it_was_minted_for() {
-        let real = Uuid::from_u128(0xBEEF);
-        let mut known = HashMap::new();
-        known.insert(
-            SourceAccountKey {
-                source_type: "bamboohr".to_owned(),
-                source_id: Uuid::from_u128(1),
-                account_id: "e-1".to_owned(),
-            },
-            roster_bound(0x5A_11),
-        );
-        let mut email_map = HashMap::new();
-        email_map.insert(
-            casefold_email("sam@example.com"),
-            AddressClaim::Person(real),
-        );
+    fn a_bound_account_keeps_its_person_when_its_evidence_names_another() {
+        const OWN: u128 = 0x5A_11;
+        const OTHER: u128 = 0xBEEF;
+        let mut account = prof("chat", "c-1", Some("sam@example.com"), false);
+        account.observations.push(input(
+            "chat",
+            "c-1",
+            EMPLOYEE_ID_VALUE_TYPE,
+            "E-1",
+            false,
+            epoch(),
+        ));
+        let address = |claim| HashMap::from([(casefold_email("sam@example.com"), claim)]);
 
-        let mut addressed = rostered("bamboohr", "e-1", false);
-        addressed.latest_email = Some("sam@example.com".to_owned());
+        for (binding_case, binding) in [
+            ("a roster mint", roster_bound(OWN)),
+            ("a login bootstrap mint", login_bound(OWN)),
+            ("an automatic link", seed_bound(OWN)),
+            ("an operator decision", operator_bound(OWN)),
+        ] {
+            for (evidence, claims) in [
+                (
+                    "its address",
+                    address(AddressClaim::Person(Uuid::from_u128(OTHER))),
+                ),
+                (
+                    "its employee ID on a contested address",
+                    address(AddressClaim::Contested(vec![
+                        Uuid::from_u128(OTHER),
+                        Uuid::from_u128(0xC0),
+                    ])),
+                ),
+                ("its employee ID", HashMap::new()),
+            ] {
+                let known = HashMap::from([(account.account.clone(), binding)]);
 
-        let out = resolve_assignments(
-            group_by_email(vec![addressed]),
-            &known,
-            &email_map,
-            RosterEmployeeIds::default(),
-            RosterSource::parse("bamboohr").as_ref(),
-            counter(),
-        );
-        let rows = assignments_to_rows(&out.assignments, Uuid::nil(), &known);
+                let out = resolve_assignments(
+                    group_by_email(vec![account.clone()]),
+                    &known,
+                    &claims,
+                    RosterEmployeeIds::from_pairs([("E-1".to_owned(), Uuid::from_u128(OTHER))]),
+                    RosterSource::parse("bamboohr").as_ref(),
+                    counter(),
+                );
 
-        assert_eq!(out.linked_by_email, 1, "the address decides now");
-        assert_eq!(out.reused_known, 0, "the unconfirmed mint gave way");
-        assert_eq!(out.assignments[0].person_id, real);
-        for row in &rows {
-            assert_eq!(
-                row.reason.as_deref(),
-                Some(AUTO_SEED_LINK_REASON),
-                "the link is the resolution; it is not still unconfirmed"
-            );
+                let persons: Vec<(Uuid, AssignmentKind)> = out
+                    .assignments
+                    .iter()
+                    .map(|a| (a.person_id, a.kind))
+                    .collect();
+                assert_eq!(
+                    persons,
+                    vec![(Uuid::from_u128(OWN), AssignmentKind::ReusedKnown)],
+                    "{binding_case} moved by {evidence}"
+                );
+            }
         }
-    }
-
-    #[test]
-    fn an_address_does_not_override_a_decision_a_human_made() {
-        let mut known = HashMap::new();
-        known.insert(
-            SourceAccountKey {
-                source_type: "bamboohr".to_owned(),
-                source_id: Uuid::from_u128(1),
-                account_id: "e-1".to_owned(),
-            },
-            operator_bound(0x5A_11),
-        );
-        let mut email_map = HashMap::new();
-        email_map.insert(
-            casefold_email("sam@example.com"),
-            AddressClaim::Person(Uuid::from_u128(0x0B_11)),
-        );
-
-        let mut addressed = rostered("bamboohr", "e-1", false);
-        addressed.latest_email = Some("sam@example.com".to_owned());
-
-        let out = resolve_assignments(
-            group_by_email(vec![addressed]),
-            &known,
-            &email_map,
-            RosterEmployeeIds::default(),
-            RosterSource::parse("bamboohr").as_ref(),
-            counter(),
-        );
-
-        assert_eq!(out.reused_known, 1);
-        assert_eq!(out.linked_by_email, 0, "an operator's decision is final");
-        assert_eq!(out.assignments[0].person_id, Uuid::from_u128(0x5A_11));
     }
 
     #[test]
