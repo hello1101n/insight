@@ -20,6 +20,7 @@ mod resources;
 mod revisions;
 mod storage;
 mod suspension;
+mod tenants;
 
 async fn connect_or_skip() -> Result<Option<DatabaseConnection>, Box<dyn std::error::Error>> {
     let Ok(url) = std::env::var("INTEGRATION_TESTS_MARIADB_URL") else {
