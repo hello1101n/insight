@@ -24,8 +24,8 @@ async fn health_enrichment_joins_saved_requests_with_live_jobs_by_instance() -> 
         ("second", json!([]), 4),
     ] {
         db.execute_raw(Statement::from_sql_and_values(DbBackend::MySql,
-            "INSERT INTO connector_schedules (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [connector.clone().into(), source.into(), crons.into(), revision.into(), Uuid::from_u128(1).into(), now.into()])).await?;
+            "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [TENANT.id().into(), connector.clone().into(), source.into(), crons.into(), revision.into(), Uuid::from_u128(1).into(), now.into()])).await?;
     }
     let mut response = super::tests::response();
     for row in &mut response.connectors {
@@ -111,6 +111,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
         }]));
         let saved = save(
             &state,
+            TENANT,
             &instance,
             Revision::parse(Some("\"0\""))?,
             Change::Put(Crons::parse(&["0 6 * * *".to_owned()])?),
@@ -131,6 +132,7 @@ async fn summary_preserves_verified_reset_and_refused_or_unverified_reset_status
         }]));
         let reset = save(
             &state,
+            TENANT,
             &instance,
             Revision::parse(Some("\"1\""))?,
             Change::Delete,

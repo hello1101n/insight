@@ -258,20 +258,7 @@ async fn set_suspension_locked(
     Ok(response)
 }
 
-// WORKAROUND: the connector_health live tests call `save` without a tenant. Delete this when they call `save_in`.
-#[cfg(test)]
 pub(crate) async fn save(
-    state: &Arc<crate::api::AppState>,
-    instance: &Instance,
-    revision: Revision,
-    change: Change,
-    caller: Uuid,
-) -> Result<ScheduleResponse, Error> {
-    let tenant = crate::infra::cluster_stub::TENANT;
-    save_in(state, tenant, instance, revision, change, caller).await
-}
-
-pub(crate) async fn save_in(
     state: &Arc<crate::api::AppState>,
     tenant: Tenant,
     instance: &Instance,

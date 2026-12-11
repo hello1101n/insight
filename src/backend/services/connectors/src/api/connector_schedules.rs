@@ -53,7 +53,7 @@ async fn put(
     })?;
     let crons = body::validated(&headers, &request)?;
     let revision = if_match(&headers).map_err(domain_error)?;
-    let response = domain::save_in(
+    let response = domain::save(
         &state,
         tenant,
         &instance,
@@ -85,7 +85,7 @@ async fn patch(
         .validate()
         .map_err(|error| domain_error(error.into()))?;
     let revision = if_match(&headers).map_err(domain_error)?;
-    let response = domain::save_in(
+    let response = domain::save(
         &state,
         tenant,
         &instance,
@@ -113,7 +113,7 @@ async fn delete(
     let tenant = tenant(&ctx)?;
     let instance = Instance::parse(&connector, &source_id).map_err(domain_error)?;
     let revision = if_match(&headers).map_err(domain_error)?;
-    let response = domain::save_in(
+    let response = domain::save(
         &state,
         tenant,
         &instance,
