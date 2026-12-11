@@ -103,7 +103,7 @@ impl KnownBinding {
     }
 
     #[must_use]
-    pub fn is_unconfirmed_mint(&self) -> bool {
+    fn is_unconfirmed_mint(&self) -> bool {
         !self.is_operator_authored() && self.provenance != Provenance::Resolved
     }
 }
@@ -389,15 +389,11 @@ fn resolve_group(
         return;
     }
 
-    // INVARIANT: closure is tested before the id. A closed account never reaches the review
-    // queue, so counting it as unbindable would promise operator work that never appears.
     if !group.profiles.iter().any(|p| !p.is_closed) {
         out.skipped_closed += group.profiles.len();
         return;
     }
 
-    // INVARIANT: mint only for a group that states a bindable id. Otherwise the person holds
-    // no account, and no later run can bind one to it.
     if !group.profiles.iter().any(states_a_bindable_id) {
         out.skipped_no_source_id += group.profiles.len();
         return;
@@ -431,14 +427,8 @@ pub const AUTO_SEED_LINK_REASON: &str = "auto-seed-link";
 /// Reason stamped on observations linked by a roster employee ID.
 pub const EMPLOYEE_ID_LINK_REASON: &str = "auto-seed-employee-id-link";
 
-fn reason_for(
-    assignment: &PersonAssignment,
-    profile: &SeedProfile,
-    known: &HashMap<SourceAccountKey, KnownBinding>,
-) -> &'static str {
-    let carried = known
-        .get(&profile.account)
-        .filter(|binding| binding.person_id == assignment.person_id)
+fn reason_for(assignment: &PersonAssignment, kept: Option<&KnownBinding>) -> &'static str {
+    let carried = kept
         .filter(|binding| binding.is_unconfirmed_mint())
         .and_then(|binding| binding.provenance.reason_code());
     if let Some(reason) = carried {
@@ -687,10 +677,10 @@ pub fn assignments_to_rows(
 
     for assignment in assignments {
         for profile in &assignment.profiles {
-            let reason = reason_for(assignment, profile, known);
-            let keeps_its_person = known
+            let kept = known
                 .get(&profile.account)
-                .is_some_and(|binding| binding.person_id == assignment.person_id);
+                .filter(|binding| binding.person_id == assignment.person_id);
+            let reason = reason_for(assignment, kept);
             for obs in &profile.observations {
                 let (value_id, value_full_text, value) = route_value(&obs.value_type, &obs.value);
                 if value_id.is_none() && value_full_text.is_none() && value.is_none() {
@@ -704,9 +694,7 @@ pub fn assignments_to_rows(
                     &obs.value_type,
                     obs.synced_at,
                 );
-                // INVARIANT: a skipped `id` row still claims its slot, so a new account of the
-                // person in this run never gets the instant the kept account observes now.
-                if keeps_its_person && obs.value_type == BINDING_VALUE_TYPE {
+                if kept.is_some() && obs.value_type == BINDING_VALUE_TYPE {
                     continue;
                 }
 
