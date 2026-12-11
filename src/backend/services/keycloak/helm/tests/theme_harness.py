@@ -21,6 +21,7 @@ RELEASE = "contract-test"
 
 THEME_NAME = "insight"
 THEME_SOURCE = SUBCHART / "theme" / THEME_NAME / "login" / "login-page-expired.ftl"
+LOGIN_SOURCE = THEME_SOURCE.with_name("login.ftl")
 MOUNT_PATH = f"/opt/keycloak/themes/{THEME_NAME}/login"
 THEME_ROOT = "/opt/keycloak/themes"
 
@@ -154,3 +155,8 @@ def assert_theme_payload(docs: list[dict]) -> None:
     assert 'http-equiv="refresh"' in ftl
     assert "window.location.replace" in ftl
     assert ftl.count("${returnUrl}") >= 2
+
+    login = data["login.ftl"]
+    assert login.rstrip("\n") == LOGIN_SOURCE.read_text().rstrip("\n")
+    assert "kc-form-login" not in login
+    assert "identityProviders.show" in login

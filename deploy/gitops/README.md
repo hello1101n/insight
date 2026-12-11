@@ -475,10 +475,43 @@ the users lose their accounts.
 6. Keep `host` a hostname of `gateway.route` and `keycloak.route`. The
    authenticator now selects the realm by host and ignores
    `authenticator.oidc.issuerUrl`.
+7. Copy `trustEmail` of each provider from the old realm. Only a provider
+   with `trustEmail: true` links a first sign-in to an account with the
+   same e-mail.
 
-The rendered realm sets `browserFlow: browser`. A custom browser flow of
-the old realm, for example one that redirects to a default provider, stays
-in Keycloak but is not used.
+The rendered realm has no password form. It binds its own flows. The
+import deletes the flows of the old realm that nothing references:
+
+- `insight-tenant-browser`: the Keycloak session, then the identity
+  provider. A tenant with one provider redirects to it. A tenant with more
+  providers shows their buttons on `login.ftl` of the `insight` theme.
+- `insight-tenant-first-broker-login`: creates the user at the first
+  sign-in, with no profile review.
+- `insight-tenant-first-broker-login-link`: the same, and links an account
+  with the same e-mail. Providers with `trustEmail: true` use it.
+
+A first sign-in through a provider without `trustEmail` fails when a user
+with the same e-mail exists. Keycloak shows an error page and links
+nothing. Set `trustEmail: true` only for a provider that verifies e-mails.
+
+The realm also sets these values:
+
+- `sslRequired: external`.
+- `registrationEmailAsUsername: true`. A new user gets the e-mail as its
+  username, so `idp-auto-link` links by e-mail only.
+- A user profile in which only the e-mail is required. Only an admin can
+  change the e-mail.
+- `VERIFY_PROFILE` and `UPDATE_PASSWORD` are off.
+- No brute-force protection. No user has a password, and posts of wrong
+  passwords would lock out users who sign in with a provider.
+- The client allows the `offline_access` scope. An offline session ends
+  after 8 h, the session lifetime of the authenticator.
+
+The Job imports tenant realms with `IMPORT_MANAGED_COMPONENT=no-delete`.
+Without remote state, the import keeps the realm keys.
+
+Do not bind a realm without the `insight` theme. The stock `login.ftl`
+shows a password form.
 
 CI runs `deploy/compose/keycloak/tests/tenant_contract_guard.py`. The
 guard does these checks:
@@ -487,12 +520,23 @@ guard does these checks:
    from `deploy/compose/keycloak/tests/two-tenants.values.yaml`. Each
    realm declares one UUID tenant in `attributes.insightTenantId`. Each
    identity provider pins that tenant. No mapper takes the tenant from
-   upstream claims, and no flow redirects to one provider.
+   upstream claims. The browser flow has no password form, and each
+   provider is reachable.
 2. It confirms that the check refuses broken realms, for example an
-   identity provider that pins another tenant or no tenant.
-3. It imports the two tenant realms into a throwaway Keycloak with one
-   upstream provider. Then it signs in one e-mail to tenant A, tenant B
-   and tenant A again, and asserts one user per realm with its own tenant.
+   identity provider that pins another tenant, or a redirect to one of
+   several providers.
+3. It imports the two tenant realms into a throwaway Keycloak with the
+   `insight` theme and one upstream provider. Tenant A must redirect to
+   its provider. The login page of tenant B must show each provider and
+   no form.
+4. It signs in one e-mail with no name to tenant A, tenant B and tenant A
+   again. It asserts one user per realm with its own tenant, and no
+   profile form.
+5. It signs in through a provider with `trustEmail: true` and asserts the
+   link to the user with the same e-mail. A sign-in through a provider
+   without it must fail and link nothing.
+6. It signs in with the `offline_access` scope and asserts an offline
+   token that expires within the offline session lifespan.
 
 ## Secret management
 
