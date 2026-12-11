@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
@@ -33,9 +33,22 @@ export function ScoringScreen({ person }: { person: string }) {
   const search = useSearch({ strict: false }) as { focus?: string; role?: string };
   const navigate = useNavigate();
   const list = useScoreList(search.role);
+  const roster = useScoreList(undefined);
   const focus = search.focus;
   const ownProfile = Boolean(list.data && !list.data.has_reports && !focus);
   const detail = useScoreDetail(ownProfile ? person : focus, search.role);
+  const filterEmpty =
+    !focus && !ownProfile && Boolean(search.role) && list.data != null && list.data.people.length === 0;
+
+  useEffect(() => {
+    if (!filterEmpty) return;
+
+    void navigate({
+      to: "/people/$person/team/$view",
+      params: { person, view: "score" },
+      search: (prev) => ({ ...prev, role: undefined }),
+    });
+  }, [filterEmpty, navigate, person]);
 
   if (list.isPending) return <Status labelKey="scoring.loading" />;
   if (list.error instanceof CustomApiError && list.error.status === 404) {
@@ -86,17 +99,53 @@ export function ScoringScreen({ person }: { person: string }) {
       />
     );
   }
-  return <ScoreListView list={list.data} onOpen={openPerson} onRole={selectRole} />;
+  if (filterEmpty) {
+    if (roster.data && roster.data.people.length > 0) {
+      return (
+        <ScoreListView
+          list={roster.data}
+          roleChoices={rolesInVisibleSet(roster.data)}
+          onOpen={openPerson}
+          onRole={selectRole}
+        />
+      );
+    }
+
+    return <Status labelKey="scoring.loading" />;
+  }
+
+  const visible = roster.data ?? (search.role ? null : list.data);
+
+  return (
+    <ScoreListView
+      list={list.data}
+      roleChoices={visible ? rolesInVisibleSet(visible) : []}
+      onOpen={openPerson}
+      onRole={selectRole}
+    />
+  );
+}
+
+function rolesInVisibleSet(list: ScoreList): ScoreList["roles"] {
+  const held = new Set<string>();
+
+  for (const person of list.people) {
+    if (person.main_role) held.add(person.main_role.id);
+  }
+
+  return list.roles.filter((role) => held.has(role.id));
 }
 
 export function ScoreListView({
   list,
   onOpen,
   onRole,
+  roleChoices,
 }: {
   list: ScoreList;
   onOpen: (id: string) => void;
   onRole?: (role: string | undefined) => void;
+  roleChoices?: ScoreList["roles"];
 }) {
   const { t } = useTranslation();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
@@ -104,6 +153,7 @@ export function ScoreListView({
     dir: 1,
   });
   const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
+  const choices = roleChoices ?? rolesInVisibleSet(list);
 
   function toggle(key: SortKey) {
     setSort((current) =>
@@ -130,21 +180,23 @@ export function ScoreListView({
               })}
         </p>
       </header>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
-        <RoleChip
-          label={t("scoring.all_roles")}
-          selected={list.role == null}
-          onClick={() => onRole?.(undefined)}
-        />
-        {list.roles.map((role) => (
+      {choices.length >= 2 ? (
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
           <RoleChip
-            key={role.id}
-            label={role.name}
-            selected={list.role?.id === role.id}
-            onClick={() => onRole?.(role.id)}
+            label={t("scoring.all_roles")}
+            selected={list.role == null}
+            onClick={() => onRole?.(undefined)}
           />
-        ))}
-      </div>
+          {choices.map((role) => (
+            <RoleChip
+              key={role.id}
+              label={role.name}
+              selected={list.role?.id === role.id}
+              onClick={() => onRole?.(role.id)}
+            />
+          ))}
+        </div>
+      ) : null}
       {list.people.length === 0 ? (
         <Empty>
           <EmptyHeader>

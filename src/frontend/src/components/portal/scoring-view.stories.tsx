@@ -169,16 +169,92 @@ function pillar(
   };
 }
 
+const IC_ROLE = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
+const MANAGER_ROLE = { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" };
+const PM_ROLE = { id: "00000000-0000-4000-8000-0000000000a3", name: "PM" };
+
+function roster(roles: ScoreList["roles"], people: ScoreList["people"]): ScoreList {
+  return {
+    ...LIST,
+    role: null,
+    show_ranks: false,
+    pillars: [],
+    roles,
+    people,
+    scored: people.filter((person) => person.scored).length,
+    median: null,
+  };
+}
+
+function member(
+  id: string,
+  name: string,
+  score: number,
+  rank: number,
+  role: ScoreList["roles"][number],
+): ScoreList["people"][number] {
+  return { ...row(id, name, score, rank, 0, []), main_role: role, pillars: [] };
+}
+
+const ONLY_IC = roster(
+  [IC_ROLE, MANAGER_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 70, 2, IC_ROLE),
+    member(INDIRECT, "Cio Example", 61, 3, IC_ROLE),
+    member("00000000-0000-4000-8000-000000000004", "Dea Example", 44, 4, IC_ROLE),
+  ],
+);
+
+const IC_AND_MANAGER = roster(
+  [IC_ROLE, MANAGER_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, IC_ROLE),
+    member(INDIRECT, "Cio Example", 70, 3, MANAGER_ROLE),
+    member("00000000-0000-4000-8000-000000000004", "Dea Example", 44, 4, MANAGER_ROLE),
+  ],
+);
+
+const IC_AND_PM = roster(
+  [IC_ROLE, MANAGER_ROLE, PM_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, PM_ROLE),
+    member(INDIRECT, "Cio Example", 44, 3, IC_ROLE),
+    member("00000000-0000-4000-8000-000000000004", "Dea Example", 55, 4, PM_ROLE),
+  ],
+);
+
+const THREE_ROLES = roster(
+  [IC_ROLE, MANAGER_ROLE, PM_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, MANAGER_ROLE),
+    member(INDIRECT, "Cio Example", 44, 3, PM_ROLE),
+    member("00000000-0000-4000-8000-000000000004", "Dea Example", 52, 4, IC_ROLE),
+  ],
+);
+
 const listMeta: Meta<typeof ScoreListView> = {
   title: "Portal/Scoring",
   component: ScoreListView,
   args: { list: LIST, onOpen: () => undefined },
   decorators: [
-    (Story) => (
-      <div style={{ width: 960, background: "white" }}>
-        <Story />
-      </div>
-    ),
+    (Story, context) => {
+      const fill = context.parameters.frameFill === true;
+      return (
+        <div
+          style={{
+            width: fill ? "100%" : 960,
+            background: fill ? "#f4f5f7" : "white",
+            minHeight: fill ? "100vh" : undefined,
+          }}
+        >
+          <Story />
+        </div>
+      );
+    },
   ],
 };
 
@@ -187,6 +263,16 @@ export default listMeta;
 type ListStory = StoryObj<typeof ScoreListView>;
 
 export const ManagerList: ListStory = {};
+
+const roleFrame = { layout: "fullscreen" as const, frameFill: true };
+
+export const OnlyIc: ListStory = { args: { list: ONLY_IC }, parameters: roleFrame };
+
+export const IcAndManager: ListStory = { args: { list: IC_AND_MANAGER }, parameters: roleFrame };
+
+export const IcAndPm: ListStory = { args: { list: IC_AND_PM }, parameters: roleFrame };
+
+export const ThreeRoles: ListStory = { args: { list: THREE_ROLES }, parameters: roleFrame };
 
 export const PersonScore: ListStory = {
   render: () => (
