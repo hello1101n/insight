@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
@@ -22,6 +22,7 @@ import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
 import { personalKey } from "@/lib/portal/personal-metrics";
+import { roleChoices } from "@/lib/portal/score-role-choices";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
 
@@ -33,9 +34,29 @@ export function ScoringScreen({ person }: { person: string }) {
   const search = useSearch({ strict: false }) as { focus?: string; role?: string };
   const navigate = useNavigate();
   const list = useScoreList(search.role);
+  const roster = useScoreList(undefined);
   const focus = search.focus;
   const ownProfile = Boolean(list.data && !list.data.has_reports && !focus);
   const detail = useScoreDetail(ownProfile ? person : focus, search.role);
+  const listShown = !focus && !ownProfile;
+  const filterMatchesNobody = Boolean(search.role) && list.data?.people.length === 0;
+  const filterEmpty = listShown && filterMatchesNobody;
+
+  const changeSearch = useCallback(
+    (change: Partial<ScoreSearch>, replace = false) => {
+      void navigate({
+        to: "/people/$person/team/$view",
+        params: { person, view: "score" },
+        search: (prev) => ({ ...prev, ...change }),
+        replace,
+      });
+    },
+    [navigate, person],
+  );
+
+  useEffect(() => {
+    if (filterEmpty) changeSearch({ role: undefined }, true);
+  }, [filterEmpty, changeSearch]);
 
   if (list.isPending) return <Status labelKey="scoring.loading" />;
   if (list.error instanceof CustomApiError && list.error.status === 404) {
@@ -44,30 +65,6 @@ export function ScoringScreen({ person }: { person: string }) {
   if (list.isError) return <Status labelKey="scoring.load_failed" />;
   if (!list.data) return <Status labelKey="scoring.empty" />;
 
-  function openPerson(id: string) {
-    void navigate({
-      to: "/people/$person/team/$view",
-      params: { person, view: "score" },
-      search: (prev) => ({ ...prev, focus: id }),
-    });
-  }
-
-  function selectRole(role: string | undefined) {
-    void navigate({
-      to: "/people/$person/team/$view",
-      params: { person, view: "score" },
-      search: (prev) => ({ ...prev, role, focus: undefined }),
-    });
-  }
-
-  function openRole(role: string | undefined) {
-    void navigate({
-      to: "/people/$person/team/$view",
-      params: { person, view: "score" },
-      search: (prev) => ({ ...prev, role }),
-    });
-  }
-
   if (focus || ownProfile) {
     return (
       <ScoreDetailView
@@ -75,28 +72,42 @@ export function ScoringScreen({ person }: { person: string }) {
         pending={detail.isPending}
         error={detail.error}
         hideRank={ownProfile || detail.data?.has_reports === false}
-        onOpenRole={openRole}
-        onBack={() => {
-          void navigate({
-            to: "/people/$person/team/$view",
-            params: { person, view: "score" },
-            search: (prev) => ({ ...prev, focus: undefined }),
-          });
-        }}
+        onOpenRole={(role) => changeSearch({ role })}
+        onBack={() => changeSearch({ focus: undefined })}
       />
     );
   }
-  return <ScoreListView list={list.data} onOpen={openPerson} onRole={selectRole} />;
+
+  const visibleSet = roster.data ?? (search.role ? null : list.data);
+  const shown = filterEmpty ? roster.data : list.data;
+
+  if (!shown || (filterEmpty && shown.people.length === 0)) return <Status labelKey="scoring.loading" />;
+
+  return (
+    <ScoreListView
+      list={shown}
+      roleChoices={roleChoices(shown, visibleSet)}
+      onOpen={(id) => changeSearch({ focus: id })}
+      onRole={(role) => changeSearch({ role, focus: undefined })}
+    />
+  );
+}
+
+interface ScoreSearch {
+  focus: string | undefined;
+  role: string | undefined;
 }
 
 export function ScoreListView({
   list,
   onOpen,
   onRole,
+  roleChoices,
 }: {
   list: ScoreList;
   onOpen: (id: string) => void;
   onRole?: (role: string | undefined) => void;
+  roleChoices: ScoreList["roles"];
 }) {
   const { t } = useTranslation();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
@@ -104,6 +115,7 @@ export function ScoreListView({
     dir: 1,
   });
   const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
+  const chipRowShown = roleChoices.length >= 2 || list.role != null;
 
   function toggle(key: SortKey) {
     setSort((current) =>
@@ -130,21 +142,23 @@ export function ScoreListView({
               })}
         </p>
       </header>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
-        <RoleChip
-          label={t("scoring.all_roles")}
-          selected={list.role == null}
-          onClick={() => onRole?.(undefined)}
-        />
-        {list.roles.map((role) => (
+      {chipRowShown ? (
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("scoring.role")}>
           <RoleChip
-            key={role.id}
-            label={role.name}
-            selected={list.role?.id === role.id}
-            onClick={() => onRole?.(role.id)}
+            label={t("scoring.all_roles")}
+            selected={list.role == null}
+            onClick={() => onRole?.(undefined)}
           />
-        ))}
-      </div>
+          {roleChoices.map((role) => (
+            <RoleChip
+              key={role.id}
+              label={role.name}
+              selected={list.role?.id === role.id}
+              onClick={() => onRole?.(role.id)}
+            />
+          ))}
+        </div>
+      ) : null}
       {list.people.length === 0 ? (
         <Empty>
           <EmptyHeader>
