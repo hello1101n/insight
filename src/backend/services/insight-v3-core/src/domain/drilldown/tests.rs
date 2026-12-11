@@ -757,9 +757,13 @@ struct PersonalPage {
 
 impl PersonalPage {
     fn of(links: &RecordLinks, query: &MetricQuery) -> Self {
+        Self::of_value(links, query, "records")
+    }
+
+    fn of_value(links: &RecordLinks, query: &MetricQuery, value_field: &str) -> Self {
         let settings: crate::domain::personal::PersonalSettings = serde_json::from_value(json!({
             "person_field": "person",
-            "value_field": "records",
+            "value_field": value_field,
             "unit": null,
             "format": "number",
             "direction": "higher_is_better",
@@ -989,6 +993,22 @@ fn personal_records_keep_a_column_the_metric_already_names_like_the_record() {
         page.compiled
             .hidden()
             .contains(&carried_column("id_readable"))
+    );
+
+    let counted: MetricQuery = serde_json::from_value(json!({
+        "table": "insight.task_issue_state",
+        "time": { "column": "happened_at", "type": "datetime" },
+        "fields": [
+            { "column": "person_email", "type": "string", "as_name": "person", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "issue" }
+        ],
+        "group_by": ["person"]
+    }))
+    .unwrap_or_else(|error| panic!("valid metric: {error}"));
+    assert_eq!(
+        PersonalPage::of_value(&links, &counted, "issue").shown(),
+        [("time", ColumnKind::Date), ("person", ColumnKind::Text)],
+        "should not name the record like the value field"
     );
 }
 
