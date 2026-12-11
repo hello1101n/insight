@@ -14,6 +14,7 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
+import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -63,7 +64,8 @@ export function AccountPanel({
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
 
   const decide = async (decision: Decision) => {
-    setReport(await onDecide([decided], decision));
+    const report = await onDecide([decided], decision);
+    if (report) setReport(report);
   };
 
   return (
@@ -136,7 +138,7 @@ export function AccountPanel({
             variant="outline"
             size="sm"
             disabled={running}
-            onClick={() => void decide({ kind: "not_a_person" })}
+            {...singlePress(() => void decide({ kind: "not_a_person" }))}
           >
             {t("identities.review.not_a_person", { count: 1 })}
           </Button>

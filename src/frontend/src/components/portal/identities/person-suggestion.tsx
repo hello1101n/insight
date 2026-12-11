@@ -1,6 +1,7 @@
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonFace } from "@/components/portal/person-cell";
 import { Button, Item, ItemActions } from "@gears-frontx/ui-kit";
+import { singlePress } from "@/lib/identities/single-press";
 
 export function PersonSuggestion({
   person,
@@ -26,7 +27,7 @@ export function PersonSuggestion({
           size="sm"
           variant={primary ? "default" : "secondary"}
           disabled={disabled}
-          onClick={onDecide}
+          {...singlePress(onDecide)}
         >
           {action}
         </Button>

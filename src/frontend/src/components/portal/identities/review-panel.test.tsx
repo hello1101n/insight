@@ -173,6 +173,20 @@ describe("ReviewPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["a held Enter", async () => {
+      screen.getByRole("button", { name: "Not a person: 2 accounts" }).focus();
+      await userEvent.keyboard("{Enter>3/}");
+    }],
+    ["a double click", () => userEvent.dblClick(screen.getByRole("button", { name: "Not a person: 2 accounts" }))],
+  ])("decides once on %s", async (_case, press) => {
+    const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+
+    await press();
+
+    expect(onDecide).toHaveBeenCalledOnce();
+  });
+
   it("offers a merge only when two or more people are suggested", async () => {
     renderPanel(rowOf([item({ candidates: [BOB] })]));
     expect(screen.queryByRole("button", { name: "Same person: merge" })).not.toBeInTheDocument();

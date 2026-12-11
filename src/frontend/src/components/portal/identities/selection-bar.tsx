@@ -43,6 +43,7 @@ export function SelectionBar({
   };
   const decide = async (decision: Decision) => {
     const report = await onDecide(accounts, decision);
+    if (report === null) return;
     if (report.failure === null) close();
     else setFailure(report.failure);
   };

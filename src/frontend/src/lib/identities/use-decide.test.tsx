@@ -66,8 +66,8 @@ describe("useDecide", () => {
 
     expect(verbs.bind.mutateAsync).toHaveBeenCalledTimes(1);
     expect(verbs.bind.mutateAsync.mock.calls[0]?.[0].bindings).toHaveLength(3);
-    expect(report.failure).toBeNull();
-    expect(report.outcome.applied).toBe(3);
+    expect(report?.failure).toBeNull();
+    expect(report?.outcome.applied).toBe(3);
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "3 accounts assigned to Carol Chen",
     ]);
@@ -84,7 +84,7 @@ describe("useDecide", () => {
     const report = await act(() => result.current.decide(ACCOUNTS, { kind: "not_a_person" }));
 
     expect(order).toEqual(["a1", "a2", "a3"]);
-    expect(report.outcome.applied).toBe(3);
+    expect(report?.outcome.applied).toBe(3);
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "3 accounts marked as not a person",
     ]);
@@ -101,8 +101,8 @@ describe("useDecide", () => {
     const report = await act(() => result.current.decide(ACCOUNTS, { kind: "not_a_person" }));
 
     expect(verbs.exclude.mutateAsync).toHaveBeenCalledTimes(2);
-    expect(report.failure).toBe("The account is locked.");
-    expect(report.outcome.applied).toBe(1);
+    expect(report?.failure).toBe("The account is locked.");
+    expect(report?.outcome.applied).toBe(1);
     expect(toastsOf(verbs.toast.add, "error")).toEqual([
       expect.objectContaining({
         title: "The account is locked.",
@@ -123,7 +123,7 @@ describe("useDecide", () => {
       result.current.decide(ACCOUNTS.slice(0, 2), { kind: "assign", person: CAROL }),
     );
 
-    expect(report.failure).toBe("1 account was refused. It stays with its person.");
+    expect(report?.failure).toBe("1 account was refused. It stays with its person.");
     expect(toastsOf(verbs.toast.add, "success")).toEqual([]);
   });
 
@@ -167,6 +167,31 @@ describe("useDecide", () => {
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "1 account moved to a new person",
     ]);
+  });
+
+  it("starts no second decision while one runs", async () => {
+    const answers: Array<() => void> = [];
+    verbs.exclude.mutateAsync.mockImplementation(
+      (args: { account: WireAccountRef }) =>
+        new Promise<CorrectionResponse>((resolve) =>
+          answers.push(() => resolve(answer([args.account.id]))),
+        ),
+    );
+    const { result } = renderHook(() => useDecide());
+
+    let first: Promise<unknown> = Promise.resolve();
+    let second: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = result.current.decide(ACCOUNTS.slice(0, 1), { kind: "not_a_person" });
+      second = result.current.decide(ACCOUNTS.slice(1, 2), { kind: "not_a_person" });
+    });
+    await act(async () => {
+      for (const answerOne of answers) answerOne();
+      await Promise.all([first, second]);
+    });
+
+    expect(verbs.exclude.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(await second).toBeNull();
   });
 
   it("says it is running until the last call answers", async () => {

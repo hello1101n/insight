@@ -60,7 +60,7 @@ export function useKeyboardList({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      onOpen(key);
+      if (!event.repeat) onOpen(key);
     }
   };
 

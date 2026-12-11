@@ -9,6 +9,7 @@ import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey } from "@/lib/identities/account-key";
 import { searchListState } from "@/lib/identities/search-list";
+import { singlePress } from "@/lib/identities/single-press";
 import {
   listsAnyAccount,
   SEARCH_DEBOUNCE_MS,
@@ -83,7 +84,10 @@ export function AccountPicker({
           >
             {items.map((item) => (
               <li key={accountKey(item)}>
-                <Item size="sm" render={<button type="button" onClick={() => onPick(item)} />}>
+                <Item
+                  size="sm"
+                  render={<button type="button" {...singlePress(() => onPick(item))} />}
+                >
                   <AccountSummary account={item} />
                 </Item>
               </li>

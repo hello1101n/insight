@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@gears-frontx/ui-kit";
 
@@ -20,6 +20,7 @@ type CorrectionThunk = () => Promise<CorrectionResponse>;
 export function useCorrectionSequence() {
   const { t } = useTranslation();
   const [running, setRunning] = useState(false);
+  const busy = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
 
   const unappliedReason = (outcome: CorrectionResponse): string | null => {
@@ -33,7 +34,9 @@ export function useCorrectionSequence() {
   const run = async (
     calls: readonly CorrectionThunk[],
     successTitle: (outcome: CorrectionResponse) => string,
-  ): Promise<SequenceReport> => {
+  ): Promise<SequenceReport | null> => {
+    if (busy.current) return null;
+    busy.current = true;
     setRunning(true);
     setFailure(null);
 
@@ -47,6 +50,7 @@ export function useCorrectionSequence() {
         break;
       }
     }
+    busy.current = false;
     setRunning(false);
 
     const outcome = combineOutcomes(landed);

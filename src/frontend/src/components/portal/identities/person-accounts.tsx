@@ -14,6 +14,7 @@ import {
 import { accountKey } from "@/lib/identities/account-key";
 import { type Decision, detachOffered } from "@/lib/identities/decision";
 import { sourceLabel } from "@/lib/identities/review-rows";
+import { singlePress } from "@/lib/identities/single-press";
 
 export function PersonAccounts({
   personId,
@@ -96,11 +97,11 @@ function AccountLine({
           <DropdownMenuItem onClick={onReassign}>
             {t("identities.person.reassign")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onDecide({ kind: "not_a_person" })}>
+          <DropdownMenuItem {...singlePress(() => onDecide({ kind: "not_a_person" }))}>
             {t("identities.review.not_a_person", { count: 1 })}
           </DropdownMenuItem>
           {separable ? (
-            <DropdownMenuItem onClick={() => onDecide({ kind: "separate" })}>
+            <DropdownMenuItem {...singlePress(() => onDecide({ kind: "separate" }))}>
               <SeparateLabel />
             </DropdownMenuItem>
           ) : null}

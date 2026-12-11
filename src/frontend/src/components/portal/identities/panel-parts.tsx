@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import { type DecidedAccount, detachOffered } from "@/lib/identities/decision";
+import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import { usePersonAccounts } from "@/queries/identity-resolution";
 
@@ -64,7 +65,7 @@ export function SeparateMenu({
         }
       />
       <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={disabled} onClick={onSeparate}>
+        <DropdownMenuItem disabled={disabled} {...singlePress(onSeparate)}>
           <SeparateLabel />
         </DropdownMenuItem>
       </DropdownMenuContent>

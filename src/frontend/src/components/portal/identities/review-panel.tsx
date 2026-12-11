@@ -16,6 +16,7 @@ import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
+import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -53,7 +54,8 @@ export function ReviewPanel({
   const idle = !running && checked.length > 0;
 
   const decide = async (decision: Decision) => {
-    setReport(await onDecide(checked, decision));
+    const report = await onDecide(checked, decision);
+    if (report) setReport(report);
   };
   const toggle = (key: string) =>
     setUnchecked((current) => {
@@ -124,7 +126,7 @@ export function ReviewPanel({
           variant="outline"
           size="sm"
           disabled={!idle}
-          onClick={() => void decide({ kind: "not_a_person" })}
+          {...singlePress(() => void decide({ kind: "not_a_person" }))}
         >
           {t("identities.review.not_a_person", { count: checked.length })}
         </Button>

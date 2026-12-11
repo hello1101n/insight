@@ -181,6 +181,15 @@ describe("ReviewList", () => {
     expect(onOpen).toHaveBeenCalledWith(KEYS[0]);
   });
 
+  it("opens a row once while Enter is held", async () => {
+    const { onOpen } = renderList();
+
+    row(/bo@example\.com/).focus();
+    await userEvent.keyboard("{Enter>3/}");
+
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
   it("moves keyboard focus to the row it is asked for", () => {
     const { ref } = renderList();
 

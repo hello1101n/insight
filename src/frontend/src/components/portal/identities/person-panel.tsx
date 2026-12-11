@@ -53,7 +53,8 @@ export function PersonPanel({
   const close = () => setStep({ kind: "idle" });
   const decide = async (chosen: readonly DecidedAccount[], decision: Decision) => {
     close();
-    setReport(await onDecide(chosen, decision));
+    const report = await onDecide(chosen, decision);
+    if (report) setReport(report);
   };
   const held = (account: PersonAccountEntry): DecidedAccount => ({
     ...account,

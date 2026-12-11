@@ -21,7 +21,7 @@ import {
 export type DecideAccounts = (
   accounts: readonly DecidedAccount[],
   decision: Decision,
-) => Promise<SequenceReport>;
+) => Promise<SequenceReport | null>;
 
 export function useDecide() {
   const { t } = useTranslation();

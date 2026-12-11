@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -261,6 +261,18 @@ describe("Workbench", () => {
     expect(store.bind).toHaveBeenCalledOnce();
     expect(portalRouter.search.acct).toBe(accountKey(CY));
     expect(row(/^cy@example\.com/)).toHaveFocus();
+  });
+
+  it("ignores the second click of a double click, which lands on the next row", async () => {
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(panel()).toHaveTextContent("cy@example.com"));
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }), { detail: 2 });
+
+    expect(store.bind).toHaveBeenCalledOnce();
+    expect(panel()).toHaveTextContent("cy@example.com");
   });
 
   it("moves to the row before when the last row is decided, then to nothing", async () => {

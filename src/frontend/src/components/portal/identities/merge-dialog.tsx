@@ -52,7 +52,7 @@ export function MergeDialog({
       ),
       (outcome) => t("identities.merge.done", { count: outcome.applied, name: keptName }),
     );
-    if (report.failure !== null) return;
+    if (report?.failure !== null) return;
     onMerged?.(kept);
     onClose();
   };
