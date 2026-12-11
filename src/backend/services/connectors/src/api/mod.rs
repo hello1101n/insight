@@ -70,8 +70,6 @@ pub(crate) fn register_routes(
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let mut router = router;
 
-    // Connector health: what the mover reports about the syncs of the
-    // caller's tenant. Admin-gated inside the handler.
     router = OperationBuilder::get("/v1/connector-health")
         .operation_id("analytics_api.connector_health.summary")
         .summary("Recorded sync state of every connector of the caller's tenant")

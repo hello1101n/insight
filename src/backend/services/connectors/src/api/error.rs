@@ -1,7 +1,5 @@
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
-/// Resource namespace for `/v1/connector-health*` (what the data mover reports
-/// about the syncs of the caller's tenant).
 #[resource_error("gts.cf.insight.analytics_api.connector_health.v1~")]
 pub struct ConnectorHealthError;
 

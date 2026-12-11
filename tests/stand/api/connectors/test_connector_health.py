@@ -39,8 +39,6 @@ def _syncs(connector: str) -> str:
 
 @pytest.fixture(scope="module")
 def summary(admin_operator_session: PersonaSession) -> ConnectorHealthResponse:
-    """Read the summary once, so every test sees the same answer and none of
-    them races another into writing one."""
     response = admin_operator_session.client.get(SUMMARY)
     assert response.status_code == 200, (
         f"summary answered {response.status_code}: {response.text[:300]}"
@@ -220,10 +218,8 @@ def test_a_realm_admin_without_the_operator_row_is_still_refused(
 
 @pytest.mark.requires_seed("other_tenant_lead")
 @pytest.mark.security
-def test_a_caller_from_another_tenant_is_refused(
+def test_a_lead_of_another_tenant_is_refused(
     other_tenant_session: PersonaSession,
 ) -> None:
-    """A lead of another tenant holds no admin role, so the gate refuses the
-    read before any tenant is read."""
     response = other_tenant_session.client.get(SUMMARY)
     assert response.status_code == 403, f"answered {response.status_code}: {response.text[:300]}"

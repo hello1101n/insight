@@ -16,12 +16,8 @@ use crate::domain::connector_health::{
     SyncHistoryResponse, read_health, read_syncs,
 };
 
-/// Which installation of the connector the window is asked for. The tenant
-/// is always the caller's.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SyncScopeQuery {
-    /// Source id of the instance, as its Secret annotates it. Omit it to span
-    /// every instance of the connector in the caller's tenant.
     pub source_id: Option<String>,
 }
 
