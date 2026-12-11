@@ -1,3 +1,4 @@
+mod admin_seed_runner;
 mod api;
 mod config;
 mod domain;
@@ -46,7 +47,7 @@ struct Cli {
 enum Commands {
     /// Start the server (default).
     Run,
-    /// Apply pending schema migrations + the first-admin bootstrap and exit.
+    /// Apply pending schema migrations and exit.
     /// The Helm chart runs this as an initContainer before the server pod
     /// (same pattern as the analytics service).
     Migrate,
@@ -77,6 +78,14 @@ enum Commands {
         /// always exits 4: a wrong tenant is never legitimate.
         #[arg(long)]
         guard_ok: bool,
+    },
+    /// Give the `admin` role to each tenant admin the file lists and exit. Run
+    /// by the Helm hook Job after every install and upgrade. Writes only what
+    /// is missing and never removes a binding or a role.
+    SeedAdmins {
+        /// JSON file: `{"tenants": [{"tenantId", "admins": [{"sourceType", "externalId"}]}]}`.
+        #[arg(long)]
+        file: PathBuf,
     },
     /// Print the OpenAPI document to stdout and exit. Offline — no config,
     /// no backends, no logging subscriber, so stdout stays pure JSON. Backs
@@ -157,6 +166,10 @@ async fn main() -> Result<()> {
                     std::process::exit(EXIT_SEED_FAILED);
                 }
             }
+        }
+        Commands::SeedAdmins { file } => {
+            init_subcommand_logging();
+            gear::run_seed_admins(&load_config()?, &file).await
         }
         Commands::Sync { force } => {
             init_subcommand_logging();

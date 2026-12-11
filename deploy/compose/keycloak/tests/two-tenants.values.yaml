@@ -2,7 +2,9 @@
 # provider, so one e-mail signs in to both. tenant_contract_guard.py renders
 # the chart with these values and serves the upstream realm from the same
 # throwaway Keycloak on 127.0.0.1:18086. Tenant B also has a GitHub provider,
-# which the guard serves from fake_github.py on the Keycloak network.
+# which the guard serves from fake_github.py on the Keycloak network. The
+# partner provider trusts the e-mail, so its first sign-in links the account.
+# The outsider provider does not, so its first sign-in for the same e-mail fails.
 authenticator:
   extraEnv:
     - name: TENANT_B_AUTHENTICATOR_CLIENT_SECRET
@@ -44,6 +46,11 @@ tenants:
         config: *upstream
       - alias: partner
         displayName: Tenant B partner SSO
+        providerId: oidc
+        trustEmail: true
+        config: *upstream
+      - alias: outsider
+        displayName: Tenant B outsider SSO
         providerId: oidc
         config: *upstream
       - alias: github

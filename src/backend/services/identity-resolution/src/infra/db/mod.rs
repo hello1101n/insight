@@ -1,4 +1,3 @@
-pub mod bootstrap;
 pub mod entities;
 mod lock_retry;
 pub mod ops_repo;
@@ -13,6 +12,7 @@ pub mod roles_repo;
 pub mod seed_repo;
 pub mod sql_named;
 pub mod subchart_repo;
+pub mod tenant_admin_seed_repo;
 pub mod visibility_repo;
 mod visible_set_sql;
 
@@ -26,6 +26,8 @@ mod employee_id_map_live_tests;
 mod login_binding_live_tests;
 #[cfg(test)]
 mod login_lookup_live_tests;
+#[cfg(test)]
+mod login_provision_live_tests;
 #[cfg(test)]
 mod org_chart_rebuild_live_tests;
 #[cfg(test)]
@@ -46,6 +48,8 @@ mod roles_live_tests;
 mod roster_email_live_tests;
 #[cfg(test)]
 mod roster_live_tests;
+#[cfg(test)]
+mod tenant_admin_seed_live_tests;
 #[cfg(test)]
 mod tenant_guard_live_tests;
 #[cfg(test)]
@@ -191,10 +195,7 @@ impl SyncLockGuard {
     }
 }
 
-pub async fn run_migrations(
-    database_url: &str,
-    config: &crate::config::GearConfig,
-) -> anyhow::Result<()> {
+pub async fn run_migrations(database_url: &str) -> anyhow::Result<()> {
     insight_migration::with_migration_session(
         database_url,
         MIGRATION_LOCK,
@@ -202,11 +203,11 @@ pub async fn run_migrations(
         |db| async move {
             use sea_orm_migration::MigratorTrait;
             crate::migration::Migrator::up(&db, None).await?;
-            bootstrap::bootstrap_admin(&db, config).await
+            Ok(())
         },
     )
     .await?;
-    tracing::info!("migrations + bootstrap applied");
+    tracing::info!("migrations applied");
     Ok(())
 }
 
@@ -218,7 +219,6 @@ mod tests {
     use sea_orm_migration::MigratorTrait;
 
     use super::*;
-    use crate::config::GearConfig;
 
     static LEDGER_MUTEX: LazyLock<tokio::sync::Mutex<()>> =
         LazyLock::new(|| tokio::sync::Mutex::new(()));
@@ -259,21 +259,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migrations_and_bootstrap_are_idempotent_against_live_mariadb() -> anyhow::Result<()> {
+    async fn migrations_are_idempotent_against_live_mariadb() -> anyhow::Result<()> {
         let Ok(url) = std::env::var("INTEGRATION_TESTS_MARIADB_URL") else {
             eprintln!("skip: set INTEGRATION_TESTS_MARIADB_URL to run");
             return Ok(());
         };
         let _serialized = LEDGER_MUTEX.lock().await;
         let db = connect(&url).await?;
-        let cfg = GearConfig {
-            tenant_default_id: "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab".to_owned(),
-            bootstrap_admin_person_id: "019e27bc-dec0-7626-81a9-c5524662a6a9".to_owned(),
-            ..GearConfig::default()
-        };
 
-        run_migrations(&url, &cfg).await?;
-        run_migrations(&url, &cfg).await?;
+        run_migrations(&url).await?;
+        run_migrations(&url).await?;
 
         assert_schema_compatible(&db).await?;
         let applied = count(&db, "SELECT COUNT(*) FROM seaql_migrations").await?;
@@ -288,11 +283,11 @@ mod tests {
             assert_schema_compatible(&db).await.is_err(),
             "a missing embedded migration must fail the boot gate"
         );
-        run_migrations(&url, &cfg).await?;
+        run_migrations(&url).await?;
         assert_schema_compatible(&db).await?;
 
         forget(&db, &[BASELINE, PARTIAL]).await?;
-        let refused = run_migrations(&url, &cfg).await;
+        let refused = run_migrations(&url).await;
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
             "INSERT INTO seaql_migrations (version, applied_at) VALUES (?, 0)",
@@ -306,13 +301,13 @@ mod tests {
             format!("{error:#}").contains(&format!("`{PARTIAL}`")),
             "the refusal must name the first missing migration: {error:#}"
         );
-        run_migrations(&url, &cfg).await?;
+        run_migrations(&url).await?;
         assert_schema_compatible(&db).await?;
 
         let mut whole_history = vec![BASELINE];
         whole_history.extend_from_slice(crate::migration::SQUASHED);
         forget(&db, &whole_history).await?;
-        run_migrations(&url, &cfg).await?;
+        run_migrations(&url).await?;
         assert_schema_compatible(&db).await?;
         // INVARIANT: keep the schema filter — `information_schema` spans the
         // server, so without it a shared instance counts every identity schema.
@@ -327,21 +322,6 @@ mod tests {
         let roles = count(&db, "SELECT COUNT(*) FROM roles").await?;
         assert!(roles >= 2, "the baseline re-run must keep the seeded roles");
 
-        let tenant = uuid::Uuid::parse_str(&cfg.tenant_default_id)?;
-        let person = uuid::Uuid::parse_str(&cfg.bootstrap_admin_person_id)?;
-        let admins = count_with(
-            &db,
-            "SELECT COUNT(*) FROM person_roles \
-             WHERE insight_tenant_id = ? AND person_id = ? AND role_id = ? \
-               AND reason = 'bootstrap' AND valid_to IS NULL",
-            [
-                tenant.as_bytes().to_vec().into(),
-                person.as_bytes().to_vec().into(),
-                roles_repo::ADMIN_ROLE_ID.as_bytes().to_vec().into(),
-            ],
-        )
-        .await?;
-        assert_eq!(admins, 1, "bootstrap must be idempotent");
         Ok(())
     }
 
@@ -355,12 +335,7 @@ mod tests {
         };
         let _serialized = LEDGER_MUTEX.lock().await;
         let db = connect(&url).await?;
-        let cfg = GearConfig {
-            tenant_default_id: "3e1d5a65-434c-95b4-8c1b-eb8f53a39bab".to_owned(),
-            bootstrap_admin_person_id: "019e27bc-dec0-7626-81a9-c5524662a6a9".to_owned(),
-            ..GearConfig::default()
-        };
-        run_migrations(&url, &cfg).await?;
+        run_migrations(&url).await?;
 
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
