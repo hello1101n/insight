@@ -142,7 +142,7 @@ async fn a_caller_without_a_tenant_is_refused_by_every_schedule_and_sync_operati
             "example-tracker",
         )
         .await?;
-        let mut call = request(&method, &uri, Some("\"0\""), &payload)?;
+        let mut call = request(method, &uri, Some("\"0\""), &payload)?;
         call.headers_mut().insert(
             "Idempotency-Key",
             uuid::Uuid::from_u128(8).to_string().parse()?,
