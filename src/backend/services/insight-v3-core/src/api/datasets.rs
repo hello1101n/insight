@@ -253,7 +253,7 @@ async fn put_dataset(
     headers: axum::http::HeaderMap,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin_only(&state, &headers).await?;
+    let caller = data_writer(&state, &headers).await?;
     let Json(body) = body.map_err(|error| DatasetApiError::unreadable_body(&error))?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
     tracing::info!(%caller, dataset = name.as_str(), "declaring a dataset");
@@ -302,7 +302,7 @@ async fn delete_dataset(
     Path(name): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, CanonicalError> {
-    let caller = admin_only(&state, &headers).await?;
+    let caller = data_writer(&state, &headers).await?;
     let name = DefinitionId::parse(&name).map_err(DatasetApiError::definition_error)?;
     tracing::info!(%caller, dataset = name.as_str(), "removing a dataset");
 
@@ -490,6 +490,20 @@ fn preview_error(error: PreviewError) -> CanonicalError {
             CanonicalError::internal("the dataset store did not answer").create()
         }
     }
+}
+
+async fn data_writer(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<crate::domain::access::PersonId, CanonicalError> {
+    let person = admin_only(state, headers).await?;
+    crate::api::data_write::require_data_write(headers, || {
+        DatasetApiError::permission_denied()
+            .with_reason(crate::api::data_write::DATA_WRITE_REQUIRED)
+            .create()
+    })?;
+
+    Ok(person)
 }
 
 async fn admin_only(

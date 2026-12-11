@@ -34,6 +34,7 @@ function entry(overrides: Partial<ApiTokenEntry> = {}): ApiTokenEntry {
     token_id: "t-1",
     label: "laptop",
     hint: "iapi_v1_0123ab******k3Fq",
+    scopes: ["sql:read", "v3:api"],
     created_at: "2026-11-12T10:00:00Z",
     expires_at: "2099-11-12T10:00:00Z",
     ...overrides,
@@ -57,6 +58,7 @@ const CREATED = {
   token: SECRET,
   label: "ci",
   hint: "iapi_v1_0123ac******once",
+  scopes: ["sql:read"],
   created_at: "2026-11-12T10:00:00Z",
   expires_at: "2026-12-12T10:00:00Z",
 };
@@ -106,9 +108,16 @@ async function fillAndSubmit(
     within(dialog).getByRole("combobox", { name: "Expires" }),
     "30 days"
   );
+  await user.click(scopeBox(dialog, "SQL API"));
   await user.click(
     within(dialog).getByRole("button", { name: "Create token" })
   );
+}
+
+function scopeBox(dialog: HTMLElement, title: string): HTMLElement {
+  return within(dialog).getByRole("checkbox", {
+    name: new RegExp(`^${title}`),
+  });
 }
 
 beforeEach(() => {
@@ -131,6 +140,11 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
     expect(within(row).getByText("Active")).toBeInTheDocument();
     expect(within(row).getByText("12 Nov 2099")).toBeInTheDocument();
+    expect(
+      within(row)
+        .getAllByText(/^(sql:read|v3:api)$/)
+        .map((badge) => badge.textContent)
+    ).toEqual(["v3:api", "sql:read"]);
     expect(list).toHaveBeenCalledWith(undefined, expect.anything());
   });
 
@@ -182,7 +196,7 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
   });
 
-  it("creates a token only once a name and a lifetime are chosen, and shows it once", async () => {
+  it("creates a token only once a name, a lifetime and a scope are chosen, and shows it once", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
@@ -199,7 +213,11 @@ describe("ApiTokensView", () => {
     await user.clear(within(dialog).getByLabelText("Name"));
     await fillAndSubmit(user, dialog);
 
-    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 30 });
+    expect(create).toHaveBeenCalledWith({
+      label: "ci",
+      lifetime_days: 30,
+      scopes: ["sql:read"],
+    });
     expect(await within(dialog).findByDisplayValue(SECRET)).toBeInTheDocument();
     expect(
       within(dialog).getByText("You see this token only once")
@@ -237,11 +255,58 @@ describe("ApiTokensView", () => {
     target.setDate(target.getDate() + 10);
     const value = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(target.getDate()).padStart(2, "0")}`;
     await user.type(date, value);
+    await user.click(scopeBox(dialog, "SQL API"));
     await user.click(
       within(dialog).getByRole("button", { name: "Create token" })
     );
 
-    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 10 });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "ci", lifetime_days: 10 })
+    );
+  });
+
+  it("needs a scope before it creates a token, and sends the scopes in catalogue order", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue({ ...CREATED, scopes: ["v3:api", "v3:mcp"] });
+
+    const dialog = await openCreateDialog(user);
+    await user.type(within(dialog).getByLabelText("Name"), "agent");
+    await chooseOption(
+      user,
+      within(dialog).getByRole("combobox", { name: "Expires" }),
+      "30 days"
+    );
+    const submit = within(dialog).getByRole("button", { name: "Create token" });
+    expect(submit).toBeDisabled();
+
+    await user.click(scopeBox(dialog, "v3 MCP server"));
+    await user.click(scopeBox(dialog, "v3 API"));
+    await user.click(submit);
+
+    expect(create).toHaveBeenCalledWith({
+      label: "agent",
+      lifetime_days: 30,
+      scopes: ["v3:api", "v3:mcp"],
+    });
+  });
+
+  it("shows an example for each surface the new token reaches", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue({ ...CREATED, scopes: ["v3:api", "v3:mcp"] });
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+
+    expect(within(dialog).getByText("Try the v3 API")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(new RegExp(`${window.location.origin}/mcp/v3`))
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Try the SQL API")
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the shown token on screen until the admin closes it", async () => {

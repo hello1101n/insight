@@ -748,6 +748,7 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
 #[derive(Debug, Deserialize)]
 pub struct ApiTokenAuthzParams {
     resource: Option<String>,
+    scope: Option<String>,
 }
 
 pub async fn api_token_authz(
@@ -755,13 +756,15 @@ pub async fn api_token_authz(
     Query(params): Query<ApiTokenAuthzParams>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let Some(audience) = crate::api_tokens::exchange::Audience::parse(
+    let Some(asked) = crate::api_tokens::exchange::Asked::parse(
         params.resource.as_deref(),
+        params.scope.as_deref(),
         &state.cfg.mcp_oauth.public_url,
     ) else {
         tracing::warn!(
             resource = ?params.resource,
-            "API token exchange refused: the gateway named a resource that takes no personal token"
+            scope = ?params.scope,
+            "API token exchange refused: the gateway named a resource or a scope that takes no personal token"
         );
         return build_response(
             StatusCode::BAD_REQUEST,
@@ -788,7 +791,7 @@ pub async fn api_token_authz(
             correlation_id,
         },
         authorization,
-        audience,
+        asked,
         chrono::Utc::now(),
     )
     .await
