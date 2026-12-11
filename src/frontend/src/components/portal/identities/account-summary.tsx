@@ -17,7 +17,9 @@ export function AccountSummary({ account }: { account: AccountMatch }) {
     <>
       <ItemContent>
         <ItemTitle>{accountLabel(account)}</ItemTitle>
-        <ItemDescription lineClamp={1}>{sourceLabel(account)}</ItemDescription>
+        <ItemDescription lineClamp="none" className="truncate">
+          {sourceLabel(account)}
+        </ItemDescription>
       </ItemContent>
       <ItemActions className="max-w-[40%]">
         <span className="truncate text-xs text-muted-foreground">{holder}</span>

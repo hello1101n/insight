@@ -235,7 +235,9 @@ function RowLine({
       >
         <ItemContent>
           <ItemTitle>{row.label}</ItemTitle>
-          <ItemDescription lineClamp={1}>{detail}</ItemDescription>
+          <ItemDescription lineClamp="none" className="truncate">
+            {detail}
+          </ItemDescription>
         </ItemContent>
         {row.accounts.some(isInactive) ? (
           <Badge variant="secondary">{t("identities.review.inactive")}</Badge>

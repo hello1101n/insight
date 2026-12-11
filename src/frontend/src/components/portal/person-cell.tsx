@@ -140,7 +140,11 @@ export function PersonFace({
           <PersonMarks person={person} insideButton={insideButton} />
           {note ? <Badge variant="outline">{note}</Badge> : null}
         </ItemTitle>
-        {detail ? <ItemDescription lineClamp={1}>{detail}</ItemDescription> : null}
+        {detail ? (
+          <ItemDescription lineClamp="none" className="truncate">
+            {detail}
+          </ItemDescription>
+        ) : null}
       </ItemContent>
     </>
   );
