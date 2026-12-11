@@ -1103,13 +1103,12 @@ Known fields (snake-case, env override
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `database_url` | URL string | — | MariaDB connection (`mysql://user:pass@host:port/db`). Required. |
-| `tenant_default_id` | UUID | — | The install tenant, set from `authenticator.oidc.defaultTenantId`. The persons-seed runner and the first-admin bootstrap write under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it as a tenant (ADR-0016). |
+| `tenant_default_id` | UUID | — | The install tenant, set from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it as a tenant (ADR-0016). |
 | `expand_subordinates` | bool | `true` | Kill switch for the recursive org-tree walk on `/v1/profiles`. |
 | `max_depth` | int | `16` | Hard cap on the recursion depth. |
 | `org_chart_source_type` | string | `bamboohr` | Which `insight_source_type` drives the org-tree projection on `/v1/profiles`. |
 | `clickhouse_url` / `clickhouse_database` / `clickhouse_user` / `clickhouse_password` | strings | — / `identity` / — / — | ClickHouse HTTP coordinates (port 8123) for the persons-seed reader. |
 | `clickhouse_cluster_mode` / `clickhouse_cluster_name` | bool / string | `false` / — | Warehouse topology: whether the relations the persons-sync creates replicate. The name is the chart's shared contract, never emitted as `ON CLUSTER`. |
-| `bootstrap_admin_person_id` | UUID | — | Optional migrate-time first-admin bootstrap. |
 
 The listener bind address (`0.0.0.0:8082`) lives in the host's
 `api-gateway` gear config, supplied by the deployment's config layer.

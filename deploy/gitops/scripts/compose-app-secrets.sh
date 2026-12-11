@@ -111,7 +111,10 @@ if ! [[ "$TENANT_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
   echo "ERROR: authenticator.oidc.defaultTenantId in $VALUES must be the install's tenant as a lowercase UUID (got '$TENANT_ID')" >&2
   exit 1
 fi
-IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN=$(yq -r '.identityResolution.bootstrapAdminPersonId // ""' "$VALUES")
+if [ "$(yq -r '.identityResolution.bootstrapAdminPersonId | type' "$VALUES")" != "!!null" ]; then
+  echo "ERROR: identityResolution.bootstrapAdminPersonId is removed in $VALUES: list the first admins in tenants[].admins (#4384)" >&2
+  exit 1
+fi
 IDENTITY_RESOLUTION_DB=$(yq -r '.identityResolution.databaseName // "identity"' "$VALUES")
 CORE_DB=$(yq -r '.insightV3Core.databaseName // "insight_v3"' "$VALUES")
 AUTHENTICATOR_DB=$(yq -r '.authenticator.databaseName // "authenticator"' "$VALUES")
@@ -563,12 +566,7 @@ stringData:
   APP__gears__identity_resolution__config__clickhouse_cluster_mode: "${CH_CLUSTER_MODE}"
   APP__gears__identity_resolution__config__clickhouse_cluster_name: "${CH_CLUSTER_NAME}"
 EOF
-  # First-admin bootstrap inputs (migrate hook Job): mirror the
-  # chart-side block in charts/insight/templates/secrets.yaml.
   echo "  APP__gears__identity_resolution__config__tenant_default_id: \"${TENANT_ID}\""
-  if [ -n "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" ] && [ "$IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN" != "null" ]; then
-    echo "  APP__gears__identity_resolution__config__bootstrap_admin_person_id: \"${IDENTITY_RESOLUTION_BOOTSTRAP_ADMIN}\""
-  fi
 } | put_secret insight-identity-resolution-config
 echo "composed → $NS_APP/insight-identity-resolution-config"
 
