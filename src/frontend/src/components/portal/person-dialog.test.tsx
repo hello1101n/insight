@@ -577,7 +577,7 @@ describe("PersonDialog", () => {
       />,
     );
 
-    expect(screen.getByText(/provisional/i)).toBeInTheDocument();
+    expect(screen.getByText(/created automatically/i)).toBeInTheDocument();
   });
 
   it("keeps the server's counters when an account was refused", async () => {

@@ -528,8 +528,8 @@
       "terminated": "terminated",
       "unnamed": "Unnamed person",
       "copy_id": "Copy the person id",
-      "provisional": "provisional",
-      "provisional_hint": "Created by automation, not confirmed",
+      "provisional": "created automatically",
+      "provisional_hint": "Insight created this person from an account. Nobody confirmed the person yet.",
       "admin_badge": "Admin",
       "admin_grant": "Make admin",
       "admin_revoke": "Remove admin",
@@ -686,6 +686,22 @@
       "not_a_person_other": "{{count}} accounts marked as not a person",
       "separated_one": "1 account moved to a new person",
       "separated_other": "{{count}} accounts moved to new people"
+    },
+    "merge": {
+      "title": "Merge these people into one?",
+      "description": "One person gets every account of the others. You cannot undo a merge.",
+      "keep": "Person to keep",
+      "merged": "People to merge into them",
+      "confirm": "Merge",
+      "done_one": "1 account moved to {{name}}",
+      "done_other": "{{count}} accounts moved to {{name}}",
+      "none_chosen": "Select at least one person to merge.",
+      "preview_loading": "Counting the accounts that move…",
+      "preview_failed": "The accounts that move were not counted.",
+      "preview_one": "1 account moves to {{name}}:",
+      "preview_other": "{{count}} accounts move to {{name}}:",
+      "preview_more_one": "…and 1 more.",
+      "preview_more_other": "…and {{count}} more."
     }
   },
   "settings": {
