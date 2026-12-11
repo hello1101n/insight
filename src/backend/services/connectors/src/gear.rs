@@ -115,10 +115,15 @@ pub(crate) async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::
         infra::db::MIGRATION_LOCK_TIMEOUT,
         |db| async move {
             use sea_orm_migration::MigratorTrait;
+
+            use crate::migration::m20261211_000001_connector_tenant::{
+                claim_unowned, report_unowned,
+            };
+
             crate::migration::Migrator::up(&db, None).await?;
-            if let Some(tenant) = install_tenant {
-                crate::migration::m20261211_000001_connector_tenant::claim_unowned(&db, tenant)
-                    .await?;
+            match install_tenant {
+                Some(tenant) => claim_unowned(&db, tenant).await?,
+                None => report_unowned(&db).await?,
             }
             Ok(())
         },

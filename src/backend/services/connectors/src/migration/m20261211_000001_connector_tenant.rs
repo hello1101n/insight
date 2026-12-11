@@ -34,8 +34,10 @@ impl MigrationTrait for Migration {
     }
 }
 
+const TENANT_TABLES: [&str; 2] = ["connector_schedules", "connector_suspensions"];
+
 pub(crate) async fn claim_unowned(db: &DatabaseConnection, tenant: Uuid) -> Result<(), DbErr> {
-    for table in ["connector_schedules", "connector_suspensions"] {
+    for table in TENANT_TABLES {
         let claim = format!(
             "UPDATE {table} SET insight_tenant_id = ?
              WHERE insight_tenant_id = UNHEX(REPEAT('00', 16))
@@ -67,6 +69,20 @@ pub(crate) async fn claim_unowned(db: &DatabaseConnection, tenant: Uuid) -> Resu
                 rows = left,
                 %tenant,
                 "Rows without a tenant stay on the nil tenant. The install tenant holds rows with the same connector and source id."
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn report_unowned(db: &DatabaseConnection) -> Result<(), DbErr> {
+    for table in TENANT_TABLES {
+        let left = unowned(db, table).await?;
+        if left > 0 {
+            tracing::warn!(
+                table,
+                rows = left,
+                "Rows without a tenant stay on the nil tenant. They stay hidden until migrate runs with the install tenant."
             );
         }
     }
