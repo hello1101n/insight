@@ -24,8 +24,9 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
-      # INVARIANT: start rewrites /opt/keycloak/lib/quarkus. An empty volume hides quarkus-application.dat.
-      # prepare-quarkus copies the image files into the volume first. The server also writes data and /tmp.
+      # INVARIANT: the server loads bytecode from lib/quarkus. That volume is read-only.
+      # prepare-quarkus copies the image files. build-quarkus runs kc.sh build.
+      # The server starts with --optimized. The server writes data and /tmp.
       initContainers:
         - name: prepare-quarkus
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -46,12 +47,40 @@ spec:
               mountPath: /work
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+        - name: build-quarkus
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - build
+            - --http-relative-path=/kc
+          env:
+            - name: KC_DB
+              value: mariadb
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: JAVA_OPTS_APPEND
+              value: "-Xms256m -Xmx512m"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: quarkus
+              mountPath: /opt/keycloak/lib/quarkus
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
       containers:
         - name: keycloak
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - start
+            - --optimized
             - --http-relative-path=/kc
           env:
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
@@ -115,6 +144,7 @@ spec:
               readOnly: true
             - name: quarkus
               mountPath: /opt/keycloak/lib/quarkus
+              readOnly: true
             - name: data
               mountPath: /opt/keycloak/data
             - name: tmp
