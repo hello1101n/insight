@@ -62,15 +62,10 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
 }
 
 #[tokio::test]
-async fn the_live_job_is_looked_up_under_the_callers_tenant_not_the_install_tenant() -> R {
+async fn the_live_job_is_looked_up_under_the_callers_tenant() -> R {
     let neighbour = Tenant::parse(uuid::Uuid::from_u128(3)).ok_or("nil tenant")?;
-    let own = TENANT.to_string();
-    for (install_tenant, caller, shown) in
-        [(own.as_str(), neighbour, false), ("other001", TENANT, true)]
-    {
+    for (caller, shown) in [(neighbour, false), (TENANT, true)] {
         let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
-        let mut cluster = stub.cluster.clone();
-        cluster.tenant_id = install_tenant.to_owned();
         let db = MockDatabase::new(DatabaseBackend::MySql)
             .append_query_results([
                 Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
@@ -78,13 +73,12 @@ async fn the_live_job_is_looked_up_under_the_callers_tenant_not_the_install_tena
             .into_connection();
         let mut rows = response();
 
-        enrich(&db, &cluster, caller, &mut rows).await?;
+        enrich(&db, &stub.cluster, caller, &mut rows).await?;
 
         assert_eq!(
             rows.connectors[0].schedule.is_some(),
             shown,
-            "install tenant {install_tenant}, caller {caller}: the live job of {own} \
-             should be shown only to a caller of {own}"
+            "caller {caller}: the live job of {TENANT} should be shown only to a caller of {TENANT}"
         );
     }
     Ok(())

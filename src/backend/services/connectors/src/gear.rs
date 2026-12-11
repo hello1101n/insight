@@ -36,7 +36,6 @@ impl Gear for ConnectorsGear {
             crate::infra::cluster::Cluster::new(
                 kube::Client::try_default().await?,
                 &config.namespace,
-                &config.tenant_id,
             )
         } else {
             crate::infra::cluster::Cluster::disabled()

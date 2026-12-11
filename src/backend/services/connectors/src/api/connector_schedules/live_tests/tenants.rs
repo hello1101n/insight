@@ -13,8 +13,7 @@ async fn admin_of(
     connector: &str,
 ) -> Result<Harness, Box<dyn std::error::Error>> {
     let workflow = Stub::start_in(&tenant.to_string(), Scenario::Accept, connector, "main").await?;
-    let mut cluster = workflow.cluster.clone();
-    cluster.tenant_id = INSTALL.to_string();
+    let cluster = workflow.cluster.clone();
     harness_with_client(
         db.clone(),
         history.url(),

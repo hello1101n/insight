@@ -115,8 +115,7 @@ impl Stub {
             .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let config = kube::Config::new(format!("http://{}", listener.local_addr()?).parse()?);
-        let cluster =
-            super::cluster::Cluster::new(kube::Client::try_from(config)?, "example", tenant);
+        let cluster = super::cluster::Cluster::new(kube::Client::try_from(config)?, "example");
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
