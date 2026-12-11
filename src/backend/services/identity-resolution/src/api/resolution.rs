@@ -19,13 +19,16 @@ use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
 use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
-use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, Review};
+use crate::domain::review_queue::{
+    self, EvidenceAccount, EvidenceReach, KindFilter, QueueItem, Review,
+};
 use crate::domain::seed::{
     Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_address,
 };
 use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
-    AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
+    AccountEvidence, AfterAccount, CarrierRead, ClickHouseEvidenceReader, EvidenceSnapshot,
+    ListedAccount,
 };
 
 const DEFAULT_ACCOUNT_SEARCH_LIMIT: u64 = 20;
@@ -731,6 +734,9 @@ pub struct AttentionResponse {
     /// only the first accounts of the tenant, not all of them. Consumers must
     /// not present these numbers as tenant-wide. (The binding read cannot be a
     /// prefix — a partial one would misclassify, so it fails the request.)
+    /// A second claimant of an address can be beyond the cap. The queue then
+    /// lists an unbound account as `contested` when one person claims its
+    /// address, with that person as the only candidate.
     pub truncated: bool,
     /// `limit` cut the item list — more accounts await a decision than are
     /// listed here. Distinct from `truncated`: the rates stay whole-tenant,
@@ -890,6 +896,9 @@ pub struct AccountSearchResponse {
     /// Pass back as `?cursor=` for the next page; absent on the last one. Only
     /// valid for the query that issued it — narrowing `q` starts over.
     pub next_cursor: Option<String>,
+    /// The page could not read every account that carries its addresses. No
+    /// item of this page names an `address_holder`, also where one exists.
+    pub address_holders_withheld: bool,
 }
 impl toolkit::api::api_dto::ResponseApiDto for AccountSearchResponse {}
 
@@ -959,6 +968,8 @@ pub async fn search_accounts(
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
     let holders = address_holders(&state, &ctx, &reader, &found, &bindings).await?;
+    let address_holders_withheld = holders.is_none();
+    let holders = holders.unwrap_or_default();
 
     let person_ids: Vec<Uuid> = bindings
         .values()
@@ -997,7 +1008,11 @@ pub async fn search_accounts(
         })
         .collect();
 
-    Ok(Json(AccountSearchResponse { items, next_cursor }))
+    Ok(Json(AccountSearchResponse {
+        items,
+        next_cursor,
+        address_holders_withheld,
+    }))
 }
 
 async fn address_holders(
@@ -1006,7 +1021,7 @@ async fn address_holders(
     reader: &ClickHouseEvidenceReader,
     found: &[AccountEvidence],
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
-) -> Result<HashMap<SourceAccountKey, Uuid>, CanonicalError> {
+) -> Result<Option<HashMap<SourceAccountKey, Uuid>>, CanonicalError> {
     let addresses: Vec<NormalizedEmail> = found
         .iter()
         .filter(|account| !bindings.contains_key(&account.account))
@@ -1014,10 +1029,13 @@ async fn address_holders(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let carriers = reader
+    let read = reader
         .address_carriers(&addresses)
         .await
         .map_err(|e| internal(&e, "failed to read the accounts that carry the addresses"))?;
+    let CarrierRead::Complete(carriers) = read else {
+        return Ok(None);
+    };
 
     let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
     let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
@@ -1028,7 +1046,7 @@ async fn address_holders(
         &carrier_bindings,
     );
 
-    Ok(found
+    let holders = found
         .iter()
         .filter_map(|account| {
             let holder = review_queue::address_holder(
@@ -1038,7 +1056,9 @@ async fn address_holders(
             )?;
             Some((account.account.clone(), holder))
         })
-        .collect())
+        .collect();
+
+    Ok(Some(holders))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1349,6 +1369,11 @@ async fn build_review(
         return Err(bindings_beyond_ceiling());
     }
     let truncated = evidence.truncated;
+    let reach = if truncated {
+        EvidenceReach::Prefix
+    } else {
+        EvidenceReach::Whole
+    };
 
     let observed = evidence
         .accounts
@@ -1365,7 +1390,7 @@ async fn build_review(
         .collect();
 
     Ok((
-        review_queue::build(observed, &bindings.by_account),
+        review_queue::build(observed, reach, &bindings.by_account),
         truncated,
     ))
 }

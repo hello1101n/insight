@@ -105,9 +105,16 @@ pub struct EvidenceAccount {
     pub states_binding_id: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceReach {
+    Whole,
+    Prefix,
+}
+
 #[must_use]
 pub fn build(
     evidence: Vec<EvidenceAccount>,
+    reach: EvidenceReach,
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
 ) -> Review {
     let claims = address_claims(
@@ -152,7 +159,17 @@ pub fn build(
                         items.push(item(ItemKind::Contested, account, None, persons.clone()));
                     }
 
-                    Some(AddressClaim::Person(_)) => rates.pending += 1,
+                    Some(AddressClaim::Person(person)) => {
+                        rates.pending += 1;
+
+                        // SAFETY: a prefix can hide a second claimant, so one claimant settles nothing.
+                        match reach {
+                            EvidenceReach::Whole => {}
+                            EvidenceReach::Prefix => {
+                                items.push(item(ItemKind::Contested, account, None, vec![*person]));
+                            }
+                        }
+                    }
 
                     None if account.states_binding_id => rates.pending += 1,
 
@@ -319,6 +336,13 @@ fn item(
 mod tests {
     use super::*;
     use crate::domain::seed::Author;
+
+    fn build(
+        evidence: Vec<EvidenceAccount>,
+        bindings: &HashMap<SourceAccountKey, KnownBinding>,
+    ) -> Review {
+        super::build(evidence, EvidenceReach::Whole, bindings)
+    }
 
     fn account(source_type: &str, id: &str) -> SourceAccountKey {
         SourceAccountKey {
@@ -543,6 +567,32 @@ mod tests {
         assert!(review.items.is_empty(), "got {:?}", review.items);
         assert_eq!(review.rates.no_source_id, 0);
         assert_eq!(review.rates.pending, 1, "the claim waits on the next run");
+    }
+
+    #[test]
+    fn one_claimant_settles_an_address_only_when_the_evidence_is_whole() {
+        for (reach, listed) in [(EvidenceReach::Whole, false), (EvidenceReach::Prefix, true)] {
+            let held = observed("bamboohr", "e-1", Some("sam@example.com"));
+            let newcomer = observed("github", "G1", Some("sam@example.com"));
+            let mut bindings = HashMap::new();
+            bindings.insert(held.account.clone(), seed_bound(17));
+
+            let review = super::build(vec![held, newcomer.clone()], reach, &bindings);
+
+            let candidates: Vec<Vec<Uuid>> = review
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::Contested && i.account == newcomer.account)
+                .map(|i| i.candidates.clone())
+                .collect();
+            let expected = if listed {
+                vec![vec![Uuid::from_u128(17)]]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(candidates, expected, "wrong queue for: {reach:?}");
+            assert_eq!(review.rates.pending, 1, "wrong rate for: {reach:?}");
+        }
     }
 
     #[test]

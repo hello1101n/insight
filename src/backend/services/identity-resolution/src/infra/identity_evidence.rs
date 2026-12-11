@@ -244,6 +244,12 @@ pub struct AddressCarrier {
     pub emails: Vec<NormalizedEmail>,
 }
 
+#[derive(Debug)]
+pub enum CarrierRead {
+    Complete(Vec<AddressCarrier>),
+    Withheld,
+}
+
 const CARRIERS_SQL: &str = r"
     SELECT
         ifNull(insight_source_type, '')                 AS source_type,
@@ -272,9 +278,9 @@ impl ClickHouseEvidenceReader {
     pub async fn address_carriers(
         &self,
         addresses: &[NormalizedEmail],
-    ) -> anyhow::Result<Vec<AddressCarrier>> {
+    ) -> anyhow::Result<CarrierRead> {
         if addresses.is_empty() {
-            return Ok(Vec::new());
+            return Ok(CarrierRead::Complete(Vec::new()));
         }
 
         let wanted: Vec<&str> = addresses.iter().map(NormalizedEmail::as_str).collect();
@@ -288,34 +294,38 @@ impl ClickHouseEvidenceReader {
             .await;
         let rows: Vec<CarrierRow> = match read {
             Ok(rows) => rows,
-            Err(e) if MissingRelation::from_error(&e).is_some() => return Ok(Vec::new()),
+            Err(e) if MissingRelation::from_error(&e).is_some() => {
+                return Ok(CarrierRead::Complete(Vec::new()));
+            }
             Err(e) => return Err(e.into()),
         };
 
-        if rows.len() > MAX_CARRIER_ACCOUNTS {
-            tracing::warn!(
-                cap = MAX_CARRIER_ACCOUNTS,
-                "account search: the accounts that carry the page addresses exceed the read \
-                 cap. The page shows no address holder."
-            );
-            return Ok(Vec::new());
-        }
-
-        Ok(map_carriers(rows))
+        Ok(carriers_within(rows, MAX_CARRIER_ACCOUNTS))
     }
 }
 
-fn map_carriers(rows: Vec<CarrierRow>) -> Vec<AddressCarrier> {
+fn carriers_within(rows: Vec<CarrierRow>, cap: usize) -> CarrierRead {
+    if rows.len() > cap {
+        tracing::warn!(
+            cap,
+            "account search: the accounts that carry the page addresses exceed the read cap. \
+             The page withholds its address holders."
+        );
+        return CarrierRead::Withheld;
+    }
+
     let count = rows.len();
     let carriers: anyhow::Result<Vec<AddressCarrier>> = rows.into_iter().map(map_carrier).collect();
-    carriers.unwrap_or_else(|_| {
+    let Ok(carriers) = carriers else {
         tracing::warn!(
             rows = count,
-            "account search: a carrier row has an unreadable source id. The page shows no \
-             address holder."
+            "account search: a carrier row has an unreadable source id. The page withholds its \
+             address holders."
         );
-        Vec::new()
-    })
+        return CarrierRead::Withheld;
+    };
+
+    CarrierRead::Complete(carriers)
 }
 
 fn map_carrier(row: CarrierRow) -> anyhow::Result<AddressCarrier> {
@@ -763,23 +773,43 @@ mod tests {
     }
 
     #[test]
-    fn one_unreadable_carrier_row_leaves_the_page_with_no_carrier() {
+    fn a_carrier_read_that_cannot_name_every_carrier_withholds_them_all() {
         let carrier = |source_id: String| CarrierRow {
             source_type: "github".to_owned(),
             source_id,
             account_id: "gh-1".to_owned(),
             emails: vec!["ann@example.com".to_owned()],
         };
+        let readable = || carrier(Uuid::from_u128(1).to_string());
 
-        let carriers = map_carriers(vec![
-            carrier(Uuid::from_u128(1).to_string()),
-            carrier("not-a-uuid".to_owned()),
-        ]);
+        for (case, rows, cap, complete) in [
+            (
+                "every row readable, at the cap",
+                vec![readable(), readable()],
+                2,
+                true,
+            ),
+            (
+                "one row beyond the cap",
+                vec![readable(), readable()],
+                1,
+                false,
+            ),
+            (
+                "one unreadable source id",
+                vec![readable(), carrier("not-a-uuid".to_owned())],
+                2,
+                false,
+            ),
+        ] {
+            let read = carriers_within(rows, cap);
 
-        assert!(
-            carriers.is_empty(),
-            "a dropped carrier can turn a contested address into one person"
-        );
+            assert_eq!(
+                matches!(read, CarrierRead::Complete(ref carriers) if carriers.len() == 2),
+                complete,
+                "a missing carrier can turn a contested address into one person: {case}"
+            );
+        }
     }
 
     #[test]

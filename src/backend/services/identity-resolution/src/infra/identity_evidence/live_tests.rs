@@ -303,9 +303,10 @@ async fn every_account_that_carries_an_address_is_its_carrier_in_any_case() -> R
     ] {
         let wanted: Vec<NormalizedEmail> = addresses.iter().map(|a| casefold_email(a)).collect();
 
-        let mut found: Vec<String> = reader
-            .address_carriers(&wanted)
-            .await?
+        let CarrierRead::Complete(read) = reader.address_carriers(&wanted).await? else {
+            anyhow::bail!("the read withheld the carriers: {case}");
+        };
+        let mut found: Vec<String> = read
             .into_iter()
             .map(|carrier| carrier.account.account_id)
             .collect();
@@ -417,9 +418,13 @@ async fn a_tenant_reads_no_account_of_another_tenant() -> R {
         .into_iter()
         .map(|e| e.account.source_id)
         .collect();
-    let carried: Vec<Uuid> = reader
+    let CarrierRead::Complete(carriers) = reader
         .address_carriers(&[casefold_email("dana@example.com")])
         .await?
+    else {
+        anyhow::bail!("the read withheld the carriers");
+    };
+    let carried: Vec<Uuid> = carriers
         .into_iter()
         .map(|carrier| carrier.account.source_id)
         .collect();
