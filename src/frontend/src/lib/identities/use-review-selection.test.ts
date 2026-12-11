@@ -27,10 +27,15 @@ const C = item("c", "c@example.com");
 
 const sectionsOf = (...items: AttentionItem[]) => reviewSections(reviewRows(items));
 
-function selected(start: { acct: string | undefined; items: AttentionItem[] }) {
-  return renderHook(({ acct, items }) => useReviewSelection(acct, sectionsOf(...items)), {
-    initialProps: start,
-  });
+function selected(start: {
+  acct: string | undefined;
+  items: AttentionItem[];
+  decided?: ReadonlySet<string>;
+}) {
+  return renderHook(
+    ({ acct, items, decided = new Set<string>() }) => useReviewSelection(acct, sectionsOf(...items), decided),
+    { initialProps: start },
+  );
 }
 
 const labelOf = (selection: ReturnType<typeof useReviewSelection>) =>
@@ -64,9 +69,18 @@ describe("useReviewSelection", () => {
     const acct = accountKey(named);
     const view = selected({ acct, items: before });
 
-    view.rerender({ acct, items: after });
+    view.rerender({ acct, items: after, decided: new Set([acct]) });
 
     expect(labelOf(view.result.current)).toBe(expected);
+  });
+
+  it("clears the selection when the selected account leaves without a decision", () => {
+    const acct = accountKey(B1);
+    const view = selected({ acct, items: [A, B1, C] });
+
+    view.rerender({ acct, items: [A, C], decided: new Set([accountKey(A)]) });
+
+    expect(labelOf(view.result.current)).toBe("moved:none");
   });
 
   it("follows rows that change while the selection stays", () => {
@@ -75,7 +89,7 @@ describe("useReviewSelection", () => {
     const view = selected({ acct, items: [A, B1, C] });
 
     view.rerender({ acct, items: [A, B1, D] });
-    view.rerender({ acct, items: [A, D] });
+    view.rerender({ acct, items: [A, D], decided: new Set([acct]) });
 
     expect(labelOf(view.result.current)).toBe("moved:d@example.com");
   });

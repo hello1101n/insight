@@ -91,7 +91,7 @@ export function Workbench({ scope }: { scope?: string }) {
         )}
       </div>
 
-      {active === "review" ? <ReviewScope queue={queue} query={query} /> : null}
+      {active === "review" ? <ReviewScope queue={queue} query={query} sources={sources} /> : null}
       {active === "accounts" ? <AccountScope query={query} sources={sources} /> : null}
       {active === "people" ? <PeopleScope query={query} /> : null}
     </div>

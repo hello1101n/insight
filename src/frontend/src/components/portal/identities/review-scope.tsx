@@ -44,36 +44,52 @@ function rowAccount(row: ReviewRow): string | undefined {
   return first ? accountKey(first) : undefined;
 }
 
-export function ReviewScope({ queue, query }: { queue: ReviewQueue; query: string }) {
+function LoadFailed({ queue, variant }: { queue: ReviewQueue; variant: "card" | "row" }) {
   const { t } = useTranslation();
-  const { attention, askedForMore } = queue;
+  return (
+    <ComingSoon
+      variant={variant}
+      state="error"
+      label={t(
+        queue.askedForMore
+          ? "identities.review.longer_read_failed"
+          : "identities.review.load_failed",
+      )}
+      onRetry={queue.retry}
+    />
+  );
+}
 
-  if (attention.isLoading) return <CenteredSpinner className="min-h-[60vh]" />;
-  if (attention.isError || !attention.data) {
-    return (
-      <div className="mx-auto w-full max-w-md p-8">
-        <ComingSoon
-          variant="card"
-          state="error"
-          label={t(
-            askedForMore ? "identities.review.longer_read_failed" : "identities.review.load_failed",
-          )}
-          onRetry={queue.retry}
-        />
-      </div>
-    );
+export function ReviewScope({
+  queue,
+  query,
+  sources,
+}: {
+  queue: ReviewQueue;
+  query: string;
+  sources: readonly string[];
+}) {
+  if (queue.data) {
+    return <Workspace data={queue.data} queue={queue} query={query} sources={sources} />;
   }
-  return <Workspace data={attention.data} queue={queue} query={query} />;
+  if (queue.attention.isLoading) return <CenteredSpinner className="min-h-[60vh]" />;
+  return (
+    <div className="mx-auto w-full max-w-md p-8">
+      <LoadFailed queue={queue} variant="card" />
+    </div>
+  );
 }
 
 function Workspace({
   data,
   queue,
   query,
+  sources,
 }: {
   data: AttentionResponse;
   queue: ReviewQueue;
   query: string;
+  sources: readonly string[];
 }) {
   const { t } = useTranslation();
   const { acct } = usePortalSearch();
@@ -85,6 +101,13 @@ function Workspace({
   const panel = useRef<HTMLDivElement>(null);
   const refocus = useRef(false);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
+  const view = `${query}\n${sources.join(",")}`;
+  const [shownView, setShownView] = useState(view);
+  if (shownView !== view) {
+    setShownView(view);
+    setChecked(new Set());
+  }
 
   const { items, rates, truncated, items_truncated: itemsTruncated } = data;
   const rows = useMemo(() => reviewRows(items), [items]);
@@ -92,11 +115,14 @@ function Workspace({
     () => reviewSections(rows.filter((row) => matchesReviewSearch(row, query))),
     [rows, query],
   );
-  const selection = useReviewSelection(acct, sections);
+  const selection = useReviewSelection(acct, sections, decided);
   const selected = selection.kind === "outside" ? null : selection.row;
   const checkedRows = sections.flatMap((section) =>
     section.rows.filter((row) => checked.has(row.key)),
   );
+  if (checkedRows.length < checked.size) {
+    setChecked(new Set(checkedRows.map((row) => row.key)));
+  }
 
   const selectRow = (row: ReviewRow | null) =>
     setSearch({ acct: row ? rowAccount(row) : undefined }, { replace: true });
@@ -119,14 +145,18 @@ function Workspace({
   }, [outside, navigate]);
 
   useEffect(() => {
-    if (!refocus.current || !wide || !selected) return;
+    if (!refocus.current) return;
     refocus.current = false;
-    list.current?.focusRow(selected.key);
+    if (wide && selected) list.current?.focusRow(selected.key);
   }, [selected, wide]);
 
-  const decide: DecideAccounts = (accounts, choice) => {
+  const decide: DecideAccounts = async (accounts, choice) => {
+    if (decision.running) return null;
     refocus.current = true;
-    return decision.decide(accounts, choice);
+    setDecided(new Set(accounts.map(accountKey)));
+    const report = await decision.decide(accounts, choice);
+    if (report && report.failure !== null) refocus.current = false;
+    return report;
   };
   const byKey = (key: string) =>
     sections.flatMap((section) => section.rows).find((row) => row.key === key) ?? null;
@@ -170,6 +200,7 @@ function Workspace({
           <AlertDescription>{t("identities.review.items_truncated")}</AlertDescription>
         </Alert>
       ) : null}
+      {queue.attention.isError ? <LoadFailed queue={queue} variant="row" /> : null}
       <p className="shrink-0 text-sm text-muted-foreground">{summary}</p>
 
       {rows.length === 0 && !queue.loadMore ? (

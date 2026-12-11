@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
@@ -19,6 +19,7 @@ import { accountKey } from "@/lib/identities/account-key";
 const store = vi.hoisted(() => ({
   data: undefined as AttentionResponse | undefined,
   isError: false,
+  waiting: null as string | null,
   limit: 0,
   refetch: vi.fn(),
   bind: vi.fn(),
@@ -47,7 +48,7 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
 vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => store.layout }));
 vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/queries/identity-resolution")>()),
-  useAttention: (limit: number) => {
+  useAttention: (limit: number, sources: readonly string[] = []) => {
     store.limit = limit;
     const data = useSyncExternalStore(
       (read) => {
@@ -56,9 +57,18 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
       },
       () => store.data,
     );
+    const picked = sources.join(",");
+    const read = useMemo(
+      () =>
+        data && picked
+          ? { ...data, items: data.items.filter((each) => picked.split(",").includes(each.source)) }
+          : data,
+      [data, picked],
+    );
+    const waiting = store.waiting === picked;
     return {
-      data: store.isError ? undefined : data,
-      isLoading: false,
+      data: store.isError || waiting ? undefined : read,
+      isLoading: waiting,
       isError: store.isError,
       isFetching: false,
       isPlaceholderData: false,
@@ -146,6 +156,7 @@ const panel = () => screen.getByRole("heading", { level: 2 });
 beforeEach(() => {
   portalRouter.reset("/manage/identities");
   store.isError = false;
+  store.waiting = null;
   store.layout = "wide";
   store.refetch.mockReset();
   store.bind.mockReset().mockImplementation(({ bindings }: { bindings: WireBinding[] }) =>
@@ -249,6 +260,88 @@ describe("Workbench", () => {
 
     await userEvent.type(screen.getByRole("searchbox"), "zzz");
     expect(screen.getByText("No row matches the search.")).toBeInTheDocument();
+  });
+
+  it("clears a selection the search hides and stays in review", async () => {
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+
+    await userEvent.type(screen.getByRole("searchbox"), "gitlab");
+
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
+  });
+
+  it("keeps the rows while a new sources filter loads, then clears a selection it hides", () => {
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+
+    store.waiting = "gitlab";
+    act(() => portalRouter.set({ src: "gitlab" }));
+    expect(panel()).toHaveTextContent("bo@example.com");
+
+    store.waiting = null;
+    act(() => publish([ANN_GH, ANN_GL, BO, CY]));
+    expect(screen.queryByRole("button", { name: /^bo@example\.com/ })).not.toBeInTheDocument();
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
+  });
+
+  it("keeps the rows when a read fails and stays in review after a retry", async () => {
+    portalRouter.set({ acct: accountKey(BO) });
+    const view = render(<Workbench />);
+
+    store.isError = true;
+    view.rerender(<Workbench />);
+    expect(screen.getByText("The list of accounts to review did not load.")).toBeInTheDocument();
+    expect(panel()).toHaveTextContent("bo@example.com");
+
+    await userEvent.click(screen.getByRole("button", { name: /retry/i }));
+    store.isError = false;
+    act(() => publish([ANN_GH, ANN_GL, CY]));
+
+    expect(store.refetch).toHaveBeenCalledOnce();
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
+  });
+
+  it.each<[string, () => Promise<void> | void]>([
+    ["the search", () => userEvent.type(screen.getByRole("searchbox"), "example")],
+    ["the sources filter", () => act(() => portalRouter.set({ src: "github" }))],
+  ])("clears the ticks when %s changes", async (_case, change) => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+    expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument();
+
+    await change();
+
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
+  });
+
+  it("drops the tick of a row that leaves the list", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+
+    act(() => publish([ANN_GH, ANN_GL, CY]));
+    act(() => publish([ANN_GH, ANN_GL, BO, CY]));
+
+    expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select bo@example.com" })).not.toBeChecked();
+  });
+
+  it("leaves the focus alone after a decision that failed", async () => {
+    store.bind.mockReset().mockRejectedValue(new Error("down"));
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Assign" })).toBeEnabled());
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    act(() => publish([ANN_GH, ANN_GL, BO, CY].map((each) => ({ ...each }))));
+
+    expect(search).toHaveFocus();
   });
 
   it("assigns in one click and opens the next row with focus in the list", async () => {

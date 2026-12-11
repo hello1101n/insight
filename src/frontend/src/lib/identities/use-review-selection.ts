@@ -25,12 +25,15 @@ function sameKeys(a: readonly string[], b: readonly string[]): boolean {
 export function useReviewSelection(
   acct: string | undefined,
   sections: readonly ReviewSection[],
+  decided: ReadonlySet<string>,
 ): ReviewSelection {
   const rows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
   const keys = useMemo(() => rows.map((row) => row.key), [rows]);
   const found = acct ? rowHoldingAccount(rows, acct) : undefined;
   const [held, setHeld] = useState<Held | null>(null);
 
+  // INVARIANT: the query cache drops decided rows before the decision resolves, so the next row
+  // comes from the order held here, before the drop.
   if (acct && found && (held?.acct !== acct || held.key !== found.key || !sameKeys(held.keys, keys))) {
     setHeld({ acct, key: found.key, keys });
   }
@@ -38,6 +41,7 @@ export function useReviewSelection(
   if (!acct) return { kind: "row", row: rows[0] ?? null };
   if (found) return { kind: "row", row: found };
   if (held?.acct !== acct) return { kind: "outside" };
+  if (!decided.has(acct)) return { kind: "moved", row: null };
 
   const present = new Set(keys);
   const gone = new Set(held.keys.filter((key) => !present.has(key)));
