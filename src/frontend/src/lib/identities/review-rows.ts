@@ -1,0 +1,158 @@
+import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
+import { matchesAccountSearch } from "@/lib/identities/account-search";
+import { normalizePersonId } from "@/lib/metrics/entity";
+
+export type ReviewReason =
+  | "shared_email"
+  | "email_on_another_person"
+  | "first_sign_in"
+  | "roster_no_email"
+  | "unknown_email"
+  | "no_email"
+  | "other";
+
+// INVARIANT: highest priority first; a row sits in the section of the first reason it has here.
+export const REVIEW_REASONS: readonly ReviewReason[] = [
+  "shared_email",
+  "email_on_another_person",
+  "first_sign_in",
+  "roster_no_email",
+  "unknown_email",
+  "no_email",
+  "other",
+];
+
+const REASON_OF_KIND: ReadonlyMap<string, ReviewReason> = new Map([
+  ["contested", "shared_email"],
+  ["binding_conflict", "email_on_another_person"],
+  ["provisioned_at_login", "first_sign_in"],
+  ["minted_from_roster", "roster_no_email"],
+  ["no_source_id", "unknown_email"],
+  ["no_evidence", "no_email"],
+]);
+
+export interface SuggestedPerson {
+  person: PersonSummary;
+  holds: boolean;
+}
+
+export interface ReviewRow {
+  key: string;
+  label: string;
+  reason: ReviewReason;
+  accounts: AttentionItem[];
+  people: SuggestedPerson[];
+}
+
+export interface ReviewSection {
+  reason: ReviewReason;
+  rows: ReviewRow[];
+}
+
+interface LabelledAccount {
+  account_id: string;
+  email?: string | null;
+  username?: string | null;
+  display_name?: string | null;
+}
+
+export function accountLabel(account: LabelledAccount): string {
+  return (
+    account.email?.trim() ||
+    account.username?.trim() ||
+    account.display_name?.trim() ||
+    account.account_id
+  );
+}
+
+export function reviewReason(kind: string): ReviewReason {
+  return REASON_OF_KIND.get(kind) ?? "other";
+}
+
+function rowKey(item: AttentionItem): string {
+  const email = item.email?.trim().toLowerCase();
+  return email ? `email:${email}` : `account:${accountKey(item)}`;
+}
+
+function rowReason(accounts: readonly AttentionItem[]): ReviewReason {
+  const reasons = new Set(accounts.map((account) => reviewReason(account.kind)));
+  return REVIEW_REASONS.find((reason) => reasons.has(reason)) ?? "other";
+}
+
+function suggestedPeople(accounts: readonly AttentionItem[]): SuggestedPerson[] {
+  const holders = new Map<string, string>();
+  for (const account of accounts) {
+    if (account.bound_to) holders.set(normalizePersonId(account.bound_to), account.bound_to);
+  }
+
+  const known = new Map<string, PersonSummary>();
+  for (const candidate of accounts.flatMap((account) => account.candidates)) {
+    const id = normalizePersonId(candidate.person_id);
+    if (!known.has(id)) known.set(id, candidate);
+  }
+  for (const [id, personId] of holders) {
+    if (!known.has(id)) known.set(id, { person_id: personId });
+  }
+
+  const people = [...known].map(([id, person]) => ({ person, holds: holders.has(id) }));
+  return [...people.filter((p) => p.holds), ...people.filter((p) => !p.holds)];
+}
+
+export function reviewRows(items: readonly AttentionItem[]): ReviewRow[] {
+  const grouped = new Map<string, AttentionItem[]>();
+  for (const item of items) {
+    const key = rowKey(item);
+    const accounts = grouped.get(key);
+    if (accounts) accounts.push(item);
+    else grouped.set(key, [item]);
+  }
+
+  return [...grouped].map(([key, accounts]) => ({
+    key,
+    label: accountLabel(accounts[0]),
+    reason: rowReason(accounts),
+    accounts,
+    people: suggestedPeople(accounts),
+  }));
+}
+
+export function reviewSections(rows: readonly ReviewRow[]): ReviewSection[] {
+  return REVIEW_REASONS.map((reason) => ({
+    reason,
+    rows: rows.filter((row) => row.reason === reason),
+  })).filter((section) => section.rows.length > 0);
+}
+
+export function matchesReviewSearch(row: ReviewRow, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  if (term === "") return true;
+
+  const inAccounts = row.accounts.some((account) => matchesAccountSearch(account, term));
+  const inPeople = row.people.some(({ person }) =>
+    [person.display_name, person.username, person.email].some((value) =>
+      value?.toLowerCase().includes(term),
+    ),
+  );
+  return inAccounts || inPeople;
+}
+
+export function rowHoldingAccount(
+  rows: readonly ReviewRow[],
+  key: string,
+): ReviewRow | undefined {
+  return rows.find((row) => row.accounts.some((account) => accountKey(account) === key));
+}
+
+export function selectionAfterDecision(
+  keysBefore: readonly string[],
+  decided: ReadonlySet<string>,
+  current: string | null,
+): string | null {
+  if (current !== null && !decided.has(current)) return current;
+
+  const at = current === null ? -1 : keysBefore.indexOf(current);
+  const remaining = keysBefore.filter((key) => !decided.has(key));
+  const after = keysBefore.slice(at + 1).find((key) => !decided.has(key));
+  return after ?? remaining.at(-1) ?? null;
+}
