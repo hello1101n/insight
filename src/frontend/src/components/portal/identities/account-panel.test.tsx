@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import "@/i18n";
+import type { AccountMatch, PersonSummary } from "@/api/identity-client";
+import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
+
+import { AccountPanel } from "./account-panel";
+
+const hooks = vi.hoisted(() => ({
+  owned: 2,
+  bindingAsked: [] as unknown[],
+}));
+
+vi.mock("@/queries/identity-resolution", () => ({
+  usePersonAccounts: (personId: string | null) => ({
+    data: personId ? { person_id: personId, accounts: Array.from({ length: hooks.owned }) } : undefined,
+  }),
+  useAccountBinding: (ref: unknown) => {
+    hooks.bindingAsked.push(ref);
+    return { data: undefined, isLoading: true, isError: false, refetch: vi.fn() };
+  },
+}));
+
+vi.mock("@/components/portal/person-picker", () => ({
+  PersonPicker: ({
+    excludeIds,
+    onPick,
+  }: {
+    excludeIds: string[];
+    onPick: (person: PersonSummary) => void;
+  }) => (
+    <button type="button" data-exclude={excludeIds.join(",")} onClick={() => onPick(DAN)}>
+      Pick Dan Ito
+    </button>
+  ),
+}));
+
+const BOB: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000b0",
+  display_name: "Bob Park",
+};
+const CAROL: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000c0",
+  display_name: "Carol Chen",
+};
+const DAN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000d0",
+  display_name: "Dan Ito",
+};
+
+function account(over: Partial<AccountMatch> = {}): AccountMatch {
+  return {
+    source: "github",
+    source_id: "s1",
+    account_id: "dev-1",
+    email: "ann@example.com",
+    username: "annlee",
+    display_name: null,
+    person: null,
+    excluded: false,
+    bound_by_operator: false,
+    address_holder: null,
+    ...over,
+  };
+}
+
+const CLEAN: SequenceReport = {
+  outcome: { applied: 1, already_decided: 0, items: [] },
+  failure: null,
+};
+
+function renderPanel(subject: AccountMatch) {
+  const onDecide = vi.fn().mockResolvedValue(CLEAN);
+  render(<AccountPanel account={subject} running={false} showTitle onDecide={onDecide} />);
+  return onDecide;
+}
+
+const decided = (subject: AccountMatch) => [
+  { ...subject, bound_to: subject.person?.person_id ?? null },
+];
+
+const suggestions = () =>
+  within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("listitem");
+
+beforeEach(() => {
+  hooks.owned = 2;
+  hooks.bindingAsked = [];
+});
+
+describe("AccountPanel", () => {
+  it("names the account by its email, source and id", () => {
+    renderPanel(account());
+
+    expect(screen.getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
+    expect(screen.getByText("github · dev-1")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the person an admin set", account({ person: BOB, bound_by_operator: true }), "Bob Park", "set by an admin"],
+    ["the person set automatically", account({ person: BOB }), "Bob Park", "automatic"],
+    ["no person", account(), "No person has this account.", null],
+    ["not a person", account({ excluded: true }), "This account is marked as not a person.", null],
+  ])("says who has the account now: %s", (_case, subject, holder, mark) => {
+    renderPanel(subject);
+
+    const section = screen.getByText("Assigned to").parentElement as HTMLElement;
+    expect(section).toHaveTextContent(holder);
+    if (mark) expect(section).toHaveTextContent(mark);
+  });
+
+  it("suggests the person who has the email and assigns to them in one click", async () => {
+    const subject = account({ address_holder: CAROL });
+    const onDecide = renderPanel(subject);
+
+    const [card] = suggestions();
+    expect(card).toHaveTextContent("Carol Chen");
+    expect(card).toHaveTextContent("Has this email");
+    await userEvent.click(within(card!).getByRole("button", { name: "Assign" }));
+
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: CAROL });
+  });
+
+  it("does not suggest the person who has the account already", () => {
+    renderPanel(account({ person: CAROL, address_holder: CAROL }));
+
+    expect(screen.queryByRole("list", { name: "Suggested people" })).not.toBeInTheDocument();
+  });
+
+  it("adds a person found under Someone else as a suggestion, and keeps known people out of the search", async () => {
+    const subject = account({ person: BOB, address_holder: CAROL });
+    const onDecide = renderPanel(subject);
+    const picker = screen.getByRole("button", { name: "Pick Dan Ito" });
+    expect(picker.dataset.exclude).toBe([BOB.person_id, CAROL.person_id].join(","));
+
+    await userEvent.click(picker);
+
+    expect(suggestions().map((card) => card.textContent)).toEqual([
+      "DIDan ItoAssign",
+      "CCCarol ChenHas this emailAssign",
+    ]);
+    await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: DAN });
+  });
+
+  it("marks the account as not a person in one click", async () => {
+    const subject = account({ person: BOB });
+    const onDecide = renderPanel(subject);
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "not_a_person" });
+  });
+
+  it("offers no Not a person for an account that is already not a person", () => {
+    renderPanel(account({ excluded: true }));
+
+    expect(screen.queryByRole("button", { name: "Not a person" })).not.toBeInTheDocument();
+  });
+
+  it("makes a separate person from the More menu", async () => {
+    const subject = account({ person: BOB });
+    const onDecide = renderPanel(subject);
+
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "separate" });
+  });
+
+  it("offers no separate person for the only account of its person", () => {
+    hooks.owned = 1;
+    renderPanel(account({ person: BOB }));
+
+    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+  });
+
+  it("reads the history at once", () => {
+    renderPanel(account());
+
+    expect(screen.getByText("History")).toBeInTheDocument();
+    expect(hooks.bindingAsked).toContainEqual(expect.objectContaining({ account_id: "dev-1" }));
+  });
+
+  it("shows why a decision stopped", async () => {
+    const onDecide = vi.fn().mockResolvedValue({
+      outcome: { applied: 0, already_decided: 0, items: [] },
+      failure: "The account is locked.",
+    });
+    render(<AccountPanel account={account()} running={false} showTitle onDecide={onDecide} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
+  });
+
+  it("locks every decision while one runs", () => {
+    render(
+      <AccountPanel
+        account={account({ address_holder: CAROL })}
+        running
+        showTitle
+        onDecide={vi.fn()}
+      />,
+    );
+
+    for (const name of ["Assign", "Not a person"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+  });
+});

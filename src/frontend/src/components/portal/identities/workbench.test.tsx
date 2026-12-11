@@ -76,14 +76,15 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
 vi.mock("@/components/portal/person-picker", () => ({
   PersonPicker: () => <div>person search</div>,
 }));
-vi.mock("@/components/portal/account-search-view", () => ({
-  AccountSearchView: () => <div>account search view</div>,
+vi.mock("@/components/portal/identities/account-scope", () => ({
+  AccountScope: ({ query, sources }: { query: string; sources: readonly string[] }) => (
+    <div>
+      account scope {query} {sources.join(",")}
+    </div>
+  ),
 }));
 vi.mock("@/components/portal/person-accounts-view", () => ({
   PersonAccountsView: () => <div>person accounts view</div>,
-}));
-vi.mock("@/components/portal/case-dialog", () => ({
-  CaseDialog: ({ acct }: { acct?: string }) => <div role="dialog">account {acct}</div>,
 }));
 
 import { portalRouter } from "@/test/portal-router";
@@ -184,7 +185,7 @@ describe("Workbench", () => {
   });
 
   it.each([
-    ["Accounts", "/manage/identities/accounts", "account search view"],
+    ["Accounts", "/manage/identities/accounts", "account scope ann github"],
     ["People", "/manage/identities/people", "person accounts view"],
   ])("opens the %s scope and keeps the search and sources", async (tab, path, body) => {
     portalRouter.set({ find: "ann", src: "github", acct: "x" });
@@ -222,11 +223,13 @@ describe("Workbench", () => {
     expect(panel()).toHaveTextContent("ann@example.com");
   });
 
-  it("opens an account outside the list on its own", () => {
-    portalRouter.set({ acct: "github:s1:zz" });
+  it("opens an account outside the review list in the accounts scope", () => {
+    portalRouter.set({ acct: "github:s1:zz", find: "zz" });
     render(<Workbench />);
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("account github:s1:zz");
+    expect(portalRouter.pathname).toBe("/manage/identities/accounts");
+    expect(portalRouter.search).toEqual({ acct: "github:s1:zz", find: "zz" });
+    expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });
 
   it("filters the rows by the search and says when none match", async () => {

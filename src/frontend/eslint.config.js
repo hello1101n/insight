@@ -59,6 +59,7 @@ export default defineConfig([
       "src/components/metric-evidence-people.tsx",
       "src/components/metric-evidence-table.tsx",
       "src/components/portal/usage-table.tsx",
+      "src/components/portal/identities/pick-list.tsx",
       "src/components/portal/identities/review-list.tsx",
     ],
     rules: {

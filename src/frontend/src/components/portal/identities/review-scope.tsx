@@ -1,23 +1,19 @@
+import { useNavigate } from "@tanstack/react-router";
 import { PartyPopper, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse } from "@/api/identity-client";
-import { CaseDialog } from "@/components/portal/case-dialog";
 import { ReviewList, type ReviewListHandle } from "@/components/portal/identities/review-list";
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
+import { SplitView } from "@/components/portal/identities/split-view";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
   Alert,
   AlertDescription,
   Button,
-  Card,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -31,13 +27,16 @@ import {
   reviewRows,
   reviewSections,
 } from "@/lib/identities/review-rows";
+import { focusFirstAction } from "@/lib/identities/panel-focus";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
 import { useReviewSelection } from "@/lib/identities/use-review-selection";
-import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
+import {
+  type IdentitiesSearch,
+  usePortalSearch,
+  useSetPortalSearch,
+} from "@/lib/portal/portal-search";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
-
-const FIRST_ACTION = "button:not(:disabled), input:not(:disabled)";
 
 function rowAccount(row: ReviewRow): string | undefined {
   const [first] = row.accounts;
@@ -78,6 +77,7 @@ function Workspace({
   const { t } = useTranslation();
   const { acct } = usePortalSearch();
   const setSearch = useSetPortalSearch();
+  const navigate = useNavigate();
   const wide = useShellLayout() === "wide";
   const decision = useDecide();
   const list = useRef<ReviewListHandle>(null);
@@ -105,6 +105,17 @@ function Workspace({
   useEffect(() => {
     if (movedTo !== undefined) setSearch({ acct: movedTo ?? undefined }, { replace: true });
   }, [movedTo, setSearch]);
+
+  const outside = selection.kind === "outside";
+  useEffect(() => {
+    if (!outside) return;
+    void navigate({
+      to: "/manage/identities/$mode",
+      params: { mode: "accounts" },
+      search: (prev: IdentitiesSearch) => prev,
+      replace: true,
+    });
+  }, [outside, navigate]);
 
   useEffect(() => {
     if (!refocus.current || !wide || !selected) return;
@@ -163,85 +174,68 @@ function Workspace({
       {rows.length === 0 && !queue.loadMore ? (
         <NothingToReview />
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Card variant="panel" className="flex min-h-0 flex-col gap-2 p-2">
-            {sections.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">{t("identities.review.no_matches")}</p>
-            ) : (
-              <ReviewList
-                ref={list}
-                sections={sections}
-                selectedKey={selected?.key ?? null}
-                checked={checked}
-                onSelect={(key) => selectRow(byKey(key))}
-                onCheck={check}
-                onOpen={(key) => {
-                  if (wide) panel.current?.querySelector<HTMLElement>(FIRST_ACTION)?.focus();
-                  else selectRow(byKey(key));
-                }}
-              />
-            )}
-            {queue.loadMore ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="self-start"
-                disabled={queue.loadingMore}
-                onClick={queue.loadMore}
-              >
-                {t(queue.loadingMore ? "identities.review.loading_more" : "identities.review.load_more")}
-              </Button>
-            ) : null}
-            {checkedRows.length > 0 ? (
-              <SelectionBar
-                rows={checkedRows}
-                running={decision.running}
-                onDecide={decide}
-                onClear={() => setChecked(new Set())}
-              />
-            ) : null}
-          </Card>
-
-          {wide ? (
-            <Card
-              ref={panel}
-              variant="panel"
-              className="min-h-0 overflow-y-auto p-4"
-              onKeyDown={(event: React.KeyboardEvent) => {
-                if (event.key !== "Escape" || !selected) return;
-                event.preventDefault();
-                list.current?.focusRow(selected.key);
-              }}
-            >
-              {selected ? (
-                panelFor(selected, true)
-              ) : (
-                <p className="text-sm text-muted-foreground">{t("identities.review.pick_row")}</p>
-              )}
-            </Card>
-          ) : null}
-        </div>
-      )}
-
-      {!wide && acct && selected ? (
-        <Dialog open onOpenChange={(open) => !open && setSearch({ acct: undefined }, { replace: true })}>
-          <DialogContent className="flex max-h-[85vh] flex-col overflow-y-auto sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle className="truncate">{selected.label}</DialogTitle>
-            </DialogHeader>
-            {panelFor(selected, false)}
-          </DialogContent>
-        </Dialog>
-      ) : null}
-
-      {selection.kind === "outside" ? (
-        <CaseDialog
-          acct={acct}
-          items={[]}
+        <SplitView
+          panelRef={panel}
+          placeholder={t("identities.review.pick_row")}
+          detail={
+            selected
+              ? {
+                  title: selected.label,
+                  open: Boolean(acct),
+                  body: (showTitle) => panelFor(selected, showTitle),
+                }
+              : null
+          }
+          onEscape={() => selected && list.current?.focusRow(selected.key)}
           onClose={() => setSearch({ acct: undefined }, { replace: true })}
+          list={
+            <>
+              {sections.length === 0 ? (
+                <p className="p-4 text-sm text-muted-foreground">
+                  {t("identities.review.no_matches")}
+                </p>
+              ) : (
+                <ReviewList
+                  ref={list}
+                  sections={sections}
+                  selectedKey={selected?.key ?? null}
+                  checked={checked}
+                  onSelect={(key) => selectRow(byKey(key))}
+                  onCheck={check}
+                  onOpen={(key) => {
+                    if (wide) focusFirstAction(panel.current);
+                    else selectRow(byKey(key));
+                  }}
+                />
+              )}
+              {queue.loadMore ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="self-start"
+                  disabled={queue.loadingMore}
+                  onClick={queue.loadMore}
+                >
+                  {t(
+                    queue.loadingMore
+                      ? "identities.review.loading_more"
+                      : "identities.review.load_more",
+                  )}
+                </Button>
+              ) : null}
+              {checkedRows.length > 0 ? (
+                <SelectionBar
+                  rows={checkedRows}
+                  running={decision.running}
+                  onDecide={decide}
+                  onClear={() => setChecked(new Set())}
+                />
+              ) : null}
+            </>
+          }
         />
-      ) : null}
+      )}
     </div>
   );
 }

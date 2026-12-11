@@ -608,7 +608,7 @@
     },
     "accounts": {
       "placeholder": "Find an account by source, address, handle, id or observed name…",
-      "no_matches": "No observed account carries that",
+      "no_matches": "No account matches the search.",
       "unbound": "bound to nobody",
       "failed": "Account search failed. Try again.",
       "none_observed": "Nothing to list here yet",
@@ -624,7 +624,12 @@
         "no_evidence": "No address to match on",
         "no_source_id": "No person has this address",
         "contested": "More than one person claims it"
-      }
+      },
+      "list": "Accounts",
+      "withheld": "Suggestions are not available for these results.",
+      "no_person": "No person",
+      "not_a_person": "Not a person",
+      "none": "No accounts to show yet."
     },
     "decisions": {
       "assigned_one": "1 account assigned to {{name}}",
@@ -747,6 +752,21 @@
       "not_a_person_title_other": "Mark {{count}} accounts as not a person?",
       "not_a_person_description": "These accounts stay out of the metrics of every person.",
       "not_a_person_confirm": "Mark as not a person"
+    },
+    "list": {
+      "loading_more": "Loading…"
+    },
+    "account": {
+      "holder": "Assigned to",
+      "by_admin": "set by an admin",
+      "automatic": "automatic",
+      "excluded": "This account is marked as not a person.",
+      "nobody": "No person has this account.",
+      "has_email": "Has this email",
+      "pick": "Select an account to see it.",
+      "loading": "Loading the account…",
+      "load_failed": "The account did not load.",
+      "not_found": "This account was not found. The link may be old."
     }
   },
   "settings": {

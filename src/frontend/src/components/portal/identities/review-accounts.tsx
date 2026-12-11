@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { AccountHistory } from "@/components/portal/identities/account-history";
+import { SectionLabel } from "@/components/portal/identities/panel-parts";
 import {
   Badge,
   Button,
@@ -116,13 +117,5 @@ function AccountLine({
         </CollapsibleContent>
       </Collapsible>
     </li>
-  );
-}
-
-export function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-      {children}
-    </div>
   );
 }

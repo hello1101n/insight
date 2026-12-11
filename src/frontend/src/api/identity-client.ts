@@ -147,6 +147,7 @@ export interface AccountMatch {
 export interface AccountSearchResponse {
   items: AccountMatch[];
   next_cursor?: string | null;
+  address_holders_withheld?: boolean;
 }
 
 export async function searchAccounts(

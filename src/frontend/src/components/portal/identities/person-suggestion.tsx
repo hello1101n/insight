@@ -5,6 +5,7 @@ import { PersonMarks } from "@/components/portal/person-cell";
 import {
   Avatar,
   AvatarFallback,
+  Badge,
   Button,
   Item,
   ItemActions,
@@ -16,7 +17,7 @@ import {
 import { personName } from "@/lib/identities/person-display";
 import { getInitials } from "@/lib/insight/get-initials";
 
-export function PersonFace({ person }: { person: PersonSummary }) {
+export function PersonFace({ person, note }: { person: PersonSummary; note?: string }) {
   const { t } = useTranslation();
   const name = personName(person);
   const detail = [person.job_title, person.email]
@@ -35,6 +36,7 @@ export function PersonFace({ person }: { person: PersonSummary }) {
         <ItemTitle>
           {name ?? t("identities.person.unnamed")}
           <PersonMarks person={person} />
+          {note ? <Badge variant="outline">{note}</Badge> : null}
         </ItemTitle>
         {detail ? <ItemDescription lineClamp={1}>{detail}</ItemDescription> : null}
       </ItemContent>
@@ -52,12 +54,14 @@ export function PersonLine({ person }: { person: PersonSummary }) {
 
 export function PersonSuggestion({
   person,
+  note,
   action,
   primary,
   disabled,
   onDecide,
 }: {
   person: PersonSummary;
+  note?: string;
   action: string;
   primary: boolean;
   disabled: boolean;
@@ -65,7 +69,7 @@ export function PersonSuggestion({
 }) {
   return (
     <Item variant="outline" size="sm">
-      <PersonFace person={person} />
+      <PersonFace person={person} note={note} />
       <ItemActions>
         <Button
           type="button"

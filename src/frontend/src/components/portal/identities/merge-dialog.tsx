@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { SectionLabel } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/identities/person-suggestion";
 import { Button, Checkbox, Label, RadioGroup, RadioGroupItem } from "@gears-frontx/ui-kit";
 import { personName } from "@/lib/identities/person-display";
@@ -151,14 +152,6 @@ function MergePreview({
           {t("identities.merge.preview_more", { count: moving.accounts.length - PREVIEW_ROWS })}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-      {children}
     </div>
   );
 }

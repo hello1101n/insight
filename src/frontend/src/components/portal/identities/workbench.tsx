@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AccountSearchView } from "@/components/portal/account-search-view";
+import { AccountScope } from "@/components/portal/identities/account-scope";
 import { ReviewScope } from "@/components/portal/identities/review-scope";
 import { PersonAccountsView } from "@/components/portal/person-accounts-view";
 import { SourceFilter } from "@/components/portal/source-filter";
@@ -66,7 +66,7 @@ export function Workbench({ scope }: { scope?: string }) {
             ))}
           </TabsList>
         </Tabs>
-        {active === "review" ? (
+        {active === "review" || active === "accounts" ? (
           <>
             <div className="min-w-48 flex-1">
               <Input
@@ -93,7 +93,7 @@ export function Workbench({ scope }: { scope?: string }) {
       </div>
 
       {active === "review" ? <ReviewScope queue={queue} query={query} /> : null}
-      {active === "accounts" ? <AccountSearchView /> : null}
+      {active === "accounts" ? <AccountScope query={query} sources={sources} /> : null}
       {active === "people" ? <PersonAccountsView /> : null}
     </div>
   );

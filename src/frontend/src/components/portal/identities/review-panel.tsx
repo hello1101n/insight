@@ -1,32 +1,24 @@
-import { Ellipsis, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
-import { ReviewAccounts, SectionLabel } from "@/components/portal/identities/review-accounts";
-import { OutcomeAlert } from "@/components/portal/outcome-alert";
-import { PersonPicker } from "@/components/portal/person-picker";
 import {
-  Alert,
-  AlertDescription,
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  ItemGroup,
-} from "@gears-frontx/ui-kit";
+  DecisionReport,
+  SectionLabel,
+  SeparateMenu,
+} from "@/components/portal/identities/panel-parts";
+import { ReviewAccounts } from "@/components/portal/identities/review-accounts";
+import { PersonPicker } from "@/components/portal/person-picker";
+import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import { detachOffered } from "@/lib/identities/cases";
 import type { Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { usePersonAccounts } from "@/queries/identity-resolution";
 
 function holdsEvery(person: PersonSummary, accounts: readonly AttentionItem[]): boolean {
   const id = normalizePersonId(person.person_id);
@@ -169,53 +161,5 @@ export function ReviewPanel({
         />
       ) : null}
     </div>
-  );
-}
-
-function DecisionReport({ report }: { report: SequenceReport | null }) {
-  if (report?.failure == null) return null;
-  if (report.outcome.items.length > 0) return <OutcomeAlert outcome={report.outcome} />;
-  return (
-    <Alert variant="destructive">
-      <TriangleAlert />
-      <AlertDescription>{report.failure}</AlertDescription>
-    </Alert>
-  );
-}
-
-function SeparateMenu({
-  account,
-  disabled,
-  onSeparate,
-}: {
-  account: AttentionItem | undefined;
-  disabled: boolean;
-  onSeparate: () => void;
-}) {
-  const { t } = useTranslation();
-  const holder = account?.bound_to ?? null;
-  const owned = usePersonAccounts(account ? holder : null);
-  if (!account || !detachOffered(holder, owned.data?.accounts.length)) return null;
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button type="button" variant="ghost" size="sm" icon={<Ellipsis />}>
-            {t("identities.review.more")}
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={disabled} onClick={onSeparate}>
-          <span className="flex flex-col">
-            <span>{t("identities.review.separate")}</span>
-            <span className="text-xs text-muted-foreground">
-              {t("identities.review.separate_description")}
-            </span>
-          </span>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
