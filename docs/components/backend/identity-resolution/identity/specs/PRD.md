@@ -1103,7 +1103,7 @@ Known fields (snake-case, env override
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `database_url` | URL string | — | MariaDB connection (`mysql://user:pass@host:port/db`). Required. |
-| `tenant_default_id` | UUID | — | The install tenant, set from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it as a tenant (ADR-0016). |
+| `tenant_default_id` | UUID | — | The install tenant, set from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it. Requests never use it as a tenant, and `POST /internal/persons/provision` does not read it (ADR-0016). |
 | `expand_subordinates` | bool | `true` | Kill switch for the recursive org-tree walk on `/v1/profiles`. |
 | `max_depth` | int | `16` | Hard cap on the recursion depth. |
 | `org_chart_source_type` | string | `bamboohr` | Which `insight_source_type` drives the org-tree projection on `/v1/profiles`. |

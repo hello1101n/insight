@@ -277,7 +277,8 @@ pub async fn append_binding_if_unbound(
         WHERE NOT EXISTS (
             SELECT 1 FROM (
                 SELECT 1 FROM persons
-                WHERE value_type = 'id'
+                WHERE insight_tenant_id = @tenant_id
+                  AND value_type = 'id'
                   AND insight_source_type = @source_type
                   AND value_id = @account_id
                 LIMIT 1

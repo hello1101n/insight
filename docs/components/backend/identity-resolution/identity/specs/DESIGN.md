@@ -155,9 +155,9 @@ The tenant of a request is the `tenant_id` claim of the gateway JWT.
 The oidc-authn-plugin verifies the JWT and maps the claim to
 `subject_tenant_id` in the SecurityContext. The service reads no request
 header for the tenant. A header is not signed, so it never names the
-tenant. The config `tenant_default_id` is not a request fallback. It
-names the install tenant for the persons-seed runner and the
-install-tenant check of `POST /internal/persons/provision` (ADR-0016).
+tenant. The config `tenant_default_id` is not a request fallback. Only
+the persons-seed runner reads it (ADR-0016).
+`POST /internal/persons/provision` writes in the tenant of the token.
 The `seed-admins` subcommand does not use it: each admin in its input
 names its own tenant.
 
@@ -804,7 +804,7 @@ Configuration is the gears-rust host config: YAML section
 | `max_depth` | `16` | Max org-tree recursion depth (cycle-safe). |
 | `clickhouse_url`, `clickhouse_database`, `clickhouse_user`, `clickhouse_password` | `""` / `identity` / `""` / `""` | ClickHouse HTTP coordinates (port 8123) for reading `identity_inputs` (persons-seed input). |
 | `clickhouse_cluster_mode`, `clickhouse_cluster_name` | `false` / `""` | Warehouse topology: whether the relations the persons-sync creates must replicate (`Replicated*` engines, read-after-write settings on the publish). The name is the chart's shared contract; the service never emits `ON CLUSTER`. |
-| `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it; `POST /internal/persons/provision` refuses any other tenant. Requests never use it (ADR-0016). |
+| `tenant_default_id` | _empty_ | The install tenant. The chart sets it from `authenticator.oidc.defaultTenantId`. The persons-seed runner writes under it. Requests never use it, and `POST /internal/persons/provision` does not read it (ADR-0016). |
 
 ### 4.2 Logging shape
 

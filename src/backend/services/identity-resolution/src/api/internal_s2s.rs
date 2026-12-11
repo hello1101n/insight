@@ -105,12 +105,8 @@ async fn provision_at_login(
         login_bootstrap::parse_principal(&req.source_type, &req.external_id, req.tenant_id)
             .map_err(|refusal| refused(refusal, &req))?;
     let (source_type, external_id) = (principal.source_type, principal.external_id);
-    let tenant = login_bootstrap::provisioning_tenant(
-        &state.config.tenant_default_id,
-        principal.asserted_tenant,
-        &ctx,
-    )
-    .map_err(|refusal| refused(login_bootstrap::Refusal::Tenant(refusal), &req))?;
+    let tenant = login_bootstrap::provisioning_tenant(principal.asserted_tenant, &ctx)
+        .map_err(|refusal| refused(refusal, &req))?;
 
     if let Some(person_id) = lookup_by_external_id(&state, &ctx, source_type, external_id).await? {
         return Ok(Json(person_response(external_id, person_id)));
@@ -173,24 +169,17 @@ async fn provision_at_login(
 }
 
 fn refused(refusal: login_bootstrap::Refusal, req: &InternalProvisionRequest) -> CanonicalError {
-    use login_bootstrap::{Refusal, TenantRefusal};
+    use login_bootstrap::Refusal;
 
     let resource = req.external_id.trim().to_owned();
     match refusal {
         Refusal::Invalid { field, message } => ProfileError::invalid_argument()
             .with_field_violation(field, message, "INVALID")
             .create(),
-        Refusal::Tenant(TenantRefusal::Unconfigured) => ProfileError::failed_precondition()
-            .with_precondition_violation(
-                "tenant",
-                "provisioning needs the service's default tenant to be configured",
-                "tenant_unconfigured",
-            )
-            .create(),
-        Refusal::Tenant(TenantRefusal::Mismatch) => ProfileError::invalid_argument()
+        Refusal::TenantMismatch => ProfileError::invalid_argument()
             .with_field_violation(
                 "tenant_id",
-                "tenant_id must be the tenant of this journal and of the caller's token",
+                "tenant_id must be the tenant of the caller's token",
                 "TENANT_MISMATCH",
             )
             .create(),
