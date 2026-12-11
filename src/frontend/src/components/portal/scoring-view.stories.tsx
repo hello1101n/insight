@@ -242,7 +242,7 @@ const THREE_ROLES = roster(
 const MANAGER_FILTER_ON_ONLY_IC: ScoreList = {
   ...ONLY_IC,
   role: MANAGER_ROLE,
-  people: [{ ...ONLY_IC.people[1]!, is_additional: true }],
+  people: [{ ...ONLY_IC.people[1]!, is_additional: true, score: 48, band: "Developing", rank: 1 }],
   scored: 1,
 };
 
