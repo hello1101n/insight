@@ -19,7 +19,7 @@ use crate::domain::personal::{
 };
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
-    MetricQuery, MetricRunner, People, RunResult, TableEngine,
+    MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult, TableEngine,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 use crate::store::definitions::memory::MemoryDefinitions;
@@ -489,9 +489,12 @@ async fn a_person_without_a_display_name_still_has_a_value() {
     ] {
         let records = metric
             .personal_records(
-                &personal_metric("lines"),
-                person(5),
-                &september_week(),
+                &PersonalRead {
+                    settings: &personal_metric("lines"),
+                    person: person(5),
+                    window: &september_week(),
+                    keys: &RecordKeys::default(),
+                },
                 stand.runner.people(),
                 TableEngine::MergeTree,
                 None,
@@ -610,9 +613,12 @@ async fn personal_records_of_a_ratio_list_only_the_rows_either_side_reads() {
     let compiled = stand
         .metric(&pass_rate())
         .personal_records(
-            &personal_metric("pass_rate"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("pass_rate"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             stand.runner.people(),
             TableEngine::MergeTree,
             None,
@@ -967,9 +973,12 @@ async fn personal_records_over_a_dataset_carry_each_records_id() {
 
     let compiled = dataset_metric("author")
         .personal_records(
-            &personal_metric("lines"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("lines"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             stand.runner.people(),
             TableEngine::Other,
             Some(stand.over(&declaration)),
