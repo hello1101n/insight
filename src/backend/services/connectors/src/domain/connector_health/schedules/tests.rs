@@ -62,6 +62,34 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
 }
 
 #[tokio::test]
+async fn the_live_job_is_looked_up_under_the_callers_tenant_not_the_install_tenant() -> R {
+    for (install_tenant, caller, shown) in [
+        ("tenant01", "tenant02", false),
+        ("other001", "tenant01", true),
+    ] {
+        let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+        let mut cluster = stub.cluster.clone();
+        cluster.tenant_id = install_tenant.to_owned();
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([
+                Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
+            ])
+            .into_connection();
+        let mut rows = response();
+
+        enrich(&db, &cluster, caller, &mut rows).await?;
+
+        assert_eq!(
+            rows.connectors[0].schedule.is_some(),
+            shown,
+            "install tenant {install_tenant}, caller {caller}: the live job of tenant01 \
+             should be shown only to a caller of tenant01"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request() -> R {
     let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
     let db = MockDatabase::new(DatabaseBackend::MySql)
