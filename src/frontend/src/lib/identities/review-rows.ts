@@ -66,6 +66,10 @@ export function accountLabel(account: LabelledAccount): string {
   );
 }
 
+export function sourceLabel(account: { source: string; account_id: string }): string {
+  return `${account.source} · ${account.account_id}`;
+}
+
 export function isInactive(account: { status?: string | null }): boolean {
   const status = account.status?.trim().toLowerCase();
   return Boolean(status) && status !== "active";

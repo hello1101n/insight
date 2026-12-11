@@ -104,6 +104,7 @@ export function ReviewPanel({
                 key={person.person_id}
                 person={person}
                 action={actionFor(person)}
+                primary={people.length === 1}
                 disabled={!idle}
                 onDecide={() => void decide({ kind: "assign", person })}
               />

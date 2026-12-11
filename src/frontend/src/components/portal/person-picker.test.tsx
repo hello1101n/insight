@@ -67,6 +67,18 @@ beforeEach(() => {
 });
 
 describe("PersonPicker", () => {
+  it("names each person by name, title and email, never by person id", async () => {
+    list.state.data = { pages: [page([{ ...BOB, job_title: "Engineer" }])] };
+    render(<PersonPicker onPick={vi.fn()} />);
+
+    await userEvent.type(screen.getByRole("searchbox"), "bob");
+
+    const result = screen.getByRole("button", { name: /bob park/i });
+    expect(result).toHaveTextContent("Bob Park");
+    expect(result).toHaveTextContent("Engineer · bob.park@example.com");
+    expect(document.body).not.toHaveTextContent(BOB.person_id);
+  });
+
   it("starts from the terms it was handed", () => {
     render(<PersonPicker onPick={vi.fn()} initialQuery="park" />);
 

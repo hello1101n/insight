@@ -10,7 +10,12 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@gears-frontx/ui-kit";
-import { isInactive, type ReviewRow, type ReviewSection } from "@/lib/identities/review-rows";
+import {
+  isInactive,
+  type ReviewRow,
+  type ReviewSection,
+  sourceLabel,
+} from "@/lib/identities/review-rows";
 
 const SECTION_PX = 40;
 const ROW_PX = 60;
@@ -30,7 +35,7 @@ function entryKey(entry: Entry): string {
 function rowDetail(row: ReviewRow, many: (count: number, sources: string) => string): string {
   const [only] = row.accounts;
   if (row.accounts.length === 1 && only) {
-    return row.label === only.account_id ? only.source : `${only.source} · ${only.account_id}`;
+    return row.label === only.account_id ? only.source : sourceLabel(only);
   }
   const sources = [...new Set(row.accounts.map((account) => account.source))].join(", ");
   return many(row.accounts.length, sources);

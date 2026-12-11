@@ -16,7 +16,7 @@ import {
 import { personName } from "@/lib/identities/person-display";
 import { getInitials } from "@/lib/insight/get-initials";
 
-function PersonFace({ person }: { person: PersonSummary }) {
+export function PersonFace({ person }: { person: PersonSummary }) {
   const { t } = useTranslation();
   const name = personName(person);
   const detail = [person.job_title, person.email]
@@ -26,7 +26,7 @@ function PersonFace({ person }: { person: PersonSummary }) {
 
   return (
     <>
-      <ItemMedia>
+      <ItemMedia aria-hidden>
         <Avatar size="sm">
           <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
         </Avatar>
@@ -53,11 +53,13 @@ export function PersonLine({ person }: { person: PersonSummary }) {
 export function PersonSuggestion({
   person,
   action,
+  primary,
   disabled,
   onDecide,
 }: {
   person: PersonSummary;
   action: string;
+  primary: boolean;
   disabled: boolean;
   onDecide: () => void;
 }) {
@@ -65,7 +67,13 @@ export function PersonSuggestion({
     <Item variant="outline" size="sm">
       <PersonFace person={person} />
       <ItemActions>
-        <Button type="button" size="sm" disabled={disabled} onClick={onDecide}>
+        <Button
+          type="button"
+          size="sm"
+          variant={primary ? "default" : "secondary"}
+          disabled={disabled}
+          onClick={onDecide}
+        >
           {action}
         </Button>
       </ItemActions>

@@ -84,14 +84,20 @@ export function SelectionBar({
       <span className="text-sm font-medium">
         {t("identities.selection.count", { count: rows.length })}
       </span>
-      <Button type="button" size="sm" disabled={running} onClick={() => setStep({ kind: "pick" })}>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={running}
+        onClick={() => setStep({ kind: "pick" })}
+      >
         {t("identities.selection.assign")}
       </Button>
       {keepable ? (
         <Button
           type="button"
           size="sm"
-          variant="outline"
+          variant="secondary"
           disabled={running}
           onClick={() => setStep({ kind: "keep" })}
         >
@@ -101,7 +107,7 @@ export function SelectionBar({
       <Button
         type="button"
         size="sm"
-        variant="outline"
+        variant="secondary"
         disabled={running}
         onClick={() => setStep({ kind: "not_a_person" })}
       >

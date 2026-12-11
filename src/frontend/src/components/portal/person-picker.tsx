@@ -3,12 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonCell } from "@/components/portal/person-cell";
-import { personDisplayName } from "@/lib/identities/person-display";
-import { rowActivation } from "@/lib/identities/row-activation";
+import { PersonFace } from "@/components/portal/identities/person-suggestion";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { Input, Spinner, Card } from "@gears-frontx/ui-kit";
+import { Card, Input, Item, Spinner } from "@gears-frontx/ui-kit";
 import { ScrollToEnds } from "@/components/widgets/scroll-to-ends";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -118,15 +116,12 @@ export function PersonPicker({
             >
               {results.map((person) => (
                 <li key={person.person_id}>
-                  {/* WORKAROUND: HTML forbids a <button> inside a <button>, and the card carries its own copy button. */}
-                  <div
-                    role="button"
-                    {...rowActivation(() => onPick(person))}
-                    aria-label={personDisplayName(person)}
-                    className="w-full cursor-pointer rounded-md border border-transparent p-2 text-start select-text hover:bg-muted/60"
+                  <Item
+                    size="sm"
+                    render={<button type="button" onClick={() => onPick(person)} />}
                   >
-                    <PersonCell person={person} />
-                  </div>
+                    <PersonFace person={person} />
+                  </Item>
                 </li>
               ))}
             </ul>

@@ -118,10 +118,9 @@ describe("ReviewPanel", () => {
   it("decides only the accounts that stay ticked, and the buttons count them", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
-    const [first, second] = screen.getAllByRole("checkbox", {
-      name: "Include ann@example.com in the decision",
-    });
-    await userEvent.click(first!);
+    const first = screen.getByRole("checkbox", { name: "Include github · dev-1 in the decision" });
+    const second = screen.getByRole("checkbox", { name: "Include gitlab · ann-k in the decision" });
+    await userEvent.click(first);
     expect(first).not.toBeChecked();
     expect(second).toBeChecked();
 
@@ -253,20 +252,36 @@ describe("ReviewPanel", () => {
     expect(hooks.bindingAsked).toContainEqual(expect.objectContaining({ account_id: "ann-k" }));
   });
 
-  it("shows each account with its source, id and HR facts", () => {
+  it("leads each account with what tells it apart: source, id, then names and HR facts", () => {
     renderPanel(
       rowOf([
         item({
+          username: "annlee",
           display_name: "Ann Lee",
           job_title: "Designer",
           department: "Product",
           manager_email: "max@example.com",
         }),
+        item({ account_id: "ann-k", source: "gitlab" }),
       ]),
     );
 
-    const accounts = screen.getByText("Accounts with this email").parentElement as HTMLElement;
-    expect(accounts).toHaveTextContent("github · dev-1");
-    expect(accounts).toHaveTextContent("Ann Lee · Designer · Product · reports to max@example.com");
+    const lines = within(
+      screen.getByText("Accounts with this email").parentElement as HTMLElement,
+    ).getAllByRole("listitem");
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "github · dev-1annlee · Ann Lee · Designer · Product · reports to max@example.comHistory",
+      "gitlab · ann-kHistory",
+    ]);
+  });
+
+  it.each([
+    ["one suggested person", [BOB], ["primary"]],
+    ["two suggested people", [BOB, CAROL], ["secondary", "secondary"]],
+  ])("gives the assign button the primary look only for %s", (_case, candidates, looks) => {
+    renderPanel(rowOf([item({ candidates })]));
+
+    const buttons = suggestions().map((card) => within(card).getByRole("button"));
+    expect(buttons.map((button) => (/variantDefault/.test(button.className) ? "primary" : "secondary"))).toEqual(looks);
   });
 });

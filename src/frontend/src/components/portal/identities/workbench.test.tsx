@@ -70,6 +70,8 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
   useExcludeAccount: () => ({ mutateAsync: store.exclude }),
   useDetachAccount: () => ({ mutateAsync: vi.fn() }),
   usePersonAccounts: () => ({ data: undefined }),
+  usePersonAccountsMany: () => ({ ready: true, failed: false, accounts: [], refetch: vi.fn() }),
+  useMergePersons: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/components/portal/person-picker", () => ({
   PersonPicker: () => <div>person search</div>,
@@ -91,6 +93,10 @@ import { Workbench } from "./workbench";
 const CAROL: PersonSummary = {
   person_id: "01900000-0000-7000-8000-0000000000c0",
   display_name: "Carol Chen",
+};
+const DAN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000d0",
+  display_name: "Dan Ito",
 };
 
 function item(over: Partial<AttentionItem>): AttentionItem {
@@ -292,6 +298,24 @@ describe("Workbench", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(row(/^bo@example\.com/)).toHaveFocus();
+  });
+
+  it.each([
+    ["menu", "More", "menuitem"],
+    ["dialog", "Same person: merge", "dialog"],
+  ])("closes only a %s opened from the panel on Escape", async (_case, opener, role) => {
+    vi.mocked(window.requestAnimationFrame).mockRestore();
+    publish([item({ account_id: "bo", email: "bo@example.com", candidates: [CAROL, DAN] })]);
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("button", { name: opener }));
+    expect(await screen.findByRole(role)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByRole(role)).not.toBeInTheDocument());
+    await act(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(row(/^bo@example\.com/)).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: opener })).toHaveFocus();
   });
 
   it("asks for a longer list while the server holds more rows", async () => {

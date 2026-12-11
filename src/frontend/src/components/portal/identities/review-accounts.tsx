@@ -12,7 +12,7 @@ import {
   CollapsibleTrigger,
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import { accountLabel, isInactive } from "@/lib/identities/review-rows";
+import { isInactive, sourceLabel } from "@/lib/identities/review-rows";
 
 export function ReviewAccounts({
   accounts,
@@ -63,16 +63,15 @@ function AccountLine({
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
-  const label = accountLabel(account);
+  const label = sourceLabel(account);
   const facts = [
-    account.display_name?.trim() === label ? null : account.display_name,
-    account.job_title,
-    account.department,
+    ...new Set([account.username?.trim(), account.display_name?.trim()]),
+    account.job_title?.trim(),
+    account.department?.trim(),
     account.manager_email
       ? t("identities.review.reports_to", { manager: account.manager_email })
       : null,
   ]
-    .map((fact) => fact?.trim())
     .filter(Boolean)
     .join(" · ");
 
@@ -87,12 +86,9 @@ function AccountLine({
               aria-label={t("identities.review.include", { label })}
             />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium select-text">{label}</span>
-              <span className="truncate font-mono text-xs text-muted-foreground select-text">
-                {account.source} · {account.account_id}
-              </span>
+              <span className="truncate font-mono text-sm font-medium select-text">{label}</span>
               {facts ? (
-                <span className="truncate text-xs text-muted-foreground">{facts}</span>
+                <span className="truncate text-xs text-muted-foreground select-text">{facts}</span>
               ) : null}
             </span>
           </div>
@@ -100,6 +96,7 @@ function AccountLine({
             <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
           ) : null}
           <CollapsibleTrigger
+            className="w-auto shrink-0"
             render={
               <Button
                 type="button"
