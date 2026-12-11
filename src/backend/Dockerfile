@@ -105,10 +105,14 @@ RUN set -eux; \
 
 FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS runtime
 
-RUN apt-get update && \
-    apt-get upgrade -y --no-install-recommends && \
-    apt-get install -y --no-install-recommends ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
+# WORKAROUND: the pinned base digest keeps this layer cached until the parent
+# changes. Bump the epoch so the upgrade runs again when Debian ships a fix.
+ARG SECURITY_EPOCH=2026-12-11
+RUN echo "security epoch ${SECURITY_EPOCH}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=watchexec /usr/local/bin/watchexec /usr/local/bin/watchexec
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
