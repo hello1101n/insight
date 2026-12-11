@@ -80,6 +80,10 @@ Before creating or modifying any GitHub-visible content, verify that it contains
 
 When uncertain whether information came from a real environment, omit it and use a generic hypothetical formulation instead.
 
+## Specs
+
+Do the two checks of [docs/shared/spec-guideline](docs/shared/spec-guideline/README.md) on a new spec and on changed behavior in an existing spec: list the implicit assumptions, contradictions, and failure modes, and write the core logic as a state transition table, an error matrix, or contract pseudocode.
+
 ## Write in ASD-STE100 Simplified Technical English
 
 Use ASD-STE100 Simplified Technical English (STE) for all new or changed text of these types:
