@@ -189,7 +189,7 @@ pub struct ConnectorHealth {
     pub connector: String,
     /// The caller's tenant. The summary holds only the rows of this tenant.
     pub tenant_id: String,
-    /// The installation's own id within that tenant. Absent with `tenant_id`.
+    /// The installation's own id within that tenant. Absent when the ledger row has no source id.
     pub source_id: Option<String>,
     /// Present in the newest sealed snapshot of the set the controller manages.
     pub configured: bool,

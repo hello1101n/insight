@@ -114,7 +114,7 @@
             ]
           },
           "source_id": {
-            "description": "The installation's own id within that tenant. Absent with `tenant_id`.",
+            "description": "The installation's own id within that tenant. Absent when the ledger row has no source id.",
             "type": [
               "string",
               "null"
