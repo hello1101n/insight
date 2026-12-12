@@ -40,7 +40,6 @@ if [[ -f "${GLOBAL_ENV_FILE}" ]]; then
 fi
 
 IMAGE="${AIRBYTE_CONNECTOR_IMAGE:-airbyte/source-declarative-manifest:local}"  # RULE-DEFAULTS-OK: see file header
-BASE_IMAGE="${AIRBYTE_BASE_IMAGE:-airbyte/source-declarative-manifest:latest}"  # RULE-DEFAULTS-OK: see file header
 COMMAND_NAME="${AIRBYTE_COMMAND:-source-declarative-manifest}"  # RULE-DEFAULTS-OK: see file header
 SECRETS_TMPFS_OPTS="${AIRBYTE_SECRETS_TMPFS_OPTS:-/secrets:rw,mode=1777}"  # RULE-DEFAULTS-OK: see file header
 
@@ -177,9 +176,13 @@ fi
 # --- Build wrapper image if missing ---
 if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
   echo "Building connector image (${IMAGE})..." >&2
+  build_args=(--build-arg "AIRBYTE_COMMAND=${COMMAND_NAME}")
+  if [[ -n "${AIRBYTE_BASE_IMAGE:-}" ]]; then
+    build_args+=(--build-arg "BASE_IMAGE=${AIRBYTE_BASE_IMAGE}")
+  fi
+
   docker build \
-    --build-arg "BASE_IMAGE=${BASE_IMAGE}" \
-    --build-arg "AIRBYTE_COMMAND=${COMMAND_NAME}" \
+    "${build_args[@]}" \
     -f "${SCRIPT_DIR}/Dockerfile" \
     -t "${IMAGE}" \
     "${SCRIPT_DIR}" >/dev/null
