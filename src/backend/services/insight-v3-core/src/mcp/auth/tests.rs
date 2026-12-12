@@ -92,6 +92,22 @@ async fn a_token_for_a_service_rather_than_a_person_is_refused() {
 }
 
 #[tokio::test]
+async fn a_token_from_a_personal_api_token_of_an_administrator_is_accepted() {
+    let issuer = Issuer::start().await;
+
+    let mut claims = issuer.claims();
+    claims["sub_type"] = json!("api_token");
+    let token = issuer.sign(&claims);
+
+    assert!(
+        issuer.verifier().verify(&token).await.is_ok(),
+        "a personal API token acts as its owner"
+    );
+
+    issuer.stop();
+}
+
+#[tokio::test]
 async fn an_expired_token_is_refused() {
     let issuer = Issuer::start().await;
 

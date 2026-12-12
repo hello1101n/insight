@@ -5,8 +5,9 @@
     GET  /v1/api-tokens/{token_id}          200 · 404 · 403
     POST /v1/api-tokens/{token_id}/revoke   204 · 403
     POST /api/sql/query                     200 · 401 revoked or unknown
+    GET  /api/v3/v1/dashboards              200 · 401 revoked or unknown
 
-A personal token is a bearer credential for the SQL API that outlives the
+A personal token is a bearer credential for the SQL API and the v3 API that outlives the
 session that made it. The deployed path matters twice: the admin gate reads the
 identity role through the gateway JWT, and a revoke must reach the gateway's
 token cache, which only a real gateway has. A regression here either hands a
@@ -34,9 +35,11 @@ from insight_stand import (
     JsonValue,
     PersonaSession,
     authenticator_path,
+    v3_path,
     wait_until,
 )
 from insight_stand.stand import candidate_env_files, parse_env_file
+from pydantic import BaseModel
 
 from .. import scratch
 from ..operations import AUTHENTICATOR_OPERATIONS, Operation
@@ -437,3 +440,73 @@ def test_a_revoked_token_gets_401_within_the_cache_window(
 def test_an_unknown_well_formed_token_gets_401(api_client: ApiClient, instance_token: str) -> None:
     assert TOKEN_SHAPE.fullmatch(UNKNOWN_TOKEN) is not None
     assert _query(api_client, UNKNOWN_TOKEN) == 401
+
+
+class _V3Board(BaseModel):
+    id: str
+
+
+class _V3Boards(BaseModel):
+    items: list[_V3Board]
+
+
+V3_BOARDS: Final[str] = v3_path("/v1/dashboards")
+
+
+@pytest.fixture
+def owned_token(admin_operator_session: PersonaSession) -> Iterator[PersonalToken]:
+    client = admin_operator_session.client
+    token = _create(client, scratch.scratch_name("api-token"))
+    try:
+        yield PersonalToken(token.token, token.token_id)
+    finally:
+        _release(client, token.token_id)
+
+
+def _v3_boards(client: ApiClient, token: str | None = None) -> ApiResponse:
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else None
+    return client.get(V3_BOARDS, params={"limit": 200}, headers=headers)
+
+
+def _board_ids(response: ApiResponse, who: str) -> set[str]:
+    assert response.status_code == 200, f"{who}: {response.status_code} {response.text[:300]}"
+    return {board.id for board in response.parse(_V3Boards).items}
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.versatility
+def test_a_personal_token_sees_the_v3_boards_its_owner_sees(
+    admin_operator_session: PersonaSession, api_client: ApiClient, owned_token: PersonalToken
+) -> None:
+    by_token = _board_ids(_v3_boards(api_client, owned_token.token), "the personal token")
+    by_session = _board_ids(_v3_boards(admin_operator_session.client), "the owner's session")
+
+    assert by_token == by_session
+
+
+@pytest.mark.requires_seed("admin_operator")
+@pytest.mark.security
+def test_a_revoked_token_loses_the_v3_api_within_the_cache_window(
+    admin_operator_session: PersonaSession, api_client: ApiClient, owned_token: PersonalToken
+) -> None:
+    assert _v3_boards(api_client, owned_token.token).status_code == 200
+
+    revoked = _revoke(
+        admin_operator_session.client, owned_token.token_id, RevokeReason.key_compromise
+    )
+    assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
+
+    wait_until(
+        lambda: _v3_boards(api_client, owned_token.token).status_code == 401,
+        timeout_s=REVOCATION_DEADLINE_S,
+        interval_s=1.0,
+        description="the revoked personal token to get 401 on the v3 API",
+    )
+
+
+@pytest.mark.security
+def test_an_unknown_well_formed_token_gets_401_on_the_v3_api(api_client: ApiClient) -> None:
+    response = _v3_boards(api_client, UNKNOWN_TOKEN)
+
+    problem = _problem(response, 401, "an unknown token on the v3 API")
+    assert problem.context.get("reason") == "invalid_api_token", problem.context

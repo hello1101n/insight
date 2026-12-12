@@ -54,6 +54,11 @@ A tenant admin can use a personal token in place of the instance token. The
 instance token continues to work. A personal token gives the same SQL access as
 the instance token.
 
+The same token also opens the insight-v3-core API at `/api/v3` and its MCP
+server at `/mcp/v3`. There the token acts as its owner, with the rights of the
+owner. Send it as `Authorization: Bearer <token>`. An MCP client uses it in
+place of the OAuth sign-in.
+
 An admin opens **API tokens** in the account menu and creates a token with a
 name and a lifetime of 1 to 365 days. The dialog shows the token one time only.
 Each admin sees and revokes only their own tokens. The list shows a hint for

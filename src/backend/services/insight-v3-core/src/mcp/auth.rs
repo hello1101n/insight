@@ -22,6 +22,8 @@ pub(crate) const MCP_SCOPE: &str = "mcp:author";
 
 pub(crate) const MCP_PATH: &str = "/mcp/v3";
 
+const PERSON_SUBJECT_TYPES: [&str; 2] = ["user", "api_token"];
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct McpAccessClaims {
     sub: String,
@@ -134,7 +136,7 @@ impl TokenVerifier {
             .map_err(|error| decode_failure(&error))?
             .claims;
 
-        if claims.sub_type != "user"
+        if !PERSON_SUBJECT_TYPES.contains(&claims.sub_type.as_str())
             || claims
                 .scope
                 .split_whitespace()

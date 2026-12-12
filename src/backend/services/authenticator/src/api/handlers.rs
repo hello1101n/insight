@@ -745,13 +745,37 @@ fn effective_roles(fetched: Option<Vec<String>>, default_roles: &[String]) -> Ve
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ApiTokenAuthzParams {
+    resource: Option<String>,
+}
+
 pub async fn api_token_authz(
     Extension(state): Extension<Arc<AppState>>,
+    Query(params): Query<ApiTokenAuthzParams>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let Some(audience) = crate::api_tokens::exchange::Audience::parse(
+        params.resource.as_deref(),
+        &state.cfg.mcp_oauth.public_url,
+    ) else {
+        tracing::warn!(
+            resource = ?params.resource,
+            "API token exchange refused: the gateway named a resource that takes no personal token"
+        );
+        return build_response(
+            StatusCode::BAD_REQUEST,
+            vec![(CACHE_CONTROL.clone(), "no-store".to_owned())],
+            Body::empty(),
+        );
+    };
     let authorization = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
+    let correlation_id = headers
+        .get("x-correlation-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
 
     crate::api_tokens::exchange::respond(
         &crate::api_tokens::exchange::ExchangeEnv {
@@ -760,8 +784,11 @@ pub async fn api_token_authz(
             keystore: &state.keystore,
             cfg: &state.cfg,
             resolver: state.resolver.as_ref(),
+            audit: &state.audit,
+            correlation_id,
         },
         authorization,
+        audience,
         chrono::Utc::now(),
     )
     .await

@@ -67,6 +67,18 @@ function _M.sql_api_unauthorized()
     )
 end
 
+function _M.api_token_unauthorized()
+    ngx.header["WWW-Authenticate"] = "Bearer"
+    ngx.header["Cache-Control"] = "no-store"
+    return problem(
+        401,
+        TYPE_UNAUTHENTICATED,
+        "Unauthenticated",
+        "The personal API token is not valid.",
+        { reason = "invalid_api_token" }
+    )
+end
+
 function _M.too_many_requests()
     ngx.header["Retry-After"] = tostring(RATE_LIMIT_RETRY_AFTER)
     ngx.header["Cache-Control"] = "no-store"

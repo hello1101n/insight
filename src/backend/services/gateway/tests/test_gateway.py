@@ -231,6 +231,82 @@ def test_instance_token_reaches_the_upstream_unchanged(client):
     assert _stub_calls(client) == before
 
 
+def _resources_asked(client, token):
+    _, _, body = client.request(f"{API_TOKEN_STUB}/calls")
+    return json.loads(body)["resources"].get(token, [])
+
+
+def _v3(client, token, path="/api/v3/v1/dashboards"):
+    return client.request(f"{GW}{path}", headers={"Authorization": f"Bearer {token}"})
+
+
+def _mcp_v3(client, authorization):
+    return client.request(
+        f"{GW}/mcp/v3",
+        headers={"Authorization": authorization, "Content-Type": "application/json"},
+        method="POST",
+        data={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+
+
+def test_a_personal_token_opens_the_v3_api_as_a_gateway_jwt(client):
+    token = _token(20, "known-v3-api")
+    status, _, body = _v3(client, token)
+    assert status == 200, f"got {status}"
+    echoed = json.loads(body)
+    assert echoed["headers"]["authorization"] == f"Bearer stub-jwt-for.{token}"
+    assert echoed["path"].startswith("/v1/dashboards"), echoed["path"]
+    assert _resources_asked(client, token) == [""]
+
+
+def test_the_v3_api_without_a_personal_token_still_needs_a_session(client):
+    status, headers, _ = client.request(f"{GW}/api/v3/v1/dashboards")
+    assert status == 401, f"got {status}"
+    assert headers["www-authenticate"] == 'Session realm="insight"'
+
+
+def test_a_refused_personal_token_on_the_v3_api_is_a_bearer_401(client):
+    token = _token(21, "refused-v3-api")
+    status, headers, body = _v3(client, token)
+    assert status == 401, f"got {status}"
+    assert headers["www-authenticate"] == "Bearer"
+    assert headers["cache-control"] == "no-store"
+    assert json.loads(body)["context"]["reason"] == "invalid_api_token"
+
+
+def test_a_personal_token_opens_the_v3_mcp_server_with_a_token_for_that_resource(client):
+    token = _token(22, "known-v3-mcp")
+    status, _, body = _mcp_v3(client, f"Bearer {token}")
+    assert status == 200, f"got {status}"
+    echoed = json.loads(body)["headers"]
+    assert echoed["authorization"] == f"Bearer stub-jwt-for.{token}./mcp/v3"
+    assert _resources_asked(client, token) == ["/mcp/v3"]
+
+
+def test_an_oauth_bearer_reaches_the_v3_mcp_server_without_an_exchange(client):
+    before = _stub_calls(client)
+    status, _, body = _mcp_v3(client, "Bearer oauth-access-token")
+    assert status == 200, f"got {status}"
+    assert json.loads(body)["headers"]["authorization"] == "Bearer oauth-access-token"
+    assert _stub_calls(client) == before
+
+
+def test_a_refused_personal_token_on_the_v3_mcp_server_gets_its_challenge(client):
+    token = _token(23, "refused-v3-mcp")
+    status, headers, _ = _mcp_v3(client, f"Bearer {token}")
+    assert status == 401, f"got {status}"
+    assert 'scope="mcp:author"' in headers["www-authenticate"]
+
+
+def test_one_token_gets_a_separate_exchange_for_each_resource(client):
+    token = _token(24, "known-two-resources")
+    assert _v3(client, token)[0] == 200
+    assert _mcp_v3(client, f"Bearer {token}")[0] == 200
+    assert _v3(client, token)[0] == 200
+    assert _mcp_v3(client, f"Bearer {token}")[0] == 200
+    assert sorted(_resources_asked(client, token)) == ["", "/mcp/v3"]
+
+
 def _assert_sql_api_unavailable(response):
     status, headers, body = response
     assert status == 503, f"got {status}"
