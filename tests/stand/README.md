@@ -45,7 +45,7 @@ test-stand`, from the repository root:
 `up` compiles the Rust services and builds the SPA from the checkout, so the
 suite runs the code you changed. `up --pinned` pulls the published images at
 each chart's `appVersion` instead; that is CI's mode, and the fast path when
-nothing under `src/backend/` or `src/frontend/` differs from main.
+nothing under `src/backend/` or `src/frontend/` differs from the release the charts pin.
 
 `test-stand test` requires [`uv`](https://docs.astral.sh/uv/) on the host
 and runs `uv run --project tests --frozen pytest tests/stand <args>`. Run
