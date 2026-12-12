@@ -27,14 +27,15 @@ spec:
       # INVARIANT: the server loads bytecode from lib/quarkus. That volume is read-only.
       # prepare-quarkus copies the image files. build-quarkus runs kc.sh build.
       # The server starts with --optimized. The server writes data and /tmp.
+      # prepare-quarkus must not preserve attributes: the emptyDir root belongs to root,
+      # so uid 1000 cannot set its times or mode, and cp exits 1.
       initContainers:
         - name: prepare-quarkus
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
             - cp
-            - -a
-            - --no-preserve=ownership
+            - -R
             - /opt/keycloak/lib/quarkus/.
             - /work/
           securityContext:
