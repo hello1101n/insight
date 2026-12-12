@@ -120,6 +120,7 @@ export function ScoreListView({
   });
   const rows = useMemo(() => sortRows(list.people, sort), [list.people, sort]);
   const chipRowShown = roleChoices.length >= 2 || list.role != null;
+  const roleColumnShown = list.role == null;
 
   function toggle(key: SortKey) {
     setSort((current) =>
@@ -175,7 +176,7 @@ export function ScoreListView({
             <thead className="bg-muted/40 text-left">
               <tr>
                 <SortHead label={t("scoring.person")} onClick={() => toggle("name")} />
-                <th className="px-3 py-2 font-medium">{t("scoring.role")}</th>
+                {roleColumnShown ? <th className="px-3 py-2 font-medium">{t("scoring.role")}</th> : null}
                 <SortHead label={t("scoring.score")} onClick={() => toggle("score")} />
                 <th className="px-3 py-2 font-medium">{t("scoring.band")}</th>
                 {list.show_ranks ? (
@@ -199,10 +200,14 @@ export function ScoreListView({
                       {row.name}
                     </button>
                     {row.is_additional ? (
-                      <span className="ml-2 text-xs text-muted-foreground">{t("scoring.additional")}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {row.main_role
+                          ? t("scoring.additional_main", { name: row.main_role.name })
+                          : t("scoring.additional")}
+                      </span>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td>
+                  {roleColumnShown ? <td className="px-3 py-2">{row.main_role?.name ?? "—"}</td> : null}
                   <td className="px-3 py-2 tabular-nums">{row.scored ? row.score : "—"}</td>
                   <td className="px-3 py-2">{row.scored ? (row.band ?? "—") : t("scoring.not_scored")}</td>
                   {list.show_ranks ? (

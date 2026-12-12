@@ -1434,6 +1434,7 @@
     "role": "Role",
     "all_roles": "All",
     "additional": "Additional role",
+    "additional_main": "Additional role · main role {{name}}",
     "additional_roles": "Additional roles",
     "other_roles": "Other roles",
     "additional_named": "Additional role · {{name}}",
