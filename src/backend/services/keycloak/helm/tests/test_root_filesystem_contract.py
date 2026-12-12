@@ -34,6 +34,8 @@ def test_server_loads_quarkus_bytecode_from_a_read_only_volume() -> None:
 
     assert QUARKUS_PATH not in {mount["mountPath"] for mount in prepare["volumeMounts"]}
     assert "/opt/keycloak/lib/quarkus/." in prepare["command"]
+    preserve = [arg for arg in prepare["command"] if arg in ("-a", "-p") or arg.startswith("--preserve")]
+    assert not preserve, f"cp cannot set times on the root-owned emptyDir: {preserve}"
 
     build_mounts = {mount["mountPath"]: mount for mount in build["volumeMounts"]}
     assert build_mounts[QUARKUS_PATH].get("readOnly") is not True
