@@ -567,6 +567,7 @@ fn the_fingerprint_of_a_record_page_moves_with_its_search_but_not_with_its_case(
             format: MetricFormat::Number,
             direction: Direction::HigherIsBetter,
             description: "Lines merged in the period".to_owned(),
+            record_columns: Vec::new(),
         },
         body: json!({ "table": "events", "fields": [] }),
     };

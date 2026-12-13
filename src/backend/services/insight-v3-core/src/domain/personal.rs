@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 
 use async_trait::async_trait;
@@ -9,7 +10,7 @@ use crate::domain::definition::{DefinitionId, DefinitionStoreError};
 use crate::domain::kinds::dataset::declaration::Declaration;
 use crate::domain::kinds::metric::answerable;
 use crate::domain::query::metric_query::{
-    Agg, ColumnKind, MetricQuery, Output, RECORD_TIME_COLUMN,
+    Agg, ColumnKind, FieldLabel, FieldType, MetricQuery, Output, RECORD_TIME_COLUMN, is_identifier,
 };
 
 pub(crate) mod values;
@@ -31,6 +32,29 @@ pub(crate) struct PersonalSettings {
     pub(crate) direction: Direction,
     /// What the value means, in words people read.
     pub(crate) description: String,
+    /// The columns of the records dialog, in this order. The dialog then shows
+    /// the reference of each record when its table has one, these columns, and
+    /// the date. Leave it out to show the time and the metric's own fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) record_columns: Vec<RecordColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordColumn {
+    /// The key of the column in the records dialog: letters, digits or underscore.
+    pub(crate) key: String,
+    /// The table column to show, when the metric reads a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) column: Option<String>,
+    /// The dataset field to show, when the metric reads a dataset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) field: Option<String>,
+    /// How the value is read: `string`, `int` or `float`.
+    pub(crate) r#type: FieldType,
+    /// The title of the column in the records dialog.
+    #[schemars(with = "String")]
+    pub(crate) label: FieldLabel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -112,6 +136,32 @@ pub(crate) enum SettingsError {
     )]
     RecordTime,
     #[error(
+        "`record_columns[{0}]` names no table `column`, or names a `field` too: \
+         this metric reads a table, so each record column names one `column`"
+    )]
+    RecordColumnSource(usize),
+    #[error(
+        "`record_columns[{0}]` names no dataset `field`, or names a `column` too: \
+         this metric reads a dataset, so each record column names one `field`"
+    )]
+    RecordFieldSource(usize),
+    #[error("`{0}` is not a field of the dataset this metric reads")]
+    UnknownRecordField(String),
+    #[error("record column `{0}` must be 1-128 characters of letters, digits or underscore")]
+    RecordName(String),
+    #[error(
+        "record column `{0}` starts with `__`, which this service keeps for the names it \
+         writes itself; give that record column another `key`"
+    )]
+    ReservedRecordKey(String),
+    #[error(
+        "`{RECORD_TIME_COLUMN}` names the date of each personal record; \
+         give that record column another `key`"
+    )]
+    RecordTimeKey,
+    #[error("`record_columns` names the key `{0}` twice")]
+    RepeatedRecordKey(String),
+    #[error(
         "the metric has no time source, so a period cannot be read from it: \
          give the metric a `time`, or read a dataset with a default clock"
     )]
@@ -181,8 +231,74 @@ impl PersonalSettings {
         if value.kind() != ColumnKind::Number {
             return Err(SettingsError::NotANumber(self.value_field.clone()));
         }
+        self.check_record_columns(query, declaration)?;
 
         Ok(calculation)
+    }
+
+    fn check_record_columns(
+        &self,
+        query: &MetricQuery,
+        declaration: Option<&Declaration>,
+    ) -> Result<(), SettingsError> {
+        let mut keys = HashSet::with_capacity(self.record_columns.len());
+
+        for (at, record) in self.record_columns.iter().enumerate() {
+            record.check_source(at, query.dataset().is_some(), declaration)?;
+            record.check_key()?;
+            if !keys.insert(record.key.as_str()) {
+                return Err(SettingsError::RepeatedRecordKey(record.key.clone()));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl RecordColumn {
+    fn check_source(
+        &self,
+        at: usize,
+        over_a_dataset: bool,
+        declaration: Option<&Declaration>,
+    ) -> Result<(), SettingsError> {
+        match (
+            over_a_dataset,
+            self.column.as_deref(),
+            self.field.as_deref(),
+        ) {
+            (false, Some(column), None) => {
+                if !is_identifier(column) {
+                    return Err(SettingsError::RecordName(column.to_owned()));
+                }
+
+                Ok(())
+            }
+            (true, None, Some(field)) => {
+                if declaration.is_some_and(|declaration| declaration.field(field).is_none()) {
+                    return Err(SettingsError::UnknownRecordField(field.to_owned()));
+                }
+
+                Ok(())
+            }
+            (false, ..) => Err(SettingsError::RecordColumnSource(at)),
+            (true, ..) => Err(SettingsError::RecordFieldSource(at)),
+        }
+    }
+
+    fn check_key(&self) -> Result<(), SettingsError> {
+        let key = self.key.as_str();
+        if key.starts_with(RESERVED_PREFIX) {
+            return Err(SettingsError::ReservedRecordKey(key.to_owned()));
+        }
+        if !is_identifier(key) {
+            return Err(SettingsError::RecordName(key.to_owned()));
+        }
+        if key == RECORD_TIME_COLUMN {
+            return Err(SettingsError::RecordTimeKey);
+        }
+
+        Ok(())
     }
 }
 
