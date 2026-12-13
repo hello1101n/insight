@@ -14,7 +14,9 @@ for chart in src/backend/services/*/helm src/frontend/helm; do
     --set tlsDiscovery.issuerRef.name=dummy
     --set issuer=http://idp.invalid
     --set hostname=http://kc.invalid
-    --set image.repository=ghcr.io/example/image
+    # INVARIANT: KSV-0125 trusts gcr.io. ghcr.io is outside that list.
+    # This value only supplies the required image field. The scan does not pull the image.
+    --set image.repository=gcr.io/example/image
     --set image.tag=scan
     --set oidc.scopes=openid
   )
