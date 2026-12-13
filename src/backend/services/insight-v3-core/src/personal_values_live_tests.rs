@@ -22,7 +22,7 @@ use crate::domain::personal::{
 };
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
-    MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult, TableEngine,
+    FieldLabel, MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult, TableEngine,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
 use crate::domain::record_link::RecordLinks;
@@ -937,6 +937,106 @@ async fn the_records_over_a_linked_table_name_each_record_and_link_it_page_by_pa
             ["author", "issue", "time"],
             "should show no carried key"
         );
+    }
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn the_records_with_record_columns_show_the_reference_those_columns_and_the_date() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    stand
+        .seed_issues(&[
+            ("tracker-a", "EX-1", "alice", "2026-09-02 10:00:00"),
+            ("tracker-z", "EX-2", "alice", "2026-09-04 10:00:00"),
+            ("tracker-a", "EX-3", "alice", "2026-09-06 10:00:00"),
+        ])
+        .await;
+    let body = json!({
+        "database": stand.database,
+        "table": "task_issue_state",
+        "time": { "column": "closed_at", "type": "datetime" },
+        "fields": [
+            { "column": "assignee_email", "type": "string", "as_name": "author", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "closed" }
+        ],
+        "group_by": ["author"]
+    });
+    let state = stand
+        .app("issues_closed", &body)
+        .await
+        .with_record_links(stand.issue_links());
+    let mut settings = personal_metric("closed");
+    settings.record_columns = serde_json::from_value(json!([
+        { "key": "source", "column": "insight_source_id", "type": "string", "label": "Source" }
+    ]))
+    .unwrap_or_else(|error| panic!("the record columns parse: {error}"));
+    let held = PersonalMetric {
+        id: "issues_closed".to_owned(),
+        name: "Issues closed".to_owned(),
+        settings,
+        body,
+    };
+    let page = |cursor: Option<String>| Records {
+        person: person(1),
+        window: september_week(),
+        search: None,
+        cursor,
+        limit: 2,
+    };
+
+    let first = state
+        .drilldowns()
+        .records(&held, &page(None))
+        .await
+        .unwrap_or_else(|error| panic!("the first page reads: {error}"));
+    let second = state
+        .drilldowns()
+        .records(&held, &page(first.next_cursor.clone()))
+        .await
+        .unwrap_or_else(|error| panic!("the second page reads: {error}"));
+
+    let shown: Vec<(&str, Option<&str>)> = first
+        .columns
+        .iter()
+        .map(|column| {
+            (
+                column.key.as_str(),
+                column.label.as_ref().map(FieldLabel::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("issue", Some("Ref")),
+            ("source", Some("Source")),
+            ("time", Some("Date"))
+        ]
+    );
+    assert_eq!(
+        named_and_linked(&first),
+        [
+            ("EX-3", Some("https://tracker.example.com/issue/EX-3")),
+            ("EX-2", None)
+        ]
+    );
+    assert_eq!(
+        named_and_linked(&second),
+        [("EX-1", Some("https://tracker.example.com/issue/EX-1"))]
+    );
+    assert_eq!(second.next_cursor, None);
+    assert_eq!(
+        first.rows[1].values.get("source").and_then(Value::as_str),
+        Some("tracker-z")
+    );
+    for row in first.rows.iter().chain(&second.rows) {
+        let mut keys: Vec<&str> = row.values.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["issue", "source", "time"]);
     }
 
     stand.drop_database().await;

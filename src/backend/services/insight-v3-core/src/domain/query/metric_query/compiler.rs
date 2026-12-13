@@ -11,15 +11,15 @@ use super::money::Currency;
 use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
-    ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, GroupKey, MetricQuery, MetricQueryError,
-    PersonalRead, RECORD_COLUMN, RECORD_TIME_COLUMN, RecordKeys, RecordName, TWIN_COLUMN,
-    UndatedQuery, carried_column,
+    ColumnKind, CompiledQuery, FACT_ALIAS, FieldLabel, FillTo, GroupKey, MetricQuery,
+    MetricQueryError, PersonalRead, RECORD_COLUMN, RECORD_DATE_LABEL, RECORD_NAME_LABEL,
+    RECORD_TIME_COLUMN, RecordKeys, RecordName, TWIN_COLUMN, UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
 use crate::domain::kinds::dataset::read::Form;
 use crate::domain::kinds::metric::answerable::effective_clock;
-use crate::domain::personal::{PersonalSettings, SettingsError};
+use crate::domain::personal::{PersonalSettings, RecordColumn, SettingsError};
 use crate::domain::query::metric_query::TableEngine;
 use crate::domain::query::time_window::{Grid, Window};
 
@@ -777,6 +777,35 @@ impl MetricQuery {
     }
 }
 
+#[derive(Debug, Default)]
+struct RecordSelection {
+    parts: Vec<String>,
+    column_types: HashMap<String, FieldType>,
+    joins: String,
+    handles: Vec<PersonHandle>,
+    binds: Vec<FilterBind>,
+    exacts: Vec<String>,
+    units: BTreeMap<String, Unit>,
+}
+
+impl RecordSelection {
+    fn timed(&mut self, clock: &str) {
+        self.parts
+            .push(format!("{clock} AS `{RECORD_TIME_COLUMN}`"));
+        self.column_types
+            .insert(RECORD_TIME_COLUMN.to_owned(), FieldType::String);
+    }
+
+    fn named(&mut self, named: RecordName) {
+        self.parts.push(format!(
+            "toString(`{FACT_ALIAS}`.`{}`) AS `{}`",
+            named.column, named.as_name
+        ));
+        self.column_types
+            .insert(named.as_name.to_owned(), FieldType::String);
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Personal {
     person: usize,
@@ -849,58 +878,33 @@ impl MetricQuery {
         let window = window.clone().unbucketed();
         let time = self.time_expression(&window, over, qualifier, &HashSet::new())?;
 
-        let mut parts = Vec::with_capacity(self.fields.len() + 2);
-        let mut column_types = HashMap::with_capacity(self.fields.len() + 1);
-        let mut joins = String::new();
-        let mut handles = vec![personal.handle];
-        let mut binds = Vec::new();
+        let mut selection = RecordSelection {
+            handles: vec![personal.handle],
+            ..RecordSelection::default()
+        };
         join_person(
             &self.fields[personal.person],
             personal.person,
             personal.handle,
             over,
             qualifier,
-            &mut joins,
+            &mut selection.joins,
         )?;
-        if let Some(clock) = time.as_deref() {
-            parts.push(format!("{clock} AS `{RECORD_TIME_COLUMN}`"));
-            column_types.insert(RECORD_TIME_COLUMN.to_owned(), FieldType::String);
+        match settings.listed_columns() {
+            None => self.own_records(personal, keys, time.as_deref(), over, &mut selection)?,
+            Some(listed) => {
+                self.listed_records(listed, keys, time.as_deref(), over, &mut selection)?;
+            }
         }
-        if let Some(named) = self.record_name(keys) {
-            parts.push(format!(
-                "toString(`{FACT_ALIAS}`.`{}`) AS `{}`",
-                named.column, named.as_name
-            ));
-            column_types.insert(named.as_name.to_owned(), FieldType::String);
-        }
-
-        for (index, field) in self.record_fields() {
-            check_name(&field.as_name)?;
-
-            let (expression, read_type) = match handle_of(field, over) {
-                Some(handle) => {
-                    let alias = if index == personal.person {
-                        person_alias(index)
-                    } else {
-                        if !handles.contains(&handle) {
-                            handles.push(handle);
-                        }
-                        join_person(field, index, handle, over, qualifier, &mut joins)?
-                    };
-
-                    (
-                        shown_person(field, &alias, over, qualifier)?,
-                        FieldType::String,
-                    )
-                }
-                None => (
-                    field.in_whole_units(field.read(over, qualifier, &mut binds)?),
-                    field.shown_type(field.read_type(over)),
-                ),
-            };
-            parts.push(format!("{expression} AS `{}`", field.as_name));
-            column_types.insert(field.as_name.clone(), read_type);
-        }
+        let RecordSelection {
+            mut parts,
+            column_types,
+            joins,
+            handles,
+            mut binds,
+            exacts,
+            units,
+        } = selection;
 
         let (hidden, numbered) = identified(over.is_some(), qualifier, &keys.carried, &mut parts);
 
@@ -930,12 +934,8 @@ impl MetricQuery {
             binds,
             column_types,
             percents: Vec::new(),
-            exacts: self
-                .record_fields()
-                .filter(|(_, field)| field.exact)
-                .map(|(_, field)| field.as_name.clone())
-                .collect(),
-            units: self.record_units(),
+            exacts,
+            units,
             currencies: BTreeMap::new(),
             hidden,
             numbered,
@@ -944,8 +944,99 @@ impl MetricQuery {
         })
     }
 
+    fn own_records(
+        &self,
+        personal: Personal,
+        keys: &RecordKeys,
+        time: Option<&str>,
+        over: Option<Over<'_>>,
+        selection: &mut RecordSelection,
+    ) -> Result<(), MetricQueryError> {
+        let qualifier = Some(FACT_ALIAS);
+        if let Some(clock) = time {
+            selection.timed(clock);
+        }
+        if let Some(named) = self.record_name(keys, None) {
+            selection.named(named);
+        }
+
+        for (index, field) in self.record_fields() {
+            check_name(&field.as_name)?;
+
+            let (expression, read_type) = match handle_of(field, over) {
+                Some(handle) => {
+                    let alias = if index == personal.person {
+                        person_alias(index)
+                    } else {
+                        if !selection.handles.contains(&handle) {
+                            selection.handles.push(handle);
+                        }
+                        join_person(field, index, handle, over, qualifier, &mut selection.joins)?
+                    };
+
+                    (
+                        shown_person(field, &alias, over, qualifier)?,
+                        FieldType::String,
+                    )
+                }
+                None => (
+                    field.in_whole_units(field.read(over, qualifier, &mut selection.binds)?),
+                    field.shown_type(field.read_type(over)),
+                ),
+            };
+            selection
+                .parts
+                .push(format!("{expression} AS `{}`", field.as_name));
+            selection
+                .column_types
+                .insert(field.as_name.clone(), read_type);
+        }
+
+        selection.exacts = self
+            .record_fields()
+            .filter(|(_, field)| field.exact)
+            .map(|(_, field)| field.as_name.clone())
+            .collect();
+        selection.units = self.record_units();
+
+        Ok(())
+    }
+
+    fn listed_records(
+        &self,
+        listed: &[RecordColumn],
+        keys: &RecordKeys,
+        time: Option<&str>,
+        over: Option<Over<'_>>,
+        selection: &mut RecordSelection,
+    ) -> Result<(), MetricQueryError> {
+        if let Some(named) = self.record_name(keys, Some(listed)) {
+            selection.named(named);
+        }
+
+        for record in listed {
+            let field = Field::from(record);
+            check_name(&field.as_name)?;
+
+            let read = field.read(over, Some(FACT_ALIAS), &mut selection.binds)?;
+            selection
+                .parts
+                .push(format!("{read} AS `{}`", field.as_name));
+            selection
+                .column_types
+                .insert(field.as_name.clone(), field.read_type(over));
+        }
+
+        if let Some(clock) = time {
+            selection.timed(clock);
+        }
+
+        Ok(())
+    }
+
     pub(crate) fn personal_record_kinds(
         &self,
+        settings: &PersonalSettings,
         declaration: Option<&Declaration>,
         keys: &RecordKeys,
     ) -> Vec<(String, ColumnKind)> {
@@ -953,25 +1044,65 @@ impl MetricQuery {
             Some(declaration) => effective_clock(self, declaration).is_some(),
             None => self.has_clock().unwrap_or(false),
         };
+        let listed = settings.listed_columns();
+        let named = self
+            .record_name(keys, listed)
+            .map(|named| (named.as_name.to_owned(), ColumnKind::Text));
+        let time = clocked.then(|| (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date));
 
-        let mut kinds = Vec::with_capacity(self.fields.len() + 1);
-        if clocked {
-            kinds.push((RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date));
-        }
-        if let Some(named) = self.record_name(keys) {
-            kinds.push((named.as_name.to_owned(), ColumnKind::Text));
-        }
-        for (_, field) in self.record_fields() {
-            let output = super::Output { field, declaration };
-            let kind = if output.carries_a_person() {
-                ColumnKind::Text
-            } else {
-                super::read_kind(field, declaration)
-            };
-            kinds.push((field.as_name.clone(), kind));
+        let mut kinds = Vec::with_capacity(self.fields.len() + 2);
+        match listed {
+            None => {
+                kinds.extend(time);
+                kinds.extend(named);
+                for (_, field) in self.record_fields() {
+                    let output = super::Output { field, declaration };
+                    let kind = if output.carries_a_person() {
+                        ColumnKind::Text
+                    } else {
+                        super::read_kind(field, declaration)
+                    };
+                    kinds.push((field.as_name.clone(), kind));
+                }
+            }
+            Some(listed) => {
+                kinds.extend(named);
+                for record in listed {
+                    let kind = super::read_kind(&Field::from(record), declaration);
+                    kinds.push((record.key.clone(), kind));
+                }
+                kinds.extend(time);
+            }
         }
 
         kinds
+    }
+
+    pub(crate) fn personal_record_labels(
+        &self,
+        settings: &PersonalSettings,
+        keys: &RecordKeys,
+    ) -> BTreeMap<String, FieldLabel> {
+        let Some(listed) = settings.listed_columns() else {
+            return self.labels();
+        };
+
+        let mut labels: BTreeMap<String, FieldLabel> = listed
+            .iter()
+            .map(|record| (record.key.clone(), record.label.clone()))
+            .collect();
+        if let Some(named) = self.record_name(keys, Some(listed)) {
+            labels.insert(
+                named.as_name.to_owned(),
+                FieldLabel::fixed(RECORD_NAME_LABEL),
+            );
+        }
+        labels.insert(
+            RECORD_TIME_COLUMN.to_owned(),
+            FieldLabel::fixed(RECORD_DATE_LABEL),
+        );
+
+        labels
     }
 
     #[expect(
@@ -1227,11 +1358,17 @@ impl MetricQuery {
             .map(|(_, field)| field.as_name.as_str())
     }
 
-    fn record_name(&self, keys: &RecordKeys) -> Option<RecordName> {
-        keys.named.filter(|named| {
-            self.fields
+    fn record_name(
+        &self,
+        keys: &RecordKeys,
+        listed: Option<&[RecordColumn]>,
+    ) -> Option<RecordName> {
+        keys.named.filter(|named| match listed {
+            None => self
+                .fields
                 .iter()
-                .all(|field| field.as_name != named.as_name)
+                .all(|field| field.as_name != named.as_name),
+            Some(listed) => listed.iter().all(|record| record.key != named.as_name),
         })
     }
 

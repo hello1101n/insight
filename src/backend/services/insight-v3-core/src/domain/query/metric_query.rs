@@ -52,6 +52,10 @@ pub(crate) const TWIN_COLUMN: &str = "__drilldown_twin";
 
 pub(crate) const RECORD_TIME_COLUMN: &str = "time";
 
+const RECORD_NAME_LABEL: &str = "Ref";
+
+const RECORD_DATE_LABEL: &str = "Date";
+
 const CARRIED_PREFIX: &str = "__drilldown_carried_";
 
 pub(crate) fn carried_column(column: &str) -> String {

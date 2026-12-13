@@ -12,6 +12,7 @@ use super::money::{Money, whole_units};
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
+use crate::domain::personal::RecordColumn;
 
 pub(super) const MAX_IDENTIFIER_CHARS: usize = 128;
 
@@ -107,6 +108,29 @@ pub(super) struct Field {
 
 fn zero_fill() -> bool {
     true
+}
+
+impl From<&RecordColumn> for Field {
+    fn from(record: &RecordColumn) -> Self {
+        Self {
+            declared: record.field.clone(),
+            json: None,
+            column: record.column.clone(),
+            r#type: record.r#type,
+            agg: None,
+            as_name: record.key.clone(),
+            person: None,
+            when: Vec::new(),
+            r#where: None,
+            divide: None,
+            percent: false,
+            exact: false,
+            unit: None,
+            label: Some(record.label.clone()),
+            money: None,
+            zero_fill: zero_fill(),
+        }
+    }
 }
 
 impl Field {

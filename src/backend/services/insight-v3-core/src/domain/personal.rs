@@ -171,6 +171,10 @@ pub(crate) enum SettingsError {
 }
 
 impl PersonalSettings {
+    pub(crate) fn listed_columns(&self) -> Option<&[RecordColumn]> {
+        (!self.record_columns.is_empty()).then_some(self.record_columns.as_slice())
+    }
+
     pub(crate) fn check_timed(
         &self,
         query: &MetricQuery,
