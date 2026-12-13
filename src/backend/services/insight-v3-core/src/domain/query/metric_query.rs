@@ -599,6 +599,7 @@ pub(crate) struct CompiledQuery {
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
     currencies: BTreeMap<String, Currency>,
+    days: Vec<String>,
     hidden: Vec<String>,
     numbered: bool,
     unfilled: bool,
@@ -628,6 +629,7 @@ impl CompiledQuery {
             exacts,
             units,
             currencies,
+            days: Vec::new(),
             hidden: Vec::new(),
             numbered: false,
             unfilled,
@@ -669,6 +671,10 @@ impl CompiledQuery {
 
     pub(crate) fn currencies(&self) -> &BTreeMap<String, Currency> {
         &self.currencies
+    }
+
+    pub(crate) fn days(&self) -> &[String] {
+        &self.days
     }
 
     pub(crate) fn hidden(&self) -> &[String] {

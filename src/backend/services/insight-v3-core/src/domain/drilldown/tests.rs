@@ -19,6 +19,7 @@ fn column(key: &str, kind: ColumnKind) -> Column {
         exact: false,
         unit: None,
         currency: None,
+        day: false,
     }
 }
 
@@ -1065,6 +1066,8 @@ fn personal_records_with_record_columns_show_the_reference_those_columns_and_the
         page.titles(),
         [Some("Ref"), Some("Title"), Some("Type"), Some("Date")]
     );
+    let days: Vec<bool> = page.columns.iter().map(|column| column.day).collect();
+    assert_eq!(days, [false, false, false, true]);
     assert_eq!(
         records::newest_first(None, &page.columns),
         sort("time", true)
@@ -1099,6 +1102,10 @@ fn personal_records_over_a_source_with_no_relation_read_as_before() {
     assert_eq!(
         page.shown(),
         [("time", ColumnKind::Date), ("person", ColumnKind::Text)]
+    );
+    assert!(
+        page.columns.iter().all(|column| !column.day),
+        "should show the full time"
     );
     assert_eq!(page.compiled.hidden(), [TWIN_COLUMN]);
     let (link, values) = page.row(

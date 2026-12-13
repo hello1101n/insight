@@ -514,6 +514,7 @@ impl MetricQuery {
             exacts: self.names_marked(|field| field.exact),
             units: self.units(),
             currencies: self.currencies(),
+            days: Vec::new(),
             hidden,
             numbered,
             unfilled: grid.is_some() && fill.is_none(),
@@ -786,6 +787,7 @@ struct RecordSelection {
     binds: Vec<FilterBind>,
     exacts: Vec<String>,
     units: BTreeMap<String, Unit>,
+    days: Vec<String>,
 }
 
 impl RecordSelection {
@@ -904,6 +906,7 @@ impl MetricQuery {
             mut binds,
             exacts,
             units,
+            days,
         } = selection;
 
         let (hidden, numbered) = identified(over.is_some(), qualifier, &keys.carried, &mut parts);
@@ -937,6 +940,7 @@ impl MetricQuery {
             exacts,
             units,
             currencies: BTreeMap::new(),
+            days,
             hidden,
             numbered,
             unfilled: false,
@@ -1029,6 +1033,7 @@ impl MetricQuery {
 
         if let Some(clock) = time {
             selection.timed(clock);
+            selection.days.push(RECORD_TIME_COLUMN.to_owned());
         }
 
         Ok(())
@@ -1197,6 +1202,7 @@ impl MetricQuery {
                 .into_iter()
                 .collect(),
             currencies: BTreeMap::new(),
+            days: Vec::new(),
             hidden: Vec::new(),
             numbered: false,
             unfilled: false,

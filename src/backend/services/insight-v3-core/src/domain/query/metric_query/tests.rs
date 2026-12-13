@@ -2525,6 +2525,25 @@ fn personal_records_with_record_columns_select_the_reference_those_columns_and_t
 }
 
 #[test]
+fn personal_records_with_record_columns_show_the_day_of_the_record_time() {
+    let listed = listed_records(
+        &merged_lines(),
+        &listed("author", "lines", titled_and_branched()),
+        &RecordKeys::default(),
+        None,
+    );
+    let own = listed_records(
+        &merged_lines(),
+        &personal_metric("author", "lines"),
+        &RecordKeys::default(),
+        None,
+    );
+
+    assert_eq!(listed.days(), [RECORD_TIME_COLUMN]);
+    assert!(own.days().is_empty(), "{:?}", own.days());
+}
+
+#[test]
 fn personal_record_kinds_and_labels_follow_the_record_columns() {
     let settings = listed("author", "lines", titled_and_branched());
 
