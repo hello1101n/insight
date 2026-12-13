@@ -32,9 +32,8 @@ pub(crate) struct PersonalSettings {
     pub(crate) direction: Direction,
     /// What the value means, in words people read.
     pub(crate) description: String,
-    /// The columns of the records dialog, in this order. The dialog then shows
-    /// the reference of each record when its table has one, these columns, and
-    /// the date. Leave it out to show the time and the metric's own fields.
+    /// The columns of the records dialog, in this order. Leave it out to show
+    /// the time and the fields of the metric.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) record_columns: Vec<RecordColumn>,
 }
