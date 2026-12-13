@@ -274,6 +274,42 @@ describe("PersonalRecordsDialog", () => {
     expect(within(rowOf(dialog, "Ada")).getByText("Median")).toBeInTheDocument();
   });
 
+  it("shows only the day of a date column the service marks as a day", async () => {
+    mocks.fetchPersonalRecords.mockResolvedValue(
+      records([{ title: "Fix the login page", time: "2026-07-14 23:30:00" }], null, {
+        columns: [
+          { key: "title", label: "Title", type: "string", sortable: false, percent: false, exact: false },
+          { key: "time", label: "Date", type: "date", sortable: false, percent: false, exact: false, day: true },
+        ],
+      }),
+    );
+
+    open();
+
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("table");
+    expect(within(dialog).getByRole("columnheader", { name: "Date" })).toBeInTheDocument();
+    expect(within(dialog).getByText("2026-07-14")).toBeInTheDocument();
+    expect(within(dialog).queryByText("2026-07-14 23:30:00")).toBeNull();
+  });
+
+  it("shows the full time of a date column with no day mark", async () => {
+    mocks.fetchPersonalRecords.mockResolvedValue(
+      records([{ author: "Ada", time: "2026-07-14 23:30:00" }], null, {
+        columns: [
+          { key: "time", label: "Time", type: "date", sortable: false, percent: false, exact: false },
+          { key: "author", label: "Author", type: "string", sortable: false, percent: false, exact: false },
+        ],
+      }),
+    );
+
+    open();
+
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("table");
+    expect(within(dialog).getByText("2026-07-14 23:30:00")).toBeInTheDocument();
+  });
+
   it("puts no badge when the answer names no value column", async () => {
     mocks.fetchPersonalRecords.mockResolvedValue(
       records(
