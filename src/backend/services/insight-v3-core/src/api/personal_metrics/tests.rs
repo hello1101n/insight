@@ -1303,6 +1303,29 @@ async fn records_name_no_value_column_when_the_value_reads_no_column() {
 }
 
 #[tokio::test]
+async fn records_name_no_value_column_when_the_settings_name_record_columns() {
+    let harness = Harness::new().await;
+    let settings = PersonalSettings {
+        record_columns: serde_json::from_value(json!([
+            { "key": "lines", "field": "author", "type": "string", "label": "Author" }
+        ]))
+        .unwrap_or_else(|error| panic!("the record columns parse: {error}")),
+        ..lines_settings()
+    };
+    harness
+        .made_personal_with("lines_merged", "Lines merged", &lines_metric(), &settings)
+        .await;
+
+    let answer = harness
+        .records(ADMIN, "lines_merged", records_of(ALICE))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["columns"][0]["key"], json!("lines"));
+    assert_eq!(answer.body.get("value"), None, "{}", answer.body);
+}
+
+#[tokio::test]
 async fn records_refuse_a_cursor_issued_for_another_person() {
     let harness = Harness::new().await;
     harness
