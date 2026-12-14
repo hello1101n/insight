@@ -17,14 +17,14 @@ import { PersonMarks } from "@/components/portal/person-cell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
-import { accountKey } from "@/lib/identities/account-key";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { accountLabel } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
-import { usePersonAccounts } from "@/queries/identity-resolution";
+import { useAccountBinding, usePersonAccounts } from "@/queries/identity-resolution";
 
 type Step =
   | { kind: "idle" }
@@ -52,6 +52,21 @@ export function PersonPanel({
   const name = personName(person) ?? t("identities.person.unnamed");
   const accounts = owned.data?.accounts ?? [];
   const close = () => setStep({ kind: "idle" });
+
+  const stillOwned = (account: AccountRef) =>
+    owned.data === undefined || accounts.some((each) => accountKey(each) === accountKey(account));
+  const fromOther =
+    step.kind === "move" && normalizePersonId(step.from.person_id) !== normalizePersonId(person.person_id);
+  const binding = useAccountBinding(fromOther ? step.account : null);
+  const liveHolder = binding.data?.person_id ? normalizePersonId(binding.data.person_id) : null;
+  const holderChanged =
+    (step.kind === "reassign" && !stillOwned(step.account)) ||
+    (step.kind === "move" &&
+      (fromOther
+        ? binding.data !== undefined && liveHolder !== normalizePersonId(step.from.person_id)
+        : !stillOwned(step.account)));
+  if (holderChanged) close();
+
   const decide = async (chosen: readonly DecidedAccount[], decision: Decision) => {
     close();
     const report = await onDecide(chosen, decision);

@@ -16,10 +16,12 @@ const hooks = vi.hoisted(() => ({
   },
   excludeKeys: [] as string[],
   picked: undefined as unknown as AccountMatch,
+  binding: { data: undefined as { person_id: string | null } | undefined },
 }));
 
 vi.mock("@/queries/identity-resolution", () => ({
   usePersonAccounts: () => hooks.accounts,
+  useAccountBinding: () => hooks.binding,
 }));
 vi.mock("@/components/portal/identities/admin-role-control", () => ({
   AdminRoleControl: ({ personId }: { personId: string }) => <span>admin control {personId}</span>,
@@ -118,8 +120,8 @@ function renderPanel(over: Partial<Parameters<typeof PersonPanel>[0]> = {}) {
     onMerged: vi.fn(),
     ...over,
   };
-  render(<PersonPanel {...props} />);
-  return props;
+  const view = render(<PersonPanel {...props} />);
+  return { ...props, rerender: () => view.rerender(<PersonPanel {...props} />) };
 }
 
 const held = (account: PersonAccountEntry) => ({ ...account, bound_to: ANN.person_id });
@@ -136,6 +138,7 @@ beforeEach(() => {
   hooks.accounts.refetch.mockReset();
   hooks.excludeKeys = [];
   hooks.picked = ZOOM;
+  hooks.binding.data = undefined;
 });
 
 describe("PersonPanel", () => {
@@ -243,6 +246,35 @@ describe("PersonPanel", () => {
       kind: "assign",
       person: ANN,
     });
+  });
+
+  it("closes an account's confirm for good when the account leaves the person while it is open", async () => {
+    const { onDecide, rerender } = renderPanel();
+    await act("github · ann-gh", /^not a person$/i);
+    expect(screen.getByRole("alertdialog", { name: "Mark ann@example.com (github) as not a person?" })).toBeInTheDocument();
+
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: [GL] };
+    rerender();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: [GH, GL] };
+    rerender();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("closes the confirm of an added account when it moves to someone else while it is open", async () => {
+    const { onDecide, rerender } = renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+    hooks.binding.data = { person_id: BOB.person_id };
+    rerender();
+    expect(screen.getByRole("alertdialog", { name: "Assign annlee (zoom) to Ann Lee?" })).toBeInTheDocument();
+
+    hooks.binding.data = { person_id: DAN.person_id };
+    rerender();
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
   });
 
   it("assigns nothing when the confirm is cancelled", async () => {
