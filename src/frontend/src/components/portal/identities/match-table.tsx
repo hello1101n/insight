@@ -362,7 +362,7 @@ function MatchCells({
           aria-haspopup="dialog"
           aria-expanded={opened}
           title={`${label}\n${row.detail}`}
-          className="flex min-w-0 flex-col items-start rounded-sm text-left select-text focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-w-0 flex-col items-start rounded-sm text-left select-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={() => onOpen(row)}
         >
           {/* INVARIANT: the first line is as tall as a badge, so a row with the inactive badge keeps the height of the others. */}
