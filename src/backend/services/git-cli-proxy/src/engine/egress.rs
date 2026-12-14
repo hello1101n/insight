@@ -9,7 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
 
 use crate::engine::runner::HEAVY_OP_TIMEOUT;
-use crate::engine::url::{is_allowlisted, is_pod_local_address, permitted_host};
+use crate::engine::url::{is_allowlisted, is_pod_or_metadata_address, permitted_host};
 
 const SOCKS_VERSION: u8 = 5;
 const NO_AUTHENTICATION: u8 = 0;
@@ -177,7 +177,7 @@ fn judge(host: &str, resolved: Vec<IpAddr>, allowed: &[String]) -> Option<Vec<Ip
     }
     let permitted = permitted_host(host, allowed)
         && !resolved.is_empty()
-        && !resolved.iter().copied().any(is_pod_local_address);
+        && !resolved.iter().copied().any(is_pod_or_metadata_address);
     permitted.then_some(resolved)
 }
 
@@ -372,12 +372,6 @@ mod tests {
                 false,
             ),
             (
-                "public name, metadata answer",
-                "metadata.example",
-                vec![ip("169.254.169.254")],
-                false,
-            ),
-            (
                 "public name, IPv6 link-local answer",
                 "link-local.example",
                 vec![ip("fe80::1")],
@@ -476,6 +470,23 @@ mod tests {
             "self-hosted git servers live on private networks, so a name resolving there \
              must be dialed with an empty allowlist; refused: {refused:?}"
         );
+    }
+
+    #[test]
+    fn a_name_resolving_to_a_cloud_metadata_service_is_never_dialed() {
+        let dialed: Vec<IpAddr> = [
+            "169.254.169.254",
+            "fd00:ec2::254",
+            "fd20:ce::254",
+            "100.100.100.200",
+            "::ffff:100.100.100.200",
+        ]
+        .map(ip)
+        .into_iter()
+        .filter(|&address| judge("metadata.example", vec![address], &[]).is_some())
+        .collect();
+
+        assert!(dialed.is_empty(), "must be refused: {dialed:?}");
     }
 
     #[tokio::test]

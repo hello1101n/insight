@@ -94,10 +94,11 @@ cache:
   caCertPath: ""
   # EXCEPTIONS to the built-in refusal of cluster-internal destinations: a URL
   # host that is a loopback, link-local or private address, has no dot or ends
-  # in a cluster-internal suffix, and a name that resolves to a loopback or
-  # link-local address. A name that resolves into a private network needs no
-  # entry, so self-hosted GitLab there works as github.com does: tenants add
-  # sources without an operator, and this list only ever widens, never narrows.
+  # in a cluster-internal suffix, and a name that resolves to a loopback,
+  # link-local or cloud metadata address. A name that resolves into a private
+  # network needs no entry, so self-hosted GitLab there works as github.com
+  # does: tenants add sources without an operator, and this list only ever
+  # widens, never narrows.
   # An entry is a host name or an IP address. A listed name reaches whatever it
   # resolves to.
   allowedRepoHosts: []

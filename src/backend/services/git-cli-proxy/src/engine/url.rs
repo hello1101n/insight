@@ -165,14 +165,22 @@ fn is_address_ipaddr_cannot_parse(host: &str) -> bool {
         || last_label.starts_with(|c: char| c.is_ascii_digit())
 }
 
+const METADATA_OUTSIDE_LINK_LOCAL: [IpAddr; 3] = [
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+];
+
 // SAFETY: a name may resolve into a private network, where self-hosted git
-// servers live. Loopback and link-local answers reach the pod and the cloud
-// metadata service, which no git origin is.
-pub(crate) fn is_pod_local_address(address: IpAddr) -> bool {
-    match address.to_canonical() {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified() || v4.is_link_local(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
-    }
+// servers live. Loopback, link-local and the cloud metadata services reach the
+// pod or its cloud credentials, which no git origin is.
+pub(crate) fn is_pod_or_metadata_address(address: IpAddr) -> bool {
+    let address = address.to_canonical();
+    METADATA_OUTSIDE_LINK_LOCAL.contains(&address)
+        || match address {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified() || v4.is_link_local(),
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_unicast_link_local(),
+        }
 }
 
 pub(crate) fn is_public_address(address: IpAddr) -> bool {
