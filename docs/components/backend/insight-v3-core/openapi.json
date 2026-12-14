@@ -3560,7 +3560,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Read the rows behind a widget of a dashboard, one ordered page at a time: its detail metric, else the metric it draws",
+        "summary": "Read the rows behind a widget of a dashboard, one ordered page at a time: the rows of all its detail metrics in one list, else the rows of the metric it draws",
         "x-toolkit-visibility": "exposed"
       }
     },

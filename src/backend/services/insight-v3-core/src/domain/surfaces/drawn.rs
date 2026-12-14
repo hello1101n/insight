@@ -9,7 +9,7 @@ use crate::domain::kinds;
 use crate::domain::kinds::dataset::declaration::BUCKET_COLUMN;
 use crate::domain::kinds::metric::answerable::EffectiveClock;
 use crate::domain::kinds::widget::{Role, SeriesNames};
-use crate::domain::metric_run::RowCap;
+use crate::domain::metric_run::{Drilled, RowCap};
 use crate::domain::query::metric::Metric;
 use crate::domain::query::metric_query::{CompiledQuery, Currency, FieldLabel, Unit};
 use crate::domain::query::time_window::Grain;
@@ -60,17 +60,17 @@ struct DrawnReading {
     groups: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reading {
-    Drawn,
-    Drilled,
-}
-
 #[derive(Debug)]
 pub(crate) struct Drawn {
     pub(crate) metric: DefinitionId,
-    pub(crate) roles: Vec<(Role, String)>,
     pub(crate) rows: RowCap,
+}
+
+#[derive(Debug)]
+pub(crate) struct DrilledWidget {
+    pub(crate) metrics: Drilled,
+    pub(crate) drawn: DefinitionId,
+    pub(crate) roles: Vec<(Role, String)>,
 }
 
 impl Surfaces<'_> {
@@ -142,8 +142,44 @@ impl Surfaces<'_> {
         &self,
         dashboard: &DefinitionId,
         widget: &DefinitionId,
-        reading: Reading,
     ) -> Result<Drawn, CustomError> {
+        let stored = self.widget_on(dashboard, widget).await?;
+        let metric = metric_id(kinds::widget::drawn_metric(&stored).unwrap_or_default())?;
+
+        let rows = if kinds::widget::draws_trends(&stored) {
+            RowCap::EachPeriod
+        } else {
+            RowCap::Default
+        };
+
+        Ok(Drawn { metric, rows })
+    }
+
+    pub(crate) async fn drilled_metrics(
+        &self,
+        dashboard: &DefinitionId,
+        widget: &DefinitionId,
+    ) -> Result<DrilledWidget, CustomError> {
+        let stored = self.widget_on(dashboard, widget).await?;
+        let drawn = metric_id(kinds::widget::drawn_metric(&stored).unwrap_or_default())?;
+        let details = kinds::widget::detail_metrics(&stored)
+            .iter()
+            .map(|named| metric_id(named))
+            .collect::<Result<_, _>>()?;
+        let metrics = Drilled::of(details).unwrap_or_else(|| Drilled::one(drawn.clone()));
+
+        Ok(DrilledWidget {
+            metrics,
+            drawn,
+            roles: kinds::widget::roles(&stored),
+        })
+    }
+
+    async fn widget_on(
+        &self,
+        dashboard: &DefinitionId,
+        widget: &DefinitionId,
+    ) -> Result<Value, CustomError> {
         let body = self.dashboard_body(dashboard).await?;
         let missing = || not_found(DefinitionKind::Widget, widget);
         if !kinds::dashboard::drawn(&body)
@@ -153,36 +189,11 @@ impl Surfaces<'_> {
             return Err(missing());
         }
 
-        let stored = self
-            .definitions
+        self.definitions
             .get(DefinitionKind::Widget, widget)
             .await
             .map_err(CustomError::Store)?
-            .ok_or_else(missing)?;
-        let named = match reading {
-            Reading::Drawn => kinds::widget::drawn_metric(&stored).map(str::to_owned),
-            Reading::Drilled => kinds::widget::drilled_metrics(&stored).into_iter().next(),
-        };
-
-        let metric = named
-            .as_deref()
-            .and_then(|named| DefinitionId::parse(named).ok())
-            .ok_or_else(|| CustomError::NotFound {
-                kind: DefinitionKind::Metric,
-                id: named.unwrap_or_default(),
-            })?;
-
-        let rows = if kinds::widget::draws_trends(&stored) {
-            RowCap::EachPeriod
-        } else {
-            RowCap::Default
-        };
-
-        Ok(Drawn {
-            metric,
-            roles: kinds::widget::roles(&stored),
-            rows,
-        })
+            .ok_or_else(missing)
     }
 
     async fn dashboard_body(&self, dashboard: &DefinitionId) -> Result<Value, CustomError> {
@@ -296,4 +307,11 @@ impl Surfaces<'_> {
             groups,
         })
     }
+}
+
+fn metric_id(named: &str) -> Result<DefinitionId, CustomError> {
+    DefinitionId::parse(named).map_err(|_| CustomError::NotFound {
+        kind: DefinitionKind::Metric,
+        id: named.to_owned(),
+    })
 }

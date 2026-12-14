@@ -23,7 +23,7 @@ pub(crate) use chart::SeriesNames;
 use chart::{Chart, Values};
 use description::{MAX_DESCRIPTION_CHARS, WidgetDescription};
 use detail::{Detail, MOST_DETAILS, check_details};
-pub(crate) use detail::{DetailsDiffer, detail_metrics, drilled_metrics};
+pub(crate) use detail::{DetailsDiffer, detail_metrics, drilled_metrics, same_columns};
 use table::TableColumn;
 
 const FEWEST_STAGES: usize = 2;

@@ -218,9 +218,8 @@ pub(super) fn presented(
                         .ok()
                         .and_then(serde_json::Number::from_f64)
                 });
-            if let Some(number) = number {
-                row.insert(column.key.clone(), serde_json::Value::Number(number));
-            }
+            let value = number.map_or(serde_json::Value::Null, serde_json::Value::Number);
+            row.insert(column.key.clone(), value);
         }
     }
 

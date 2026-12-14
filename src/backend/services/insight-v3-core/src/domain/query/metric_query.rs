@@ -690,6 +690,50 @@ impl CompiledQuery {
         }
     }
 
+    pub(crate) fn united(first: Self, rest: Vec<Self>, shown: &[&str], carried: &[&str]) -> Self {
+        if rest.is_empty() {
+            return first;
+        }
+
+        let carried: Vec<String> = carried.iter().map(|key| carried_column(key)).collect();
+        let projection = shown
+            .iter()
+            .map(|name| format!("toString(`{name}`) AS `{name}`"))
+            .chain(carried.iter().map(|name| format!("`{name}`")))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let select = |sql: &str| format!("SELECT {projection} FROM ({sql})");
+
+        let mut selects = vec![select(&first.sql)];
+        let mut binds = first.binds;
+        for part in rest {
+            selects.push(select(&part.sql));
+            binds.extend(part.binds);
+        }
+
+        Self {
+            sql: selects.join(" UNION ALL "),
+            binds,
+            identity: RowIdentity::Numbered { carried },
+            ..first
+        }
+    }
+
+    pub(crate) fn shapes(&self, kinds: &[(String, ColumnKind)]) -> Vec<ColumnShape> {
+        kinds
+            .iter()
+            .map(|(name, kind)| ColumnShape {
+                name: name.clone(),
+                kind: *kind,
+                percent: self.percents.contains(name),
+                exact: self.exacts.contains(name),
+                unit: self.units.get(name).copied(),
+                currency: self.currencies.get(name).cloned(),
+            })
+            .collect()
+    }
+
     pub(crate) fn pinned(self, grain: Option<Grain>) -> Self {
         Self { grain, ..self }
     }

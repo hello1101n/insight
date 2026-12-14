@@ -276,6 +276,27 @@ fn a_whole_number_above_i64_keeps_every_digit_when_presented() {
 }
 
 #[test]
+fn a_number_whose_text_is_not_finite_is_presented_as_null() {
+    for (text, expected) in [
+        ("inf", serde_json::Value::Null),
+        ("-inf", serde_json::Value::Null),
+        ("nan", serde_json::Value::Null),
+        ("1.5", json!(1.5)),
+    ] {
+        let row = json!({ "day": "2026-09-01", "total": text });
+        let row = row.as_object().cloned().unwrap_or_default();
+
+        let shown = presented(row, &columns(), &RowIdentity::Unkeyed);
+
+        assert_eq!(
+            shown.get("total"),
+            Some(&expected),
+            "should present {text:?}"
+        );
+    }
+}
+
+#[test]
 fn the_names_the_wrapper_writes_are_kept_from_a_metrics_columns() {
     for (name, reserved) in [
         ("__drilldown_flag", true),
@@ -835,7 +856,7 @@ impl PersonalPage {
             .and_then(|range| range.resolve(now))
             .unwrap_or_else(|error| panic!("the window resolves: {error}"));
 
-        let relation = records::relation_of(links, query);
+        let relation = links.relation_read_by(query);
         let keys = relation
             .map(RecordRelation::record_keys)
             .unwrap_or_default();
@@ -1167,14 +1188,11 @@ fn personal_records_over_a_source_with_no_relation_read_as_before() {
         "group_by": ["author"]
     }))
     .unwrap_or_else(|error| panic!("valid metric: {error}"));
-    assert_eq!(records::relation_of(&links, &over_a_dataset), None);
+    assert_eq!(links.relation_read_by(&over_a_dataset), None);
 
     let unconfigured = RecordLinks::default();
     assert_eq!(
-        records::relation_of(
-            &unconfigured,
-            &counted_by_person("insight.task_issue_state")
-        ),
+        unconfigured.relation_read_by(&counted_by_person("insight.task_issue_state")),
         None
     );
 }
