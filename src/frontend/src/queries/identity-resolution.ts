@@ -30,10 +30,14 @@ import {
   type CorrectionResponse,
   type PersonAccountEntry,
   type PersonSearchResponse,
+  type PersonSummary,
+  type WireAccountRef,
+  type WireBinding,
 } from "@/api/identity-client";
-import type { AccountRef } from "@/lib/identities/account-key";
-import { dropDecided } from "@/lib/identities/outcomes";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
+import { type AccountSettlement, dropDecided, settleAccounts } from "@/lib/identities/outcomes";
 import { normalizeSources } from "@/lib/identities/sources";
+import { normalizePersonId } from "@/lib/metrics/entity";
 import { useAuth } from "@/auth/use-auth";
 import { sessionAuthorizationScope } from "@/auth/session-scope";
 
@@ -106,13 +110,16 @@ const PEOPLE_SEARCH_KEY = ["identity", "people", "search"] as const;
 
 type Verb<TArgs> = UseMutationResult<CorrectionResponse, unknown, TArgs>;
 
+type Settle<TArgs> = (args: TArgs) => ReadonlyMap<string, AccountSettlement>;
+
 function useCorrection<TArgs>(
   run: (args: TArgs) => Promise<CorrectionResponse>,
+  settle?: Settle<TArgs>,
 ): Verb<TArgs> {
   const client = useQueryClient();
   return useMutation({
     mutationFn: run,
-    onSuccess: (result) => {
+    onSuccess: (result, args) => {
       client.setQueriesData<AttentionResponse>(
         { queryKey: [...RESOLUTION_KEY, "attention"] },
         (previous) =>
@@ -120,6 +127,22 @@ function useCorrection<TArgs>(
             ? { ...previous, items: dropDecided(previous.items, result.items) }
             : previous,
       );
+      if (settle) {
+        const settlements = settle(args);
+        client.setQueriesData<InfiniteData<AccountSearchResponse>>(
+          { queryKey: [...RESOLUTION_KEY, "account-search"] },
+          (previous) =>
+            previous
+              ? {
+                  ...previous,
+                  pages: previous.pages.map((page) => ({
+                    ...page,
+                    items: settleAccounts(page.items, result.items, settlements),
+                  })),
+                }
+              : previous,
+        );
+      }
       void client.invalidateQueries({ queryKey: RESOLUTION_KEY });
       void client.invalidateQueries({ queryKey: PERSON_SEARCH_KEY });
       void client.invalidateQueries({ queryKey: PEOPLE_SEARCH_KEY });
@@ -127,10 +150,34 @@ function useCorrection<TArgs>(
   });
 }
 
-export const useBindAccounts = () => useCorrection(bindAccounts);
+interface BindArgs {
+  bindings: WireBinding[];
+  // INVARIANT: bindAccounts sends only the bindings, so the people stay on the client for the cache.
+  people?: readonly PersonSummary[];
+}
+
+function wireKey(account: WireAccountRef): string {
+  return accountKey({ source: account.source, source_id: account.source_id, account_id: account.id });
+}
+
+function boundTo({ bindings, people = [] }: BindArgs): Map<string, AccountSettlement> {
+  const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
+  return new Map(
+    bindings.map(({ account, person_id }) => [
+      wireKey(account),
+      { kind: "person", person: known.get(normalizePersonId(person_id)) ?? { person_id } },
+    ]),
+  );
+}
+
+function excluded({ account }: { account: WireAccountRef }): Map<string, AccountSettlement> {
+  return new Map([[wireKey(account), { kind: "excluded" }]]);
+}
+
+export const useBindAccounts = () => useCorrection<BindArgs>(bindAccounts, boundTo);
 export const useMergePersons = () => useCorrection(mergePersons);
 export const useDetachAccount = () => useCorrection(detachAccount);
-export const useExcludeAccount = () => useCorrection(excludeAccount);
+export const useExcludeAccount = () => useCorrection(excludeAccount, excluded);
 
 const PAGE_SIZE = 50;
 

@@ -100,9 +100,9 @@ describe("the review table", () => {
     expect(workbench.bind).not.toHaveBeenCalled();
     await userEvent.click(action("bo@example.com"));
 
-    expect(workbench.bind).toHaveBeenCalledWith({
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [{ account: expect.objectContaining({ id: "bo" }), person_id: DAN.person_id }],
-    });
+    }));
   });
 
   it("opens the row's picker from the assign button while the row has no person", async () => {
@@ -135,9 +135,9 @@ describe("the review table", () => {
 
     await userEvent.click(action("cy@example.com"));
 
-    expect(workbench.bind).toHaveBeenCalledWith({
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [{ account: expect.objectContaining({ id: "cy" }), person_id: DAN.person_id }],
-    });
+    }));
   });
 
   it("assigns every account of a row to its person in one click", async () => {
@@ -146,12 +146,12 @@ describe("the review table", () => {
     await userEvent.click(action("ann@example.com"));
 
     expect(workbench.bind).toHaveBeenCalledOnce();
-    expect(workbench.bind).toHaveBeenCalledWith({
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [
         { account: expect.objectContaining({ id: "ann-gh" }), person_id: CAROL.person_id },
         { account: expect.objectContaining({ id: "ann-gl" }), person_id: CAROL.person_id },
       ],
-    });
+    }));
     await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Select ann@example.com" })).not.toBeInTheDocument());
   });
 
@@ -240,13 +240,13 @@ describe("ticked rows", () => {
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
     expect(workbench.bind).toHaveBeenCalledOnce();
-    expect(workbench.bind).toHaveBeenCalledWith({
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [
         { account: expect.objectContaining({ id: "cy" }), person_id: DAN.person_id },
         { account: expect.objectContaining({ id: "ann-gh" }), person_id: CAROL.person_id },
         { account: expect.objectContaining({ id: "ann-gl" }), person_id: CAROL.person_id },
       ],
-    });
+    }));
     await waitFor(() => expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument());
   });
 
@@ -405,8 +405,8 @@ describe("the row drawer", () => {
     await userEvent.click(within(drawer()).getByRole("button", { name: "Pick Eve Park" }));
     await userEvent.click(within(drawer()).getByRole("button", { name: "Assign" }));
 
-    expect(workbench.bind).toHaveBeenCalledWith({
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [{ account: expect.objectContaining({ id: "bot-1" }), person_id: EVE.person_id }],
-    });
+    }));
   });
 });

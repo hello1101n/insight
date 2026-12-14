@@ -67,6 +67,7 @@ describe("useDecide", () => {
 
     expect(verbs.bind.mutateAsync).toHaveBeenCalledTimes(1);
     expect(verbs.bind.mutateAsync.mock.calls[0]?.[0].bindings).toHaveLength(3);
+    expect(verbs.bind.mutateAsync.mock.calls[0]?.[0].people).toEqual([CAROL]);
     expect(report?.failure).toBeNull();
     expect(report?.outcome.applied).toBe(3);
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
@@ -151,6 +152,7 @@ describe("useDecide", () => {
 
     expect(verbs.bind.mutateAsync).toHaveBeenCalledWith({
       bindings: [{ account: { source: "github", source_id: SOURCE_ID, id: "a1" }, person_id: CAROL.person_id }],
+      people: [],
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "1 account kept with its person",
@@ -173,6 +175,7 @@ describe("useDecide", () => {
         { account: { source: "github", source_id: SOURCE_ID, id: "a1" }, person_id: CAROL.person_id },
         { account: { source: "github", source_id: SOURCE_ID, id: "a2" }, person_id: DAN.person_id },
       ],
+      people: [CAROL, DAN],
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "2 accounts assigned to the people in their rows",

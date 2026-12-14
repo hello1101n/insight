@@ -23,6 +23,7 @@ import {
   useAccountList,
   useAccountSources,
   useBindAccounts,
+  useExcludeAccount,
   usePersonList,
 } from "./identity-resolution";
 
@@ -152,6 +153,72 @@ describe("useBindAccounts cache behavior", () => {
     expect(keys).toContainEqual(["identity", "resolution"]);
     expect(keys).toContainEqual(["identity", "persons", "search"]);
     expect(keys).toContainEqual(["identity", "people", "search"]);
+  });
+});
+
+describe("the loaded account search after a decision", () => {
+  const SEARCH_KEY = ["identity", "resolution", "account-search", "tenant-a", "browse", "", []];
+  const WIRE = { source: REF.source, source_id: REF.source_id, id: REF.account_id };
+  const BOB = { person_id: "01900000-0000-7000-8000-0000000000b0", display_name: "Bob Park" };
+  const CAROL = { person_id: "01900000-0000-7000-8000-0000000000c0", display_name: "Carol Chen" };
+  const excludeAccount = vi.mocked(identityClient.excludeAccount);
+
+  function found(account_id: string, over: Partial<identityClient.AccountMatch> = {}) {
+    return { ...REF, account_id, person: null, bound_by_operator: false, ...over };
+  }
+
+  function loaded(queryClient: QueryClient, first: identityClient.AccountMatch) {
+    queryClient.setQueryData(SEARCH_KEY, {
+      pages: [{ items: [first], next_cursor: "next" }, { items: [found("a2")] }],
+      pageParams: [undefined, "next"],
+    });
+  }
+
+  function shown(queryClient: QueryClient) {
+    const cached = queryClient.getQueryData<{ pages: identityClient.AccountSearchResponse[] }>(SEARCH_KEY);
+    return cached?.pages.flatMap((page) => page.items) ?? [];
+  }
+
+  it.each<[string, identityClient.AccountMatch, identityClient.PersonSummary[], string]>([
+    ["the assigned person", found(REF.account_id, { address_holder: BOB }), [CAROL], "Carol Chen"],
+    ["the person who has the account, when kept", found(REF.account_id, { person: BOB }), [], "Bob Park"],
+  ])("shows %s on the decided account at once", async (_case, first, people, name) => {
+    const { queryClient, wrapper } = harness();
+    loaded(queryClient, first);
+    bindAccounts.mockResolvedValueOnce(outcome("applied"));
+    const target = people[0] ?? first.person;
+
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
+    result.current.mutate({ bindings: [{ account: WIRE, person_id: target?.person_id ?? "" }], people });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [decided, other] = shown(queryClient);
+    expect(decided?.person?.display_name).toBe(name);
+    expect(other).toEqual(found("a2"));
+  });
+
+  it("shows an account marked as not a person with no person at once", async () => {
+    const { queryClient, wrapper } = harness();
+    loaded(queryClient, found(REF.account_id, { person: BOB }));
+    excludeAccount.mockResolvedValueOnce(outcome("applied"));
+
+    const { result } = renderHook(() => useExcludeAccount(), { wrapper });
+    result.current.mutate({ account: WIRE });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(shown(queryClient)[0]).toMatchObject({ person: null, excluded: true });
+  });
+
+  it("leaves a refused account as it was", async () => {
+    const { queryClient, wrapper } = harness();
+    loaded(queryClient, found(REF.account_id, { person: BOB }));
+    bindAccounts.mockResolvedValueOnce(outcome("refused"));
+
+    const { result } = renderHook(() => useBindAccounts(), { wrapper });
+    result.current.mutate({ bindings: [{ account: WIRE, person_id: CAROL.person_id }], people: [CAROL] });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(shown(queryClient)[0]?.person).toEqual(BOB);
   });
 });
 
