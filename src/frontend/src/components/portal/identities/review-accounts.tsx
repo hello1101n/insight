@@ -38,13 +38,15 @@ export function ReviewAccounts({
       <ul className="flex flex-col gap-2">
         {accounts.map((account) => {
           const key = accountKey(account);
+          const checked = !unchecked.has(key);
           return (
             <AccountLine
               key={key}
               account={account}
               people={people}
-              tickable={accounts.length > 1}
-              checked={!unchecked.has(key)}
+              // SAFETY: an untick outlives a refetch that leaves the account alone, so its checkbox stays to show and undo it.
+              tickable={accounts.length > 1 || !checked}
+              checked={checked}
               onToggle={() => onToggle(key)}
             />
           );

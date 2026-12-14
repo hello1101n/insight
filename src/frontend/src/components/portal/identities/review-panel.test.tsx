@@ -152,15 +152,24 @@ describe("ReviewPanel", () => {
     }
   });
 
-  it("decides the one account left after a refetch, even when the admin unticked it before", async () => {
+  it("never decides an account the admin unticked, even when a refetch leaves it alone in the row", async () => {
     const onDecide = vi.fn().mockResolvedValue(CLEAN);
     const view = render(<ReviewPanel row={rowOf(TWO_ACCOUNTS)} running={false} onDecide={onDecide} />);
-    await userEvent.click(screen.getAllByRole("checkbox", { name: /^include/i })[0]!);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Include github · dev-1 in the decision" }));
 
     view.rerender(<ReviewPanel row={rowOf([TWO_ACCOUNTS[0]!])} running={false} onDecide={onDecide} />);
 
-    expect(screen.queryByText("Select at least one account to decide.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^not a person/i })).toBeEnabled();
+    const box = screen.getByRole("checkbox", { name: "Include github · dev-1 in the decision" });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText("Select at least one account to decide.")).toBeInTheDocument();
+    for (const name of [/^assign/i, /^not a person/i]) {
+      for (const button of screen.getAllByRole("button", { name })) expect(button).toBeDisabled();
+    }
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(box);
+    await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    expect(onDecide).toHaveBeenCalledWith([TWO_ACCOUNTS[0]], { kind: "assign", person: BOB });
   });
 
   it("offers to confirm the person who already has every account, by the verb of the row", () => {
