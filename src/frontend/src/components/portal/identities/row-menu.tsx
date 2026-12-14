@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import type { MoveDecision } from "@/components/portal/identities/move-confirm";
-import { SeparateLabel } from "@/components/portal/identities/panel-parts";
 import {
   Button,
   DropdownMenu,
@@ -48,7 +47,7 @@ function DecisionItems({
       ) : null}
       {separate ? (
         <DropdownMenuItem disabled={running} {...singlePress(() => onDecide({ kind: "separate" }))}>
-          <SeparateLabel />
+          {t("identities.review.separate")}
         </DropdownMenuItem>
       ) : null}
     </>

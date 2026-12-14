@@ -57,18 +57,6 @@ export function SeparateButton({
   );
 }
 
-export function SeparateLabel() {
-  const { t } = useTranslation();
-  return (
-    <span className="flex flex-col">
-      <span>{t("identities.review.separate")}</span>
-      <span className="text-xs text-muted-foreground">
-        {t("identities.review.separate_description")}
-      </span>
-    </span>
-  );
-}
-
 export function PersonPickDialog({
   title,
   excludeIds,

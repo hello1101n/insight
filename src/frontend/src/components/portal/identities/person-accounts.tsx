@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonAccountEntry } from "@/api/identity-client";
 import type { MoveDecision } from "@/components/portal/identities/move-confirm";
-import { SeparateLabel } from "@/components/portal/identities/panel-parts";
 import { rowActionProps } from "@/components/portal/identities/row-action";
 import {
   Badge,
@@ -108,7 +107,7 @@ function AccountLine({
           </DropdownMenuItem>
           {separable ? (
             <DropdownMenuItem {...singlePress(() => onDecide({ kind: "separate" }))}>
-              <SeparateLabel />
+              {t("identities.review.separate")}
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuContent>

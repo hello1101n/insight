@@ -412,7 +412,7 @@ describe("the review table", () => {
       "Open details",
       "Not a person",
       "Merge the suggested people",
-      "Make a separate personCreates a new person for this account.",
+      "Make a separate person",
     ]);
     const [openDetails, notAPerson] = menu.getAllByRole("menuitem");
     const separator = menu.getByRole("separator");
