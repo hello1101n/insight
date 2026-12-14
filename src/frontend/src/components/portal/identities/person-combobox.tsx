@@ -158,6 +158,8 @@ export function PersonCombobox({
   // INVARIANT: every option answers the typed text, so no highlight and no Enter can pick from an older search.
   const offered = answersPreviousTerm ? [] : groups;
   const scroller = useRef<HTMLDivElement>(null);
+  const [shownListHeight, setShownListHeight] = useState<number>();
+  const holdsListHeight = answersPreviousTerm && shownListHeight !== undefined;
   const marker = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
     isFetchingNextPage: list.isFetchingNextPage,
@@ -184,9 +186,11 @@ export function PersonCombobox({
   const options = (
     <>
       {/* WORKAROUND: the kit pads the empty part even while it hides its text, which leaves a gap above a full list. */}
-      {offered.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
+      {offered.length === 0 && empty ? (
+        <ComboboxEmpty style={holdsListHeight ? { minHeight: shownListHeight } : undefined}>{empty}</ComboboxEmpty>
+      ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the list. */}
-      <ComboboxList ref={scroller}>
+      <ComboboxList ref={scroller} hidden={holdsListHeight}>
         {offered.map((group, index) => {
           const label = GROUP_LABEL[group.value];
           return (
@@ -222,7 +226,11 @@ export function PersonCombobox({
       onValueChange={(person) => {
         if (person) onPick(person);
       }}
-      onInputValueChange={setTyped}
+      onInputValueChange={(text) => {
+        // INVARIANT: the list is measured before the new text renders, while it still shows the results the admin sees.
+        if (!answersPreviousTerm) setShownListHeight(offered.length > 0 ? scroller.current?.offsetHeight : undefined);
+        setTyped(text);
+      }}
       inline={shown.inline}
       open={open}
       onOpenChange={shown.inline ? undefined : shown.onOpenChange}

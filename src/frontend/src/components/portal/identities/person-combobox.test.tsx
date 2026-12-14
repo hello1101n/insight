@@ -138,7 +138,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
+
+const LIST_HEIGHT_PX = 320;
+// WORKAROUND: jsdom has no layout, so the list reports a fixed height and the tests read the height that the picker sets.
+const giveTheListAHeight = () =>
+  vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "listbox" ? LIST_HEIGHT_PX : 0;
+    });
 
 const typeAndAnswer = async (keys: string, term: string, rows?: readonly PersonSummary[] | "failed") => {
   await user().keyboard(keys);
@@ -301,6 +311,38 @@ describe.each(Object.entries(MODES))("the %s person picker", (_mode, { start, st
     answer("caro");
     await user().click(screen.getByRole("option", { name: /^Caroline Fox/ }));
     expect(picked.mock.calls).toEqual([[CAROLINE]]);
+  });
+
+  it("keeps the list area as tall as the shown results while a refined search loads, then takes the new results", async () => {
+    giveTheListAHeight();
+    await start();
+    await typeAndAnswer("car", "car");
+    const holdsTheResultsHeight = () => {
+      expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+      expect(screen.getByRole("status")).toHaveStyle({ minHeight: `${LIST_HEIGHT_PX}px` });
+      expect(screen.queryByRole("listbox")).toBeNull();
+    };
+
+    await user().keyboard("o");
+    holdsTheResultsHeight();
+    letTheDebounceEnd();
+    holdsTheResultsHeight();
+
+    answer("caro");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("gives the list area its natural height while a search loads after no results", async () => {
+    giveTheListAHeight();
+    await start();
+    await typeAndAnswer("zz", "zz");
+
+    await user().keyboard("z");
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(screen.getByRole("status").style.minHeight).toBe("");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 
   it("highlights the first suggestion while no text is typed, and Enter picks it", async () => {
