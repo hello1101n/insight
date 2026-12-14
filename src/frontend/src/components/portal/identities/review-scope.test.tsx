@@ -99,6 +99,22 @@ describe("the review table", () => {
     expect(rowOf(label).getByRole("button", { name })).toHaveTextContent(new RegExp(`^${text}$`));
   });
 
+  it("marks a picked person as not saved until the action, and Escape on the picker drops the pick", async () => {
+    render(<Workbench />);
+    expect(picker("bo@example.com")).not.toHaveAccessibleDescription();
+
+    await userEvent.click(picker("bo@example.com"));
+    await userEvent.click(await screen.findByRole("option", { name: /Dan Ito/ }));
+    expect(picker("bo@example.com")).toHaveAccessibleDescription("Not saved. Press Escape to undo the change.");
+
+    picker("bo@example.com").focus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
+    expect(picker("bo@example.com")).not.toHaveAccessibleDescription();
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
   it("fills the row with a picked person and decides nothing until the action", async () => {
     render(<Workbench />);
 

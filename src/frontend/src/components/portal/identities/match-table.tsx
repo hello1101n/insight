@@ -89,7 +89,7 @@ interface NextPage {
 interface RowHandlers {
   running: boolean;
   deciding: string | null;
-  onPick: (row: MatchRow, person: PersonSummary) => void;
+  onPick: (row: MatchRow, person: PersonSummary | null) => void;
   onDecide: (row: MatchRow, decision: Decision) => void;
   onOpen: (row: MatchRow) => void;
 }
@@ -392,6 +392,7 @@ function MatchCells({
           open={picking}
           onOpenChange={setPicking}
           onPick={(person) => onPick(row, person)}
+          onRevert={row.staged ? () => onPick(row, null) : undefined}
           triggerProps={rowPickerProps(row.key)}
         />
         {inlineAction ? actionParts : null}

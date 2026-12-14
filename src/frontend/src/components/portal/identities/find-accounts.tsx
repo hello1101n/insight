@@ -10,7 +10,7 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
 import { accountMatchRow } from "@/lib/identities/find-rows";
-import type { MatchRow } from "@/lib/identities/match-rows";
+import { type MatchRow, withPick } from "@/lib/identities/match-rows";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
 type Picks = ReadonlyMap<string, PersonSummary>;
@@ -75,11 +75,7 @@ export function FindAccounts({
       focusAfter.current = null;
       return;
     }
-    setPicks((current) => {
-      const next = new Map(current);
-      next.delete(row.key);
-      return next;
-    });
+    setPicks((current) => withPick(current, row.key, null));
   };
 
   if (list.isError) {
@@ -116,7 +112,7 @@ export function FindAccounts({
           loading: list.isFetchingNextPage,
           load: () => void list.fetchNextPage(),
         }}
-        onPick={(row, person) => setPicks((current) => new Map(current).set(row.key, person))}
+        onPick={(row, person) => setPicks((current) => withPick(current, row.key, person))}
         onDecide={(row, decision) => void decideRow(row, decision)}
         onOpen={(row) => onOpen(row.key)}
       />

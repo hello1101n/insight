@@ -26,7 +26,7 @@ import {
   Skeleton,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { accountSetKey, matchRow, type MatchRow } from "@/lib/identities/match-rows";
+import { accountSetKey, matchRow, type MatchRow, withPick } from "@/lib/identities/match-rows";
 import type { ReviewRow } from "@/lib/identities/review-rows";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
@@ -88,9 +88,7 @@ export function ReviewScope(props: ScopeProps) {
         data={queue.data}
         drawer={drawer}
         picks={picks}
-        onPick={(row, person) =>
-          setPicks((current) => new Map(current).set(accountSetKey(row), person))
-        }
+        onPick={(row, person) => setPicks((current) => withPick(current, accountSetKey(row), person))}
       />
     );
   }
@@ -130,7 +128,7 @@ function Workspace({
   data: AttentionResponse;
   drawer: RowDrawer;
   picks: Picks;
-  onPick: (row: MatchRow, person: PersonSummary) => void;
+  onPick: (row: MatchRow, person: PersonSummary | null) => void;
 }) {
   const { t } = useTranslation();
   const decision = useDecide();

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -23,6 +23,7 @@ import { samePerson, type SuggestedMatch } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { searchListState } from "@/lib/identities/search-list";
 import { getInitials } from "@/lib/insight/get-initials";
+import { cn } from "@/lib/utils";
 import {
   listsAnyone,
   MAX_SEARCH_CHARS,
@@ -79,6 +80,7 @@ export function PersonCombobox({
   open,
   onOpenChange,
   onPick,
+  onRevert,
   triggerProps,
 }: {
   suggested: readonly SuggestedMatch[];
@@ -89,9 +91,11 @@ export function PersonCombobox({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
+  onRevert?: () => void;
   triggerProps?: Record<string, string>;
 }) {
   const { t } = useTranslation();
+  const stagedNote = useId();
   const [typed, setTyped] = useState("");
   const debounced = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
   const term = open ? debounced : "";
@@ -148,11 +152,23 @@ export function PersonCombobox({
     >
       <ComboboxTrigger
         variant="select"
-        className="w-full"
+        className={cn("w-full", onRevert && "border-primary")}
         aria-label={label}
+        aria-describedby={onRevert ? stagedNote : undefined}
+        onKeyDown={(event) => {
+          if (!onRevert || open || event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          onRevert();
+        }}
         {...triggerProps}
       >
         {value ? <PersonInline person={value} /> : placeholder}
+        {onRevert ? (
+          <span id={stagedNote} hidden>
+            {t("identities.table.staged")}
+          </span>
+        ) : null}
       </ComboboxTrigger>
       <ComboboxContent className="min-w-80 md:min-w-96">
         <ComboboxInput

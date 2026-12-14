@@ -489,6 +489,21 @@ describe("FindScope", () => {
     expect(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" })).toBeInTheDocument();
   });
 
+  it("marks a staged pick as not saved, and Escape on the picker puts the saved person back", async () => {
+    renderScope();
+    await userEvent.click(picker("ann@example.com"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
+    await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
+    expect(picker("ann@example.com")).toHaveAccessibleDescription("Not saved. Press Escape to undo the change.");
+
+    picker("ann@example.com").focus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(picker("ann@example.com")).not.toHaveTextContent("Far Away");
+    expect(picker("ann@example.com")).not.toHaveAccessibleDescription();
+    expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign ann@example.com" })).not.toBeInTheDocument();
+  });
+
   it("keeps three columns in every account row and puts a staged Assign in the person cell", async () => {
     renderScope();
     const accounts = table();

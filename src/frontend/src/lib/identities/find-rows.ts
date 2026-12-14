@@ -4,6 +4,7 @@ import type { AccountMatch, PersonSummary } from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
 import type { DecidedAccount } from "@/lib/identities/decision";
 import {
+  isStaged,
   type MatchRow,
   type RowAction,
   type SuggestedMatch,
@@ -39,7 +40,8 @@ export function accountMatchRow(
 ): MatchRow {
   const current = account.person ?? null;
   const offered = !current && !account.excluded ? (account.address_holder ?? null) : null;
-  const filled = pick ?? current ?? offered;
+  const saved = current ?? offered;
+  const filled = pick ?? saved;
   const decided = decidedAccount(account);
 
   return {
@@ -50,6 +52,7 @@ export function accountMatchRow(
     accounts: [decided],
     suggested: suggestions(account),
     filled,
+    staged: isStaged(pick, saved),
     placeholder: t(
       account.excluded ? "identities.accounts.not_a_person" : "identities.table.choose_person",
     ),

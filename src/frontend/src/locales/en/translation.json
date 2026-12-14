@@ -708,6 +708,7 @@
       "loading": "Loading the accounts…",
       "select_all": "Select every row shown",
       "person_for": "Person for {{label}}",
+      "staged": "Not saved. Press Escape to undo the change.",
       "choose_person": "Choose a person",
       "either": "{{first}} or {{second}}",
       "either_more": "{{first}} or {{second}} +{{count}}",

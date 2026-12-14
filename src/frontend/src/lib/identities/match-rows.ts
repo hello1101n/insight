@@ -39,9 +39,25 @@ export interface MatchRow {
   accounts: readonly DecidedAccount[];
   suggested: SuggestedMatch[];
   filled: PersonSummary | null;
+  staged: boolean;
   placeholder: string;
   action: RowAction | null;
   offers: RowOffers;
+}
+
+export function isStaged(pick: PersonSummary | undefined, shown: PersonSummary | null): boolean {
+  return pick !== undefined && !(shown && samePerson(pick, shown));
+}
+
+export function withPick(
+  picks: ReadonlyMap<string, PersonSummary>,
+  key: string,
+  person: PersonSummary | null,
+): ReadonlyMap<string, PersonSummary> {
+  const next = new Map(picks);
+  if (person) next.set(key, person);
+  else next.delete(key);
+  return next;
 }
 
 export function accountSetKey(row: { key: string; accounts: readonly AccountRef[] }): string {
@@ -192,6 +208,7 @@ export function matchRow(
     accounts: row.accounts,
     suggested,
     filled,
+    staged: isStaged(pick, named),
     placeholder: placeholder(suggested, t),
     action: rowAction(row, filled),
     offers: {
