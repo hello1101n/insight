@@ -21,6 +21,7 @@ import {
   bulkMove,
   heldToday,
   holderId,
+  holdersChanged,
   type MatchRow,
   type Move,
 } from "@/lib/identities/match-rows";
@@ -30,10 +31,10 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 
 type Step =
   | { kind: "closed" }
-  | { kind: "confirm_each" }
   | { kind: "pick" }
-  | { kind: "assign"; person: PersonSummary }
-  | { kind: "not_a_person" };
+  | { kind: "confirm_each"; opened: readonly DecidedAccount[] }
+  | { kind: "assign"; person: PersonSummary; opened: readonly DecidedAccount[] }
+  | { kind: "not_a_person"; opened: readonly DecidedAccount[] };
 
 function peopleById(rows: readonly MatchRow[]): Map<string, PersonSummary> {
   return new Map(
@@ -115,6 +116,8 @@ export function SelectionBar({
     setStep({ kind: "closed" });
     setFailure(null);
   };
+  // SAFETY: a confirm names who holds each account, so it closes when a holder changes before the admin confirms.
+  if ("opened" in step && !running && failure === null && holdersChanged(step.opened, accounts)) close();
   const decide = async (chosen: readonly DecidedAccount[], decision: Decision) => {
     const report = await onDecide(chosen, decision);
     if (report === null) return;
@@ -161,7 +164,7 @@ export function SelectionBar({
           type="button"
           size="sm"
           disabled={running}
-          onClick={() => setStep({ kind: "confirm_each" })}
+          onClick={() => setStep({ kind: "confirm_each", opened: accounts })}
         >
           {each.rows < rows.length
             ? t("identities.selection.confirm_some", { count: each.rows, total: rows.length })
@@ -183,7 +186,7 @@ export function SelectionBar({
         size="sm"
         variant="secondary"
         disabled={running}
-        onClick={() => setStep({ kind: "not_a_person" })}
+        onClick={() => setStep({ kind: "not_a_person", opened: accounts })}
       >
         {t("identities.selection.not_a_person")}
       </Button>
@@ -224,7 +227,7 @@ export function SelectionBar({
         <PersonPickDialog
           title={t("identities.selection.pick_title", { count })}
           suggested={[...people.values()]}
-          onPick={(person) => setStep({ kind: "assign", person })}
+          onPick={(person) => setStep({ kind: "assign", person, opened: accounts })}
           onClose={close}
         />
       ) : null}

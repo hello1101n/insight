@@ -298,6 +298,23 @@ describe("SelectionBar", () => {
     ]);
   });
 
+  it.each(["Confirm 1", "Not a person", "Assign to…"])("closes the %s confirm when a holder changes before the admin confirms", async (opener) => {
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    const picks = new Map([[BOT_ROW?.key ?? "", DAN]]);
+    const bar = (items: AttentionItem[]) => (
+      <SelectionBar rows={rows(picks, items)} running={false} onDecide={onDecide} onClear={vi.fn()} />
+    );
+    const { rerender } = render(bar([BOT]));
+
+    await userEvent.click(screen.getByRole("button", { name: opener }));
+    if (opener === "Assign to…") await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    rerender(bar([EVES_BOT]));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
   it("keeps the dialog open with the reason when the decision stops", async () => {
     const onDecide = vi.fn().mockResolvedValue({
       outcome: { applied: 0, already_decided: 0, items: [] },
