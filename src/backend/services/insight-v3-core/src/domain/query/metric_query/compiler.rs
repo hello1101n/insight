@@ -896,7 +896,14 @@ impl MetricQuery {
         match settings.listed_columns() {
             None => self.own_records(personal, keys, time.as_deref(), over, &mut selection)?,
             Some(listed) => {
-                listed_records(listed, keys, time.as_deref(), over, &mut selection)?;
+                listed_records(
+                    listed,
+                    keys,
+                    time.as_deref(),
+                    over,
+                    self.fields.len(),
+                    &mut selection,
+                )?;
             }
         }
         let RecordSelection {
@@ -1040,7 +1047,16 @@ impl MetricQuery {
             Some(listed) => {
                 kinds.extend(named(listed_name(keys)));
                 for record in listed {
-                    let kind = super::read_kind(&Field::from(record), declaration);
+                    let field = Field::from(record);
+                    let output = super::Output {
+                        field: &field,
+                        declaration,
+                    };
+                    let kind = if output.carries_a_person() {
+                        ColumnKind::Text
+                    } else {
+                        super::read_kind(&field, declaration)
+                    };
                     kinds.push((record.key.clone(), kind));
                 }
                 kinds.extend(time);
@@ -1358,23 +1374,48 @@ fn listed_records(
     keys: &RecordKeys,
     time: Option<&str>,
     over: Option<Over<'_>>,
+    first_alias: usize,
     selection: &mut RecordSelection,
 ) -> Result<(), MetricQueryError> {
+    let qualifier = Some(FACT_ALIAS);
     if let Some(named) = listed_name(keys) {
         selection.named(named);
     }
 
-    for record in listed {
+    for (position, record) in listed.iter().enumerate() {
         let field = Field::from(record);
         check_name(&field.as_name)?;
 
-        let read = field.read(over, Some(FACT_ALIAS), &mut selection.binds)?;
+        let (expression, read_type) = match handle_of(&field, over) {
+            Some(handle) => {
+                if !selection.handles.contains(&handle) {
+                    selection.handles.push(handle);
+                }
+                let alias = join_person(
+                    &field,
+                    first_alias + position,
+                    handle,
+                    over,
+                    qualifier,
+                    &mut selection.joins,
+                )?;
+
+                (
+                    shown_person(&field, &alias, over, qualifier)?,
+                    FieldType::String,
+                )
+            }
+            None => (
+                field.read(over, qualifier, &mut selection.binds)?,
+                field.read_type(over),
+            ),
+        };
         selection
             .parts
-            .push(format!("{read} AS `{}`", field.as_name));
+            .push(format!("{expression} AS `{}`", field.as_name));
         selection
             .column_types
-            .insert(field.as_name.clone(), field.read_type(over));
+            .insert(field.as_name.clone(), read_type);
     }
 
     if let Some(clock) = time {

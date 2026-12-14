@@ -2665,6 +2665,54 @@ fn personal_records_with_record_columns_read_dataset_fields_through_the_declarat
 }
 
 #[test]
+fn personal_records_with_record_columns_show_a_listed_person_field_by_name() {
+    let declaration = reviews_with_unassigned_reviewers();
+    let over = over::Over {
+        declaration: &declaration,
+        database: "insight_datasets",
+        table: "ds_reviews_1",
+    };
+    let settings = listed(
+        "reviewer",
+        "comments",
+        json!([{ "key": "who", "field": "reviewer", "type": "string", "label": "Reviewer" }]),
+    );
+
+    let compiled = listed_records(
+        &comments_by_reviewer(),
+        &settings,
+        &RecordKeys::default(),
+        Some(over),
+    );
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.starts_with(
+            "coalesce(nullIf(`__p2`.`display_name`, ''), \
+             ifNull(JSONExtract(`__f`.raw_data, 'reviewer', 'Nullable(String)'), 'Unassigned')) \
+             AS `who`, "
+        ),
+        "{selected}"
+    );
+    assert!(
+        selected.contains(" LEFT JOIN __people_by_email AS `__p2` ON `__p2`.`handle` = "),
+        "{selected}"
+    );
+    assert_eq!(compiled.column_types["who"], FieldType::String);
+    assert_eq!(
+        comments_by_reviewer().personal_record_kinds(
+            &settings,
+            Some(&declaration),
+            &RecordKeys::default()
+        ),
+        vec![
+            ("who".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+}
+
+#[test]
 fn a_record_column_named_like_the_relation_keeps_the_reference_beside_it() {
     let settings = listed(
         "author",
