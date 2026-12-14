@@ -233,8 +233,8 @@ deploy/gitops/scripts/recreate-test-stand.sh \
 ```
 
 Plan-only without `--apply`. **It drops the databases, and that is the point:** a
-`helm uninstall` isn't a clean stand — this namespace has six Deployments and no
-PVCs, so MariaDB and ClickHouse are untouched by anything helm does, and
+`helm uninstall` isn't a clean stand — MariaDB and ClickHouse run outside this
+namespace, so they are untouched by anything helm does, and
 `identity.persons` is append-only, where one stale row once survived a reinstall
 and produced five API failures that read like product defects. What survives
 (not Helm-managed, and the rebuilt stand can't start without it): the
