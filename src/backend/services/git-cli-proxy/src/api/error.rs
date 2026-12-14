@@ -225,8 +225,14 @@ impl ApiError {
                     format!("repository exceeds the per-repository cap of {cap_bytes} bytes"),
                 )
                 .create(),
-            Self::Store(StoreError::OriginUnreachable(stderr))
-            | Self::Git(GitError::OriginUnreachable(stderr)) => origin_unreachable(&stderr),
+            Self::Store(StoreError::OriginUnreachable(_)) => origin_unreachable(),
+            Self::Git(GitError::OriginUnreachable(stderr)) => {
+                tracing::warn!(
+                    stderr,
+                    "git cannot reach the origin; the request answers 502"
+                );
+                origin_unreachable()
+            }
             // The failing git output is logged where the refreshes fail and
             // never reaches the wire.
             Self::Store(StoreError::Unrefreshable) => RepositoryError::failed_precondition()
@@ -259,11 +265,7 @@ fn internal_error(error: &dyn std::fmt::Display) -> CanonicalError {
     CanonicalError::internal(error.to_string()).create()
 }
 
-fn origin_unreachable(stderr: &str) -> CanonicalError {
-    tracing::warn!(
-        stderr,
-        "git cannot reach the origin; the request answers 502"
-    );
+fn origin_unreachable() -> CanonicalError {
     CanonicalError::service_unavailable()
         .with_detail("the proxy cannot reach the git origin")
         .create()
@@ -367,7 +369,6 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (StoreError::OriginUnavailable.into(), StatusCode::NOT_FOUND),
-            // Retried by the connectors, then fatal to the sync: never a skip.
             (
                 StoreError::OriginUnreachable("boom".to_owned()).into(),
                 StatusCode::BAD_GATEWAY,

@@ -194,7 +194,48 @@ impl GitRunner {
             .await
     }
 
+    pub(crate) async fn config_value(
+        &self,
+        git_dir: &Path,
+        key: &str,
+    ) -> Result<Option<String>, GitError> {
+        let output = self
+            .output_within(
+                self.timeouts.read,
+                Some(git_dir),
+                &["config", "--get", key],
+                None,
+            )
+            .await?;
+
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            return Ok(Some(value));
+        }
+        // INVARIANT: `git config --get` exits 1 and prints nothing only for a key that is not set.
+        let unset =
+            output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty();
+        if unset {
+            return Ok(None);
+        }
+        Err(classify_failure(&output))
+    }
+
     async fn run_within(
+        &self,
+        budget: Duration,
+        git_dir: Option<&Path>,
+        args: &[&str],
+        creds: Option<&GitCredentials>,
+    ) -> Result<Output, GitError> {
+        let output = self.output_within(budget, git_dir, args, creds).await?;
+        if output.status.success() {
+            return Ok(output);
+        }
+        Err(classify_failure(&output))
+    }
+
+    async fn output_within(
         &self,
         budget: Duration,
         git_dir: Option<&Path>,
@@ -214,15 +255,10 @@ impl GitRunner {
 
         let child = command.spawn()?;
         let groups = [process_group_of(&child)];
-        let output = within_budget(budget, &groups, async {
+        within_budget(budget, &groups, async {
             child.wait_with_output().await.map_err(GitError::Io)
         })
-        .await?;
-
-        if output.status.success() {
-            return Ok(output);
-        }
-        Err(classify_failure(&output))
+        .await
     }
 
     pub async fn run_capped(
@@ -568,6 +604,9 @@ fn names_unreachable_origin(lower: &str) -> bool {
         "ssl routines",
         "gnutls_handshake() failed",
         "gnutls, handshake failed",
+        "gnutls recv error",
+        "the tls connection was non-properly terminated",
+        "send failure: broken pipe",
         "server certificate verification failed",
         "server verification failed",
     ];
@@ -658,6 +697,40 @@ mod tests {
         let read = runner.run(Some(&root), &["log"], Some(&creds)).await;
         assert!(read.is_ok(), "fake read: {read:?}");
         assert!(!configured().contains("lowSpeed"), "nor may a local read");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn only_a_silent_exit_1_reads_as_an_unset_config_key() {
+        let name = format!("git-cli-proxy-config-value-{}", std::process::id());
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir -- test fixture; the name carries pid and holds no secrets
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        if let Err(e) = std::fs::create_dir_all(&root) {
+            panic!("scratch dir: {e}");
+        }
+
+        let cases: [(&str, Option<Option<&str>>); 5] = [
+            ("echo blob:none", Some(Some("blob:none"))),
+            ("exit 1", Some(None)),
+            ("echo 'error: could not read config file' >&2; exit 1", None),
+            ("exit 3", None),
+            ("kill -9 $$", None),
+        ];
+        for (index, (body, expected)) in cases.into_iter().enumerate() {
+            let script = root.join(format!("git-{index}"));
+            write_fake_git(&script, body);
+            let read = GitRunner::new()
+                .with_git_binary(script)
+                .config_value(&root, "remote.origin.partialclonefilter")
+                .await;
+            assert_eq!(
+                read.as_ref().ok().cloned(),
+                expected.map(|value| value.map(str::to_owned)),
+                "fake git {body:?} read as {read:?}"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -919,6 +992,9 @@ mod tests {
             "fatal: unable to access 'https://127.0.0.1:9/a.git/': LibreSSL/3.3.6: error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version",
             "fatal: unable to access 'https://git.example.com/a.git/': gnutls_handshake() failed: An unexpected TLS packet was received.",
             "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS, handshake failed: An unexpected TLS packet was received.",
+            "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS recv error (-54): Error in the pull function.",
+            "fatal: unable to access 'https://git.example.com/a.git/': The TLS connection was non-properly terminated.",
+            "fatal: unable to access 'https://git.example.com/a.git/': Send failure: Broken pipe",
             "fatal: unable to access 'https://git.example.com/a.git/': server certificate verification failed. CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none",
             "fatal: unable to access 'https://git.example.com/a.git/': server verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
         ];
@@ -939,6 +1015,10 @@ mod tests {
             "error: RPC failed; curl 52 Empty reply from server\n\
              fatal: expected flush after ref listing",
             "error: RPC failed; curl 56 OpenSSL SSL_read: error:0A000126:SSL routines::unexpected eof while reading, errno 0",
+            "error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.\n\
+             fatal: early EOF",
+            "error: RPC failed; curl 55 Send failure: Broken pipe\n\
+             fatal: the remote end hung up unexpectedly",
         ];
         for stderr in cases {
             let err = classify_failure(&failed_output(stderr));

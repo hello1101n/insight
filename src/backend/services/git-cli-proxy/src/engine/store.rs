@@ -790,19 +790,19 @@ impl RepoStore {
         Ok(generation)
     }
 
-    async fn partial_clone_config(&self, git_dir: &Path) -> Vec<(&'static str, String)> {
+    async fn partial_clone_config(&self, git_dir: &Path) -> Option<Vec<(&'static str, String)>> {
         let mut values = Vec::new();
         for key_name in PARTIAL_CLONE_CONFIG {
-            if let Ok(output) = self
-                .runner
-                .run(Some(git_dir), &["config", "--get", key_name], None)
-                .await
-            {
-                let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                values.push((key_name, value));
+            match self.runner.config_value(git_dir, key_name).await {
+                Ok(Some(value)) => values.push((key_name, value)),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, key = key_name, "read of the partial-clone config failed; a failed promotion re-clones the entry");
+                    return None;
+                }
             }
         }
-        values
+        Some(values)
     }
 
     async fn restore_partial_clone_config(
@@ -876,7 +876,7 @@ impl RepoStore {
         let (_permit, _reserved) = self.admit_within(&entry_dir, None).await?;
 
         let partial_config = self.partial_clone_config(&git_dir).await;
-        park_meta(&entry_dir);
+        let parked = park_meta(&entry_dir);
 
         // Both must go BEFORE the refetch, or it re-applies the blob filter.
         for key_name in PARTIAL_CLONE_CONFIG {
@@ -899,9 +899,9 @@ impl RepoStore {
         // INVARIANT: a refetch that cannot reach the origin moves nothing, so
         // the restored config makes the parked document true again.
         if let Err(unreachable @ GitError::OriginUnreachable(_)) = refetched {
-            if self
-                .restore_partial_clone_config(&git_dir, &partial_config)
-                .await
+            if parked
+                && let Some(values) = &partial_config
+                && self.restore_partial_clone_config(&git_dir, values).await
             {
                 unpark_meta(&entry_dir);
             }
@@ -1657,8 +1657,8 @@ fn parse_head_symref(listing: &str) -> Option<String> {
 
 const PARKED_META: &str = "meta.json.parked";
 
-fn park_meta(entry_dir: &Path) {
-    let _ = std::fs::rename(entry_dir.join("meta.json"), entry_dir.join(PARKED_META));
+fn park_meta(entry_dir: &Path) -> bool {
+    std::fs::rename(entry_dir.join("meta.json"), entry_dir.join(PARKED_META)).is_ok()
 }
 
 fn unpark_meta(entry_dir: &Path) {
@@ -2465,6 +2465,22 @@ pub(crate) mod tests {
         RepoMeta::load(&f.store.entry_dir(key)).map(|meta| meta.incarnation)
     }
 
+    async fn partial_config_on_disk(
+        f: &Fixture,
+        git_dir: &Path,
+    ) -> (Option<String>, Option<String>) {
+        let read = |key_name| async move {
+            match f.store.runner().config_value(git_dir, key_name).await {
+                Ok(value) => value,
+                Err(e) => panic!("read {key_name}: {e}"),
+            }
+        };
+        (
+            read("remote.origin.promisor").await,
+            read("remote.origin.partialclonefilter").await,
+        )
+    }
+
     #[tokio::test]
     async fn an_unreachable_origin_never_turns_unrefreshable_and_keeps_its_mirror() {
         let f = fixture("unreachable");
@@ -2516,6 +2532,12 @@ pub(crate) mod tests {
         let git_dir = guard.git_dir().to_path_buf();
         let incarnation = guard.incarnation().to_owned();
         drop(guard);
+        let partial_before = partial_config_on_disk(&f, &git_dir).await;
+        assert_eq!(
+            partial_before,
+            (Some("true".to_owned()), Some("blob:none".to_owned())),
+            "the fixture must start as a partial clone"
+        );
 
         sh(
             &git_dir,
@@ -2532,21 +2554,42 @@ pub(crate) mod tests {
             Some(incarnation.as_str()),
             "the cached mirror must stay in place"
         );
-        let promisor = f
-            .store
-            .runner()
-            .run(
-                Some(&git_dir),
-                &["config", "--get", "remote.origin.promisor"],
-                None,
-            )
-            .await
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
         assert_eq!(
-            promisor.ok().as_deref(),
-            Some("true"),
+            partial_config_on_disk(&f, &git_dir).await,
+            partial_before,
             "the mirror must stay a partial clone of its origin"
         );
+    }
+
+    #[tokio::test]
+    async fn a_promotion_that_parked_nothing_leaves_a_stale_parked_document_parked() {
+        let f = fixture("promote-stale-parked");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        drop(guard);
+
+        let entry_dir = f.store.entry_dir(&key);
+        let stale = entry_dir.join(PARKED_META);
+        if let Err(e) = std::fs::rename(entry_dir.join("meta.json"), &stale) {
+            panic!("leave a stale parked document: {e}");
+        }
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key),
+            None,
+            "a document this promotion never parked must not be served again"
+        );
+        assert!(stale.is_file(), "the stale document must stay parked");
     }
 
     #[tokio::test]
