@@ -1,9 +1,17 @@
 import { useRef } from "react";
 
-import { Sheet, SheetContent, type SheetContentProps, SheetHeader, SheetTitle } from "@gears-frontx/ui-kit";
+import {
+  Sheet,
+  SheetContent,
+  type SheetContentProps,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@gears-frontx/ui-kit";
 
 export interface DrawerContent {
   title: string;
+  description?: string;
   body: React.ReactNode;
 }
 
@@ -33,6 +41,9 @@ export function IdentityDrawer({
           <SheetHeader>
             {/* INVARIANT: the title line is as tall as the close button, so the two share a centre line. */}
             <SheetTitle className="truncate pr-8 leading-(--control-height-md)">{content.title}</SheetTitle>
+            {content.description ? (
+              <SheetDescription className="truncate">{content.description}</SheetDescription>
+            ) : null}
           </SheetHeader>
           {content.body}
         </SheetContent>

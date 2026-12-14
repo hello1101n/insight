@@ -139,12 +139,17 @@ beforeEach(() => {
 });
 
 describe("PersonPanel", () => {
-  it("shows the marks, the id and the admin role control of the person", () => {
+  it("shows the marks and the admin role control, and copies the person ID without printing it", async () => {
+    const user = userEvent.setup();
     renderPanel();
 
     expect(screen.getByText("terminated")).toBeInTheDocument();
     expect(screen.getByText(`admin control ${ANN.person_id}`)).toBeInTheDocument();
-    expect(screen.getAllByText(ANN.person_id)).toHaveLength(1);
+    expect(screen.queryByText(ANN.person_id)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Copy person ID" }));
+
+    expect(await navigator.clipboard.readText()).toBe(ANN.person_id);
   });
 
   it("lists each account with who set it", () => {

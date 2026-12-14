@@ -486,7 +486,7 @@
       "unnamed": "Unnamed person",
       "unnamed_people_one": "an unnamed person",
       "unnamed_people_other": "{{count}} unnamed people",
-      "copy_id": "Copy the person id",
+      "copy_id": "Copy person ID",
       "provisional": "unconfirmed",
       "provisional_hint": "Insight created this person from an account. Nobody confirmed the person yet.",
       "admin_badge": "Admin",

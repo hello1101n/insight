@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/identity-client";
+import { CopyValueButton } from "@/components/copy-value-button";
 import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
@@ -13,7 +14,6 @@ import {
 } from "@/components/portal/identities/panel-parts";
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
 import { PersonMarks } from "@/components/portal/person-cell";
-import { PersonId } from "@/components/portal/person-id";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
@@ -73,10 +73,15 @@ export function PersonPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center gap-1 text-muted-foreground">
+      <header className="flex flex-wrap items-center gap-2">
         <PersonMarks person={person} />
-        <PersonId id={person.person_id} />
         <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
+        <CopyValueButton
+          value={person.person_id}
+          label={t("identities.person.copy_id")}
+          copiedLabel={t("common.copied")}
+          errorMessage={t("common.copy_failed")}
+        />
       </header>
 
       <DecisionReport report={report} />

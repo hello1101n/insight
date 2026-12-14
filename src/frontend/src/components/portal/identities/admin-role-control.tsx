@@ -58,7 +58,7 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
       ) : null}
       {held.isPending ? null : held.isAdmin ? (
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={revoke.isPending || held.personRoleId == null}
           onClick={() => setConfirming(true)}
@@ -67,7 +67,7 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
         </Button>
       ) : (
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={grant.isPending}
           onClick={() => grant.mutate()}

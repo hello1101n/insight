@@ -15,7 +15,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@gears-frontx/ui-kit";
-import { personDisplayName, personName } from "@/lib/identities/person-display";
+import { personDetail, personDisplayName, personName } from "@/lib/identities/person-display";
 import { getInitials } from "@/lib/insight/get-initials";
 import { cn } from "@/lib/utils";
 
@@ -122,10 +122,7 @@ export function PersonFace({
 }) {
   const { t } = useTranslation();
   const name = personName(person);
-  const detail = [person.job_title, person.email]
-    .map((value) => value?.trim())
-    .filter((value): value is string => Boolean(value) && value !== name)
-    .join(" · ");
+  const detail = personDetail(person);
 
   return (
     <>

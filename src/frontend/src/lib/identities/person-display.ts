@@ -19,6 +19,14 @@ export function personName(person: PersonNaming): string | null {
   );
 }
 
+export function personDetail(person: PersonNaming & { job_title?: string | null }): string {
+  const name = personName(person);
+  return [person.job_title, person.email]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value) && value !== name)
+    .join(" · ");
+}
+
 export function personNames(people: readonly PersonNaming[], t: TFunction): string {
   const named = people.map(personName).filter((name) => name !== null);
   const unnamed = people.length - named.length;

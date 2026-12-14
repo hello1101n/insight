@@ -315,6 +315,16 @@ describe("FindScope", () => {
     expect(portalRouter.search).toEqual({ person: BOB.person_id });
   });
 
+  it("describes the open person by job title and email under the name", async () => {
+    renderScope();
+
+    await userEvent.click(personRow(/^Ann Lee/));
+
+    expect(screen.getByRole("dialog", { name: "Ann Lee" })).toHaveAccessibleDescription(
+      "Designer · ann@example.com",
+    );
+  });
+
   it("marks the open person and the open account in their lists", () => {
     portalRouter.set({ person: BOB.person_id });
     const view = renderScope();

@@ -18,7 +18,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
-import { personName } from "@/lib/identities/person-display";
+import { personDetail, personName } from "@/lib/identities/person-display";
 import { accountLabel } from "@/lib/identities/review-rows";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
@@ -94,6 +94,7 @@ export function FindScope({
     linked.state === "ready"
       ? {
           title: personName(linked.subject) ?? t("identities.person.unnamed"),
+          description: personDetail(linked.subject) || undefined,
           body: (
             <PersonPanel
               key={normalizePersonId(linked.subject.person_id)}
