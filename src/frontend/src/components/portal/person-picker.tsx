@@ -3,7 +3,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonFace, PersonInline } from "@/components/portal/person-cell";
+import { PersonFace } from "@/components/portal/person-cell";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
@@ -25,8 +25,6 @@ export function PersonPicker({
   source = "identities",
   suggested = [],
   emptyHint,
-  fill = false,
-  compact = false,
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
@@ -34,8 +32,6 @@ export function PersonPicker({
   source?: PersonListSource;
   suggested?: readonly PersonSummary[];
   emptyHint?: string;
-  fill?: boolean;
-  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const suggestedLabel = useId();
@@ -66,7 +62,7 @@ export function PersonPicker({
   });
 
   return (
-    <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
+    <div className="flex flex-col gap-2">
       <div className="w-full shrink-0">
         <Input
           type="search"
@@ -102,7 +98,7 @@ export function PersonPicker({
       {shown.length > 0 || unreadPage ? (
         <div
           ref={scroller}
-          className={cn("overflow-y-auto", fill ? "min-h-0 flex-1" : "max-h-64")}
+          className="max-h-64 overflow-y-auto"
         >
           <ul
             aria-labelledby={suggesting ? suggestedLabel : undefined}
@@ -114,16 +110,8 @@ export function PersonPicker({
           >
             {shown.map((person) => (
               <li key={person.person_id}>
-                <Item
-                  size={compact ? "xs" : "sm"}
-                  className={cn(compact && "text-xs")}
-                  render={<button type="button" onClick={() => onPick(person)} />}
-                >
-                  {compact ? (
-                    <PersonInline person={person} details />
-                  ) : (
-                    <PersonFace person={person} insideButton />
-                  )}
+                <Item size="sm" render={<button type="button" onClick={() => onPick(person)} />}>
+                  <PersonFace person={person} insideButton />
                 </Item>
               </li>
             ))}

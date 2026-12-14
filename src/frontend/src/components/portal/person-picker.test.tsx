@@ -78,15 +78,6 @@ describe("PersonPicker", () => {
     expect(document.body).not.toHaveTextContent(BOB.person_id);
   });
 
-  it("names each person on one line by name and title in a compact list, as a row picker does", async () => {
-    list.state.data = { pages: [page([{ ...BOB, job_title: "Engineer" }])] };
-    render(<PersonPicker onPick={vi.fn()} compact />);
-
-    await userEvent.type(screen.getByRole("searchbox"), "bob");
-
-    expect(screen.getByRole("button", { name: /bob park/i })).toHaveTextContent(/^BPBob ParkEngineer$/);
-  });
-
   it("keeps the whole result row one focus stop, marks included", async () => {
     list.state.data = { pages: [page([{ ...BOB, provisional: true }])] };
     render(<PersonPicker onPick={vi.fn()} />);

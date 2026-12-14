@@ -13,19 +13,19 @@ import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 
 import { SelectionBar } from "./selection-bar";
 
-vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({
-    suggested = [],
-    emptyHint,
+vi.mock("@/components/portal/identities/person-combobox", () => ({
+  PersonCombobox: ({
+    suggested,
+    hint,
     onPick,
   }: {
-    suggested?: readonly PersonSummary[];
-    emptyHint?: string;
+    suggested: readonly { person: PersonSummary }[];
+    hint?: string;
     onPick: (person: PersonSummary) => void;
   }) => (
     <>
-      <p>suggested: {suggested.map((person) => person.display_name).join(", ")}</p>
-      {emptyHint ? <p>{emptyHint}</p> : null}
+      <p>suggested: {suggested.map(({ person }) => person.display_name).join(", ")}</p>
+      {hint ? <p>{hint}</p> : null}
       <button type="button" onClick={() => onPick(CAROL)}>
         Pick Carol Chen
       </button>
@@ -186,14 +186,6 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("suggested: Dan Ito, Eve Park");
-  });
-
-  it("says what to type when no person is suggested for the selected rows", async () => {
-    renderBar();
-
-    await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
-
-    expect(within(screen.getByRole("dialog")).getByText("Type a name or email")).toBeInTheDocument();
   });
 
   it("names the people who lose accounts when each row goes to the person it shows", async () => {

@@ -85,39 +85,41 @@ function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: b
   return null;
 }
 
-export function PersonCombobox({
-  suggested: suggestions,
-  value,
-  exclude = [],
-  label,
-  placeholder,
-  shortPlaceholder,
-  accounts = 1,
-  offered = false,
-  open,
-  onOpenChange,
-  onPick,
-  onRevert,
-  triggerProps,
-}: {
-  suggested: readonly SuggestedMatch[];
+interface PopupProps {
+  inline?: false;
   value: PersonSummary | null;
-  exclude?: readonly PersonSummary[];
   label: string;
   placeholder: string;
   shortPlaceholder?: string;
-  accounts?: number;
   offered?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onPick: (person: PersonSummary) => void;
   onRevert?: () => void;
   triggerProps?: Record<string, string>;
-}) {
+}
+
+interface InlineProps {
+  inline: true;
+  hint?: string;
+}
+
+// WORKAROUND: Base UI 1.6 types the root's autoHighlight as a boolean, yet honours "always", which highlights the first result once a search answers.
+const HIGHLIGHT_FIRST = "always" as unknown as boolean;
+
+export function PersonCombobox({
+  suggested: suggestions,
+  exclude = [],
+  accounts = 1,
+  onPick,
+  ...shown
+}: {
+  suggested: readonly SuggestedMatch[];
+  exclude?: readonly PersonSummary[];
+  accounts?: number;
+  onPick: (person: PersonSummary) => void;
+} & (PopupProps | InlineProps)) {
   const { t } = useTranslation();
-  const stagedNote = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const unsaved = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
+  const open = shown.inline === true || shown.open;
   const [typed, setTyped] = useState("");
   const debounced = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
   const term = open ? debounced : "";
@@ -160,97 +162,139 @@ export function PersonCombobox({
     root: scroller,
   });
   const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading, asked });
-  const empty = emptyKey ? t(emptyKey) : null;
+  const hint = shown.inline && emptyKey === "identities.picker.hint" ? shown.hint : undefined;
+  const empty = hint ?? (emptyKey ? t(emptyKey) : null);
+
+  const search = (
+    <ComboboxInput
+      showTrigger={false}
+      aria-label={t("identities.picker.placeholder")}
+      placeholder={t("identities.picker.placeholder")}
+      maxLength={MAX_SEARCH_CHARS}
+    />
+  );
+  const options = (
+    <>
+      {/* WORKAROUND: the kit pads the empty part even while it hides its text, which leaves a gap above a full list. */}
+      {groups.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
+      {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the list. */}
+      <ComboboxList ref={scroller}>
+        {groups.map((group, index) => {
+          const label = GROUP_LABEL[group.value];
+          return (
+            <ComboboxGroup key={group.value} items={group.items}>
+              {index > 0 ? <ComboboxSeparator /> : null}
+              {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
+              {group.items.map((person) => (
+                <ComboboxItem key={person.person_id} value={person}>
+                  <PersonInline person={person} details />
+                </ComboboxItem>
+              ))}
+            </ComboboxGroup>
+          );
+        })}
+        {unreadPage ? (
+          <p ref={marker} aria-live="polite" className="px-3 py-2 text-sm text-muted-foreground">
+            {list.isFetchingNextPage ? t("identities.picker.loading_more") : null}
+          </p>
+        ) : null}
+      </ComboboxList>
+    </>
+  );
 
   return (
     <Combobox<PersonSummary>
       items={groups}
-      value={value}
+      value={shown.inline ? null : shown.value}
       filter={null}
       itemToStringLabel={(person) => personName(person) ?? t("identities.person.unnamed")}
       isItemEqualToValue={samePerson}
+      autoHighlight={HIGHLIGHT_FIRST}
       onValueChange={(person) => {
         if (person) onPick(person);
       }}
       onInputValueChange={setTyped}
+      inline={shown.inline}
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={shown.inline ? undefined : shown.onOpenChange}
     >
-      {/* INVARIANT: the wrapper stays while a pick comes and goes, so the trigger keeps its focus. */}
-      <div className="relative w-full min-w-0">
-        <ComboboxTrigger
-          ref={trigger}
-          variant="select"
-          // WORKAROUND: the undo button takes the corner of the chevron, as the kit's clear button does in a combobox input.
-          className={cn("w-full", unsaved && "border-primary", onRevert && "[&>svg]:invisible")}
-          aria-label={label}
-          aria-describedby={unsaved ? stagedNote : undefined}
-          onKeyDown={(event) => {
-            if (!onRevert || open || event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            onRevert();
-          }}
-          {...triggerProps}
-        >
-          {value ? (
-            <PersonInline
-              person={value}
-              mark={unsaved ? <Badge variant="outline">{t("identities.table.not_saved")}</Badge> : undefined}
-            />
-          ) : (
-            <Placeholder text={placeholder} short={shortPlaceholder} />
-          )}
-          {unsaved ? (
-            <span id={stagedNote} hidden>
-              {unsaved}
-            </span>
-          ) : null}
-        </ComboboxTrigger>
-        {onRevert ? (
-          <InputGroupButton
-            icon={<X />}
-            aria-label={t("identities.table.staged")}
-            className="absolute end-1 top-1/2 -translate-y-1/2"
-            onClick={() => {
-              onRevert();
-              trigger.current?.focus();
-            }}
-          />
-        ) : null}
-      </div>
-      <ComboboxContent className="min-w-80 md:min-w-96">
-        <ComboboxInput
-          showTrigger={false}
-          aria-label={t("identities.picker.placeholder")}
-          placeholder={t("identities.picker.placeholder")}
-          maxLength={MAX_SEARCH_CHARS}
-        />
-        {/* WORKAROUND: the kit pads the empty part even while it hides its text, which leaves a gap above a full list. */}
-        {groups.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
-        {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the list. */}
-        <ComboboxList ref={scroller}>
-          {groups.map((group, index) => {
-            const label = GROUP_LABEL[group.value];
-            return (
-              <ComboboxGroup key={group.value} items={group.items}>
-                {index > 0 ? <ComboboxSeparator /> : null}
-                {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
-                {group.items.map((person) => (
-                  <ComboboxItem key={person.person_id} value={person}>
-                    <PersonInline person={person} details />
-                  </ComboboxItem>
-                ))}
-              </ComboboxGroup>
-            );
-          })}
-          {unreadPage ? (
-            <p ref={marker} aria-live="polite" className="px-3 py-2 text-sm text-muted-foreground">
-              {list.isFetchingNextPage ? t("identities.picker.loading_more") : null}
-            </p>
-          ) : null}
-        </ComboboxList>
-      </ComboboxContent>
+      {shown.inline ? (
+        <>
+          {/* WORKAROUND: the kit widens its search field only inside its popup. */}
+          <div className="flex flex-col *:w-auto">{search}</div>
+          {options}
+        </>
+      ) : (
+        <>
+          <PickerTrigger {...shown} />
+          <ComboboxContent className="min-w-80 md:min-w-96">
+            {search}
+            {options}
+          </ComboboxContent>
+        </>
+      )}
     </Combobox>
+  );
+}
+
+function PickerTrigger({
+  value,
+  label,
+  placeholder,
+  shortPlaceholder,
+  offered = false,
+  onRevert,
+  open,
+  triggerProps,
+}: PopupProps) {
+  const { t } = useTranslation();
+  const stagedNote = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const unsaved = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
+
+  return (
+    // INVARIANT: the wrapper stays while a pick comes and goes, so the trigger keeps its focus.
+    <div className="relative w-full min-w-0">
+      <ComboboxTrigger
+        ref={trigger}
+        variant="select"
+        // WORKAROUND: the undo button takes the corner of the chevron, as the kit's clear button does in a combobox input.
+        className={cn("w-full", unsaved && "border-primary", onRevert && "[&>svg]:invisible")}
+        aria-label={label}
+        aria-describedby={unsaved ? stagedNote : undefined}
+        onKeyDown={(event) => {
+          if (!onRevert || open || event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          onRevert();
+        }}
+        {...triggerProps}
+      >
+        {value ? (
+          <PersonInline
+            person={value}
+            mark={unsaved ? <Badge variant="outline">{t("identities.table.not_saved")}</Badge> : undefined}
+          />
+        ) : (
+          <Placeholder text={placeholder} short={shortPlaceholder} />
+        )}
+        {unsaved ? (
+          <span id={stagedNote} hidden>
+            {unsaved}
+          </span>
+        ) : null}
+      </ComboboxTrigger>
+      {onRevert ? (
+        <InputGroupButton
+          icon={<X />}
+          aria-label={t("identities.table.staged")}
+          className="absolute end-1 top-1/2 -translate-y-1/2"
+          onClick={() => {
+            onRevert();
+            trigger.current?.focus();
+          }}
+        />
+      ) : null}
+    </div>
   );
 }

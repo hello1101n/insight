@@ -2,8 +2,8 @@ import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
+import { PersonCombobox } from "@/components/portal/identities/person-combobox";
 import { OutcomeAlert } from "@/components/portal/outcome-alert";
-import { PersonPicker } from "@/components/portal/person-picker";
 import {
   Alert,
   AlertDescription,
@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount } from "@/lib/identities/decision";
+import { samePerson } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { TEXT_EYEBROW } from "@/lib/type-scale";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
@@ -58,8 +59,8 @@ export function SeparateButton({
 
 export function PersonPickDialog({
   title,
-  excludeIds,
-  suggested,
+  excludeIds = [],
+  suggested = [],
   emptyHint,
   onPick,
   onClose,
@@ -71,7 +72,9 @@ export function PersonPickDialog({
   onPick: (person: PersonSummary) => void;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const exclude = excludeIds.map((person_id) => ({ person_id }));
+  const offered = suggested.filter((person) => !exclude.some((each) => samePerson(each, person)));
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[min(29rem,85vh)] flex-col content-start sm:max-w-lg">
@@ -79,13 +82,12 @@ export function PersonPickDialog({
         <DialogHeader className="pe-14">
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <PersonPicker
-          excludeIds={excludeIds}
-          suggested={suggested}
-          emptyHint={emptyHint ?? t("identities.picker.hint")}
+        <PersonCombobox
+          inline
+          suggested={offered.map((person) => ({ person, hasEmail: false, holds: false }))}
+          exclude={exclude}
+          hint={emptyHint}
           onPick={onPick}
-          fill
-          compact
         />
       </DialogContent>
     </Dialog>

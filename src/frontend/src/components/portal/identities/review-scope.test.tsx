@@ -210,6 +210,19 @@ describe("the review table", () => {
     expect(screen.queryByRole("group", { name: "Has this email" })).not.toBeInTheDocument();
   });
 
+  it("picks the first result on Enter after the admin types, once the search answers, and decides nothing", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(picker("bot-1"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+    await waitFor(() => expect(screen.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted"));
+    await userEvent.keyboard("{Enter}");
+
+    expect(picker("bot-1")).toHaveTextContent("Eve Park");
+    expect(picker("bot-1")).toHaveAccessibleDescription("Not saved. Press Escape to undo the change.");
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
   it.each<[string, () => void]>([
     ["an account with the same email joins the row", () => publish([ANN_GH, ANN_GL, BO, BO_GL, CY, BOT])],
     ["the sources filter changes", () => portalRouter.set({ src: "github" })],
@@ -500,6 +513,60 @@ describe("ticked rows", () => {
     expect(table).not.toContainElement(screen.getByRole("region", { name: "1 selected" }));
     expect(table).toHaveAttribute("aria-rowcount", rowcount);
     expect(tick).toHaveFocus();
+  });
+
+  describe("the person list of Assign to…", () => {
+    const open = async () => {
+      render(<Workbench />);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select bot-1" }));
+      await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Assign 2 accounts to a person" }));
+      const search = dialog.getByRole("combobox", { name: /Search people/ });
+      await waitFor(() => expect(search).toHaveFocus());
+      return dialog;
+    };
+
+    it("is a list box the arrow keys move through, and Enter opens the confirm for the highlighted person", async () => {
+      const dialog = await open();
+
+      expect(dialog.getByRole("listbox")).toBeInTheDocument();
+      expect(dialog.getAllByRole("option").map((option) => option.textContent)).toEqual(["CCCarol ChenEngineer", "DIDan Ito"]);
+      await userEvent.keyboard("{ArrowDown}");
+      await waitFor(() => expect(dialog.getByRole("option", { name: /Dan Ito/ })).toHaveAttribute("data-highlighted"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(await screen.findByRole("alertdialog", { name: "Assign 2 accounts to Dan Ito?" })).toBeInTheDocument();
+      expect(workbench.bind).not.toHaveBeenCalled();
+    });
+
+    it("opens the confirm for the first result on Enter after the admin types", async () => {
+      const dialog = await open();
+
+      await userEvent.keyboard("eve");
+      await waitFor(() => expect(dialog.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(await screen.findByRole("alertdialog", { name: "Assign 2 accounts to Eve Park?" })).toBeInTheDocument();
+      expect(workbench.bind).not.toHaveBeenCalled();
+    });
+
+    it("says what to type when no person is suggested for the selected rows", async () => {
+      render(<Workbench />);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select bot-1" }));
+      await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
+
+      expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveTextContent(/^Type a name or email/);
+    });
+
+    it("closes on Escape from the search and picks nobody", async () => {
+      await open();
+
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
   });
 
   it("moves the focus to the header tick when the selection is cleared", async () => {

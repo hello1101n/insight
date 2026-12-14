@@ -59,19 +59,19 @@ vi.mock("@/components/portal/identities/account-picker", () => ({
     );
   },
 }));
-vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({
-    suggested = [],
-    emptyHint,
+vi.mock("@/components/portal/identities/person-combobox", () => ({
+  PersonCombobox: ({
+    suggested,
+    hint,
     onPick,
   }: {
-    suggested?: readonly PersonSummary[];
-    emptyHint?: string;
+    suggested: readonly { person: PersonSummary }[];
+    hint?: string;
     onPick: (person: PersonSummary) => void;
   }) => (
     <>
-      <p>suggested: {suggested.map((person) => person.display_name).join(", ")}</p>
-      {emptyHint ? <p>{emptyHint}</p> : null}
+      <p>suggested: {suggested.map(({ person }) => person.display_name).join(", ")}</p>
+      {hint ? <p>{hint}</p> : null}
       <button type="button" onClick={() => onPick(DAN)}>
         Pick Dan Ito
       </button>
