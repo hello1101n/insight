@@ -718,6 +718,8 @@
       "assign_title_one": "Assign 1 account to {{name}}?",
       "assign_title_other": "Assign {{count}} accounts to {{name}}?",
       "assign_description": "Each selected account moves to this person.",
+      "move_one": "1 account belongs to {{name}} now.",
+      "move_other": "{{count}} accounts belong to {{name}} now.",
       "assign_confirm": "Assign",
       "not_a_person_title_one": "Mark 1 account as not a person?",
       "not_a_person_title_other": "Mark {{count}} accounts as not a person?",

@@ -17,6 +17,8 @@ export interface Move {
   count: number;
 }
 
+type Assignment = Extract<Decision, { kind: "assign" | "assign_each" }>;
+
 export type RowAction =
   | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
   | ({ kind: "move"; to: PersonSummary } & Move)
@@ -59,7 +61,7 @@ export function holdsEvery(person: PersonSummary, accounts: readonly AttentionIt
 
 export function moveOf(
   accounts: readonly DecidedAccount[],
-  decision: Extract<Decision, { kind: "assign" | "assign_each" }>,
+  decision: Assignment,
   people: readonly PersonSummary[],
 ): Move | null {
   const holderOfEachMoved = accounts.flatMap((account) => {
@@ -162,10 +164,17 @@ export function matchRow(
   };
 }
 
+export function bulkMove(rows: readonly MatchRow[], decision: Assignment): Move | null {
+  const accounts = rows.flatMap((row) => row.accounts);
+  const people = rows.flatMap((row) => row.suggested.map(({ person }) => person));
+  return moveOf(accounts, decision, people);
+}
+
 export interface BulkConfirm {
   rows: number;
   accounts: DecidedAccount[];
   decision: Decision;
+  move: Move | null;
 }
 
 export function bulkConfirm(rows: readonly MatchRow[]): BulkConfirm {
@@ -176,5 +185,6 @@ export function bulkConfirm(rows: readonly MatchRow[]): BulkConfirm {
       row.accounts.map((account) => [accountKey(account), person] as const),
     ),
   );
-  return { rows: filled.length, accounts, decision: { kind: "assign_each", people } };
+  const decision = { kind: "assign_each", people } as const;
+  return { rows: filled.length, accounts, decision, move: bulkMove(rows, decision) };
 }

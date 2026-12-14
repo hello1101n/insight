@@ -22,6 +22,8 @@ vi.mock("@/components/portal/person-picker", () => ({
 }));
 
 const t = i18n.t.bind(i18n);
+const EACH_ROW =
+  "Each account moves to the person in its row. An account that already belongs to that person stays with them";
 
 const CAROL: PersonSummary = {
   person_id: "01900000-0000-7000-8000-0000000000c0",
@@ -30,6 +32,10 @@ const CAROL: PersonSummary = {
 const DAN: PersonSummary = {
   person_id: "01900000-0000-7000-8000-0000000000d0",
   display_name: "Dan Ito",
+};
+const EVE: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000e0",
+  display_name: "Eve Park",
 };
 
 function item(over: Partial<AttentionItem>): AttentionItem {
@@ -52,13 +58,15 @@ const ANN = [
 const BOT = item({ account_id: "bot-1", email: null });
 const ITEMS = [...ANN, BOT];
 const [ANN_ROW, BOT_ROW] = reviewRows(ITEMS);
+const DANS_ANN = ANN.map((account) => ({ ...account, bound_to: DAN.person_id, candidates: [DAN] }));
+const EVES_BOT = { ...BOT, bound_to: EVE.person_id, candidates: [EVE] };
 const CLEAN: SequenceReport = {
   outcome: { applied: 3, already_decided: 0, items: [] },
   failure: null,
 };
 
-function rows(picks: ReadonlyMap<string, PersonSummary> = new Map()) {
-  return [ANN_ROW, BOT_ROW].flatMap((row) => (row ? [matchRow(row, picks.get(row.key), t)] : []));
+function rows(picks: ReadonlyMap<string, PersonSummary> = new Map(), items = ITEMS) {
+  return reviewRows(items).map((row) => matchRow(row, picks.get(row.key), t));
 }
 
 function renderBar(over: Partial<Parameters<typeof SelectionBar>[0]> = {}) {
@@ -97,6 +105,7 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
     const confirm = screen.getByRole("dialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
+    expect(within(confirm).getByText(`${EACH_ROW}.`)).toBeInTheDocument();
     expect(confirm).toHaveTextContent("ann@example.com · Carol Chen");
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
@@ -133,11 +142,51 @@ describe("SelectionBar", () => {
 
     const confirm = screen.getByRole("dialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to Carol Chen?");
+    expect(within(confirm).getByText("Each selected account moves to this person.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));
 
     expect(onDecide).toHaveBeenCalledWith(ITEMS, { kind: "assign", person: CAROL });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("names the people who lose accounts when each row goes to the person it shows", async () => {
+    const held = [...DANS_ANN, EVES_BOT];
+    const picks = new Map([
+      [ANN_ROW?.key ?? "", CAROL],
+      [BOT_ROW?.key ?? "", DAN],
+    ]);
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    renderBar({ rows: rows(picks, held), onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
+    const confirm = within(screen.getByRole("dialog"));
+    expect(confirm.getByText(`${EACH_ROW}. 3 accounts belong to Dan Ito and Eve Park now.`)).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Confirm" }));
+
+    const [accounts, decision] = onDecide.mock.calls[0] as [AttentionItem[], Decision];
+    expect(accounts).toEqual(held);
+    expect(decision.kind === "assign_each" && [...decision.people]).toEqual([
+      [accountKey(ANN[0]!), CAROL],
+      [accountKey(ANN[1]!), CAROL],
+      [accountKey(BOT), DAN],
+    ]);
+  });
+
+  it("names the people who lose accounts when every selected row goes to one person", async () => {
+    const held = [...DANS_ANN, BOT];
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    renderBar({ rows: rows(new Map(), held), onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
+    const confirm = within(screen.getByRole("dialog"));
+    expect(confirm.getByText("Each selected account moves to this person. 2 accounts belong to Dan Ito now.")).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
+
+    expect(onDecide).toHaveBeenCalledWith(held, { kind: "assign", person: CAROL });
   });
 
   it("marks every selected account as not a person after a confirm that counts them", async () => {

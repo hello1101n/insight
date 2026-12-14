@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { personName } from "@/lib/identities/person-display";
+import { personName, personNames } from "@/lib/identities/person-display";
 
 export function MoveConfirm({
   label,
@@ -23,7 +23,7 @@ export function MoveConfirm({
 }) {
   const { t, i18n } = useTranslation();
   const nameOf = (person: PersonSummary) => personName(person) ?? t("identities.person.unnamed");
-  const holders = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(from.map(nameOf));
+  const holders = personNames(from, t("identities.person.unnamed"), i18n.language);
 
   return (
     <ConfirmDialog

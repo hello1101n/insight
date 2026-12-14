@@ -7,8 +7,8 @@ import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Button } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { bulkConfirm, type MatchRow } from "@/lib/identities/match-rows";
-import { personName } from "@/lib/identities/person-display";
+import { bulkConfirm, bulkMove, type MatchRow, type Move } from "@/lib/identities/match-rows";
+import { personName, personNames } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
 type Step =
@@ -29,7 +29,7 @@ export function SelectionBar({
   onDecide: DecideAccounts;
   onClear: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -37,6 +37,11 @@ export function SelectionBar({
   const count = accounts.length;
   const each = bulkConfirm(rows);
   const unnamed = t("identities.person.unnamed");
+  const withMove = (description: string, move: Move | null) => {
+    if (!move) return description;
+    const name = personNames(move.from, unnamed, i18n.language);
+    return `${description} ${t("identities.selection.move", { count: move.count, name })}`;
+  };
 
   const close = () => {
     setStep({ kind: "closed" });
@@ -116,7 +121,7 @@ export function SelectionBar({
       {step.kind === "confirm_each"
         ? confirm({
             title: t("identities.selection.confirm_title", { count: each.accounts.length }),
-            description: t("identities.selection.confirm_description"),
+            description: withMove(t("identities.selection.confirm_description"), each.move),
             confirmLabel: t("identities.selection.confirm_confirm"),
             accounts: each.accounts,
             decision: each.decision,
@@ -148,7 +153,10 @@ export function SelectionBar({
               count,
               name: personName(step.person) ?? unnamed,
             }),
-            description: t("identities.selection.assign_description"),
+            description: withMove(
+              t("identities.selection.assign_description"),
+              bulkMove(rows, { kind: "assign", person: step.person }),
+            ),
             confirmLabel: t("identities.selection.assign_confirm"),
             accounts,
             decision: { kind: "assign", person: step.person },
