@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -106,5 +106,13 @@ describe("SourceFilter", () => {
     );
 
     expect(screen.getByText("No source matches")).toBeVisible();
+  });
+
+  it("opens with the focus in the search, so the admin can type a source at once", async () => {
+    const { user } = setup();
+
+    await user.click(screen.getByRole("button", { name: "Sources" }));
+
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Find a source" })).toHaveFocus());
   });
 });

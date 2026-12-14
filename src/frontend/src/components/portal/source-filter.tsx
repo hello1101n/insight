@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ListFilter, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +28,7 @@ export function SourceFilter({
 }: SourceFilterProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const options = useMemo(
     () =>
@@ -65,7 +66,7 @@ export function SourceFilter({
           </Button>
         }
       />
-      <PopoverContent align="end" className="w-72">
+      <PopoverContent align="end" className="w-72" initialFocus={search}>
         <PopoverHeader className="flex-row items-center justify-between">
           <PopoverTitle>{label}</PopoverTitle>
           <Button
@@ -79,6 +80,7 @@ export function SourceFilter({
         </PopoverHeader>
 
         <Input
+          ref={search}
           type="search"
           icon={<Search />}
           value={query}
