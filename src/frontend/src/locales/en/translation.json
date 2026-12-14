@@ -549,7 +549,8 @@
       "held_several_one": "Today 1 of these accounts belongs to {{name}}.",
       "held_several_other": "Today {{count}} of these accounts belong to {{name}}.",
       "moves_to_one": "It moves to {{name}}.",
-      "moves_to_other": "They move to {{name}}."
+      "moves_to_other": "They move to {{name}}.",
+      "no_undo": "You cannot undo this."
     },
     "dialogs": {
       "failed": "The correction was not applied. Try again."

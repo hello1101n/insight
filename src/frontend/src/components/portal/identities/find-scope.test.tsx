@@ -604,7 +604,7 @@ describe("FindScope", () => {
       await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(/Bob Park holds this account today\.$/)).toBeInTheDocument();
+      expect(confirm.getByText(/Bob Park holds this account today\. You cannot undo this\.$/)).toBeInTheDocument();
       expect(store.decide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

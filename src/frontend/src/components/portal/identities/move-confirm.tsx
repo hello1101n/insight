@@ -30,6 +30,7 @@ function wording(
         title: t("identities.person.move_title", { label: subject, name }),
         consequence: null,
         moves: t("identities.confirm.moves_to", { count: accounts, name }),
+        final: null,
         confirmLabel: t("identities.person.move_confirm"),
         destructive: false,
       };
@@ -39,6 +40,7 @@ function wording(
         title: t("identities.person.not_a_person_title", { label: subject }),
         consequence: t("identities.person.not_a_person_description", { count: accounts }),
         moves: null,
+        final: t("identities.confirm.no_undo"),
         confirmLabel: t("identities.person.not_a_person_confirm"),
         destructive: true,
       };
@@ -47,6 +49,7 @@ function wording(
         title: t("identities.person.separate_title", { label: subject }),
         consequence: t("identities.person.separate_description"),
         moves: null,
+        final: t("identities.confirm.no_undo"),
         confirmLabel: t("identities.person.separate_confirm"),
         destructive: false,
       };
@@ -76,9 +79,9 @@ export function MoveConfirm({
 }) {
   const { t } = useTranslation();
   const subject = subjectOf(label, accounts, t);
-  const { consequence, moves, ...words } = wording(decision, subject, accounts.length, among, t);
+  const { consequence, moves, final, ...words } = wording(decision, subject, accounts.length, among, t);
   const held = heldToday({ from, count, among }, accounts.length, t);
-  const description = [consequence, held, held ? moves : null].filter(Boolean).join(" ");
+  const description = [consequence, held, held ? moves : null, final].filter(Boolean).join(" ");
 
   return (
     <DecisionConfirm

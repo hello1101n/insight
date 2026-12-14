@@ -256,7 +256,7 @@ describe("AccountPanel", () => {
 
       await press();
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(result)).toBeInTheDocument();
+      expect(confirm.getByText(`${result} You cannot undo this.`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
@@ -275,7 +275,7 @@ describe("AccountPanel", () => {
 
       await press();
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(`${result} Bob Park holds this account today.`)).toBeInTheDocument();
+      expect(confirm.getByText(`${result} Bob Park holds this account today. You cannot undo this.`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

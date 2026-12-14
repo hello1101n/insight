@@ -220,7 +220,7 @@ describe("PersonPanel", () => {
 
     await act("github · ann-gh", c.item);
     const confirm = screen.getByRole("alertdialog", { name: c.title });
-    expect(confirm).toHaveTextContent(`${c.result} Ann Lee holds this account today.`);
+    expect(confirm).toHaveTextContent(`${c.result} Ann Lee holds this account today. You cannot undo this.`);
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: c.button }));
