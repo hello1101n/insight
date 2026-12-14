@@ -230,7 +230,7 @@ function Workspace({
           label={t("identities.table.label")}
           rows={matchRows}
           ticks={{ isChecked, onCheck: check }}
-          selected={opened?.key}
+          opened={opened?.key}
           running={decision.running}
           deciding={deciding}
           onPick={onPick}

@@ -106,7 +106,7 @@ export function FindAccounts({
       <MatchTable
         label={t("identities.accounts.list")}
         rows={rows}
-        selected={selected}
+        opened={selected}
         running={running}
         deciding={deciding}
         next={{

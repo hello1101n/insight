@@ -11,10 +11,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
   Table,
   TableBody,
   TableCell,
@@ -33,21 +29,23 @@ import {
 import { singlePress } from "@/lib/identities/single-press";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
-const ROW_PX = 72;
-const STACKED_ROW_PX = 120;
+const ROW_PX = 53;
+const STACKED_ROW_PX = 93;
 const LOAD_AHEAD_ROWS = 10;
 
+// INVARIANT: the row stacks below the container width that gives the account at least 240px beside the fixed columns.
 const NARROW_ROW = {
   ticked:
-    "grid-cols-[auto_minmax(0,1fr)_auto] [grid-template-areas:'check_account_more'_'person_person_action']",
-  plain: "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'account_more'_'person_action']",
+    "grid-cols-[auto_minmax(0,1fr)_auto_auto] [grid-template-areas:'check_account_account_more'_'person_person_action_action'] @3xl:flex",
+  plain:
+    "grid-cols-[minmax(0,1fr)_auto_auto] [grid-template-areas:'account_account_more'_'person_action_action'] @3xl:flex",
 } as const;
 const CELL = {
-  check: "flex w-10 shrink-0 items-center [grid-area:check] max-md:border-b-0",
-  account: "flex min-w-0 flex-1 items-center [grid-area:account] max-md:border-b-0",
-  person: "flex min-w-0 items-center [grid-area:person] md:w-72 md:flex-none",
-  action: "flex shrink-0 items-center [grid-area:action] md:w-32",
-  more: "flex shrink-0 items-center justify-end [grid-area:more] max-md:border-b-0 md:w-12",
+  check: "flex w-10 shrink-0 items-center [grid-area:check] @max-3xl:border-b-0",
+  account: "flex min-w-0 flex-1 items-center [grid-area:account] @max-3xl:border-b-0",
+  person: "flex min-w-0 items-center [grid-area:person] @max-3xl:pt-0 @3xl:w-56 @3xl:flex-none @5xl:w-72",
+  action: "flex w-32 shrink-0 items-center justify-end px-2 [grid-area:action] @max-3xl:pt-0",
+  more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-3xl:border-b-0",
 } as const;
 
 const ACTION_LABEL = {
@@ -57,6 +55,14 @@ const ACTION_LABEL = {
   choose_first: { text: "identities.table.assign", name: "identities.table.assign_row" },
   not_a_person: { text: "identities.table.not_a_person", name: "identities.table.not_a_person_row" },
 } as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
+
+const ACTION_VARIANT = {
+  confirm: "default",
+  assign: "default",
+  move: "default",
+  choose_first: "outline",
+  not_a_person: "outline",
+} as const satisfies Record<RowAction["kind"], "default" | "outline">;
 
 type Moving = Move & { row: MatchRow; decision: MoveDecision };
 
@@ -83,16 +89,18 @@ interface MatchTableProps extends RowHandlers {
   label: string;
   rows: readonly MatchRow[];
   ticks?: Ticks;
-  selected?: string | null;
+  opened?: string | null;
   next?: NextPage;
+  className?: string;
 }
 
 export function MatchTable({
   label,
   rows,
   ticks,
-  selected = null,
+  opened = null,
   next,
+  className = "",
   ...handlers
 }: MatchTableProps) {
   const { t } = useTranslation();
@@ -119,16 +127,19 @@ export function MatchTable({
   return (
     <Table
       label={label}
+      role="table"
+      // INVARIANT: ARIA counts the header as row 1, so the data starts at 2.
+      aria-rowcount={rows.length + 1}
       // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
       density="compact"
       containerRef={setViewport}
-      containerClassName="min-h-0 flex-1 overflow-auto rounded-md border"
+      containerClassName={`@container min-h-0 overflow-auto rounded-md border ${className}`}
       className="grid min-w-full"
     >
-      <TableHeader className="sticky top-0 z-10 grid bg-background">
-        <TableRow className="flex w-full">
+      <TableHeader role="rowgroup" className="sticky top-0 z-10 grid bg-background">
+        <TableRow role="row" aria-rowindex={1} className="flex w-full">
           {ticks ? (
-            <TableHead className={CELL.check}>
+            <TableHead role="columnheader" className={CELL.check}>
               <Checkbox
                 checked={ticked > 0 && ticked === rows.length}
                 indeterminate={ticked > 0 && ticked < rows.length}
@@ -137,41 +148,46 @@ export function MatchTable({
               />
             </TableHead>
           ) : null}
-          <TableHead className={CELL.account}>{t("identities.table.account")}</TableHead>
-          <TableHead className={`${CELL.person} max-md:hidden`}>
+          <TableHead role="columnheader" className={CELL.account}>
+            {t("identities.table.account")}
+          </TableHead>
+          <TableHead role="columnheader" className={`${CELL.person} @max-3xl:hidden`}>
             {t("identities.table.person")}
           </TableHead>
-          <TableHead className={`${CELL.action} max-md:hidden`}>
+          <TableHead role="columnheader" className={`${CELL.action} @max-3xl:hidden`}>
             <span className="sr-only">{t("identities.table.action")}</span>
           </TableHead>
-          <TableHead className={`${CELL.more} max-md:hidden`}>
+          <TableHead role="columnheader" className={`${CELL.more} @max-3xl:hidden`}>
             <span className="sr-only">{t("identities.table.more_column")}</span>
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
+      <TableBody role="rowgroup" className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
         {items.map((item) => {
           const row = rows[item.index];
           if (!row) return null;
+          const checked = ticks?.isChecked(row) ?? false;
           return (
             <TableRow
               key={item.key}
+              role="row"
+              aria-rowindex={item.index + 2}
               data-index={item.index}
-              data-state={row.key === selected ? "selected" : undefined}
+              data-state={checked ? "selected" : undefined}
               ref={virtualizer.measureElement}
-              className={`absolute top-0 left-0 grid w-full md:flex ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
+              className={`absolute top-0 left-0 grid w-full ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {ticks ? (
-                <TableCell className={CELL.check}>
+                <TableCell role="cell" className={CELL.check}>
                   <Checkbox
-                    checked={ticks.isChecked(row)}
+                    checked={checked}
                     onCheckedChange={(on) => ticks.onCheck([row], on)}
                     aria-label={t("identities.review.select_row", { label: row.label })}
                   />
                 </TableCell>
               ) : null}
-              <MatchCells row={row} {...handlers} />
+              <MatchCells row={row} opened={row.key === opened} {...handlers} />
             </TableRow>
           );
         })}
@@ -182,12 +198,13 @@ export function MatchTable({
 
 function MatchCells({
   row,
+  opened,
   running,
   deciding,
   onPick,
   onDecide,
   onOpen,
-}: RowHandlers & { row: MatchRow }) {
+}: RowHandlers & { row: MatchRow; opened: boolean }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
   const [moving, setMoving] = useState<Moving | null>(null);
@@ -221,24 +238,26 @@ function MatchCells({
 
   return (
     <>
-      <TableCell className={CELL.account}>
-        <Item
-          size="xs"
-          className="min-w-0 flex-1"
-          render={<button type="button" aria-haspopup="dialog" onClick={() => onOpen(row)} />}
+      <TableCell role="cell" className={CELL.account}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={opened}
+          title={`${label}\n${row.detail}`}
+          className="flex min-w-0 flex-col items-start rounded-sm text-left select-text focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          onClick={() => onOpen(row)}
         >
-          <ItemContent>
-            <ItemTitle className="select-text">{label}</ItemTitle>
-            <ItemDescription lineClamp="none" className="truncate">
-              {row.detail}
-            </ItemDescription>
-          </ItemContent>
-          {row.inactive ? (
-            <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
-          ) : null}
-        </Item>
+          {/* INVARIANT: the first line is as tall as a badge, so a row with the inactive badge keeps the height of the others. */}
+          <span className="flex h-5 max-w-full items-center gap-2">
+            <span className="truncate font-medium hover:underline">{label}</span>
+            {row.inactive ? (
+              <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
+            ) : null}
+          </span>
+          <span className="max-w-full truncate text-muted-foreground">{row.detail}</span>
+        </button>
       </TableCell>
-      <TableCell className={CELL.person}>
+      <TableCell role="cell" className={CELL.person}>
         <RowPersonPicker
           row={row}
           open={picking}
@@ -246,12 +265,12 @@ function MatchCells({
           onPick={(person) => onPick(row, person)}
         />
       </TableCell>
-      <TableCell className={CELL.action}>
+      <TableCell role="cell" className={CELL.action}>
         {action ? (
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant={ACTION_VARIANT[action.kind]}
             disabled={running}
             focusableWhenDisabled
             loading={deciding === key}
@@ -277,7 +296,7 @@ function MatchCells({
           />
         ) : null}
       </TableCell>
-      <TableCell className={CELL.more}>
+      <TableCell role="cell" className={CELL.more}>
         <RowMenu
           row={row}
           running={running}

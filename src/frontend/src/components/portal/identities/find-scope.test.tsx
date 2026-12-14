@@ -311,7 +311,7 @@ describe("FindScope", () => {
     act(() => portalRouter.set({ person: undefined, acct: accountKey(CY) }));
     view.rerender();
     const cell = screen.getByRole("button", { name: /^cy@example\.com/, hidden: true });
-    expect(cell.closest("tr")).toHaveAttribute("data-state", "selected");
+    expect(cell).toHaveAttribute("aria-expanded", "true");
   });
 
   it("shows, marks and scrolls to a linked person who is past the first five", () => {
