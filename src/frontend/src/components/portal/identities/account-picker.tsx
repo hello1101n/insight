@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AccountMatch } from "@/api/identity-client";
 import { AccountSummary } from "@/components/portal/identities/account-summary";
-import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
+import { InputGroup, InputGroupAddon, InputGroupInput, Item, Spinner } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey } from "@/lib/identities/account-key";
@@ -52,11 +52,12 @@ export function AccountPicker({
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <div className="w-full shrink-0">
-        <Input
+      <InputGroup className="shrink-0">
+        <InputGroupAddon>
+          <Search />
+        </InputGroupAddon>
+        <InputGroupInput
           type="search"
-          icon={<Search />}
-          end={loading ? <Spinner /> : undefined}
           className={cn(loading && "[&::-webkit-search-cancel-button]:hidden")}
           placeholder={placeholder}
           aria-label={placeholder}
@@ -68,7 +69,12 @@ export function AccountPicker({
             setQuery("");
           }}
         />
-      </div>
+        {loading ? (
+          <InputGroupAddon align="inline-end">
+            <Spinner />
+          </InputGroupAddon>
+        ) : null}
+      </InputGroup>
       {asked && search.isError ? (
         <p className="text-sm text-destructive">
           {t("identities.accounts.failed")}
