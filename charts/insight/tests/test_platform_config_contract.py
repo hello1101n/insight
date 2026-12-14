@@ -9,9 +9,16 @@ import yaml
 CHART = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize(("deploy", "expected_database"), [("true", "insight_v3"), ("false", None)])
+@pytest.mark.parametrize(
+    ("deploy", "overrides", "expected_database"),
+    [
+        ("true", [], "insight_v3"),
+        ("false", [], None),
+        pytest.param("true", ["--set", "insightV3Core.databaseName=example_v3"], "example_v3", id="custom-database"),
+    ],
+)
 def test_platform_config_names_the_v3_database_only_when_v3_core_is_deployed(
-    deploy: str, expected_database: str | None
+    deploy: str, overrides: list[str], expected_database: str | None
 ) -> None:
     result = subprocess.run(
         [
@@ -23,6 +30,7 @@ def test_platform_config_names_the_v3_database_only_when_v3_core_is_deployed(
             str(CHART / "tests/values.yaml"),
             "--set",
             f"global.insightV3Core.deploy={deploy}",
+            *overrides,
             "--show-only",
             "templates/platform-config.yaml",
         ],

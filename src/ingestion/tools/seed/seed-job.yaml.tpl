@@ -15,6 +15,7 @@
 #   SEED_MARIADB_HOST/_PORT/_USER
 #   SEED_IDENTITY_DB          database holding `persons`
 #   SEED_ANALYTICS_DB         database holding `metric_definitions`
+#   SEED_V3_DB                database for the v3 custom catalogue, empty to skip it
 #   SEED_CLICKHOUSE_HOST/_HTTP_PORT/_USER/_DATABASE
 #   SEED_CLICKHOUSE_CLUSTER_MODE/_CLUSTER_NAME
 #                             the stand's topology; "false" / "" is standalone
@@ -27,7 +28,6 @@
 #   SEED_ANCHOR_DATE          last day of activity, empty for the seeder's own
 #   SEED_ORG_HEADCOUNT        organisation size, empty for the committed roster
 #   SEED_PULL_SECRETS         YAML flow sequence of pull secrets, `[]` for none
-# Optional: SEED_V3_DB        database for the v3 custom catalogue. Empty skips it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -115,6 +115,8 @@ spec:
               value: "${SEED_CLICKHOUSE_CLUSTER_MODE}"
             - name: CLICKHOUSE_CLUSTER_NAME
               value: "${SEED_CLICKHOUSE_CLUSTER_NAME}"
+            - name: CLICKHOUSE_PROVISION_ACCESS
+              value: "false"
             # ── Seed semantics ───────────────────────────────────────────
             - name: TENANT_DEFAULT_ID
               value: "${SEED_TENANT_ID}"
