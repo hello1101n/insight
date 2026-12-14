@@ -110,7 +110,10 @@ const PEOPLE_SEARCH_KEY = ["identity", "people", "search"] as const;
 
 type Verb<TArgs> = UseMutationResult<CorrectionResponse, unknown, TArgs>;
 
-type Settle<TArgs> = (args: TArgs) => ReadonlyMap<string, AccountSettlement>;
+type Settle<TArgs> = (
+  args: TArgs,
+  result: CorrectionResponse,
+) => ReadonlyMap<string, AccountSettlement>;
 
 function useCorrection<TArgs>(
   run: (args: TArgs) => Promise<CorrectionResponse>,
@@ -128,7 +131,7 @@ function useCorrection<TArgs>(
             : previous,
       );
       if (settle) {
-        const settlements = settle(args);
+        const settlements = settle(args, result);
         client.setQueriesData<InfiniteData<AccountSearchResponse>>(
           { queryKey: [...RESOLUTION_KEY, "account-search"] },
           (previous) =>
@@ -174,9 +177,25 @@ function excluded({ account }: { account: WireAccountRef }): Map<string, Account
   return new Map([[wireKey(account), { kind: "excluded" }]]);
 }
 
+function separated(
+  { account }: { account: WireAccountRef },
+  { new_person_id }: CorrectionResponse,
+): Map<string, AccountSettlement> {
+  if (!new_person_id) return new Map();
+  return new Map([[wireKey(account), { kind: "person", person: { person_id: new_person_id } }]]);
+}
+
+function merged(
+  { target_person_id }: { target_person_id: string },
+  { items }: CorrectionResponse,
+): Map<string, AccountSettlement> {
+  const person = { person_id: target_person_id };
+  return new Map(items.map((item) => [accountKey(item), { kind: "person", person }]));
+}
+
 export const useBindAccounts = () => useCorrection<BindArgs>(bindAccounts, boundTo);
-export const useMergePersons = () => useCorrection(mergePersons);
-export const useDetachAccount = () => useCorrection(detachAccount);
+export const useMergePersons = () => useCorrection(mergePersons, merged);
+export const useDetachAccount = () => useCorrection(detachAccount, separated);
 export const useExcludeAccount = () => useCorrection(excludeAccount, excluded);
 
 const PAGE_SIZE = 50;

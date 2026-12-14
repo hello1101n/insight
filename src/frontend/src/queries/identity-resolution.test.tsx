@@ -23,7 +23,9 @@ import {
   useAccountList,
   useAccountSources,
   useBindAccounts,
+  useDetachAccount,
   useExcludeAccount,
+  useMergePersons,
   usePersonList,
 } from "./identity-resolution";
 
@@ -161,7 +163,10 @@ describe("the loaded account search after a decision", () => {
   const WIRE = { source: REF.source, source_id: REF.source_id, id: REF.account_id };
   const BOB = { person_id: "01900000-0000-7000-8000-0000000000b0", display_name: "Bob Park" };
   const CAROL = { person_id: "01900000-0000-7000-8000-0000000000c0", display_name: "Carol Chen" };
+  const NEW_ID = "01900000-0000-7000-8000-0000000000f0";
   const excludeAccount = vi.mocked(identityClient.excludeAccount);
+  const detachAccount = vi.mocked(identityClient.detachAccount);
+  const mergePersons = vi.mocked(identityClient.mergePersons);
 
   function found(account_id: string, over: Partial<identityClient.AccountMatch> = {}) {
     return { ...REF, account_id, person: null, bound_by_operator: false, ...over };
@@ -207,6 +212,62 @@ describe("the loaded account search after a decision", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(shown(queryClient)[0]).toMatchObject({ person: null, excluded: true });
+  });
+
+  it("shows the new person on an account made a separate person at once", async () => {
+    const { queryClient, wrapper } = harness();
+    loaded(queryClient, found(REF.account_id, { person: BOB }));
+    detachAccount.mockResolvedValueOnce({ ...outcome("applied"), new_person_id: NEW_ID });
+
+    const { result } = renderHook(() => useDetachAccount(), { wrapper });
+    result.current.mutate({ account: WIRE });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [decided, other] = shown(queryClient);
+    expect(decided?.person).toEqual({ person_id: NEW_ID });
+    expect(other).toEqual(found("a2"));
+  });
+
+  it("shows the kept person on every merged account at once, and leaves a refused one as it was", async () => {
+    const { queryClient, wrapper } = harness();
+    queryClient.setQueryData(SEARCH_KEY, {
+      pages: [
+        { items: [found(REF.account_id, { person: BOB })], next_cursor: "next" },
+        { items: [found("a2", { person: BOB }), found("a3", { person: BOB })] },
+      ],
+      pageParams: [undefined, "next"],
+    });
+    mergePersons.mockResolvedValueOnce({
+      applied: 2,
+      already_decided: 0,
+      items: [
+        { ...REF, outcome: "applied" },
+        { ...REF, account_id: "a2", outcome: "applied" },
+        { ...REF, account_id: "a3", outcome: "refused" },
+      ],
+    });
+
+    const { result } = renderHook(() => useMergePersons(), { wrapper });
+    result.current.mutate({ source_person_id: BOB.person_id, target_person_id: CAROL.person_id });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(shown(queryClient).map((account) => account.person?.person_id)).toEqual([
+      CAROL.person_id,
+      CAROL.person_id,
+      BOB.person_id,
+    ]);
+  });
+
+  it("leaves the account as it was when the server refused to make a separate person", async () => {
+    const { queryClient, wrapper } = harness();
+    loaded(queryClient, found(REF.account_id, { person: BOB }));
+    detachAccount.mockResolvedValueOnce(outcome("refused"));
+
+    const { result } = renderHook(() => useDetachAccount(), { wrapper });
+    result.current.mutate({ account: WIRE });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(shown(queryClient)[0]?.person).toEqual(BOB);
   });
 
   it("leaves a refused account as it was", async () => {
