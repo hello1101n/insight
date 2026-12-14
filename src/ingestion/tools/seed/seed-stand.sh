@@ -272,11 +272,10 @@ if [[ -z "$ANALYTICS_DB" ]]; then
 fi
 # The ConfigMap names the database whether or not v3 core runs; only a release
 # that runs it has the database to write into.
-if [[ -z "$V3_DB" ]]; then
-  v3_deployment="$(kube -n "$NAMESPACE" get deployment "${RELEASE}-v3-core" --ignore-not-found -o name)" \
-    || die "could not tell whether $NAMESPACE runs insight-v3-core (deployment/${RELEASE}-v3-core); pass --v3-db to decide."
-  if [[ -n "$v3_deployment" ]]; then
-    V3_DB="$(cm_value MARIADB_V3_DATABASE)"
+if [[ -z "$V3_DB" && "$V3_CORE" == "true" ]]; then
+  V3_DB="$(cm_value MARIADB_V3_DATABASE)"
+  if [[ -z "$V3_DB" && ( "$STEP" == "analytics" || "$STEP" == "all" ) ]]; then
+    die "the release runs insight-v3-core, but configmap/$platform_cm names no MARIADB_V3_DATABASE; pass --v3-db."
   fi
 fi
 
