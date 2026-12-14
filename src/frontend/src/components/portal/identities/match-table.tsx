@@ -29,12 +29,14 @@ import { useShellLayout } from "@/lib/portal/use-shell-layout";
 const ROW_PX = 72;
 const STACKED_ROW_PX = 120;
 
+// A narrow row stacks: the account and its menu on line 1, the picker and the button on line 2.
 const CELL = {
-  check: "flex w-10 shrink-0 items-center",
-  account: "flex min-w-0 basis-[calc(100%-2.5rem)] items-center md:basis-0 md:flex-1",
-  person: "flex min-w-0 flex-1 items-center max-md:pl-10 md:w-72 md:flex-none",
-  action: "flex w-32 shrink-0 items-center",
-  more: "flex w-12 shrink-0 items-center justify-end",
+  check: "flex w-10 shrink-0 items-center max-md:border-b-0",
+  account:
+    "flex min-w-0 basis-[calc(100%-6.5rem)] items-center max-md:border-b-0 md:basis-0 md:flex-1",
+  person: "flex min-w-0 flex-1 items-center max-md:order-1 md:w-72 md:flex-none",
+  action: "flex shrink-0 items-center max-md:order-1 md:w-32",
+  more: "flex w-16 shrink-0 items-center justify-end max-md:border-b-0 md:w-12",
 } as const;
 
 const ACTION_LABEL = {

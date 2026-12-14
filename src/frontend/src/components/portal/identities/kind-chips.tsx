@@ -21,6 +21,7 @@ export function KindChips({
     <ToggleGroup
       size="sm"
       variant="outline"
+      className="flex-wrap"
       value={[active]}
       onValueChange={([next]) => {
         if (next !== undefined) onChange(parseReviewKind(next));

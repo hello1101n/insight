@@ -43,10 +43,12 @@ function PersonInline({
   person,
   note,
   marks = false,
+  titleOnWide = false,
 }: {
   person: PersonSummary;
   note?: string;
   marks?: boolean;
+  titleOnWide?: boolean;
 }) {
   const { t } = useTranslation();
   const name = personName(person);
@@ -58,7 +60,11 @@ function PersonInline({
         <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
       </Avatar>
       <span className="truncate">{name ?? t("identities.person.unnamed")}</span>
-      {title ? <span className="truncate text-muted-foreground">{title}</span> : null}
+      {title ? (
+        <span className={`truncate text-muted-foreground ${titleOnWide ? "max-md:hidden" : ""}`}>
+          {title}
+        </span>
+      ) : null}
       {marks ? <PersonMarks person={person} insideButton /> : null}
       {note ? <Badge variant="outline">{note}</Badge> : null}
     </span>
@@ -139,7 +145,7 @@ export function RowPersonPicker({
         className="w-full"
         aria-label={t("identities.table.person_for", { label: row.review.label })}
       >
-        {row.filled ? <PersonInline person={row.filled} /> : row.placeholder}
+        {row.filled ? <PersonInline person={row.filled} titleOnWide /> : row.placeholder}
       </ComboboxTrigger>
       <ComboboxContent className="min-w-72">
         <ComboboxInput
