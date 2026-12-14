@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { MAX_BINDINGS_PER_CALL } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
 
-import { correctionCalls, type DecidedAccount, detachOffered } from "./decision";
+import { correctionCalls, type DecidedAccount, type Decision, detachOffered } from "./decision";
 
 const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
 const ANN = { person_id: "01900000-0000-7000-8000-0000000000a1", display_name: "Ann Lee" };
+const BEN = { person_id: "01900000-0000-7000-8000-0000000000b1", display_name: "Ben Ito" };
 const HOLDER = "01900000-0000-7000-8000-0000000000b2";
 
 function account(id: string, over: Partial<DecidedAccount> = {}): DecidedAccount {
@@ -57,6 +59,24 @@ describe("correctionCalls", () => {
     ]);
   });
 
+  it("binds each account to its own person in one call and leaves out an account with no person", () => {
+    const [a1, a2, a3] = [account("a1"), account("a2"), account("a3")];
+    const people = new Map([
+      [accountKey(a1), ANN],
+      [accountKey(a3), BEN],
+    ]);
+
+    expect(correctionCalls([a1, a2, a3], { kind: "assign_each", people })).toEqual([
+      {
+        verb: "bind",
+        bindings: [
+          { account: wire("a1"), person_id: ANN.person_id },
+          { account: wire("a3"), person_id: BEN.person_id },
+        ],
+      },
+    ]);
+  });
+
   it.each([
     ["not_a_person", "exclude"],
     ["separate", "detach"],
@@ -67,13 +87,15 @@ describe("correctionCalls", () => {
     ]);
   });
 
-  it.each(["assign", "keep", "not_a_person", "separate"] as const)(
-    "sends nothing for %s with no account",
-    (kind) => {
-      const decision = kind === "assign" ? { kind, person: ANN } : { kind };
-      expect(correctionCalls([], decision)).toEqual([]);
-    },
-  );
+  it.each<Decision>([
+    { kind: "assign", person: ANN },
+    { kind: "assign_each", people: new Map([[accountKey(account("a1")), ANN]]) },
+    { kind: "keep" },
+    { kind: "not_a_person" },
+    { kind: "separate" },
+  ])("sends nothing for $kind with no account", (decision) => {
+    expect(correctionCalls([], decision)).toEqual([]);
+  });
 });
 
 describe("detachOffered", () => {

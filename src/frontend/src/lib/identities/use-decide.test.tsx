@@ -8,6 +8,7 @@ import {
   type CorrectionResponse,
   type WireAccountRef,
 } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
 import { toastsOf } from "@/test/toast";
 
 const verbs = vi.hoisted(() => ({
@@ -153,6 +154,28 @@ describe("useDecide", () => {
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "1 account kept with its person",
+    ]);
+  });
+
+  it("assigns each account to its own person in one call and counts them", async () => {
+    const DAN = { person_id: "01900000-0000-7000-8000-0000000000d4", display_name: "Dan Ito" };
+    const [first, second] = ACCOUNTS;
+    const people = new Map([
+      [accountKey(first!), CAROL],
+      [accountKey(second!), DAN],
+    ]);
+    const { result } = renderHook(() => useDecide());
+
+    await act(() => result.current.decide([first!, second!], { kind: "assign_each", people }));
+
+    expect(verbs.bind.mutateAsync).toHaveBeenCalledWith({
+      bindings: [
+        { account: { source: "github", source_id: SOURCE_ID, id: "a1" }, person_id: CAROL.person_id },
+        { account: { source: "github", source_id: SOURCE_ID, id: "a2" }, person_id: DAN.person_id },
+      ],
+    });
+    expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
+      "2 accounts assigned to the people in their rows",
     ]);
   });
 

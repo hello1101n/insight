@@ -48,6 +48,8 @@ export function useDecide() {
           count,
           name: personName(decision.person) ?? t("identities.person.unnamed"),
         });
+      case "assign_each":
+        return t("identities.decisions.assigned_each", { count });
       case "keep":
         return t("identities.decisions.kept", { count });
       case "not_a_person":

@@ -5,10 +5,11 @@ import {
   type WireAccountRef,
   type WireBinding,
 } from "@/api/identity-client";
-import type { AccountRef } from "@/lib/identities/account-key";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 
 export type Decision =
   | { kind: "assign"; person: PersonSummary }
+  | { kind: "assign_each"; people: ReadonlyMap<string, PersonSummary> }
   | { kind: "keep" }
   | { kind: "not_a_person" }
   | { kind: "separate" };
@@ -41,6 +42,16 @@ export function correctionCalls(
           account: toWireAccountRef(account),
           person_id: decision.person.person_id,
         })),
+      );
+
+    case "assign_each":
+      return bindCalls(
+        accounts.flatMap((account) => {
+          const person = decision.people.get(accountKey(account));
+          return person
+            ? [{ account: toWireAccountRef(account), person_id: person.person_id }]
+            : [];
+        }),
       );
 
     case "keep":
