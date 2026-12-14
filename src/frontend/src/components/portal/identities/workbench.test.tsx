@@ -49,14 +49,25 @@ describe("Workbench", () => {
   it("counts the rows to review on the scope control", () => {
     render(<Workbench />);
 
-    expect(screen.getByRole("tab", { name: "To review 5" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "To review 4" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("says how many accounts have a person, wait for review, or are not a person", () => {
     render(<Workbench />);
 
     expect(
-      screen.getByText("55 of 60 accounts have a person · 5 to review · 4 not a person"),
+      screen.getByText("55 of 60 accounts have a person · 5 accounts to review · 4 not a person"),
+    ).toBeInTheDocument();
+  });
+
+  it("labels the counts that cover every source while a sources filter is on", () => {
+    portalRouter.set({ src: "github" });
+    render(<Workbench />);
+
+    expect(
+      screen.getByText(
+        "4 accounts to review · All sources: 55 of 60 accounts have a person, 4 not a person",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -65,13 +76,13 @@ describe("Workbench", () => {
     render(<Workbench />);
 
     expect(screen.getByRole("tab", { name: "To review 2+" })).toBeInTheDocument();
-    expect(screen.getByText(/· 2\+ to review ·/)).toBeInTheDocument();
+    expect(screen.getByText(/· 2\+ accounts to review ·/)).toBeInTheDocument();
   });
 
   it("offers two scopes: the review table and find", () => {
     render(<Workbench />);
 
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["To review 5", "Find"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["To review 4", "Find"]);
   });
 
   it("opens find and keeps the search and sources", async () => {

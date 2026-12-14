@@ -16,7 +16,7 @@ export function useReviewQueue(sources: readonly string[]) {
   return {
     attention,
     data,
-    count: data ? `${data.items.length}${capped ? "+" : ""}` : null,
+    capped,
     askedForMore,
     loadingMore: attention.isFetching && attention.isPlaceholderData,
     loadMore:

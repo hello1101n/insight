@@ -619,8 +619,10 @@
     "search": "Search by email, name, account or source",
     "summary": {
       "bound": "{{bound}} of {{observed}} accounts have a person",
-      "review": "{{shown}} to review",
-      "excluded": "{{count}} not a person"
+      "review_one": "{{shown}} account to review",
+      "review_other": "{{shown}} accounts to review",
+      "excluded": "{{count}} not a person",
+      "all_sources": "All sources: {{bound}} of {{observed}} accounts have a person, {{count}} not a person"
     },
     "reasons": {
       "shared_email": {

@@ -44,6 +44,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const searchLabel = t(active === "find" ? "identities.find.search" : "identities.search");
 
   const rows = useMemo(() => reviewRows(queue.data?.items ?? []), [queue.data]);
+  const rowCount = queue.data ? `${rows.length}${queue.capped ? "+" : ""}` : null;
   const searched = useMemo(
     () => rows.filter((row) => matchesReviewSearch(row, query)),
     [rows, query],
@@ -75,8 +76,8 @@ export function Workbench({ scope }: { scope?: string }) {
             {SCOPES.map((each) => (
               <TabsTrigger key={each} value={each}>
                 {t(`identities.scopes.${each}`)}{" "}
-                {each === "review" && queue.count ? (
-                  <Badge variant="secondary">{queue.count}</Badge>
+                {each === "review" && rowCount ? (
+                  <Badge variant="secondary">{rowCount}</Badge>
                 ) : null}
               </TabsTrigger>
             ))}

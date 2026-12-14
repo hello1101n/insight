@@ -102,6 +102,7 @@ function Workspace({
   queue,
   rows,
   shown,
+  sources,
   view,
   searchRef,
   drawer,
@@ -189,11 +190,20 @@ function Workspace({
   };
 
   const { rates, truncated, items_truncated: itemsTruncated } = data;
-  const summary = [
-    t("identities.summary.bound", { bound: rates.bound, observed: rates.observed }),
-    t("identities.summary.review", { shown: queue.count }),
-    t("identities.summary.excluded", { count: rates.excluded }),
-  ].join(" · ");
+  const accounts = rows.reduce((sum, row) => sum + row.accounts.length, 0);
+  const toReview = t("identities.summary.review", {
+    count: accounts,
+    shown: `${accounts}${queue.capped ? "+" : ""}`,
+  });
+  // INVARIANT: the rates cover every source, so a Sources filter labels them instead of mixing them with its own count.
+  const summary =
+    sources.length > 0
+      ? `${toReview} · ${t("identities.summary.all_sources", { bound: rates.bound, observed: rates.observed, count: rates.excluded })}`
+      : [
+          t("identities.summary.bound", { bound: rates.bound, observed: rates.observed }),
+          toReview,
+          t("identities.summary.excluded", { count: rates.excluded }),
+        ].join(" · ");
 
   return (
     <div ref={tableArea} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
