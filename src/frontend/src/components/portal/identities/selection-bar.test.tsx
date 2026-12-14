@@ -112,13 +112,16 @@ describe("SelectionBar", () => {
   });
 
   it("confirms only the selected rows that have a person", async () => {
-    const { onDecide } = renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])) });
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 1" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" }));
 
-    expect(onDecide).toHaveBeenCalledWith([BOT], expect.objectContaining({ kind: "assign_each" }));
+    const [accounts, decision] = onDecide.mock.calls[0] as [AttentionItem[], Decision];
+    expect(accounts).toEqual([BOT]);
+    expect(decision.kind === "assign_each" && [...decision.people]).toEqual([[accountKey(BOT), DAN]]);
   });
 
   it("assigns every account of the selected rows after the admin confirms the person", async () => {

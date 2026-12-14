@@ -15,10 +15,7 @@ vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
   toast: { add: vi.fn() },
 }));
-vi.mock("@/lib/portal/use-shell-layout", async () => {
-  const { workbench } = await import("@/test/identity-workbench");
-  return { useShellLayout: () => workbench.layout };
-});
+vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => "wide" }));
 vi.mock("@/queries/identity-resolution", async (importOriginal) =>
   (await import("@/test/identity-workbench")).identityQueriesMock(importOriginal),
 );

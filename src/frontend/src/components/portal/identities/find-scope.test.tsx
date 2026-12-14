@@ -40,18 +40,9 @@ vi.mock("@tanstack/react-router", async () => {
   const { portalRouterMock } = await import("@/test/portal-router");
   return portalRouterMock();
 });
-vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (i: number) => string }) => ({
-    getVirtualItems: () =>
-      Array.from({ length: Math.min(count, store.shownRows) }, (_, index) => ({
-        index,
-        key: getItemKey(index),
-        start: index * 72,
-      })),
-    getTotalSize: () => count * 72,
-    measureElement: vi.fn(),
-  }),
-}));
+vi.mock("@tanstack/react-virtual", async () =>
+  (await import("@/test/identity-workbench")).virtualizerMock(() => store.shownRows),
+);
 vi.mock("@/hooks/use-debounced-value", () => ({
   useDebouncedValue: <T,>(value: T) => value,
 }));

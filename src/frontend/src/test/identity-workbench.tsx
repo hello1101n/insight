@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import { useMemo, useSyncExternalStore } from "react";
+import { type Key, useMemo, useSyncExternalStore } from "react";
 import { vi } from "vitest";
 
 import type {
@@ -62,7 +62,6 @@ export const workbench = {
   refetch: vi.fn(),
   bind: vi.fn(),
   exclude: vi.fn(),
-  layout: "wide",
   readers: new Set<() => void>(),
 };
 
@@ -92,7 +91,6 @@ export function resetWorkbench(): void {
   portalRouter.reset("/manage/identities");
   workbench.isError = false;
   workbench.waiting = null;
-  workbench.layout = "wide";
   workbench.read.mockReset();
   workbench.refetch.mockReset();
   workbench.bind.mockReset().mockImplementation(({ bindings }: { bindings: WireBinding[] }) =>
@@ -165,14 +163,17 @@ export async function identityQueriesMock(
   } as unknown as typeof import("@/queries/identity-resolution");
 }
 
-export function virtualizerMock() {
+export function virtualizerMock(shownRows: () => number = () => Number.POSITIVE_INFINITY) {
   return {
-    useVirtualizer: ({ count }: { count: number }) => ({
+    useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (index: number) => Key }) => ({
       getVirtualItems: () =>
-        Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 60 })),
+        Array.from({ length: Math.min(count, shownRows()) }, (_, index) => ({
+          index,
+          key: getItemKey(index),
+          start: index * 60,
+        })),
       getTotalSize: () => count * 60,
       measureElement: vi.fn(),
-      scrollToIndex: vi.fn(),
     }),
   };
 }
