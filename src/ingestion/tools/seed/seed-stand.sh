@@ -264,8 +264,12 @@ if [[ -z "$ANALYTICS_DB" ]]; then
 fi
 # The ConfigMap names the database whether or not v3 core runs; only a release
 # that runs it has the database to write into.
-if [[ -z "$V3_DB" ]] && kube -n "$NAMESPACE" get deployment "${RELEASE}-v3-core" -o name >/dev/null 2>&1; then
-  V3_DB="$(cm_value MARIADB_V3_DATABASE)"
+if [[ -z "$V3_DB" ]]; then
+  v3_deployment="$(kube -n "$NAMESPACE" get deployment "${RELEASE}-v3-core" --ignore-not-found -o name)" \
+    || die "could not tell whether $NAMESPACE runs insight-v3-core (deployment/${RELEASE}-v3-core); pass --v3-db to decide."
+  if [[ -n "$v3_deployment" ]]; then
+    V3_DB="$(cm_value MARIADB_V3_DATABASE)"
+  fi
 fi
 
 # The seeder speaks HTTP to ClickHouse only; the bronze Job's destination is
