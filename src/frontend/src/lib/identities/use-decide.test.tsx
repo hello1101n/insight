@@ -219,6 +219,16 @@ describe("useDecide", () => {
     });
   });
 
+  it("keeps a toast with View person for 10 s, and a toast with no action for the default time", async () => {
+    const { result } = renderHook(() => useDecide());
+    await act(() => result.current.decide(ACCOUNTS, { kind: "assign", person: CAROL }));
+    await act(() => result.current.decide(ACCOUNTS.slice(0, 1), { kind: "not_a_person" }));
+
+    const [[followed], [plain]] = verbs.toast.add.mock.calls as [[{ timeout?: number }], [{ timeout?: number }]];
+    expect(followed.timeout).toBe(10_000);
+    expect(plain.timeout).toBeUndefined();
+  });
+
   it("offers the new person after Make a separate person", async () => {
     const created = "01900000-0000-7000-8000-0000000000f1";
     verbs.detach.mutateAsync.mockResolvedValue({ ...answer(["a1"]), new_person_id: created });
