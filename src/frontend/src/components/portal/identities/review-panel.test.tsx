@@ -185,12 +185,13 @@ describe("ReviewPanel", () => {
     expect(onDecide).toHaveBeenCalledWith([TWO_ACCOUNTS[0]], { kind: "assign", person: BOB });
   });
 
-  it("offers to confirm the person who already has every account, by the verb of the row", () => {
+  it("offers to confirm the person who already has every account, by the verb of the row", async () => {
     const held = TWO_ACCOUNTS.map((account) => ({ ...account, bound_to: BOB.person_id }));
-    renderPanel(rowOf(held));
+    const onDecide = renderPanel(rowOf(held));
 
-    expect(screen.getByRole("button", { name: "Confirm Bob Park" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assign 2 accounts" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm Bob Park" }));
+    expect(onDecide).toHaveBeenCalledWith(held, { kind: "keep", person: BOB });
   });
 
   it("keeps a person found under Someone else in its picker, and assigns to them only from the Assign beside it", async () => {

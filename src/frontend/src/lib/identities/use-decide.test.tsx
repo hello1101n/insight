@@ -163,7 +163,7 @@ describe("useDecide", () => {
       people: [CAROL],
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
-      "1 account kept with its person",
+      "1 account confirmed for Carol Chen",
     ]);
   });
 
@@ -186,7 +186,7 @@ describe("useDecide", () => {
       people: [CAROL, DAN],
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
-      "2 accounts assigned to the people in their rows",
+      "2 accounts confirmed for the people in their rows",
     ]);
   });
 

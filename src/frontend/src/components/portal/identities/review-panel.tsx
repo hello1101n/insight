@@ -94,7 +94,9 @@ export function ReviewPanel({
                 action={actionFor(person)}
                 primary={people.length === 1}
                 disabled={!idle}
-                onDecide={() => ask({ kind: "assign", person })}
+                onDecide={() =>
+                  holdsEvery(person, checked) ? void decide({ kind: "keep", person }) : ask({ kind: "assign", person })
+                }
               />
             ))}
           </ItemGroup>
