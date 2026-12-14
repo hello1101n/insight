@@ -36,19 +36,21 @@ const STACKED_ROW_PX = 93;
 const LOAD_AHEAD_ROWS = 10;
 const LOADING_ROWS = 6;
 
-// INVARIANT: the row stacks below the container width that gives the account at least 240px beside the fixed columns.
+// INVARIANT: 41.5rem is the check, person, action and more cells (40 + 224 + 112 + 48 px) plus 240 px of account; change it with them.
 const NARROW_ROW = {
   ticked:
-    "grid-cols-[auto_minmax(0,1fr)_auto_auto] [grid-template-areas:'check_account_account_more'_'person_person_action_action'] @3xl:flex",
+    "grid-cols-[auto_minmax(0,1fr)_auto_auto] [grid-template-areas:'check_account_account_more'_'person_person_action_action'] @min-[41.5rem]:flex",
   plain:
-    "grid-cols-[minmax(0,1fr)_auto_auto] [grid-template-areas:'account_account_more'_'person_action_action'] @3xl:flex",
+    "grid-cols-[minmax(0,1fr)_auto_auto] [grid-template-areas:'account_account_more'_'person_action_action'] @min-[41.5rem]:flex",
 } as const;
 const CELL = {
-  check: "flex w-10 shrink-0 items-center [grid-area:check] @max-3xl:border-b-0",
-  account: "flex min-w-0 flex-1 items-center [grid-area:account] @max-3xl:border-b-0",
-  person: "flex min-w-0 items-center [grid-area:person] @max-3xl:pt-0 @3xl:w-56 @3xl:flex-none @5xl:w-72",
-  action: "flex w-32 shrink-0 items-center justify-end px-2 [grid-area:action] @max-3xl:pt-0",
-  more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-3xl:border-b-0",
+  check: "flex w-10 shrink-0 items-center [grid-area:check] @max-[41.5rem]:border-b-0",
+  account: "flex min-w-0 flex-1 items-center [grid-area:account] @max-[41.5rem]:border-b-0",
+  person:
+    "flex min-w-0 items-center [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-56 @min-[41.5rem]:flex-none @5xl:w-72",
+  action:
+    "flex w-28 shrink-0 items-center justify-end px-2 [grid-area:action] @max-[41.5rem]:w-auto @max-[41.5rem]:pt-0",
+  more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-[41.5rem]:border-b-0",
 } as const;
 
 const ACTION_LABEL = {
@@ -210,13 +212,13 @@ function MatchHeader({ check }: { check: React.ReactNode }) {
         <TableHead role="columnheader" className={CELL.account}>
           {t("identities.table.account")}
         </TableHead>
-        <TableHead role="columnheader" className={`${CELL.person} @max-3xl:hidden`}>
+        <TableHead role="columnheader" className={`${CELL.person} @max-[41.5rem]:hidden`}>
           {t("identities.table.person")}
         </TableHead>
-        <TableHead role="columnheader" className={`${CELL.action} @max-3xl:hidden`}>
+        <TableHead role="columnheader" className={`${CELL.action} @max-[41.5rem]:hidden`}>
           <span className="sr-only">{t("identities.table.action")}</span>
         </TableHead>
-        <TableHead role="columnheader" className={`${CELL.more} @max-3xl:hidden`}>
+        <TableHead role="columnheader" className={`${CELL.more} @max-[41.5rem]:hidden`}>
           <span className="sr-only">{t("identities.table.more_column")}</span>
         </TableHead>
       </TableRow>
