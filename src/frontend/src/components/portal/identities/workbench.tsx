@@ -7,7 +7,15 @@ import { FindScope } from "@/components/portal/identities/find-scope";
 import { KindChips } from "@/components/portal/identities/kind-chips";
 import { ReviewScope } from "@/components/portal/identities/review-scope";
 import { SourceFilter } from "@/components/portal/source-filter";
-import { Badge, Input, Tabs, TabsList, TabsTrigger } from "@gears-frontx/ui-kit";
+import {
+  Badge,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "@gears-frontx/ui-kit";
 import {
   inReviewKind,
   matchesReviewSearch,
@@ -42,6 +50,9 @@ export function Workbench({ scope }: { scope?: string }) {
   const queue = useReviewQueue(sources);
   const observedSources = useAccountSources();
   const searchLabel = t(active === "find" ? "identities.find.search" : "identities.search");
+  const searchPlaceholder = t(
+    active === "find" ? "identities.find.search_placeholder" : "identities.search_placeholder",
+  );
 
   const rows = useMemo(() => reviewRows(queue.data?.items ?? []), [queue.data]);
   const rowCount = queue.data ? `${rows.length}${queue.capped ? "+" : ""}` : null;
@@ -70,49 +81,52 @@ export function Workbench({ scope }: { scope?: string }) {
         <p className="text-sm text-muted-foreground">{t("identities.subtitle")}</p>
       </header>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <Tabs value={active} onValueChange={(next) => openScope(String(next))}>
-          <TabsList>
-            {SCOPES.map((each) => (
-              <TabsTrigger key={each} value={each}>
-                {t(`identities.scopes.${each}`)}{" "}
-                {each === "review" && rowCount ? (
-                  <Badge variant="secondary">{rowCount}</Badge>
-                ) : null}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {active === "review" && queue.data ? (
+      <Tabs value={active} onValueChange={(next) => openScope(String(next))} className="shrink-0">
+        <TabsList variant="line">
+          {SCOPES.map((each) => (
+            <TabsTrigger key={each} value={each}>
+              {t(`identities.scopes.${each}`)}{" "}
+              {each === "review" && rowCount ? <Badge variant="secondary">{rowCount}</Badge> : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      <div className="@container flex shrink-0 flex-wrap items-center gap-2">
+        {active === "review" ? (
           <KindChips
-            counts={reviewKindCounts(searched)}
+            counts={queue.data ? reviewKindCounts(searched) : null}
             active={kind}
             onChange={(next) =>
               setSearch({ kind: next === "all" ? undefined : next }, { replace: true })
             }
           />
         ) : null}
-        <div className="min-w-48 flex-1">
-          <Input
-            ref={searchField}
-            type="search"
-            icon={<Search />}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setSearch({ find: event.target.value || undefined }, { replace: true });
-            }}
-            placeholder={searchLabel}
-            aria-label={searchLabel}
-            maxLength={MAX_SEARCH_CHARS}
+        <div className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto">
+          <InputGroup className="min-w-0 flex-1 @3xl:w-64 @3xl:flex-none">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              ref={searchField}
+              type="search"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSearch({ find: event.target.value || undefined }, { replace: true });
+              }}
+              placeholder={searchPlaceholder}
+              aria-label={searchLabel}
+              maxLength={MAX_SEARCH_CHARS}
+            />
+          </InputGroup>
+          <SourceFilter
+            sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
+            picked={sources}
+            failed={observedSources.isError}
+            onChange={(next) => setSearch({ src: formatSources(next) })}
           />
         </div>
-        <SourceFilter
-          sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
-          picked={sources}
-          failed={observedSources.isError}
-          onChange={(next) => setSearch({ src: formatSources(next) })}
-        />
       </div>
 
       {active === "review" ? (

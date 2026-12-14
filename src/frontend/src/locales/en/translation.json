@@ -612,11 +612,13 @@
     },
     "find": {
       "search": "Search people and accounts by name, email or account",
+      "search_placeholder": "Search people and accounts",
       "more_people": "Show more people",
       "none": "No people or accounts to show yet.",
       "no_matches": "No people or accounts match."
     },
-    "search": "Search by email, name, account or source",
+    "search": "Search accounts by email, name or source",
+    "search_placeholder": "Search accounts",
     "summary": {
       "bound": "{{bound}} of {{observed}} accounts have a person",
       "review_one": "{{shown}} account to review",
@@ -708,7 +710,7 @@
       "label": "Filter by reason",
       "all": "All",
       "email_conflict": "Email conflict",
-      "confirm": "Confirm",
+      "confirm": "To confirm",
       "no_match": "No match"
     },
     "selection": {

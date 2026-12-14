@@ -108,7 +108,7 @@ describe("Workbench", () => {
   });
 
   describe("the review filter", () => {
-    it("counts the rows of each reason and hides a reason with no rows", () => {
+    it("counts the rows of each reason and keeps a reason with no rows on screen, disabled", () => {
       publish([ANN_GH, BO, BOT]);
       render(<Workbench />);
 
@@ -116,9 +116,11 @@ describe("Workbench", () => {
       expect(chips.getAllByRole("button").map((each) => each.textContent)).toEqual([
         "All3",
         "Email conflict1",
+        "To confirm0",
         "No match2",
       ]);
       expect(chip(/^All/)).toHaveAttribute("aria-pressed", "true");
+      expect(chip(/^To confirm/)).toBeDisabled();
     });
 
     it("shows only the rows of the chosen reason and keeps it in the URL", async () => {
@@ -148,7 +150,7 @@ describe("Workbench", () => {
 
       await userEvent.type(screen.getByRole("searchbox"), "bo@");
 
-      expect(chip(/^Confirm/)).toHaveTextContent("Confirm0");
+      expect(chip(/^To confirm/)).toHaveTextContent("To confirm0");
       expect(screen.getByText("No row matches the search or filter.")).toBeInTheDocument();
     });
 

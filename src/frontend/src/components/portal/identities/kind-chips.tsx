@@ -8,14 +8,11 @@ export function KindChips({
   active,
   onChange,
 }: {
-  counts: Record<ReviewKind, number>;
+  counts: Record<ReviewKind, number> | null;
   active: ReviewKind;
   onChange: (kind: ReviewKind) => void;
 }) {
   const { t } = useTranslation();
-  const shown = REVIEW_KINDS.filter(
-    (kind) => kind === "all" || kind === active || counts[kind] > 0,
-  );
 
   return (
     <ToggleGroup
@@ -28,10 +25,15 @@ export function KindChips({
       }}
       aria-label={t("identities.kinds.label")}
     >
-      {shown.map((kind) => (
-        <ToggleGroupItem key={kind} value={kind}>
+      {/* INVARIANT: every chip stays mounted, so typing in the search never moves the toolbar. */}
+      {REVIEW_KINDS.map((kind) => (
+        <ToggleGroupItem
+          key={kind}
+          value={kind}
+          disabled={counts === null || (counts[kind] === 0 && kind !== active)}
+        >
           {t(`identities.kinds.${kind}`)}
-          <Badge variant="secondary">{counts[kind]}</Badge>
+          {counts ? <Badge variant="secondary">{counts[kind]}</Badge> : null}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

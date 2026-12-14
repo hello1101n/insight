@@ -382,7 +382,7 @@ describe("ticked rows", () => {
 
   it.each<[string, () => Promise<void> | void]>([
     ["the search", () => userEvent.type(screen.getByRole("searchbox"), "example")],
-    ["the review filter", () => userEvent.click(screen.getByRole("button", { name: /^Confirm1/ }))],
+    ["the review filter", () => userEvent.click(screen.getByRole("button", { name: /^To confirm1/ }))],
     ["the sources filter", () => act(() => portalRouter.set({ src: "github" }))],
   ])("clears the ticks when %s changes", async (_case, change) => {
     render(<Workbench />);
