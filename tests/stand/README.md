@@ -220,10 +220,12 @@ smoke tests skip with a reason naming the missing fixtures.
 }
 ```
 
-`v3_core` states that the stand runs insight-v3-core. Tests of the v3 API carry
-`requires_v3_core`, and the gateway coverage reads the same capability. The
-catalogue capabilities below require `v3_core`, and the reader refuses a
-manifest that breaks this rule.
+`v3_core` states that the stand runs insight-v3-core. A test that needs only
+the service carries `requires_v3_core`, and the gateway coverage reads the same
+capability. A test that also reads the seeded boards carries
+`requires_custom_catalogue`, as `api/v3/test_seeded_catalogue.py` and
+`ui/test_frontx_dashboards.py` do. The catalogue capabilities below require
+`v3_core`, and the reader refuses a manifest that breaks this rule.
 
 Any `portal_*` definition capability implies `custom_catalogue` and promises an
 existing definition readable by the test's persona. The seed writes the custom
