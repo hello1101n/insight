@@ -246,7 +246,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::engine::runner::GitRunner;
+    use crate::engine::runner::{GitError, GitRunner};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -312,6 +312,13 @@ mod tests {
             let _ = stream.read_to_end(&mut request).await;
             std::future::pending::<()>().await;
         });
+        Ok(port)
+    }
+
+    async fn closed_port() -> io::Result<u16> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
         Ok(port)
     }
 
@@ -545,6 +552,53 @@ mod tests {
             0,
             "git followed the redirect to a loopback address"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn git_reports_an_origin_it_cannot_reach_as_unreachable() -> R {
+        let (listening, _) = http_origin(NOT_FOUND.to_owned()).await?;
+        let closed = closed_port().await?;
+        let refusing = EgressGuard::start_with(
+            Vec::new(),
+            Stub(vec![("internal.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+        let allowing = EgressGuard::start_with(
+            vec!["git.allowed.example".to_owned()],
+            Stub(vec![("git.allowed.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+
+        let cases = [
+            (
+                "refused by the guard",
+                GitRunner::guarded_by(&refusing),
+                format!("http://internal.example:{listening}/a.git"),
+            ),
+            (
+                "a name that does not resolve",
+                GitRunner::guarded_by(&allowing),
+                "http://unknown.example/a.git".to_owned(),
+            ),
+            (
+                "a closed port behind the guard",
+                GitRunner::guarded_by(&allowing),
+                format!("http://git.allowed.example:{closed}/a.git"),
+            ),
+            (
+                "a closed port without the guard",
+                GitRunner::new(),
+                format!("http://127.0.0.1:{closed}/a.git"),
+            ),
+        ];
+        for (label, runner, url) in cases {
+            let listed = runner.run(None, &["ls-remote", &url], None).await;
+            assert!(
+                matches!(listed, Err(GitError::OriginUnreachable(_))),
+                "{label}: {listed:?}"
+            );
+        }
         Ok(())
     }
 

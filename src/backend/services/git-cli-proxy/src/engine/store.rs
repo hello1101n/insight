@@ -48,6 +48,8 @@ pub enum StoreError {
     NotFound,
     #[error("origin declines to serve the repository")]
     OriginUnavailable,
+    #[error("git cannot reach the origin: {0}")]
+    OriginUnreachable(String),
     #[error("origin refuses to serve explicitly requested objects")]
     PromisorRefused,
     #[error("repository is being prepared; retry in {}s", retry_after.as_secs())]
@@ -81,6 +83,7 @@ impl From<&GitError> for StoreError {
             GitError::AuthRejected => Self::AuthRejected,
             GitError::NotFound => Self::NotFound,
             GitError::OriginUnavailable => Self::OriginUnavailable,
+            GitError::OriginUnreachable(message) => Self::OriginUnreachable(message.clone()),
             GitError::PromisorRefused => Self::PromisorRefused,
             GitError::AdmissionRejected | GitError::TransientlyOverCap => Self::Busy {
                 retry_after: COLD_RETRY_AFTER,
@@ -1807,6 +1810,7 @@ fn hinted_reservation(hint: u64, cap_bytes: u64) -> u64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::engine::fake_git::write_fake_git;
 
     pub(crate) struct Fixture {
         pub(crate) root: PathBuf,
@@ -2390,6 +2394,159 @@ pub(crate) mod tests {
             "a success must reset the count: {:?}",
             after_success.err()
         );
+    }
+
+    fn closed_loopback_url() -> String {
+        let listener = match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)) {
+            Ok(listener) => listener,
+            Err(e) => panic!("bind a loopback port: {e}"),
+        };
+        match listener.local_addr() {
+            Ok(address) => format!("http://127.0.0.1:{}/a.git", address.port()),
+            Err(e) => panic!("read the loopback port: {e}"),
+        }
+    }
+
+    fn incarnation_on_disk(f: &Fixture, key: &CacheKey) -> Option<String> {
+        RepoMeta::load(&f.store.entry_dir(key)).map(|meta| meta.incarnation)
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_origin_never_turns_unrefreshable_and_keeps_its_mirror() {
+        let f = fixture("unreachable");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        let incarnation = guard.incarnation().to_owned();
+        drop(guard);
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let mut refreshes = Vec::new();
+        for _ in 0..=REFRESH_FAILURES_BEFORE_UNREFRESHABLE {
+            refreshes.push(f.store.open(&key, &creds(), always_fetch()).await.err());
+        }
+        assert!(
+            refreshes
+                .iter()
+                .all(|refreshed| matches!(refreshed, Some(StoreError::OriginUnreachable(_)))),
+            "every refresh must answer unreachable, never unrefreshable: {refreshes:?}"
+        );
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the cached mirror must stay in place"
+        );
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", f.origin_url),
+        );
+        match f.store.open(&key, &creds(), always_fetch()).await {
+            Ok(guard) => assert_eq!(
+                guard.incarnation(),
+                incarnation,
+                "a reachable origin is fetched into the same mirror, not re-cloned"
+            ),
+            Err(e) => panic!("a reachable origin must be served: {e}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_promotion_that_cannot_reach_the_origin_keeps_the_partial_mirror() {
+        let f = fixture("promote-unreachable");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        let incarnation = guard.incarnation().to_owned();
+        drop(guard);
+
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the cached mirror must stay in place"
+        );
+        let promisor = f
+            .store
+            .runner()
+            .run(
+                Some(&git_dir),
+                &["config", "--get", "remote.origin.promisor"],
+                None,
+            )
+            .await
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        assert_eq!(
+            promisor.ok().as_deref(),
+            Some("true"),
+            "the mirror must stay a partial clone of its origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_branch_prune_that_cannot_reach_the_origin_keeps_the_mirror() {
+        let mut f = fixture("prune-unreachable");
+        let key = key(&f);
+        let origin = f.root.join("origin");
+        sh(&origin, "git branch feature");
+        let incarnation = open_until_ready(&f, &key, refresh())
+            .await
+            .incarnation()
+            .to_owned();
+
+        let pruned = f.root.join("pruned");
+        let wrapper = f.root.join("git-without-prune");
+        write_fake_git(
+            &wrapper,
+            &format!(
+                "case \" $* \" in *\" remote prune \"*)\n\
+                 touch {}\n\
+                 echo \"fatal: unable to access 'https://git.example.com/a.git/': cannot complete SOCKS5 connection to git.example.com. (4)\" >&2\n\
+                 exit 128;;\n\
+                 esac\n\
+                 exec git \"$@\"",
+                pruned.display()
+            ),
+        );
+        f.store = match RepoStore::open_cache(
+            &f.root.join("cache"),
+            2,
+            GitRunner::new().with_git_binary(wrapper),
+            Budget::UNBOUNDED,
+            UNCAPPED_REPO_BYTES,
+        ) {
+            Ok(store) => Arc::new(store),
+            Err(e) => panic!("store init: {e}"),
+        };
+        sh(&origin, "git branch -D feature && git branch feature/x");
+
+        let refreshed = f.store.open(&key, &creds(), always_fetch()).await;
+        assert!(pruned.exists(), "the renamed branch must reach the prune");
+        assert!(
+            matches!(refreshed, Err(StoreError::OriginUnreachable(_))),
+            "the refresh must fail as unreachable: {:?}",
+            refreshed.err()
+        );
+        match f.store.open(&key, &creds(), refresh()).await {
+            Ok(guard) => assert_eq!(
+                guard.incarnation(),
+                incarnation,
+                "the cached mirror must be served, not re-cloned"
+            ),
+            Err(e) => panic!("the cached mirror must be served: {e}"),
+        }
     }
 
     #[tokio::test(start_paused = true)]

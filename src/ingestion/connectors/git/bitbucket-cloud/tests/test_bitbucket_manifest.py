@@ -388,6 +388,21 @@ def test_a_superseded_proxy_snapshot_restarts_the_walk_instead_of_failing_it() -
         assert reset == expected, f"{path}: {reset}"
 
 
+def test_an_origin_the_proxy_cannot_reach_fails_the_sync_instead_of_skipping_the_repository() -> None:
+    """A 502 means the proxy cannot reach the git origin at all. A retry rides
+    out a short outage; skipping the repository would end the sync green and
+    empty. A 422 stays the skip for one repository the proxy cannot refresh."""
+    manifest = yaml.safe_load((connector_dir(_CONNECTOR) / "connector.yaml").read_text())
+    for retriever in _proxy_retrievers(manifest["streams"]):
+        path = retriever["requester"]["path"]
+        filters = retriever["requester"]["error_handler"]["response_filters"]
+        on_502 = [f for f in filters if 502 in f.get("http_codes", [])]
+        assert [f["action"] for f in on_502] == ["RETRY"], f"{path}: {on_502}"
+        assert "cannot reach the git origin" in on_502[0]["error_message"], path
+        on_422 = [f["action"] for f in filters if 422 in f.get("http_codes", [])]
+        assert on_422 == ["IGNORE"], f"{path}: {on_422}"
+
+
 def test_the_branches_cursor_persists_the_listing_without_filtering_a_head() -> None:
     """A head reset to an older commit, or a repository whose heads all predate
     the cursor, must still land: the cursor exists so the CDK persists the

@@ -48,6 +48,8 @@ pub enum GitError {
     NotFound,
     #[error("origin declines to serve the repository")]
     OriginUnavailable,
+    #[error("git cannot reach the origin: {0}")]
+    OriginUnreachable(String),
     #[error("origin refuses to serve explicitly requested objects")]
     PromisorRefused,
     #[error("the cache cannot take more disk right now")]
@@ -687,11 +689,6 @@ mod tests {
                  fatal: unable to access 'https://x/': The requested URL returned error: 403",
                 |e| matches!(e, GitError::OriginUnavailable),
             ),
-            (
-                "fatal: unable to access 'https://x/': Failed to connect to x port 443: Connection refused\n\
-                 fatal: could not read from remote repository",
-                |e| matches!(e, GitError::Failed(_)),
-            ),
             // A branch replaced by one nested under its name, either way round.
             (
                 "error: 'refs/heads/feature' exists; cannot create 'refs/heads/feature/x'",
@@ -874,6 +871,90 @@ mod tests {
         for (stderr, check) in cases {
             let err = classify_failure(&failed_output(stderr));
             assert!(check(&err), "stderr {stderr:?} classified as {err:?}");
+        }
+    }
+
+    #[test]
+    fn an_origin_git_cannot_reach_classifies_as_unreachable() {
+        let cases = [
+            "fatal: unable to access 'http://git.example.com/a.git/': Can't complete SOCKS5 connection to git.example.com. (2)",
+            "fatal: unable to access 'http://git.example.com/a.git/': Can't complete SOCKS5 connection to git.example.com. (4)",
+            "fatal: unable to access 'https://git.example.com/a.git/': cannot complete SOCKS5 connection to git.example.com. (4)",
+            "fatal: unable to access 'http://git.example.com/a.git/': Could not resolve host: git.example.com",
+            "fatal: unable to access 'http://127.0.0.1:9/a.git/': Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
+            "fatal: unable to access 'https://x/': Failed to connect to x port 443: Connection refused\n\
+             fatal: could not read from remote repository",
+            "fatal: unable to access 'http://127.0.0.1:9/a.git/': Recv failure: Connection reset by peer",
+            "fatal: unable to access 'http://git.example.com/a.git/': Empty reply from server",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': SSL certificate problem: self signed certificate",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': SSL: certificate subject name 'git.example.com' does not match target host name '127.0.0.1'",
+            "fatal: unable to access 'https://127.0.0.1:9/a.git/': LibreSSL/3.3.6: error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version",
+            "fatal: unable to access 'https://git.example.com/a.git/': gnutls_handshake() failed: An unexpected TLS packet was received.",
+            "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS, handshake failed: An unexpected TLS packet was received.",
+            "fatal: unable to access 'https://git.example.com/a.git/': server certificate verification failed. CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none",
+            "fatal: unable to access 'https://git.example.com/a.git/': server verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
+        ];
+        for stderr in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(
+                matches!(err, GitError::OriginUnreachable(_)),
+                "stderr {stderr:?} classified as {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transport_failure_after_the_origin_answered_stays_unexplained() {
+        let cases = [
+            "error: RPC failed; curl 56 Recv failure: Connection reset by peer\n\
+             fatal: early EOF",
+            "error: RPC failed; curl 52 Empty reply from server\n\
+             fatal: expected flush after ref listing",
+            "error: RPC failed; curl 56 OpenSSL SSL_read: error:0A000126:SSL routines::unexpected eof while reading, errno 0",
+        ];
+        for stderr in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(
+                matches!(err, GitError::Failed(_)),
+                "stderr {stderr:?} classified as {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_origin_answer_wins_over_a_transport_line() {
+        let cases: Vec<(&str, Check)> = vec![
+            (
+                "fatal: Authentication failed for 'https://x/'\n\
+                 fatal: unable to access 'https://x/': Failed to connect to x port 443: Couldn't connect to server",
+                |e| matches!(e, GitError::AuthRejected),
+            ),
+            (
+                "fatal: repository 'https://x/a.git/' not found\n\
+                 fatal: unable to access 'https://x/': Empty reply from server",
+                |e| matches!(e, GitError::NotFound),
+            ),
+            (
+                "fatal: unable to access 'https://x/': The requested URL returned error: 404\n\
+                 fatal: unable to access 'https://x/': Could not resolve host: x",
+                |e| matches!(e, GitError::NotFound),
+            ),
+        ];
+        for (stderr, check) in cases {
+            let err = classify_failure(&failed_output(stderr));
+            assert!(check(&err), "stderr {stderr:?} classified as {err:?}");
+        }
+    }
+
+    #[test]
+    fn unreachable_keeps_only_the_stderr_tail() {
+        let noise = format!(
+            "{}\nfatal: unable to access 'https://x/': Could not resolve host: x",
+            "x".repeat(10_000)
+        );
+        match classify_failure(&failed_output(&noise)) {
+            GitError::OriginUnreachable(tail) => assert!(tail.len() <= STDERR_TAIL_BYTES),
+            other => panic!("expected OriginUnreachable, got {other:?}"),
         }
     }
 

@@ -231,7 +231,10 @@ impl ApiError {
                 .create(),
 
             Self::Store(
-                internal @ (StoreError::Git(_) | StoreError::Io(_) | StoreError::PromisorRefused),
+                internal @ (StoreError::Git(_)
+                | StoreError::Io(_)
+                | StoreError::OriginUnreachable(_)
+                | StoreError::PromisorRefused),
             ) => internal_error(&internal),
             Self::Git(internal) => internal_error(&internal),
             Self::Internal(internal) => internal_error(&internal),
@@ -350,9 +353,18 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (StoreError::OriginUnavailable.into(), StatusCode::NOT_FOUND),
+            // Retried by the connectors, then fatal to the sync: never a skip.
+            (
+                StoreError::OriginUnreachable("boom".to_owned()).into(),
+                StatusCode::BAD_GATEWAY,
+            ),
             (GitError::AuthRejected.into(), StatusCode::UNAUTHORIZED),
             (GitError::NotFound.into(), StatusCode::NOT_FOUND),
             (GitError::OriginUnavailable.into(), StatusCode::NOT_FOUND),
+            (
+                GitError::OriginUnreachable("boom".to_owned()).into(),
+                StatusCode::BAD_GATEWAY,
+            ),
             (
                 GitError::TooLarge { cap_bytes: 1024 }.into(),
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -438,6 +450,26 @@ mod tests {
             !rendered.contains("/var/lib/insight"),
             "internal detail must stay in the log: {rendered}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_origin_keeps_the_git_output_off_the_wire() {
+        let stderr = "fatal: unable to access 'https://git.example.com/a.git/': \
+                      Could not resolve host: git.example.com";
+        for error in [
+            ApiError::from(StoreError::OriginUnreachable(stderr.to_owned())),
+            ApiError::from(GitError::OriginUnreachable(stderr.to_owned())),
+        ] {
+            let label = error.to_string();
+            let (status, retry_after, body) = problem(error).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "for {label}");
+            assert_eq!(retry_after, None, "for {label}");
+            let rendered = body.to_string();
+            assert!(
+                !rendered.contains("git.example.com"),
+                "the origin stays in the log: {rendered}"
+            );
+        }
     }
 
     #[tokio::test]
