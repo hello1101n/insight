@@ -30,6 +30,9 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
   templates:
     - name: run
       inputs:
@@ -94,7 +97,8 @@ spec:
             value: "insight:sync=$(WORKFLOW_UID):stage=identity-seed:pod=$(POD_UID)"
         securityContext:
           runAsNonRoot: true
-          runAsUser: 1000
+          runAsUser: 10001
+          runAsGroup: 10001
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
           capabilities:

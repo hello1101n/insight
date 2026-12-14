@@ -12,7 +12,6 @@ pub(crate) mod assemble;
 pub(crate) mod calculate;
 pub(crate) mod formula;
 pub(crate) mod publish;
-pub(crate) mod records;
 pub(crate) mod roles;
 mod scale;
 

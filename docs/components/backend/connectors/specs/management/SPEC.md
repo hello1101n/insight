@@ -308,7 +308,7 @@ The fix: the tenant list (#4384) holds the first admin of each tenant as an IdP 
 
 The rule is a branch of the existing `POST /internal/persons/provision`. This endpoint creates a person at login today, but only from connector evidence:
 
-- **Tenant check.** Today the endpoint refuses every tenant except `tenant_default_id`. With the tenant list, the tenant must be an active tenant in the list and equal to the tenant of the token.
+- **Tenant check.** The endpoint accepts only the tenant of the token (#4466). With the tenant list, the tenant must also be an active tenant in the list.
 - **New branch.** When no person has the IdP identity, the endpoint first compares the identity with the first admin of the tenant. On a match it creates the person and the admin role, with no connector evidence.
 - **Other identities.** With no match, the endpoint continues as today: connector evidence, else 404.
 

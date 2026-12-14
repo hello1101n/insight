@@ -128,17 +128,6 @@ export interface ScoreDetail {
   person: ScorePerson;
 }
 
-export interface ScoreRecord {
-  ref: string;
-  title: string;
-  date: string;
-}
-
-export interface ScoreRecordsPage {
-  records: ScoreRecord[];
-  next_cursor: string | null;
-}
-
 function scoringPath(path: string, role?: string): string {
   if (!role) return path;
   const join = path.includes("?") ? "&" : "?";
@@ -168,21 +157,4 @@ export async function fetchScoreDetail(personId: string, role?: string): Promise
   const path = scoringPath(`/scoring?person=${encodeURIComponent(personId)}`, role);
   const res = await readScore(path);
   return readJson<ScoreDetail>(res);
-}
-
-export async function fetchScoreRecords(query: {
-  person: string;
-  metric: string;
-  role?: string;
-  q?: string;
-  limit?: number;
-  cursor?: string;
-}): Promise<ScoreRecordsPage> {
-  const params = new URLSearchParams({ person: query.person, metric: query.metric });
-  if (query.role) params.set("role", query.role);
-  if (query.q) params.set("q", query.q);
-  if (query.limit) params.set("limit", String(query.limit));
-  if (query.cursor) params.set("cursor", query.cursor);
-  const res = await readScore(`/scoring/records?${params.toString()}`);
-  return readJson<ScoreRecordsPage>(res);
 }

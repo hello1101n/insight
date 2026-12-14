@@ -44,7 +44,7 @@ passes retry if that deadline expires. Only the dedicated credentials reach reco
 
 The idempotent account hook runs at weight 15, after the connectors service's
 migration at 10. Its default role permits exactly SELECT on
-`<connectors.databaseName>.connector_schedule_requests_v1`. An external database
+`<connectors.databaseName>.connector_schedule_requests_v3`. An external database
 administrator must allow the provisioning account to create this account and
 role, or provision the equivalent grants before deployment. The runtime account
 needs no base-table, write or DDL privileges.
@@ -513,8 +513,9 @@ The realm also sets these values:
 - A user profile in which only the e-mail is required. Only an admin can
   change the e-mail.
 - `VERIFY_PROFILE` and `UPDATE_PASSWORD` are off.
-- No brute-force protection. No user has a password, and posts of wrong
-  passwords would lock out users who sign in with a provider.
+- `bruteForceProtected: false`. No user has a password, and posts of wrong
+  passwords would lock out users who sign in with a provider. A moved
+  realm keeps the value of its old realm file unless the import sets it.
 - The client allows the `offline_access` scope. An offline session ends
   after 8 h, the session lifetime of the authenticator.
 

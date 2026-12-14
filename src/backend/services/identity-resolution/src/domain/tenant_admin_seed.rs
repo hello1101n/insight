@@ -97,26 +97,28 @@ fn parse_admin(
     index: usize,
     entry: &SeedAdminEntry,
 ) -> Result<TenantAdmin, ParseError> {
-    let principal =
-        login_bootstrap::parse_principal(&entry.source_type, &entry.external_id, tenant).map_err(
-            |refusal| match refusal {
-                Refusal::Invalid {
-                    field: "tenant_id", ..
-                } => ParseError::NilTenant { tenant, index },
-                Refusal::Invalid { field, message } => ParseError::Admin {
-                    tenant,
-                    index,
-                    field,
-                    message,
-                },
-                Refusal::Tenant(_) | Refusal::Closed | Refusal::Addressed => ParseError::Admin {
-                    tenant,
-                    index,
-                    field: "admin",
-                    message: format!("unexpected refusal: {refusal:?}"),
-                },
-            },
-        )?;
+    let principal = login_bootstrap::parse_principal(
+        &entry.source_type,
+        &entry.external_id,
+        tenant,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Invalid {
+            field: "tenant_id", ..
+        } => ParseError::NilTenant { tenant, index },
+        Refusal::Invalid { field, message } => ParseError::Admin {
+            tenant,
+            index,
+            field,
+            message,
+        },
+        Refusal::TenantMismatch | Refusal::Closed | Refusal::Addressed => ParseError::Admin {
+            tenant,
+            index,
+            field: "admin",
+            message: format!("unexpected refusal: {refusal:?}"),
+        },
+    })?;
 
     Ok(TenantAdmin {
         tenant,

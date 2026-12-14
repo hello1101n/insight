@@ -83,7 +83,8 @@ jobs:
       REQUESTED_CHART_VERSION: ${{ inputs.chart_version }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       # This repo is public. Cluster, seeder and pytest output goes through
-      # $REDACT on its way to the console — at the pipes below, not as a blanket
+      # $REDACT on its way to the console — at the pipes below and inside
+      # scripts/stand-suite-in-image.sh, not as a blanket
       # property of the job: a step that echoes something new has to add its
       # own. Raw copies stay in $RUNNER_TEMP.
       REDACT: .github/workflows/scripts/redact-stand-log.py
@@ -341,7 +342,12 @@ jobs:
             -o 'go-template={{index .data "manifest"}}' > "$RUNNER_TEMP/stand-manifest.json"
           jq -e '.manifest_version and .personas and .fixtures' "$RUNNER_TEMP/stand-manifest.json" >/dev/null
           status="$(helm status "$STAND_RELEASE" -n "$STAND_NAMESPACE" -o json | jq -er '.info.status')"
-          test "$status" = deployed || { echo '::error::Stand is not deployed; recover it before candidate validation.'; exit 1; }
+          # A failed upgrade keeps the dataset, and the next forward upgrade heals it.
+          # Refusing it would block the fix that heals it.
+          case "$status" in
+            deployed|failed) ;;
+            *) echo "::error::Stand release is '$status'; recover it before candidate validation."; exit 1 ;;
+          esac
 
       - name: 'Stage 1/5 — refuse a version downgrade'
         id: deploy_downgrade_guard
@@ -594,8 +600,7 @@ jobs:
           export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
           mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR"
           .github/workflows/scripts/stand-suite-in-image.sh \
-            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
-            2>&1 | python3 "$REDACT"
+            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json
 
       # Every API contract and every browser journey, against the stand this run
       # just deployed and seeded — the smoke gate above says a persona can sign
@@ -626,8 +631,7 @@ jobs:
             tests/stand -ra -m 'not requires_service_principal' --stand-manifest /stand/manifest.json \
             --browser chromium \
             --tracing=retain-on-failure \
-            --screenshot=only-on-failure \
-            2>&1 | python3 "$REDACT"
+            --screenshot=only-on-failure
 
       - name: Require public API endpoint coverage
         if: inputs.candidate_artifact != '' && steps.suite.outcome == 'success'

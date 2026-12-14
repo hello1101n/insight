@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/api/fetch-with-auth", () => ({ fetchWithAuth: vi.fn() }));
 
 import { fetchWithAuth } from "@/api/fetch-with-auth";
-import { fetchScoreDetail, fetchScoreList, fetchScoreRecords } from "./scoring-client";
+import { fetchScoreDetail, fetchScoreList } from "./scoring-client";
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -36,25 +36,5 @@ describe("scoring client", () => {
     vi.mocked(fetchWithAuth).mockResolvedValue(reply(200, { person: { person_id: "p" } }));
     await fetchScoreDetail("p 1", "00000000-0000-4000-8000-0000000000a1");
     expect(vi.mocked(fetchWithAuth).mock.calls[0]![0]).toMatch(/person=p%201&role=/);
-  });
-
-  it("pages the records behind one metric", async () => {
-    const page = { count: 1, records: [], next_cursor: null };
-    vi.mocked(fetchWithAuth).mockResolvedValue(reply(200, page));
-    expect(
-      await fetchScoreRecords({
-        person: "p",
-        metric: "m",
-        role: "00000000-0000-4000-8000-0000000000a1",
-        q: "first",
-        limit: 1,
-        cursor: "1",
-      }),
-    ).toEqual(page);
-    const url = String(vi.mocked(fetchWithAuth).mock.calls[0]![0]);
-    expect(url).toMatch(/\/scoring\/records\?/);
-    expect(url).toContain("q=first");
-    expect(url).toContain("limit=1");
-    expect(url).toContain("cursor=1");
   });
 });

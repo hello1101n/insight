@@ -109,6 +109,9 @@ enabled: true
 displayName: {{ $t.displayName | default $t.realm | quote }}
 loginTheme: insight
 sslRequired: external
+{{- /* SAFETY: the import keeps realm keys that the file does not list, so a
+       realm moved from a realm file must turn its lockout off here. */}}
+bruteForceProtected: false
 {{- /* SAFETY: idp-auto-link links the existing user that the first broker login
        finds by e-mail or by username. With the e-mail as username, it links by
        e-mail only. */}}
