@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
@@ -38,6 +38,9 @@ function suggestions(account: AccountMatch): Suggestion[] {
   return [{ person: byEmail, hasEmail: true }];
 }
 
+function accountState(account: AccountMatch): string {
+  return JSON.stringify([account.person?.person_id ?? null, account.excluded, account.bound_by_operator]);
+}
 
 export function AccountPanel({
   account,
@@ -52,18 +55,30 @@ export function AccountPanel({
   const [staged, setStaged] = useState<PersonSummary | null>(null);
   const [report, setReport] = useState<SequenceReport | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  const [decidedFrom, setDecidedFrom] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
 
   const holder = account.person ?? null;
   const decided = decidedAccount(account);
   const suggested = suggestions(account);
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
   const separateOffered = useSeparateOffered(decided);
+  const changed = decidedFrom !== null && decidedFrom !== accountState(account);
   if (moving && holdersChanged(moving.accounts, [decided])) setMoving(null);
+
+  useEffect(() => {
+    // SAFETY: the button that decided can leave with the change, so the focus stays in the drawer instead of the page behind it.
+    if (changed && document.activeElement === document.body) {
+      root.current?.closest<HTMLElement>("[role=dialog]")?.focus();
+    }
+  }, [changed]);
 
   const decide = async (decision: Decision, accounts: readonly DecidedAccount[] = [decided]) => {
     const report = await onDecide(accounts, decision);
     if (report) setReport(report);
-    if (report?.failure === null) setStaged(null);
+    if (report?.failure !== null) return;
+    setStaged(null);
+    setDecidedFrom(accountState(account));
   };
   const pickLabel = t(holder ? "identities.review.someone_else" : "identities.account.assign_to");
   const ask = (decision: MoveDecision) => {
@@ -73,7 +88,7 @@ export function AccountPanel({
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={root} className="flex flex-col gap-5">
       <DecisionReport report={report} />
 
       <section className="flex flex-col gap-2">
@@ -84,6 +99,17 @@ export function AccountPanel({
             <Badge variant="outline">
               {t(account.bound_by_operator ? "identities.account.by_admin" : "identities.account.automatic")}
             </Badge>
+            {account.bound_by_operator ? null : (
+              <Button
+                type="button"
+                size="sm"
+                className="ms-auto"
+                disabled={running}
+                {...singlePress(() => void decide({ kind: "keep" }))}
+              >
+                {t("identities.table.confirm")}
+              </Button>
+            )}
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">

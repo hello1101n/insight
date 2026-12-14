@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -177,6 +177,39 @@ describe("AccountPanel", () => {
 
     expect(screen.getByText("staged: nobody")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  it("confirms the person Insight assigned with the decision the table's Confirm sends", async () => {
+    const subject = account({ person: BOB });
+    const onDecide = renderPanel(subject);
+
+    await userEvent.click(within(screen.getByText("Assigned to").parentElement!).getByRole("button", { name: "Confirm" }));
+
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "keep" });
+  });
+
+  it.each([
+    ["an admin set the person", account({ person: BOB, bound_by_operator: true })],
+    ["nobody holds the account", account()],
+  ])("offers no Confirm when %s", (_case, subject) => {
+    renderPanel(subject);
+
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the focus in the drawer once Confirm leaves", async () => {
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    const panel = (subject: AccountMatch) => (
+      <div role="dialog" tabIndex={-1} aria-label="Account">
+        <AccountPanel account={subject} running={false} onDecide={onDecide} />
+      </div>
+    );
+    const { rerender } = render(panel(account({ person: BOB })));
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    rerender(panel(account({ person: BOB, bound_by_operator: true })));
+
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Account" })).toHaveFocus());
   });
 
   it("asks before it takes the account from its person, naming that person", async () => {
