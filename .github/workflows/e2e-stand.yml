@@ -138,14 +138,24 @@ jobs:
             base_point="$(git merge-base "$BASE" "$HEAD" 2>/dev/null || true)"
           else
             forced=true
-            # INVARIANT: the charts dev-compose.sh's --pinned pulls from; the
-            # stand runs their builds, so changes since those builds must build.
+            # The stand runs the builds these charts pin, so every change since
+            # those builds must build.
+            pinned_charts="$(./dev-compose.sh test-stand pinned-charts)"
             pinned_builds=()
-            for chart in src/frontend/helm/Chart.yaml src/backend/services/{analytics,authenticator,connectors,gateway,identity-resolution,insight-v3-core}/helm/Chart.yaml; do
+            while read -r chart; do
               version="$(awk -F'"' '/^appVersion:/ {print $2; exit}' "$chart")"
-              pinned_builds+=("${version##*-}")
-            done
-            base_point="$(git merge-base --octopus "${pinned_builds[@]}" 2>/dev/null || true)"
+              # A build tag is <date>-<sha>, or <date>-<sha>.<branch> from a branch build.
+              if [[ ! "$version" =~ ^[0-9.]+-([0-9a-f]{7,40})(\.|$) ]]; then
+                echo "::warning::$chart appVersion '$version' names no build hash"
+                pinned_builds=()
+                break
+              fi
+              pinned_builds+=("${BASH_REMATCH[1]}")
+            done <<<"$pinned_charts"
+            base_point=""
+            if [ "${#pinned_builds[@]}" -gt 0 ]; then
+              base_point="$(git merge-base --octopus "${pinned_builds[@]}" 2>/dev/null || true)"
+            fi
             echo "no base sha — running, and comparing against the pinned builds (${pinned_builds[*]}) to decide what to build"
           fi
           # No comparison point: build both rather than pin on a comparison that
