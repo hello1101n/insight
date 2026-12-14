@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { personName } from "@/lib/identities/person-display";
+import { personName, personNames } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
@@ -200,6 +200,14 @@ export function matchRow(
       separate: onlyAccount,
     },
   };
+}
+
+export function heldToday(move: Move | null, accounts: number, t: TFunction): string | null {
+  if (!move || move.count === 0) return null;
+  const name = personNames(move.from, t);
+  return accounts === 1
+    ? t("identities.confirm.held_single", { name })
+    : t("identities.confirm.held_several", { name, count: move.count });
 }
 
 export function bulkMove(rows: readonly MatchRow[], decision: Decision): Move | null {

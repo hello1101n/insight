@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { personName, personNames } from "@/lib/identities/person-display";
+import { heldToday } from "@/lib/identities/match-rows";
+import { personName } from "@/lib/identities/person-display";
 
 export type MoveDecision = Extract<Decision, { kind: "assign" | "not_a_person" | "separate" }>;
 
@@ -46,19 +47,6 @@ function wording(decision: MoveDecision, subject: string, accounts: number, t: T
   }
 }
 
-function heldToday(
-  from: readonly PersonSummary[],
-  count: number,
-  accounts: number,
-  t: TFunction,
-): string | null {
-  if (count === 0) return null;
-  const name = personNames(from, t);
-  return accounts === 1
-    ? t("identities.confirm.held_single", { name })
-    : t("identities.confirm.held_several", { name, count });
-}
-
 export function MoveConfirm({
   label,
   accounts,
@@ -81,7 +69,7 @@ export function MoveConfirm({
   const { t } = useTranslation();
   const subject = subjectOf(label, accounts, t);
   const { consequence, moves, ...words } = wording(decision, subject, accounts.length, t);
-  const held = heldToday(from, count, accounts.length, t);
+  const held = heldToday({ from, count }, accounts.length, t);
   const description = [consequence, held, held ? moves : null].filter(Boolean).join(" ");
 
   return (

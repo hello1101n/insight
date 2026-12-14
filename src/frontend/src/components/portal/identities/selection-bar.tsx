@@ -14,9 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
+import { accountKey } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { bulkConfirm, bulkMove, type MatchRow, type Move } from "@/lib/identities/match-rows";
-import { personName, personNames } from "@/lib/identities/person-display";
+import { bulkConfirm, bulkMove, heldToday, type MatchRow, type Move } from "@/lib/identities/match-rows";
+import { personName } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
@@ -55,11 +56,8 @@ export function SelectionBar({
   const count = accounts.length;
   const each = bulkConfirm(rows);
   const unnamed = t("identities.person.unnamed");
-  const withMove = (description: string, move: Move | null) => {
-    if (!move) return description;
-    const name = personNames(move.from, t);
-    return `${description} ${t("identities.selection.move", { count: move.count, name })}`;
-  };
+  const withMove = (description: string, move: Move | null, accounts: number) =>
+    [description, heldToday(move, accounts, t)].filter(Boolean).join(" ");
 
   const close = () => {
     setStep({ kind: "closed" });
@@ -140,7 +138,11 @@ export function SelectionBar({
       {step.kind === "confirm_each"
         ? confirm({
             title: t("identities.selection.confirm_title", { count: each.accounts.length }),
-            description: withMove(t("identities.selection.confirm_description"), each.move),
+            description: withMove(
+              t("identities.selection.confirm_description"),
+              each.move,
+              each.accounts.length,
+            ),
             confirmLabel: t("identities.selection.confirm_confirm"),
             accounts: each.accounts,
             decision: each.decision,
@@ -158,15 +160,19 @@ export function SelectionBar({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rows.flatMap((row) =>
-                      row.filled ? (
-                        <TableRow key={row.key}>
-                          <TableCell className="max-w-0 truncate">{row.label}</TableCell>
-                          <TableCell className="max-w-0 truncate">
-                            {personName(row.filled) ?? unnamed}
-                          </TableCell>
-                        </TableRow>
-                      ) : [],
+                    {rows.flatMap(({ filled, label, accounts }) =>
+                      filled
+                        ? accounts.map((account) => (
+                            <TableRow key={accountKey(account)}>
+                              <TableCell className="max-w-0 truncate">
+                                {t("identities.confirm.single_account", { label, source: account.source })}
+                              </TableCell>
+                              <TableCell className="max-w-0 truncate">
+                                {personName(filled) ?? unnamed}
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        : [],
                     )}
                   </TableBody>
                 </Table>
@@ -198,6 +204,7 @@ export function SelectionBar({
             description: withMove(
               t("identities.selection.assign_description"),
               bulkMove(rows, { kind: "assign", person: step.person }),
+              count,
             ),
             confirmLabel: t("identities.selection.assign_confirm"),
             accounts,
@@ -210,8 +217,9 @@ export function SelectionBar({
         ? confirm({
             title: t("identities.selection.not_a_person_title", { count }),
             description: withMove(
-              t("identities.selection.not_a_person_description"),
+              t("identities.person.not_a_person_description", { count }),
               bulkMove(rows, { kind: "not_a_person" }),
+              count,
             ),
             confirmLabel: t("identities.selection.not_a_person_confirm"),
             destructive: true,

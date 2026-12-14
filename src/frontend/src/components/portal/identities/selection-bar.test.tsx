@@ -31,8 +31,7 @@ vi.mock("@/components/portal/person-picker", () => ({
 }));
 
 const t = i18n.t.bind(i18n);
-const EACH_ROW =
-  "Each account moves to the person in its row. An account that already belongs to that person stays with them";
+const EACH_ROW = "Each account goes to, or stays with, the person in its row.";
 
 const CAROL: PersonSummary = {
   person_id: "01900000-0000-7000-8000-0000000000c0",
@@ -112,10 +111,8 @@ describe("SelectionBar", () => {
     renderBar({ rows: rows(picks), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
-    const confirm = screen.getByRole("alertdialog");
-    expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
-    expect(within(confirm).getByText(`${EACH_ROW}.`)).toBeInTheDocument();
-    expect(within(confirm).getByRole("row", { name: "ann@example.com Carol Chen" })).toBeInTheDocument();
+    const confirm = screen.getByRole("alertdialog", { name: "Confirm 3 accounts?" });
+    expect(within(confirm).getByText(EACH_ROW)).toBeInTheDocument();
     expect(confirm).not.toHaveTextContent("stays to review");
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
@@ -130,12 +127,29 @@ describe("SelectionBar", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("lists every account the confirm decides, one line each, with the person it goes to", async () => {
+    const picks = new Map([
+      [ANN_ROW?.key ?? "", CAROL],
+      [BOT_ROW?.key ?? "", DAN],
+    ]);
+    renderBar({ rows: rows(picks) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
+    const list = within(screen.getByRole("region", { name: "Accounts and the people they go to" }));
+
+    expect(list.getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
+      "ann@example.com (github)Carol Chen",
+      "ann@example.com (gitlab)Carol Chen",
+      "bot-1 (github)Dan Ito",
+    ]);
+  });
+
   it("confirms only the selected rows that have a person and says the others stay", async () => {
     const onDecide = vi.fn().mockResolvedValue(CLEAN);
     renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 1 of 2" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
+    expect(screen.getByRole("alertdialog", { name: "Confirm 1 account?" })).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
       "1 selected row has no person. It stays to review.",
     );
@@ -182,7 +196,9 @@ describe("SelectionBar", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
     const confirm = within(screen.getByRole("alertdialog"));
-    expect(confirm.getByText(`${EACH_ROW}. 3 accounts belong to Dan Ito and Eve Park now.`)).toBeInTheDocument();
+    expect(
+      confirm.getByText(`${EACH_ROW} Today 3 of these accounts belong to Dan Ito and Eve Park.`),
+    ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Confirm" }));
 
@@ -203,7 +219,9 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
     await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
     const confirm = within(screen.getByRole("alertdialog"));
-    expect(confirm.getByText("Each selected account moves to this person. 2 accounts belong to Dan Ito now.")).toBeInTheDocument();
+    expect(
+      confirm.getByText("Each selected account moves to this person. Today 2 of these accounts belong to Dan Ito."),
+    ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
 
@@ -230,13 +248,25 @@ describe("SelectionBar", () => {
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark 3 accounts as not a person?" }));
     expect(
       confirm.getByText(
-        "These accounts stay out of the metrics of every person. 3 accounts belong to Dan Ito and Eve Park now.",
+        "These accounts stay out of the metrics of every person. Today 3 of these accounts belong to Dan Ito and Eve Park.",
       ),
     ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
 
     expect(onDecide).toHaveBeenCalledWith(held, { kind: "not_a_person" });
+  });
+
+  it("names the one account and its holder when a single selected account is marked as not a person", async () => {
+    renderBar({ rows: rows(new Map(), [EVES_BOT]) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+
+    expect(
+      within(screen.getByRole("alertdialog", { name: "Mark 1 account as not a person?" })).getByText(
+        "This account stays out of the metrics of every person. Eve Park holds this account today.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps the dialog open with the reason when the decision stops", async () => {

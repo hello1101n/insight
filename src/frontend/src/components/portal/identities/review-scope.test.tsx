@@ -398,8 +398,7 @@ describe("ticked rows", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2 of 4" }));
-    const confirm = screen.getByRole("alertdialog");
-    expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
+    const confirm = screen.getByRole("alertdialog", { name: "Confirm 3 accounts?" });
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
     expect(workbench.bind).toHaveBeenCalledOnce();
