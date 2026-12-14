@@ -53,7 +53,7 @@ function answerFor(args: { account?: WireAccountRef; bindings?: { account: WireA
   return Promise.resolve(answer(ids));
 }
 
-type Followed = { actionProps?: { children: string; onClick: () => void } };
+type Followed = { actionProps?: { children: string; "aria-label"?: string; onClick: () => void } };
 const followUps = () =>
   verbs.toast.add.mock.calls.map(([shown]) => (shown as Followed).actionProps?.children ?? null);
 
@@ -208,6 +208,7 @@ describe("useDecide", () => {
 
     const [[shown]] = verbs.toast.add.mock.calls as [[Followed]];
     expect(shown.actionProps?.children).toBe("View person");
+    expect(shown.actionProps?.["aria-label"]).toBe("View person Carol Chen");
     shown.actionProps?.onClick();
 
     const [[target]] = verbs.navigate.mock.calls as [[{ params: unknown; search: (prev: object) => object }]];

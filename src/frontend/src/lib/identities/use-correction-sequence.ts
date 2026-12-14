@@ -21,6 +21,7 @@ const FOLLOW_UP_TOAST_MS = 10_000;
 
 export interface ToastAction {
   label: string;
+  name?: string;
   onClick: () => void;
 }
 
@@ -81,7 +82,9 @@ export function useCorrectionSequence() {
           outcome.applied > 0
             ? successTitle(outcome)
             : t("identities.outcomes.toast_already"),
-        actionProps: action ? { children: action.label, onClick: action.onClick } : undefined,
+        actionProps: action
+          ? { children: action.label, "aria-label": action.name, onClick: action.onClick }
+          : undefined,
         timeout: action ? FOLLOW_UP_TOAST_MS : undefined,
       });
     }

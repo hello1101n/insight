@@ -101,8 +101,9 @@ export function useDecide() {
     }
   };
 
-  const viewPerson = (personId: string): ToastAction => ({
+  const viewPerson = (personId: string, name: string | null): ToastAction => ({
     label: t("identities.decisions.view_person"),
+    name: name ? t("identities.decisions.view_named", { name }) : undefined,
     onClick: () =>
       void navigate({
         to: "/manage/identities/$mode",
@@ -118,7 +119,8 @@ export function useDecide() {
       (outcome) => doneTitle(decision, outcome.applied),
       (outcome) => {
         const personId = personAfter(accounts, decision, outcome);
-        return personId ? viewPerson(personId) : null;
+        const name = decision.kind === "assign" ? personName(decision.person) : null;
+        return personId ? viewPerson(personId, name) : null;
       },
     );
   };
