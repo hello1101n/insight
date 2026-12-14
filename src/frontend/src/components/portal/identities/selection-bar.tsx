@@ -51,7 +51,7 @@ export function SelectionBar({
   const { t } = useTranslation();
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
-  const bar = useRef<HTMLDivElement>(null);
+  const assignButton = useRef<HTMLButtonElement>(null);
 
   const accounts = rows.flatMap((row) => row.accounts);
   const count = accounts.length;
@@ -82,7 +82,8 @@ export function SelectionBar({
   }) => (
     <DecisionConfirm
       onClose={close}
-      finalFocus={props.keepsBar ? bar : undefined}
+      // INVARIANT: Assign to… renders while any row stays ticked, unlike the button that opened the dialog.
+      finalFocus={props.keepsBar ? assignButton : undefined}
       title={props.title}
       description={props.description}
       confirmLabel={props.confirmLabel}
@@ -97,7 +98,6 @@ export function SelectionBar({
 
   return (
     <div
-      ref={bar}
       role="region"
       aria-label={t("identities.selection.count", { count: rows.length })}
       className="flex flex-wrap items-center gap-2"
@@ -118,6 +118,7 @@ export function SelectionBar({
         </Button>
       ) : null}
       <Button
+        ref={assignButton}
         type="button"
         size="sm"
         variant="secondary"

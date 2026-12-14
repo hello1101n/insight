@@ -443,16 +443,18 @@ describe("ticked rows", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument());
   });
 
-  it("puts the focus on the bar that stays after it confirms only some ticked rows", async () => {
+  it("puts the focus on Assign to… after it confirms only some ticked rows, and keeps it there once they leave", async () => {
+    workbench.bind.mockReset().mockResolvedValue({ applied: 0, already_decided: 0, items: [] });
     render(<Workbench />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2 of 4" }));
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    act(() => publish([BO, BOT]));
 
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "2 selected" })).toContainElement(document.activeElement as HTMLElement),
-    );
+    const bar = within(screen.getByRole("region", { name: "2 selected" }));
+    await waitFor(() => expect(bar.getByRole("button", { name: "Assign to…" })).toHaveFocus());
   });
 
   it("leaves the focus in the search after a partial bulk confirm, so a typed Enter decides nothing", async () => {
