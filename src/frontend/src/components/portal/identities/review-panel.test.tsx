@@ -403,6 +403,23 @@ describe("ReviewPanel", () => {
     expect(hooks.bindingAsked).toContainEqual(expect.objectContaining({ account_id: "ann-k" }));
   });
 
+  it("leaves out a name that only repeats the account id", () => {
+    renderPanel(
+      rowOf([
+        item({ account_id: "dev-42", username: "dev42" }),
+        item({ account_id: "dev42", source: "gitlab", username: "Dev42", display_name: "Dev Forty" }),
+      ]),
+    );
+
+    const lines = within(
+      screen.getByText("Accounts with this email").parentElement as HTMLElement,
+    ).getAllByRole("listitem");
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "github · dev-42History",
+      "gitlab · dev42Dev FortyHistory",
+    ]);
+  });
+
   it("leads each account with what tells it apart: source, id, then names and HR facts", () => {
     renderPanel(
       rowOf([

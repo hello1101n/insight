@@ -52,6 +52,10 @@ export function ReviewAccounts({
   );
 }
 
+function plain(value: string): string {
+  return value.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+}
+
 function AccountLine({
   account,
   people,
@@ -65,8 +69,11 @@ function AccountLine({
 }) {
   const { t } = useTranslation();
   const label = sourceLabel(account);
+  const names = [...new Set([account.username?.trim(), account.display_name?.trim()])].filter(
+    (name) => name && plain(name) !== plain(account.account_id),
+  );
   const facts = [
-    ...new Set([account.username?.trim(), account.display_name?.trim()]),
+    ...names,
     account.job_title?.trim(),
     account.department?.trim(),
     account.manager_email
