@@ -61,7 +61,9 @@ function PersonInline({
       </Avatar>
       <span className="truncate">{name ?? t("identities.person.unnamed")}</span>
       {title ? (
-        <span className={`truncate text-muted-foreground ${titleOnWide ? "max-md:hidden" : ""}`}>
+        <span
+          className={`shrink-999 truncate text-muted-foreground ${titleOnWide ? "max-md:hidden" : ""}`}
+        >
           {title}
         </span>
       ) : null}
@@ -147,7 +149,7 @@ export function RowPersonPicker({
       >
         {row.filled ? <PersonInline person={row.filled} titleOnWide /> : row.placeholder}
       </ComboboxTrigger>
-      <ComboboxContent className="min-w-72">
+      <ComboboxContent className="min-w-80 md:min-w-96">
         <ComboboxInput
           showTrigger={false}
           aria-label={t("identities.picker.placeholder")}

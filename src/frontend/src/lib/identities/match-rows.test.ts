@@ -14,6 +14,7 @@ const ANN: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000a1", 
 const BOB: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000b2", display_name: "Bob Park" };
 const CY: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000c3", display_name: "Cy Ott" };
 const NAMELESS: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000d4" };
+const ANN_TWIN: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000e5", display_name: "Ann Lee" };
 
 function item(over: Partial<AttentionItem>): AttentionItem {
   return {
@@ -155,10 +156,22 @@ describe("matchRow", () => {
     ["names two suggested people", [ANN, BOB], "Ann Lee or Bob Park"],
     ["counts the people past two", [ANN, BOB, CY], "Ann Lee or Bob Park +1"],
     ["names a person with no name as unnamed", [NAMELESS, BOB], "Unnamed person or Bob Park"],
+    ["counts the people with the email when two share a name", [ANN, ANN_TWIN], "2 people have this email"],
+    ["counts every person with the email when two of three share a name", [ANN, ANN_TWIN, BOB], "3 people have this email"],
   ])("%s in the empty picker", (_case, candidates, placeholder) => {
     const row = matchRow(rowOf(item({ kind: "contested", candidates })), undefined, t);
 
     expect(row.placeholder).toBe(placeholder);
+  });
+
+  it("asks for a person when two suggested people share a name on a row with no email", () => {
+    const row = matchRow(
+      rowOf(item({ kind: "minted_from_roster", email: null, candidates: [ANN, ANN_TWIN] })),
+      undefined,
+      t,
+    );
+
+    expect(row.placeholder).toBe("Choose a person");
   });
 
   it("notes the suggested people who have the email, not the person who only has the accounts", () => {
