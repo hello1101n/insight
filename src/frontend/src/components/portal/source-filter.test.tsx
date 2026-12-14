@@ -25,13 +25,13 @@ function setup(
 }
 
 describe("SourceFilter", () => {
-  it("labels the button Sources and never shows a number", () => {
-    setup(["github", "gitlab"]);
+  it.each([
+    ["no source", [], "Sources"],
+    ["two sources", ["github", "gitlab"], "Sources · 2"],
+  ])("labels the button with how many sources are picked: %s", (_case, picked, text) => {
+    setup(picked);
 
-    const button = screen.getByRole("button", { name: /sources/i });
-
-    expect(button).toHaveTextContent(/^Sources$/);
-    expect(button.textContent).not.toMatch(/\d/);
+    expect(screen.getByRole("button", { name: /sources/i })).toHaveTextContent(new RegExp(`^${text}$`));
   });
 
   it("names the picked sources for assistive tech when a filter is active", () => {

@@ -60,7 +60,7 @@ export function SourceFilter({
             icon={<ListFilter />}
             aria-label={active ? `${label}: ${picked.join(", ")}` : undefined}
           >
-            {label}
+            {active ? t("identities.sources.title_picked", { count: picked.length }) : label}
           </Button>
         }
       />

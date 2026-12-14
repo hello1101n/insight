@@ -581,6 +581,7 @@
     },
     "sources": {
       "title": "Sources",
+      "title_picked": "Sources · {{count}}",
       "search": "Find a source",
       "all": "All",
       "none": "No source matches",
