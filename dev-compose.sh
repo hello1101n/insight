@@ -2371,13 +2371,7 @@ test_stand_test_in_image() {
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
   local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
-  if [[ -z "$sql_api_token" ]]; then
-    sql_api_token="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SQL_API_TOKEN[[:space:]]*=//p' "$TEST_STAND_ENV_FILE" | tail -1)"
-    sql_api_token="$(trim "$sql_api_token")"
-    case "$sql_api_token" in
-      \"*\"|\'*\') sql_api_token="${sql_api_token:1:${#sql_api_token}-2}" ;;
-    esac
-  fi
+  [[ -n "$sql_api_token" ]] || sql_api_token="$(env_file_value "$TEST_STAND_ENV_FILE" SQL_API_TOKEN)"
   [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their

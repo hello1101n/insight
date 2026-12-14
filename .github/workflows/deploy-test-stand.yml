@@ -583,19 +583,6 @@ jobs:
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
 
-      - name: Set the SQL API capability for the suite
-        if: steps.stages.outputs.run_smoke == 'true' || steps.stages.outputs.run_suite == 'true'
-        run: |
-          set -euo pipefail
-          if ! platform="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
-            -o json 2> >(python3 "$REDACT" >&2))"; then
-            echo "::error::could not read configmap/$STAND_RELEASE-platform, so the suite cannot tell whether the SQL API is on."
-            exit 1
-          fi
-          sql_api="$(jq '.data.SQL_API_ENABLED == "true"' <<<"$platform")"
-          jq --argjson sql_api "$sql_api" '.capabilities.sql_api = $sql_api' \
-            "$RUNNER_TEMP/stand-manifest.json" > "$RUNNER_TEMP/stand-suite-manifest.json"
-
       - name: 'Stage 4/5 — smoke the stand through its public URL'
         id: smoke
         if: steps.stages.outputs.run_smoke == 'true'
@@ -606,7 +593,7 @@ jobs:
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
           # tests/lib/insight_stand/manifest.py falls back to this when no
           # --stand-manifest flag is given.
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
         run: |
           set -euo pipefail
           # Explicit: the library default is relative to its own location.
@@ -633,7 +620,7 @@ jobs:
         env:
           INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
         run: |
           set -euo pipefail
           export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"

@@ -70,7 +70,6 @@ jobs:
     env:
       STAND_NAMESPACE: insight
       STAND_RELEASE: insight
-      VALUES_FILE: deploy/gitops/environments/test-stand/values.yaml
       INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
       # This repo is public. Cluster and pytest output goes through $REDACT on
       # its way to the console — the pipes below and inside
@@ -104,8 +103,8 @@ jobs:
           RESEED: ${{ inputs.reseed }}
         run: |
           set -euo pipefail
-          tools="kubectl jq python3 yq"
-          if [ "$RESEED" = "true" ]; then tools="$tools helm envsubst"; fi
+          tools="kubectl jq python3"
+          if [ "$RESEED" = "true" ]; then tools="$tools helm yq envsubst"; fi
           missing=""
           for tool in $tools; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
@@ -227,18 +226,6 @@ jobs:
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
 
-      - name: Set the SQL API capability for the suite
-        run: |
-          set -euo pipefail
-          if ! platform="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
-            -o json 2> >(python3 "$REDACT" >&2))"; then
-            echo "::error::could not read configmap/$STAND_RELEASE-platform, so the suite cannot tell whether the SQL API is on."
-            exit 1
-          fi
-          sql_api="$(jq '.data.SQL_API_ENABLED == "true"' <<<"$platform")"
-          jq --argjson sql_api "$sql_api" '.capabilities.sql_api = $sql_api' \
-            "$RUNNER_TEMP/stand-manifest.json" > "$RUNNER_TEMP/stand-suite-manifest.json"
-
       # Inputs reach the shell through the environment and are quoted into
       # array elements, never spliced into the command line — a `-k` expression
       # is user text and this workflow can read the stand's credentials.
@@ -248,7 +235,7 @@ jobs:
         env:
           INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
           LANE: ${{ inputs.lane }}
           K_EXPRESSION: ${{ inputs.k_expression }}
         run: |
