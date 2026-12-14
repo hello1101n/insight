@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::*;
 use crate::domain::connector_health::model::{ConnectorHealth, LedgerFacts};
-use crate::infra::cluster_stub::{Scenario, Stub};
+use crate::infra::cluster_stub::{Scenario, Stub, TENANT};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -18,7 +18,7 @@ pub(super) fn response() -> ConnectorHealthResponse {
         response.connectors.push(ConnectorHealth {
             connector: "example-tracker".to_owned(),
             source_id: source.map(str::to_owned),
-            tenant_id: source.map(|_| "example-tenant".to_owned()),
+            tenant_id: "example-tenant".to_owned(),
             configured: true,
             schedule: None,
             schedule_request: None,
@@ -45,7 +45,7 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
         let mut response = response();
         response.connectors[0].configured = false;
 
-        enrich(&db, &stub.cluster, &mut response).await?;
+        enrich(&db, &stub.cluster, TENANT, &mut response).await?;
 
         let wire = serde_json::to_value(response)?;
         assert!(
@@ -62,6 +62,29 @@ async fn unconfigured_rows_have_no_schedule_or_request_even_with_a_leftover_sync
 }
 
 #[tokio::test]
+async fn the_live_job_is_looked_up_under_the_callers_tenant() -> R {
+    let neighbour = Tenant::parse(uuid::Uuid::from_u128(3)).ok_or("nil tenant")?;
+    for (caller, shown) in [(neighbour, false), (TENANT, true)] {
+        let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
+        let db = MockDatabase::new(DatabaseBackend::MySql)
+            .append_query_results([
+                Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
+            ])
+            .into_connection();
+        let mut rows = response();
+
+        enrich(&db, &stub.cluster, caller, &mut rows).await?;
+
+        assert_eq!(
+            rows.connectors[0].schedule.is_some(),
+            shown,
+            "caller {caller}: the live job of {TENANT} should be shown only to a caller of {TENANT}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request() -> R {
     let stub = Stub::start(Scenario::Accept, "example-tracker", "main").await?;
     let db = MockDatabase::new(DatabaseBackend::MySql)
@@ -71,7 +94,7 @@ async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request(
         ])
         .into_connection();
     let mut first = response();
-    enrich(&db, &stub.cluster, &mut first).await?;
+    enrich(&db, &stub.cluster, TENANT, &mut first).await?;
     assert_eq!(
         first.connectors[0]
             .schedule_request
@@ -92,7 +115,7 @@ async fn summary_uses_live_jobs_after_manual_changes_and_lists_once_per_request(
     manual["spec"]["schedules"] = json!(["0 9 * * *"]);
     stub.replace(manual, Scenario::Accept).await;
     let mut second = response();
-    enrich(&db, &stub.cluster, &mut second).await?;
+    enrich(&db, &stub.cluster, TENANT, &mut second).await?;
     assert_eq!(
         second.connectors[0]
             .schedule_request
@@ -200,14 +223,14 @@ async fn unreadable_cluster_or_database_is_reported_without_a_guessed_status() -
         .append_query_results([Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new()])
         .into_connection();
     assert!(matches!(
-        enrich(&db, &Cluster::disabled(), &mut response()).await,
+        enrich(&db, &Cluster::disabled(), TENANT, &mut response()).await,
         Err(Error::Cluster(_))
     ));
     let db = MockDatabase::new(DatabaseBackend::MySql)
         .append_query_errors([DbErr::Custom("synthetic failure".to_owned())])
         .into_connection();
     assert!(matches!(
-        enrich(&db, &Cluster::disabled(), &mut response()).await,
+        enrich(&db, &Cluster::disabled(), TENANT, &mut response()).await,
         Err(Error::Database(_))
     ));
     Ok(())
@@ -244,7 +267,7 @@ async fn invalid_instances_only_hide_their_own_schedule_status() -> R {
                 Vec::<std::collections::BTreeMap<String, sea_orm::Value>>::new(),
             ])
             .into_connection();
-        enrich(&db, &stub.cluster, &mut rows).await?;
+        enrich(&db, &stub.cluster, TENANT, &mut rows).await?;
         let bad = rows.connectors[0]
             .schedule_request
             .as_ref()

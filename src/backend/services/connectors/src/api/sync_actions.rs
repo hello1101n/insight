@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{ADMIN_ONLY, AppState, error::ConnectorSyncError, require_admin};
 use crate::domain::{
-    connector_schedules::{self, Instance},
+    connector_schedules::{self, Instance, Tenant},
     sync_actions::{self, CancelRequest, Error, Receipt},
 };
 
@@ -77,8 +77,8 @@ async fn start(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or_else(|| invalid(IDEMPOTENCY_KEY))?;
-    require_hosted_tenant(&state, &ctx)?;
-    let receipt = sync_actions::start(&state, &instance, id)
+    let tenant = require_hosted_tenant(&state, &ctx)?;
+    let receipt = sync_actions::start(&state, tenant, &instance, id)
         .await
         .map_err(domain_error)?;
     Ok((StatusCode::ACCEPTED, Json(receipt)))
@@ -94,24 +94,25 @@ async fn cancel(
     require_admin(&state, &headers, admin_only).await?;
     let instance = Instance::parse(&connector, &source).map_err(schedule_error)?;
     let id = Uuid::parse_str(&run).map_err(|_| invalid("run_id"))?;
-    require_hosted_tenant(&state, &ctx)?;
-    let receipt = sync_actions::cancel(&state, &instance, id, request)
+    let tenant = require_hosted_tenant(&state, &ctx)?;
+    let receipt = sync_actions::cancel(&state, tenant, &instance, id, request)
         .await
         .map_err(domain_error)?;
     Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 
-fn require_hosted_tenant(state: &AppState, ctx: &SecurityContext) -> Result<(), CanonicalError> {
+fn require_hosted_tenant(
+    state: &AppState,
+    ctx: &SecurityContext,
+) -> Result<Tenant, CanonicalError> {
     if state.cluster.client.is_none() {
         return Err(domain_error(Error::Unavailable));
     }
-    let tenant = ctx.subject_tenant_id();
-    if tenant.is_nil() || Uuid::parse_str(&state.cluster.tenant_id).ok() != Some(tenant) {
-        return Err(ConnectorSyncError::permission_denied()
-            .with_reason("the caller's tenant cannot manage syncs in this installation")
-            .create());
-    }
-    Ok(())
+    Tenant::parse(ctx.subject_tenant_id()).ok_or_else(|| {
+        ConnectorSyncError::permission_denied()
+            .with_reason("the caller has no tenant")
+            .create()
+    })
 }
 
 fn admin_only() -> CanonicalError {
