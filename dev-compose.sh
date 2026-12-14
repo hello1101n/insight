@@ -2085,7 +2085,8 @@ test_stand_write_env() {
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
-  if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+  # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
+  if [[ "${MCP_ENABLED:-true}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" MCP_ENABLED "true"
     update_env_var "$TEST_STAND_ENV_FILE" MCP_PUBLIC_URL "$(test_stand_origin)"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
@@ -2369,6 +2370,9 @@ test_stand_test_in_image() {
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
+  local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
+  [[ -n "$sql_api_token" ]] || sql_api_token="$(env_file_value "$TEST_STAND_ENV_FILE" SQL_API_TOKEN)"
+  [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the
@@ -2395,6 +2399,7 @@ test_stand_test_in_image() {
   done
 
   echo "=== running the suite in ${image} (namespace: ${TEST_STAND_GATEWAY_CONTAINER}) ==="
+  INSIGHT_SQL_API_TOKEN="$sql_api_token" \
   docker run "${run_args[@]}" "$image" sh -ceu '
     python -m pip install --user --no-cache-dir "uv==0.12.0"
     export PATH="$HOME/.local/bin:$PATH"
