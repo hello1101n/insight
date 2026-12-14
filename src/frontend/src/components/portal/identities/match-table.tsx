@@ -262,7 +262,7 @@ export function MatchTable({
 function MatchHeader({ check, inlineAction = false }: { check: React.ReactNode; inlineAction?: boolean }) {
   const { t } = useTranslation();
   return (
-    <TableHeader role="rowgroup" className="sticky top-0 z-10 grid bg-background">
+    <TableHeader role="rowgroup" className="grid md:sticky md:top-0 md:z-10 md:bg-background">
       <TableRow role="row" aria-rowindex={1} className="flex w-full">
         {check ? (
           <TableHead role="columnheader" className={CELL.check}>
