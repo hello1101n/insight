@@ -298,6 +298,17 @@ describe("FindScope", () => {
     expect(clearedSearch).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["no sources", [], "Change the search."],
+    ["a sources filter", ["github"], "Change the search or the sources."],
+  ])("names only what the admin can change in the empty search with %s", (_case, sources, hint) => {
+    store.roster = listing([{ items: [] }]);
+    store.accounts = listing([{ items: [] }]);
+    renderScope("zzz", sources);
+
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
   it("opens one person or one account at a time in the drawer and closes it from the link", async () => {
     renderScope();
 

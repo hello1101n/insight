@@ -632,7 +632,8 @@
       "more_people": "Show more people",
       "none": "No people or accounts to show yet.",
       "no_matches_title": "No people or accounts match",
-      "no_matches": "Change the search or the sources."
+      "no_matches": "Change the search or the sources.",
+      "no_matches_search": "Change the search."
     },
     "clear_search": "Clear search",
     "search": "Search accounts by email, name or source",

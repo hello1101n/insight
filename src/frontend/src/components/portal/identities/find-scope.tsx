@@ -137,7 +137,9 @@ export function FindScope({
 
   return (
     <div className="flex flex-1 flex-col gap-4">
-      {nothing && debounced.trim() ? <NoMatches onClear={onClearSearch} /> : null}
+      {nothing && debounced.trim() ? (
+        <NoMatches filtered={sources.length > 0} onClear={onClearSearch} />
+      ) : null}
       {nothing && !debounced.trim() ? (
         <p className="text-sm text-muted-foreground">{t("identities.find.none")}</p>
       ) : null}
@@ -168,7 +170,7 @@ export function FindScope({
   );
 }
 
-function NoMatches({ onClear }: { onClear: () => void }) {
+function NoMatches({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
   const { t } = useTranslation();
   return (
     <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
@@ -177,7 +179,9 @@ function NoMatches({ onClear }: { onClear: () => void }) {
           <SearchX />
         </EmptyMedia>
         <EmptyTitle>{t("identities.find.no_matches_title")}</EmptyTitle>
-        <EmptyDescription>{t("identities.find.no_matches")}</EmptyDescription>
+        <EmptyDescription>
+          {t(filtered ? "identities.find.no_matches" : "identities.find.no_matches_search")}
+        </EmptyDescription>
       </EmptyHeader>
       <EmptyActions>
         <Button type="button" variant="outline" size="sm" onClick={onClear}>
