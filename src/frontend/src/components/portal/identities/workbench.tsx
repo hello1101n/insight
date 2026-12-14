@@ -87,7 +87,7 @@ export function Workbench({ scope }: { scope?: string }) {
     <div
       data-testid="page-manage-identities"
       // INVARIANT: To review fits the viewport and scrolls inside its table; Find grows and scrolls the page.
-      className={`mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-6 ${active === "review" ? "min-h-0" : ""}`}
+      className={`flex w-full flex-1 flex-col gap-4 p-6 ${active === "review" ? "min-h-0" : ""}`}
     >
       <header className="shrink-0">
         <h1 className="text-lg font-semibold tracking-tight">{t("identities.title")}</h1>
