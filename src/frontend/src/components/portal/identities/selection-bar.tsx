@@ -196,7 +196,7 @@ export function SelectionBar({
         ref={assignButton}
         type="button"
         size="sm"
-        variant="secondary"
+        variant="outline"
         disabled={running}
         onClick={() => setStep({ kind: "pick" })}
       >
@@ -205,7 +205,7 @@ export function SelectionBar({
       <Button
         type="button"
         size="sm"
-        variant="secondary"
+        variant="outline"
         disabled={running}
         onClick={() => setStep({ kind: "not_a_person", opened: accounts })}
       >

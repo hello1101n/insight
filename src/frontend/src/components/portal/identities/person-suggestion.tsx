@@ -25,7 +25,7 @@ export function PersonSuggestion({
         <Button
           type="button"
           size="sm"
-          variant={primary ? "default" : "secondary"}
+          variant={primary ? "default" : "outline"}
           disabled={disabled}
           {...singlePress(onDecide)}
         >
