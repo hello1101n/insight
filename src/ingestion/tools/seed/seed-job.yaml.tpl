@@ -27,6 +27,7 @@
 #   SEED_ANCHOR_DATE          last day of activity, empty for the seeder's own
 #   SEED_ORG_HEADCOUNT        organisation size, empty for the committed roster
 #   SEED_PULL_SECRETS         YAML flow sequence of pull secrets, `[]` for none
+# Optional: SEED_V3_DB        database for the v3 custom catalogue. Empty skips it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -92,6 +93,8 @@ spec:
             # database rather than one of their own.
             - name: MARIADB_ANALYTICS_DB
               value: "${SEED_ANALYTICS_DB}"
+            - name: MARIADB_V3_DB
+              value: "${SEED_V3_DB}"
             # ── ClickHouse ───────────────────────────────────────────────
             - name: CLICKHOUSE_HOST
               value: "${SEED_CLICKHOUSE_HOST}"
