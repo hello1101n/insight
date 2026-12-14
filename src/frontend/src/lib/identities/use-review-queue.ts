@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { type AttentionResponse, QUEUE_FIRST_PAGE, QUEUE_MAX_ITEMS } from "@/api/identity-client";
+import { QUEUE_FIRST_PAGE, QUEUE_MAX_ITEMS } from "@/api/identity-client";
 import { useAttention } from "@/queries/identity-resolution";
 
 export type ReviewQueue = ReturnType<typeof useReviewQueue>;
@@ -8,10 +8,9 @@ export type ReviewQueue = ReturnType<typeof useReviewQueue>;
 export function useReviewQueue(sources: readonly string[]) {
   const [readLength, setReadLength] = useState(QUEUE_FIRST_PAGE);
   const attention = useAttention(readLength, sources);
-  const [shown, setShown] = useState<AttentionResponse | undefined>(attention.data);
-  if (attention.data && attention.data !== shown) setShown(attention.data);
+  // SAFETY: rows of a failed read can be stale, and a decision on a stale row has no undo.
+  const data = attention.isError ? undefined : attention.data;
 
-  const data = attention.data ?? shown;
   const askedForMore = readLength > QUEUE_FIRST_PAGE;
   const capped = data?.items_truncated === true;
   return {

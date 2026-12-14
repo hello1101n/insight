@@ -3,8 +3,11 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import "@/i18n";
+import i18n from "@/i18n";
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
+import type { Decision } from "@/lib/identities/decision";
+import { matchRow } from "@/lib/identities/match-rows";
 import { reviewRows } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 
@@ -18,9 +21,15 @@ vi.mock("@/components/portal/person-picker", () => ({
   ),
 }));
 
+const t = i18n.t.bind(i18n);
+
 const CAROL: PersonSummary = {
   person_id: "01900000-0000-7000-8000-0000000000c0",
   display_name: "Carol Chen",
+};
+const DAN: PersonSummary = {
+  person_id: "01900000-0000-7000-8000-0000000000d0",
+  display_name: "Dan Ito",
 };
 
 function item(over: Partial<AttentionItem>): AttentionItem {
@@ -36,20 +45,25 @@ function item(over: Partial<AttentionItem>): AttentionItem {
   };
 }
 
-const ITEMS = [
+const ANN = [
   item({ account_id: "dev-1", email: "ann@example.com" }),
   item({ account_id: "ann-k", source: "gitlab", email: "ann@example.com" }),
-  item({ account_id: "bot-1", email: null }),
 ];
-const ROWS = reviewRows(ITEMS);
+const BOT = item({ account_id: "bot-1", email: null });
+const ITEMS = [...ANN, BOT];
+const [ANN_ROW, BOT_ROW] = reviewRows(ITEMS);
 const CLEAN: SequenceReport = {
   outcome: { applied: 3, already_decided: 0, items: [] },
   failure: null,
 };
 
+function rows(picks: ReadonlyMap<string, PersonSummary> = new Map()) {
+  return [ANN_ROW, BOT_ROW].flatMap((row) => (row ? [matchRow(row, picks.get(row.key), t)] : []));
+}
+
 function renderBar(over: Partial<Parameters<typeof SelectionBar>[0]> = {}) {
   const props = {
-    rows: ROWS,
+    rows: rows(),
     running: false,
     onDecide: vi.fn().mockResolvedValue(CLEAN),
     onClear: vi.fn(),
@@ -66,10 +80,51 @@ describe("SelectionBar", () => {
     expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument();
   });
 
+  it("offers no confirm when no selected row has a person", () => {
+    renderBar();
+
+    expect(screen.queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
+  });
+
+  it("assigns each selected row to the person in that row after one confirm", async () => {
+    const picks = new Map([
+      [ANN_ROW?.key ?? "", CAROL],
+      [BOT_ROW?.key ?? "", DAN],
+    ]);
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    renderBar({ rows: rows(picks), onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
+    const confirm = screen.getByRole("dialog");
+    expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
+    expect(confirm).toHaveTextContent("ann@example.com · Carol Chen");
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
+
+    const [accounts, decision] = onDecide.mock.calls[0] as [AttentionItem[], Decision];
+    expect(accounts).toEqual(ITEMS);
+    expect(decision.kind === "assign_each" && [...decision.people]).toEqual([
+      [accountKey(ANN[0]!), CAROL],
+      [accountKey(ANN[1]!), CAROL],
+      [accountKey(BOT), DAN],
+    ]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("confirms only the selected rows that have a person", async () => {
+    const { onDecide } = renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 1" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" }));
+
+    expect(onDecide).toHaveBeenCalledWith([BOT], expect.objectContaining({ kind: "assign_each" }));
+  });
+
   it("assigns every account of the selected rows after the admin confirms the person", async () => {
     const { onDecide } = renderBar();
 
-    await userEvent.click(screen.getByRole("button", { name: "Assign to a person" }));
+    await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Assign 3 accounts to a person");
     await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
 
@@ -106,25 +161,6 @@ describe("SelectionBar", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("The account is locked.");
   });
 
-  it.each([
-    ["no account has a person", ITEMS],
-    ["only some accounts have a person", ITEMS.map((account, at) => (at === 0 ? { ...account, bound_to: CAROL.person_id } : account))],
-  ])("offers no keep when %s", (_case, accounts) => {
-    renderBar({ rows: reviewRows(accounts) });
-
-    expect(screen.queryByRole("button", { name: "Keep with their person" })).not.toBeInTheDocument();
-  });
-
-  it("keeps every account with its person after a confirm", async () => {
-    const held = ITEMS.map((account) => ({ ...account, bound_to: CAROL.person_id }));
-    const { onDecide } = renderBar({ rows: reviewRows(held) });
-
-    await userEvent.click(screen.getByRole("button", { name: "Keep with their person" }));
-    await userEvent.click(screen.getByRole("button", { name: "Keep" }));
-
-    expect(onDecide).toHaveBeenCalledWith(held, { kind: "keep" });
-  });
-
   it("clears the selection", async () => {
     const { onClear } = renderBar();
 
@@ -134,9 +170,9 @@ describe("SelectionBar", () => {
   });
 
   it("locks every action while a decision runs", () => {
-    renderBar({ running: true });
+    renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), running: true });
 
-    for (const name of ["Assign to a person", "Not a person", "Clear"]) {
+    for (const name of ["Confirm 1", "Assign to…", "Not a person", "Clear"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
   });

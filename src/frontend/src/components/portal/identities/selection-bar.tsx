@@ -1,21 +1,21 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PersonSummary } from "@/api/identity-client";
+import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Button } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
+import { bulkConfirm, type MatchRow } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
-import type { ReviewRow } from "@/lib/identities/review-rows";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
 type Step =
   | { kind: "closed" }
+  | { kind: "confirm_each" }
   | { kind: "pick" }
   | { kind: "assign"; person: PersonSummary }
-  | { kind: "keep" }
   | { kind: "not_a_person" };
 
 export function SelectionBar({
@@ -24,7 +24,7 @@ export function SelectionBar({
   onDecide,
   onClear,
 }: {
-  rows: readonly ReviewRow[];
+  rows: readonly MatchRow[];
   running: boolean;
   onDecide: DecideAccounts;
   onClear: () => void;
@@ -33,16 +33,17 @@ export function SelectionBar({
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
 
-  const accounts = rows.flatMap((row) => row.accounts);
+  const accounts = rows.flatMap((row) => row.review.accounts);
   const count = accounts.length;
-  const keepable = accounts.every((account) => Boolean(account.bound_to));
+  const each = bulkConfirm(rows);
+  const unnamed = t("identities.person.unnamed");
 
   const close = () => {
     setStep({ kind: "closed" });
     setFailure(null);
   };
-  const decide = async (decision: Decision) => {
-    const report = await onDecide(accounts, decision);
+  const decide = async (chosen: readonly AttentionItem[], decision: Decision) => {
+    const report = await onDecide(chosen, decision);
     if (report === null) return;
     if (report.failure === null) close();
     else setFailure(report.failure);
@@ -52,6 +53,7 @@ export function SelectionBar({
     description: string;
     confirmLabel: string;
     destructive?: boolean;
+    accounts: readonly AttentionItem[];
     decision: Decision;
     children?: React.ReactNode;
   }) => (
@@ -64,7 +66,7 @@ export function SelectionBar({
       destructive={props.destructive}
       isPending={running}
       error={failure}
-      onConfirm={() => void decide(props.decision)}
+      onConfirm={() => void decide(props.accounts, props.decision)}
     >
       {props.children}
     </ConfirmDialog>
@@ -79,6 +81,16 @@ export function SelectionBar({
       <span className="text-sm font-medium">
         {t("identities.selection.count", { count: rows.length })}
       </span>
+      {each.rows > 0 ? (
+        <Button
+          type="button"
+          size="sm"
+          disabled={running}
+          onClick={() => setStep({ kind: "confirm_each" })}
+        >
+          {t("identities.selection.confirm", { count: each.rows })}
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -88,17 +100,6 @@ export function SelectionBar({
       >
         {t("identities.selection.assign")}
       </Button>
-      {keepable ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={running}
-          onClick={() => setStep({ kind: "keep" })}
-        >
-          {t("identities.selection.keep")}
-        </Button>
-      ) : null}
       <Button
         type="button"
         size="sm"
@@ -112,6 +113,27 @@ export function SelectionBar({
         {t("identities.selection.clear")}
       </Button>
 
+      {step.kind === "confirm_each"
+        ? confirm({
+            title: t("identities.selection.confirm_title", { count: each.accounts.length }),
+            description: t("identities.selection.confirm_description"),
+            confirmLabel: t("identities.selection.confirm_confirm"),
+            accounts: each.accounts,
+            decision: each.decision,
+            children: (
+              <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto text-sm">
+                {rows.flatMap((row) =>
+                  row.filled ? (
+                    <li key={row.review.key} className="truncate">
+                      {row.review.label} · {personName(row.filled) ?? unnamed}
+                    </li>
+                  ) : [],
+                )}
+              </ul>
+            ),
+          })
+        : null}
+
       {step.kind === "pick" ? (
         <PersonPickDialog
           title={t("identities.selection.pick_title", { count })}
@@ -124,21 +146,13 @@ export function SelectionBar({
         ? confirm({
             title: t("identities.selection.assign_title", {
               count,
-              name: personName(step.person) ?? t("identities.person.unnamed"),
+              name: personName(step.person) ?? unnamed,
             }),
             description: t("identities.selection.assign_description"),
             confirmLabel: t("identities.selection.assign_confirm"),
+            accounts,
             decision: { kind: "assign", person: step.person },
             children: <PersonLine person={step.person} />,
-          })
-        : null}
-
-      {step.kind === "keep"
-        ? confirm({
-            title: t("identities.selection.keep_title", { count }),
-            description: t("identities.selection.keep_description"),
-            confirmLabel: t("identities.selection.keep_confirm"),
-            decision: { kind: "keep" },
           })
         : null}
 
@@ -148,6 +162,7 @@ export function SelectionBar({
             description: t("identities.selection.not_a_person_description"),
             confirmLabel: t("identities.selection.not_a_person_confirm"),
             destructive: true,
+            accounts,
             decision: { kind: "not_a_person" },
           })
         : null}

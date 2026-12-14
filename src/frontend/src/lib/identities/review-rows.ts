@@ -58,11 +58,6 @@ export interface ReviewRow {
   people: SuggestedPerson[];
 }
 
-export interface ReviewSection {
-  reason: ReviewReason;
-  rows: ReviewRow[];
-}
-
 interface LabelledAccount {
   account_id: string;
   email?: string | null;
@@ -180,13 +175,6 @@ export function reviewKindCounts(rows: readonly ReviewRow[]): Record<ReviewKind,
   return counts;
 }
 
-export function reviewSections(rows: readonly ReviewRow[]): ReviewSection[] {
-  return REVIEW_REASONS_BY_PRIORITY.map((reason) => ({
-    reason,
-    rows: rows.filter((row) => row.reason === reason),
-  })).filter((section) => section.rows.length > 0);
-}
-
 export function matchesReviewSearch(row: ReviewRow, query: string): boolean {
   const term = query.trim().toLowerCase();
   if (term === "") return true;
@@ -205,17 +193,4 @@ export function rowHoldingAccount(
   key: string,
 ): ReviewRow | undefined {
   return rows.find((row) => row.accounts.some((account) => accountKey(account) === key));
-}
-
-export function selectionAfterDecision(
-  keysBefore: readonly string[],
-  decided: ReadonlySet<string>,
-  current: string | null,
-): string | null {
-  if (current !== null && !decided.has(current)) return current;
-
-  const at = current === null ? -1 : keysBefore.indexOf(current);
-  const remaining = keysBefore.filter((key) => !decided.has(key));
-  const after = keysBefore.slice(at + 1).find((key) => !decided.has(key));
-  return after ?? remaining.at(-1) ?? null;
 }

@@ -11,7 +11,6 @@ import {
   reviewKindCounts,
   reviewRows,
   rowHoldingAccount,
-  selectionAfterDecision,
   type ReviewKind,
   type ReviewReason,
 } from "./review-rows";
@@ -277,23 +276,6 @@ describe("rowHoldingAccount", () => {
 
     expect(rowHoldingAccount(rows, `github:${SOURCE_ID}:a2`)?.key).toBe("email:a@example.com");
     expect(rowHoldingAccount(rows, `github:${SOURCE_ID}:a3`)).toBeUndefined();
-  });
-});
-
-describe("selectionAfterDecision", () => {
-  const KEYS = ["a", "b", "c", "d"];
-
-  it.each<[string, string[], string | null, string | null]>([
-    ["keeps a row nobody decided", ["b"], "c", "c"],
-    ["moves to the row that took the decided row's place", ["b"], "b", "c"],
-    ["skips decided rows below the decided one", ["b", "c"], "b", "d"],
-    ["falls back to the last row when the decided one was last", ["d"], "d", "c"],
-    ["falls back past decided rows at the end", ["c", "d"], "d", "b"],
-    ["selects nothing when every row was decided", KEYS, "b", null],
-    ["takes the first remaining row when nothing was selected", ["a"], null, "b"],
-    ["takes the first remaining row for a selection off the list", ["x"], "x", "a"],
-  ])("%s", (_case, decided, current, expected) => {
-    expect(selectionAfterDecision(KEYS, new Set(decided), current)).toBe(expected);
   });
 });
 

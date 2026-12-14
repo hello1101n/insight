@@ -169,7 +169,6 @@ export function FindScope({ query, sources }: { query: string; sources: readonly
   return (
     <SplitView
       panelRef={panel}
-      placeholder={null}
       detail={
         selected
           ? {

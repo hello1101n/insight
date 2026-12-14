@@ -158,7 +158,7 @@ As the services allow: create / rename / delete folders; put a dashboard in fold
 - Items shown only to people who may use them.
 - Connectors: per connector: state, last sync, records reported, recent syncs. Never read ≠ read with nothing recorded.
 - Ingestion: row arrival rate, overall and per connector.
-- Identities: a list beside a decision panel, in two scopes. Review: accounts that wait for a decision, one at a time or in bulk. Find: one search over the people on the roster and all accounts, with people first. The source filter applies to accounts only. For one person: the accounts, the admin role, and a merge with another person.
+- Identities: two scopes. Review: a table of the accounts that wait for a decision. Each row pairs an account with a person and one action, and a filter by reason narrows the rows. A decision is for one row or for the ticked rows. Details open in a side panel. Find: one search over the people on the roster and all accounts, with people first. The source filter applies to accounts only. For one person: the accounts, the admin role, and a merge with another person.
 - Platform usage: visits, people, pages opened over the period; who opened what; drill-downs and exports; feedback.
 
 ## Who can do what

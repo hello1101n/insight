@@ -616,40 +616,26 @@
     },
     "reasons": {
       "shared_email": {
-        "section": "Two or more people have this email",
         "sentence": "Two or more people have this email. Choose whose accounts these are."
       },
       "email_on_another_person": {
-        "section": "Assigned, but the email is also on another person",
         "sentence": "These accounts have a person. Another person has the same email."
       },
       "first_sign_in": {
-        "section": "Created at first sign-in",
         "sentence": "This person was created at first sign-in. Confirm the account is theirs."
       },
       "roster_no_email": {
-        "section": "Roster record with no email",
         "sentence": "The roster lists this person with no email. Confirm the account is theirs."
       },
       "unknown_email": {
-        "section": "Nobody has this email",
         "sentence": "No person has this email yet."
       },
       "no_email": {
-        "section": "No email to match",
         "sentence": "This account has no email."
-      },
-      "other": {
-        "section": "Needs review"
       }
     },
     "review": {
-      "list": "Accounts to review",
       "select_row": "Select {{label}}",
-      "select_section": "Select every row in {{section}}",
-      "ticked": "selected",
-      "ticked_row": "{{label}} selected",
-      "unticked_row": "{{label}} not selected",
       "row_accounts": "{{count}} accounts · {{sources}}",
       "inactive": "inactive",
       "load_failed": "The list of accounts to review did not load.",
@@ -658,7 +644,7 @@
       "truncated": "The server read only part of the accounts. These counts do not cover all accounts.",
       "empty_title": "Nothing to review",
       "empty_description": "Every account has a person or is marked as not a person. New accounts to review appear here.",
-      "no_matches": "No row matches the search.",
+      "no_matches": "No row matches the search or filter.",
       "load_more": "Show more",
       "loading_more": "Loading…",
       "suggested": "Suggested people",
@@ -677,8 +663,7 @@
       "more": "More",
       "separate": "Make a separate person",
       "separate_description": "Creates a new person for this account.",
-      "none_checked": "Select at least one account to decide.",
-      "pick_row": "Select a row to review it."
+      "none_checked": "Select at least one account to decide."
     },
     "table": {
       "label": "Accounts to review",
@@ -718,8 +703,12 @@
     "selection": {
       "count_one": "1 selected",
       "count_other": "{{count}} selected",
-      "assign": "Assign to a person",
-      "keep": "Keep with their person",
+      "confirm": "Confirm {{count}}",
+      "confirm_title_one": "Assign 1 account to the person its row shows?",
+      "confirm_title_other": "Assign {{count}} accounts to the people their rows show?",
+      "confirm_description": "Each account moves to the person in its row. An account that already belongs to that person stays with them.",
+      "confirm_confirm": "Confirm",
+      "assign": "Assign to…",
       "not_a_person": "Not a person",
       "clear": "Clear",
       "pick_title_one": "Assign 1 account to a person",
@@ -728,10 +717,6 @@
       "assign_title_other": "Assign {{count}} accounts to {{name}}?",
       "assign_description": "Each selected account moves to this person.",
       "assign_confirm": "Assign",
-      "keep_title_one": "Keep 1 account with its person?",
-      "keep_title_other": "Keep {{count}} accounts with their people?",
-      "keep_description": "Each account stays with the person it has now and leaves the review list.",
-      "keep_confirm": "Keep",
       "not_a_person_title_one": "Mark 1 account as not a person?",
       "not_a_person_title_other": "Mark {{count}} accounts as not a person?",
       "not_a_person_description": "These accounts stay out of the metrics of every person.",

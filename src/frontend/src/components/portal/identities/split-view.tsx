@@ -11,14 +11,12 @@ export function SplitView({
   panelRef,
   list,
   detail,
-  placeholder,
   onEscape,
   onClose,
 }: {
   panelRef?: React.Ref<HTMLDivElement>;
   list: React.ReactNode;
   detail: Detail | null;
-  placeholder: string | null;
   onEscape: () => void;
   onClose: () => void;
 }) {
@@ -42,11 +40,7 @@ export function SplitView({
               onEscape();
             }}
           >
-            {detail ? (
-              detail.body(true)
-            ) : placeholder ? (
-              <p className="text-sm text-muted-foreground">{placeholder}</p>
-            ) : null}
+            {detail ? detail.body(true) : null}
           </Card>
         ) : null}
       </div>

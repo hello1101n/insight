@@ -1,12 +1,20 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { FindScope } from "@/components/portal/identities/find-scope";
+import { KindChips } from "@/components/portal/identities/kind-chips";
 import { ReviewScope } from "@/components/portal/identities/review-scope";
 import { SourceFilter } from "@/components/portal/source-filter";
 import { Badge, Input, Tabs, TabsList, TabsTrigger } from "@gears-frontx/ui-kit";
+import {
+  inReviewKind,
+  matchesReviewSearch,
+  parseReviewKind,
+  reviewKindCounts,
+  reviewRows,
+} from "@/lib/identities/review-rows";
 import { formatSources, normalizeSources, parseSources } from "@/lib/identities/sources";
 import { useReviewQueue } from "@/lib/identities/use-review-queue";
 import { DEFAULT_SCOPE, parseScope, SCOPES } from "@/lib/portal/identity-scopes";
@@ -21,8 +29,9 @@ export function Workbench({ scope }: { scope?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const active = parseScope(scope) ?? DEFAULT_SCOPE;
-  const { src, find } = usePortalSearch();
+  const { src, find, kind: kindParam } = usePortalSearch();
   const setSearch = useSetPortalSearch();
+  const searchField = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(find ?? "");
   const [queryScope, setQueryScope] = useState(active);
   if (queryScope !== active) {
@@ -30,9 +39,17 @@ export function Workbench({ scope }: { scope?: string }) {
     setQuery(find ?? "");
   }
   const sources = useMemo(() => parseSources(src), [src]);
+  const kind = parseReviewKind(kindParam);
   const queue = useReviewQueue(sources);
   const observedSources = useAccountSources();
   const searchLabel = t(active === "find" ? "identities.find.search" : "identities.search");
+
+  const rows = useMemo(() => reviewRows(queue.data?.items ?? []), [queue.data]);
+  const searched = useMemo(
+    () => rows.filter((row) => matchesReviewSearch(row, query)),
+    [rows, query],
+  );
+  const shown = useMemo(() => searched.filter((row) => inReviewKind(row, kind)), [searched, kind]);
 
   const openScope = (next: string) => {
     const search = (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src });
@@ -66,8 +83,18 @@ export function Workbench({ scope }: { scope?: string }) {
             ))}
           </TabsList>
         </Tabs>
+        {active === "review" && queue.data ? (
+          <KindChips
+            counts={reviewKindCounts(searched)}
+            active={kind}
+            onChange={(next) =>
+              setSearch({ kind: next === "all" ? undefined : next }, { replace: true })
+            }
+          />
+        ) : null}
         <div className="min-w-48 flex-1">
           <Input
+            ref={searchField}
             type="search"
             icon={<Search />}
             value={query}
@@ -88,7 +115,15 @@ export function Workbench({ scope }: { scope?: string }) {
         />
       </div>
 
-      {active === "review" ? <ReviewScope queue={queue} query={query} sources={sources} /> : null}
+      {active === "review" ? (
+        <ReviewScope
+          queue={queue}
+          rows={rows}
+          shown={shown}
+          view={`${query}\n${sources.join(",")}\n${kind}`}
+          searchRef={searchField}
+        />
+      ) : null}
       {active === "find" ? <FindScope query={query} sources={sources} /> : null}
     </div>
   );

@@ -1,0 +1,387 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import "@/i18n";
+import { accountKey } from "@/lib/identities/account-key";
+
+vi.mock("@tanstack/react-router", async () => {
+  const { portalRouterMock } = await import("@/test/portal-router");
+  return portalRouterMock();
+});
+vi.mock("@tanstack/react-virtual", async () => (await import("@/test/identity-workbench")).virtualizerMock());
+vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
+  toast: { add: vi.fn() },
+}));
+vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => "wide" }));
+vi.mock("@/queries/identity-resolution", async (importOriginal) =>
+  (await import("@/test/identity-workbench")).identityQueriesMock(importOriginal),
+);
+vi.mock("@/components/portal/person-picker", async () => {
+  const { EVE } = await import("@/test/identity-workbench");
+  return {
+    PersonPicker: ({ onPick }: { onPick: (person: typeof EVE) => void }) => (
+      <button type="button" onClick={() => onPick(EVE)}>
+        Pick Eve Park
+      </button>
+    ),
+  };
+});
+vi.mock("@/components/portal/identities/find-scope", () => ({ FindScope: () => <div>find scope</div> }));
+
+import {
+  ANN_GH,
+  ANN_GL,
+  BO,
+  BOT,
+  CAROL,
+  CY,
+  DAN,
+  EVE,
+  publish,
+  resetWorkbench,
+  workbench,
+} from "@/test/identity-workbench";
+import { portalRouter } from "@/test/portal-router";
+
+import { Workbench } from "./workbench";
+
+const rowOf = (label: string) => {
+  const box = screen.getByRole("checkbox", { name: `Select ${label}` });
+  const row = box.closest("tr");
+  if (!row) throw new Error(`no row for ${label}`);
+  return within(row);
+};
+const picker = (label: string) => screen.getByRole("combobox", { name: `Person for ${label}` });
+const action = (label: string) => {
+  const buttons = rowOf(label).getAllByRole("button", { name: /^(Assign|Confirm|Not a person)$/ });
+  const [only] = buttons;
+  if (!only || buttons.length !== 1) throw new Error(`expected one action in ${label}`);
+  return only;
+};
+const drawer = () => screen.getByRole("dialog");
+
+beforeEach(() => {
+  resetWorkbench();
+});
+
+describe("the review table", () => {
+  it("pairs each account with a person and the one action that person allows", () => {
+    render(<Workbench />);
+
+    expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
+    expect(action("bo@example.com")).toHaveTextContent("Assign");
+    expect(action("bo@example.com")).toHaveAttribute("aria-disabled", "true");
+    expect(action("bo@example.com")).toHaveAccessibleDescription("Choose a person first");
+
+    expect(picker("cy@example.com")).toHaveTextContent("Dan Ito");
+    expect(action("cy@example.com")).toHaveTextContent("Confirm");
+
+    expect(picker("ann@example.com")).toHaveTextContent("Carol ChenEngineer");
+    expect(action("ann@example.com")).toHaveTextContent("Assign");
+    expect(rowOf("ann@example.com").getByText("2 accounts · github, gitlab · nobody has this email")).toBeInTheDocument();
+
+    expect(picker("bot-1")).toHaveTextContent("Choose a person");
+    expect(action("bot-1")).toHaveTextContent("Not a person");
+  });
+
+  it("fills the row with a picked person and decides nothing until the action", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(picker("bo@example.com"));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "CCCarol ChenEngineerHas this email",
+      "DIDan ItoHas this email",
+    ]);
+    await userEvent.click(screen.getByRole("option", { name: /Dan Ito/ }));
+
+    expect(picker("bo@example.com")).toHaveTextContent("Dan Ito");
+    expect(workbench.bind).not.toHaveBeenCalled();
+    await userEvent.click(action("bo@example.com"));
+
+    expect(workbench.bind).toHaveBeenCalledWith({
+      bindings: [{ account: expect.objectContaining({ id: "bo" }), person_id: DAN.person_id }],
+    });
+  });
+
+  it("finds any person by name in the row's picker", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(picker("bot-1"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+    await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
+
+    expect(picker("bot-1")).toHaveTextContent("Eve Park");
+    expect(action("bot-1")).toHaveTextContent("Assign");
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
+  it("confirms the person who already holds the accounts", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(action("cy@example.com"));
+
+    expect(workbench.bind).toHaveBeenCalledWith({
+      bindings: [{ account: expect.objectContaining({ id: "cy" }), person_id: DAN.person_id }],
+    });
+  });
+
+  it("assigns every account of a row to its person in one click", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(action("ann@example.com"));
+
+    expect(workbench.bind).toHaveBeenCalledOnce();
+    expect(workbench.bind).toHaveBeenCalledWith({
+      bindings: [
+        { account: expect.objectContaining({ id: "ann-gh" }), person_id: CAROL.person_id },
+        { account: expect.objectContaining({ id: "ann-gl" }), person_id: CAROL.person_id },
+      ],
+    });
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Select ann@example.com" })).not.toBeInTheDocument());
+  });
+
+  it("moves the focus to the action of the row that takes the place of a decided row", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(action("cy@example.com"));
+
+    await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
+  });
+
+  it("moves the focus to the row before after the last row, then to the search field", async () => {
+    publish([CY, BOT]);
+    render(<Workbench />);
+
+    await userEvent.click(action("bot-1"));
+    await waitFor(() => expect(action("cy@example.com")).toHaveFocus());
+
+    await userEvent.click(action("cy@example.com"));
+    await waitFor(() => expect(screen.getByRole("searchbox")).toHaveFocus());
+    expect(screen.getByText("Nothing to review")).toBeInTheDocument();
+  });
+
+  it("ignores the second click of a double click, which lands on the next row", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(action("cy@example.com"));
+    await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
+    fireEvent.click(action("ann@example.com"), { detail: 2 });
+
+    expect(workbench.bind).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the focus alone after a decision that failed", async () => {
+    workbench.bind.mockReset().mockRejectedValue(new Error("down"));
+    render(<Workbench />);
+
+    await userEvent.click(action("cy@example.com"));
+    await waitFor(() => expect(action("cy@example.com")).not.toHaveAttribute("aria-disabled", "true"));
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    act(() => publish([ANN_GH, ANN_GL, BO, BOT]));
+
+    expect(search).toHaveFocus();
+  });
+
+  it("marks a row as not a person from its menu", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
+
+    expect(workbench.exclude).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["two suggested people", "bo@example.com", true],
+    ["one suggested person", "ann@example.com", false],
+  ])("offers a merge in the menu of a row with %s", async (_case, label, offered) => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf(label).getByRole("button", { name: `More actions for ${label}` }));
+    await screen.findByRole("menuitem", { name: "Open details" });
+
+    expect(Boolean(screen.queryByRole("menuitem", { name: "Same person: merge" }))).toBe(offered);
+  });
+});
+
+describe("ticked rows", () => {
+  it("ticks every row the filter shows from the header", async () => {
+    portalRouter.set({ kind: "no_match" });
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
+
+    expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument();
+  });
+
+  it("assigns each ticked row to the person in its row after one confirm", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
+    const confirm = screen.getByRole("dialog");
+    expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
+    await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
+
+    expect(workbench.bind).toHaveBeenCalledOnce();
+    expect(workbench.bind).toHaveBeenCalledWith({
+      bindings: [
+        { account: expect.objectContaining({ id: "cy" }), person_id: DAN.person_id },
+        { account: expect.objectContaining({ id: "ann-gh" }), person_id: CAROL.person_id },
+        { account: expect.objectContaining({ id: "ann-gl" }), person_id: CAROL.person_id },
+      ],
+    });
+    await waitFor(() => expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument());
+  });
+
+  it("marks every ticked account as not a person and clears the bar", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
+    const bar = within(screen.getByRole("region", { name: "4 selected" }));
+    await userEvent.click(bar.getByRole("button", { name: "Not a person" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark as not a person" }));
+
+    expect(workbench.exclude).toHaveBeenCalledTimes(5);
+    await waitFor(() => expect(screen.getByText("Nothing to review")).toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
+  });
+
+  it.each<[string, () => Promise<void> | void]>([
+    ["the search", () => userEvent.type(screen.getByRole("searchbox"), "example")],
+    ["the review filter", () => userEvent.click(screen.getByRole("button", { name: /^Confirm1/ }))],
+    ["the sources filter", () => act(() => portalRouter.set({ src: "github" }))],
+  ])("clears the ticks when %s changes", async (_case, change) => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+    expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument();
+
+    await change();
+
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
+  });
+
+  it("drops the tick of a row that leaves the table", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+
+    act(() => publish([ANN_GH, ANN_GL, CY, BOT]));
+    act(() => publish([ANN_GH, ANN_GL, BO, CY, BOT]));
+
+    expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select bo@example.com" })).not.toBeChecked();
+  });
+});
+
+describe("the row drawer", () => {
+  it("opens from the account cell and replaces the URL entry", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("bo@example.com").getByRole("button", { name: /^bo@example\.com/ }));
+
+    expect(within(drawer()).getByRole("heading", { name: "bo@example.com" })).toBeInTheDocument();
+    expect(portalRouter.search.acct).toBe(accountKey(BO));
+    expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
+  });
+
+  it("opens from the menu", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: "More actions for cy@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Open details" }));
+
+    expect(within(drawer()).getByRole("heading", { name: "cy@example.com" })).toBeInTheDocument();
+  });
+
+  it("opens the row of an account a link names", () => {
+    portalRouter.set({ acct: accountKey(ANN_GL) });
+    render(<Workbench />);
+
+    expect(within(drawer()).getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
+  });
+
+  it("opens an account outside the review list in find", () => {
+    portalRouter.set({ acct: "github:s1:zz", find: "zz" });
+    render(<Workbench />);
+
+    expect(portalRouter.pathname).toBe("/manage/identities/find");
+    expect(portalRouter.search).toEqual({ acct: "github:s1:zz", find: "zz" });
+    expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
+  });
+
+  it("closes after a decision in it and moves the focus to the row in its place", async () => {
+    portalRouter.set({ acct: accountKey(CY) });
+    render(<Workbench />);
+
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Keep with Dan Ito" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(workbench.bind).toHaveBeenCalledOnce();
+    expect(portalRouter.search.acct).toBeUndefined();
+    await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
+  });
+
+  it("closes after a decision on part of its accounts, while the row stays", async () => {
+    portalRouter.set({ acct: accountKey(ANN_GH) });
+    render(<Workbench />);
+
+    await userEvent.click(within(drawer()).getByRole("checkbox", { name: "Include github · ann-gh in the decision" }));
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Assign" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(screen.getByRole("checkbox", { name: "Select ann@example.com" })).toBeInTheDocument();
+
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    act(() => publish([BO, CY, BOT]));
+    expect(search).toHaveFocus();
+  });
+
+  it.each<[string, () => Promise<void> | void]>([
+    ["the review filter", () => act(() => portalRouter.set({ kind: "confirm" }))],
+    ["the sources filter", () => act(() => portalRouter.set({ src: "gitlab" }))],
+  ])("closes when %s hides its row and stays in review", async (_case, change) => {
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+    expect(drawer()).toBeInTheDocument();
+
+    await change();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
+  });
+
+  it("closes while a new sources filter loads and stays in review once its rows arrive", () => {
+    portalRouter.set({ acct: accountKey(BO) });
+    render(<Workbench />);
+
+    workbench.waiting = "gitlab";
+    act(() => portalRouter.set({ src: "gitlab" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    workbench.waiting = null;
+    act(() => publish([ANN_GH, ANN_GL, BO, CY, BOT]));
+    expect(portalRouter.search.acct).toBeUndefined();
+    expect(portalRouter.pathname).toBe("/manage/identities");
+  });
+
+  it("assigns the person picked in its search", async () => {
+    portalRouter.set({ acct: accountKey(BOT) });
+    render(<Workbench />);
+
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Pick Eve Park" }));
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Assign" }));
+
+    expect(workbench.bind).toHaveBeenCalledWith({
+      bindings: [{ account: expect.objectContaining({ id: "bot-1" }), person_id: EVE.person_id }],
+    });
+  });
+});
