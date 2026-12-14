@@ -165,7 +165,7 @@ export function PersonFace({
 
 export function PersonLine({ person }: { person: PersonSummary }) {
   return (
-    <Item size="sm">
+    <Item size="sm" className="min-w-0">
       <PersonFace person={person} />
     </Item>
   );
