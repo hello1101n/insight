@@ -361,6 +361,7 @@ function MatchCells({
         {moving ? (
           <MoveConfirm
             label={moving.row.label}
+            accounts={moving.row.accounts}
             decision={moving.decision}
             from={moving.from}
             count={moving.count}

@@ -165,6 +165,7 @@ export function ReviewPanel({
       {moving ? (
         <MoveConfirm
           label={row.label}
+          accounts={moving.accounts}
           decision={moving.decision}
           from={moving.from}
           count={moving.count}

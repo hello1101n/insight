@@ -168,7 +168,7 @@ describe("ReviewPanel", () => {
       "a suggested person",
       () => userEvent.click(within(suggestions()[1]!).getByRole("button", { name: "Assign 2 accounts" })),
       CAROL,
-      "This account belongs to Bob Park now.",
+      "Today 1 of these accounts belongs to Bob Park. They move to Carol Chen.",
     ],
     [
       "a person found under Someone else",
@@ -177,7 +177,7 @@ describe("ReviewPanel", () => {
         await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign 2 accounts" }));
       },
       DAN,
-      "2 accounts belong to Bob Park and Carol Chen now.",
+      "Today 2 of these accounts belong to Bob Park and Carol Chen. They move to Dan Ito.",
     ],
   ])("asks before %s takes accounts from their people, naming each of them", async (_case, assign, to, description) => {
     const held = [
@@ -188,7 +188,7 @@ describe("ReviewPanel", () => {
 
     await assign();
     const confirm = within(
-      screen.getByRole("alertdialog", { name: `Assign ann@example.com to ${to.display_name}?` }),
+      screen.getByRole("alertdialog", { name: `Assign the 2 accounts of ann@example.com to ${to.display_name}?` }),
     );
     expect(confirm.getByText(description)).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
@@ -216,10 +216,12 @@ describe("ReviewPanel", () => {
     const onDecide = renderPanel(rowOf(held));
 
     await userEvent.click(screen.getByRole("button", { name: "Mark 3 accounts as not a person" }));
-    const confirm = within(screen.getByRole("alertdialog", { name: "Mark ann@example.com as not a person?" }));
+    const confirm = within(
+      screen.getByRole("alertdialog", { name: "Mark the 3 accounts of ann@example.com as not a person?" }),
+    );
     expect(
       confirm.getByText(
-        "ann@example.com stays out of the metrics of every person. 2 accounts belong to Bob Park and Carol Chen now.",
+        "These accounts stay out of the metrics of every person. Today 2 of these accounts belong to Bob Park and Carol Chen.",
       ),
     ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
@@ -240,7 +242,7 @@ describe("ReviewPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Mark 3 accounts as not a person" }));
 
     expect(
-      within(screen.getByRole("alertdialog")).getByText(/3 accounts belong to Bob Park and 2 unnamed people now\.$/),
+      within(screen.getByRole("alertdialog")).getByText(/Today 3 of these accounts belong to Bob Park and 2 unnamed people\.$/),
     ).toBeInTheDocument();
   });
 
@@ -256,7 +258,7 @@ describe("ReviewPanel", () => {
       );
       const view = render(panel(held));
       await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
-      expect(screen.getByRole("alertdialog")).toHaveTextContent("2 accounts belong to Bob Park and Carol Chen now.");
+      expect(screen.getByRole("alertdialog")).toHaveTextContent("Today 2 of these accounts belong to Bob Park and Carol Chen.");
       return { onDecide, show: (shown: AttentionItem[]) => view.rerender(panel(shown)) };
     };
 
@@ -356,9 +358,9 @@ describe("ReviewPanel", () => {
       const onDecide = renderPanel(rowOf([held]));
 
       await separate();
-      const confirm = within(screen.getByRole("alertdialog", { name: "Make ann@example.com a separate person?" }));
+      const confirm = within(screen.getByRole("alertdialog", { name: "Make ann@example.com (github) a separate person?" }));
       expect(
-        confirm.getByText("Insight creates a new person for ann@example.com. This account belongs to Bob Park now."),
+        confirm.getByText("Insight creates a new person for this account. Bob Park holds this account today."),
       ).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 

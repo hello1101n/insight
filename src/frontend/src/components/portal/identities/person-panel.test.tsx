@@ -176,15 +176,15 @@ describe("PersonPanel", () => {
   it.each([
     {
       item: /^not a person$/i,
-      title: "Mark ann@example.com as not a person?",
-      result: "ann@example.com stays out of the metrics of every person.",
+      title: "Mark ann@example.com (github) as not a person?",
+      result: "This account stays out of the metrics of every person.",
       button: "Mark as not a person",
       decision: { kind: "not_a_person" } as const,
     },
     {
       item: /make a separate person/i,
-      title: "Make ann@example.com a separate person?",
-      result: "Insight creates a new person for ann@example.com.",
+      title: "Make ann@example.com (github) a separate person?",
+      result: "Insight creates a new person for this account.",
       button: "Make a separate person",
       decision: { kind: "separate" } as const,
     },
@@ -193,7 +193,7 @@ describe("PersonPanel", () => {
 
     await act("github · ann-gh", c.item);
     const confirm = screen.getByRole("alertdialog", { name: c.title });
-    expect(confirm).toHaveTextContent(`${c.result} This account belongs to Ann Lee now.`);
+    expect(confirm).toHaveTextContent(`${c.result} Ann Lee holds this account today.`);
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: c.button }));
@@ -217,8 +217,8 @@ describe("PersonPanel", () => {
     await act("github · ann-gh", /assign to someone else/i);
     const pick = screen.getByRole("dialog", { name: "Assign ann@example.com to someone else" });
     await userEvent.click(within(pick).getByRole("button", { name: "Pick Dan Ito" }));
-    const confirm = screen.getByRole("alertdialog", { name: "Assign ann@example.com to Dan Ito?" });
-    expect(confirm).toHaveTextContent("This account belongs to Ann Lee now.");
+    const confirm = screen.getByRole("alertdialog", { name: "Assign ann@example.com (github) to Dan Ito?" });
+    expect(confirm).toHaveTextContent("Ann Lee holds this account today. It moves to Dan Ito.");
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));
@@ -233,8 +233,8 @@ describe("PersonPanel", () => {
     expect(hooks.excludeKeys).toEqual(["github:s1:ann-gh", "gitlab:s1:ann-gl"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
-    const confirm = screen.getByRole("alertdialog", { name: "Assign annlee to Ann Lee?" });
-    expect(confirm).toHaveTextContent("This account belongs to Bob Park now.");
+    const confirm = screen.getByRole("alertdialog", { name: "Assign annlee (zoom) to Ann Lee?" });
+    expect(confirm).toHaveTextContent("Bob Park holds this account today. It moves to Ann Lee.");
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));

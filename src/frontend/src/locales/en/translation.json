@@ -512,14 +512,13 @@
       "reassign": "Assign to someone else",
       "reassign_title": "Assign {{label}} to someone else",
       "move_title": "Assign {{label}} to {{name}}?",
-      "move_description_one": "This account belongs to {{name}} now.",
-      "move_description_other": "{{count}} accounts belong to {{name}} now.",
       "move_confirm": "Assign",
       "not_a_person_title": "Mark {{label}} as not a person?",
-      "not_a_person_description": "{{label}} stays out of the metrics of every person.",
+      "not_a_person_description_one": "This account stays out of the metrics of every person.",
+      "not_a_person_description_other": "These accounts stay out of the metrics of every person.",
       "not_a_person_confirm": "Mark as not a person",
       "separate_title": "Make {{label}} a separate person?",
-      "separate_description": "Insight creates a new person for {{label}}.",
+      "separate_description": "Insight creates a new person for this account.",
       "separate_confirm": "Make a separate person",
       "merge": "Merge with another person",
       "merge_title": "Merge {{name}} with another person",
@@ -541,6 +540,15 @@
       "by_automation": "automatically",
       "none": "No decisions yet.",
       "load_failed": "The history of this account did not load."
+    },
+    "confirm": {
+      "single_account": "{{label}} ({{source}})",
+      "several_accounts_other": "the {{count}} accounts of {{label}}",
+      "held_single": "{{name}} holds this account today.",
+      "held_several_one": "Today 1 of these accounts belongs to {{name}}.",
+      "held_several_other": "Today {{count}} of these accounts belong to {{name}}.",
+      "moves_to_one": "It moves to {{name}}.",
+      "moves_to_other": "They move to {{name}}."
     },
     "dialogs": {
       "failed": "The correction was not applied. Try again."

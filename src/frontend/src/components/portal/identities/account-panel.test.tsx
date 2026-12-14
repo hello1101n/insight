@@ -152,8 +152,8 @@ describe("AccountPanel", () => {
     const onDecide = renderPanel(subject);
 
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
-    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Carol Chen?" }));
-    expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com (github) to Carol Chen?" }));
+    expect(confirm.getByText("Bob Park holds this account today. It moves to Carol Chen.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
@@ -171,7 +171,7 @@ describe("AccountPanel", () => {
     const view = render(panel(subject));
 
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
-    expect(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Carol Chen?" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Assign ann@example.com (github) to Carol Chen?" })).toBeInTheDocument();
 
     view.rerender(panel(changed));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -194,8 +194,8 @@ describe("AccountPanel", () => {
   });
 
   it.each([
-    ["Not a person", notAPerson, "Mark ann@example.com as not a person?", "ann@example.com stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", separate, "Make ann@example.com a separate person?", "Insight creates a new person for ann@example.com.", "Make a separate person", { kind: "separate" }],
+    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }],
   ] as const)(
     "asks before %s takes the account from its person, naming that person and the result",
     async (_case, press, title, result, confirmLabel, decision) => {
@@ -204,7 +204,7 @@ describe("AccountPanel", () => {
 
       await press();
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(`${result} This account belongs to Bob Park now.`)).toBeInTheDocument();
+      expect(confirm.getByText(`${result} Bob Park holds this account today.`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

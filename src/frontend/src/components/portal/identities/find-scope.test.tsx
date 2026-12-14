@@ -485,8 +485,8 @@ describe("FindScope", () => {
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
 
     await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
-    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Far Away?" }));
-    expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com (github) to Far Away?" }));
+    expect(confirm.getByText("Bob Park holds this account today. It moves to Far Away.")).toBeInTheDocument();
     expect(store.decide).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
@@ -502,7 +502,7 @@ describe("FindScope", () => {
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
     await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("This account belongs to Bob Park now.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Bob Park holds this account today.");
 
     store.accounts = listing([{ items: [{ ...ANN_GH, person: NEAR }, BOT, CY] }]);
     view.rerender();
@@ -541,8 +541,8 @@ describe("FindScope", () => {
   });
 
   it.each([
-    ["Not a person", "Mark ann@example.com as not a person?", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", "Make ann@example.com a separate person?", "Make a separate person", { kind: "separate" }],
+    ["Not a person", "Mark ann@example.com (github) as not a person?", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", "Make ann@example.com (github) a separate person?", "Make a separate person", { kind: "separate" }],
   ] as const)(
     "asks before %s in a row's menu takes the account from its person, naming that person",
     async (item, title, confirmLabel, decision) => {
@@ -552,7 +552,7 @@ describe("FindScope", () => {
       await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(/This account belongs to Bob Park now\.$/)).toBeInTheDocument();
+      expect(confirm.getByText(/Bob Park holds this account today\.$/)).toBeInTheDocument();
       expect(store.decide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

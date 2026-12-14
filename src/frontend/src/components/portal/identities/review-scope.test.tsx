@@ -207,8 +207,8 @@ describe("the review table", () => {
     await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
 
     await userEvent.click(action("cy@example.com"));
-    const confirm = within(screen.getByRole("alertdialog", { name: "Assign cy@example.com to Eve Park?" }));
-    expect(confirm.getByText("This account belongs to Dan Ito now.")).toBeInTheDocument();
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign cy@example.com (github) to Eve Park?" }));
+    expect(confirm.getByText("Dan Ito holds this account today. It moves to Eve Park.")).toBeInTheDocument();
     expect(workbench.bind).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
@@ -324,9 +324,9 @@ describe("the review table", () => {
 
     await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: "More actions for cy@example.com" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
-    const confirm = within(screen.getByRole("alertdialog", { name: "Mark cy@example.com as not a person?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Mark cy@example.com (github) as not a person?" }));
     expect(
-      confirm.getByText("cy@example.com stays out of the metrics of every person. This account belongs to Dan Ito now."),
+      confirm.getByText("This account stays out of the metrics of every person. Dan Ito holds this account today."),
     ).toBeInTheDocument();
     expect(workbench.exclude).not.toHaveBeenCalled();
 

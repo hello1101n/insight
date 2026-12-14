@@ -151,6 +151,7 @@ export function PersonPanel({
       {step.kind === "move" ? (
         <MoveConfirm
           label={accountLabel(step.account)}
+          accounts={[step.account]}
           decision={step.decision}
           from={[step.from]}
           count={1}

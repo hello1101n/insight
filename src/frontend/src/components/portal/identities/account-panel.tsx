@@ -164,6 +164,7 @@ export function AccountPanel({
       {moving ? (
         <MoveConfirm
           label={accountLabel(account)}
+          accounts={moving.accounts}
           decision={moving.decision}
           from={moving.from}
           count={moving.count}
