@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +7,7 @@ import { PersonMarks } from "@/components/portal/person-cell";
 import {
   Avatar,
   AvatarFallback,
+  Badge,
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
@@ -16,6 +18,7 @@ import {
   ComboboxList,
   ComboboxSeparator,
   ComboboxTrigger,
+  InputGroupButton,
 } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -43,18 +46,30 @@ const GROUP_LABEL = {
   found: null,
 } as const satisfies Record<PersonGroup["value"], string | null>;
 
-function PersonInline({ person, details = false }: { person: PersonSummary; details?: boolean }) {
+function PersonInline({
+  person,
+  details = false,
+  mark,
+}: {
+  person: PersonSummary;
+  details?: boolean;
+  mark?: React.ReactNode;
+}) {
   const { t } = useTranslation();
   const name = personName(person);
   const title = details ? person.job_title?.trim() : undefined;
 
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <Avatar size="sm" aria-hidden>
-        <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
-      </Avatar>
+      {mark ?? (
+        <Avatar size="sm" aria-hidden>
+          <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
+        </Avatar>
+      )}
       {/* INVARIANT: the name gives way last, after the title and the marks. */}
-      <span className="max-w-full shrink-0 truncate">{name ?? t("identities.person.unnamed")}</span>
+      <span className={details ? "max-w-full shrink-0 truncate" : "min-w-0 truncate"}>
+        {name ?? t("identities.person.unnamed")}
+      </span>
       {title ? <span className="shrink-999 truncate text-muted-foreground">{title}</span> : null}
       {details ? (
         <span className="flex min-w-0 shrink overflow-hidden">
@@ -138,6 +153,7 @@ export function PersonCombobox({
 }) {
   const { t } = useTranslation();
   const stagedNote = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const unsaved = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
   const [typed, setTyped] = useState("");
   const debounced = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
@@ -197,26 +213,49 @@ export function PersonCombobox({
       open={open}
       onOpenChange={onOpenChange}
     >
-      <ComboboxTrigger
-        variant="select"
-        className={cn("w-full", unsaved && "border-primary")}
-        aria-label={label}
-        aria-describedby={unsaved ? stagedNote : undefined}
-        onKeyDown={(event) => {
-          if (!onRevert || open || event.key !== "Escape") return;
-          event.preventDefault();
-          event.stopPropagation();
-          onRevert();
-        }}
-        {...triggerProps}
-      >
-        {value ? <PersonInline person={value} /> : <Placeholder text={placeholder} short={shortPlaceholder} />}
-        {unsaved ? (
-          <span id={stagedNote} hidden>
-            {unsaved}
-          </span>
+      {/* INVARIANT: the wrapper stays while a pick comes and goes, so the trigger keeps its focus. */}
+      <div className="relative w-full min-w-0">
+        <ComboboxTrigger
+          ref={trigger}
+          variant="select"
+          // WORKAROUND: the undo button takes the corner of the chevron, as the kit's clear button does in a combobox input.
+          className={cn("w-full", unsaved && "border-primary", onRevert && "[&>svg]:invisible")}
+          aria-label={label}
+          aria-describedby={unsaved ? stagedNote : undefined}
+          onKeyDown={(event) => {
+            if (!onRevert || open || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            onRevert();
+          }}
+          {...triggerProps}
+        >
+          {value ? (
+            <PersonInline
+              person={value}
+              mark={unsaved ? <Badge variant="outline">{t("identities.table.not_saved")}</Badge> : undefined}
+            />
+          ) : (
+            <Placeholder text={placeholder} short={shortPlaceholder} />
+          )}
+          {unsaved ? (
+            <span id={stagedNote} hidden>
+              {unsaved}
+            </span>
+          ) : null}
+        </ComboboxTrigger>
+        {onRevert ? (
+          <InputGroupButton
+            icon={<X />}
+            aria-label={t("identities.table.staged")}
+            className="absolute end-1 top-1/2 -translate-y-1/2"
+            onClick={() => {
+              onRevert();
+              trigger.current?.focus();
+            }}
+          />
         ) : null}
-      </ComboboxTrigger>
+      </div>
       <ComboboxContent className="min-w-80 md:min-w-96">
         <ComboboxInput
           showTrigger={false}

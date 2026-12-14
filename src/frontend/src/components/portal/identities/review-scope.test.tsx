@@ -130,6 +130,24 @@ describe("the review table", () => {
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
+  it("shows a picked person as not saved, with an undo button that drops the pick and keeps the focus on the picker", async () => {
+    render(<Workbench />);
+    const undo = { name: "Not saved. Press Escape to undo the change." };
+    expect(rowOf("bo@example.com").queryByText("Not saved")).not.toBeInTheDocument();
+    expect(rowOf("bo@example.com").queryByRole("button", undo)).not.toBeInTheDocument();
+
+    await userEvent.click(picker("bo@example.com"));
+    await userEvent.click(await screen.findByRole("option", { name: /Dan Ito/ }));
+    expect(rowOf("bo@example.com").getByText("Not saved")).toBeVisible();
+
+    await userEvent.click(rowOf("bo@example.com").getByRole("button", undo));
+
+    expect(picker("bo@example.com")).toHaveTextContent(/^Choose Carol Chen or Dan Ito$/);
+    expect(rowOf("bo@example.com").queryByRole("button", undo)).not.toBeInTheDocument();
+    expect(picker("bo@example.com")).toHaveFocus();
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
   it("marks which of two namesakes holds the account, in the picker and in the confirm", async () => {
     const twin = { person_id: "01900000-0000-7000-8000-0000000000c1", display_name: "Carol Chen", job_title: "Contractor" };
     publish([item({ kind: "contested", account_id: "cc", email: "cc@example.com", bound_to: twin.person_id, candidates: [CAROL, twin] })]);
