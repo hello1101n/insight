@@ -169,6 +169,7 @@ export function ReviewPanel({
           decision={moving.decision}
           from={moving.from}
           count={moving.count}
+          among={moving.among}
           running={running}
           onConfirm={() => {
             setMoving(null);

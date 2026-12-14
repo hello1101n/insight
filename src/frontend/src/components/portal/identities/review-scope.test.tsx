@@ -130,6 +130,21 @@ describe("the review table", () => {
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
+  it("marks which of two namesakes holds the account, in the picker and in the confirm", async () => {
+    const twin = { person_id: "01900000-0000-7000-8000-0000000000c1", display_name: "Carol Chen", job_title: "Contractor" };
+    publish([item({ kind: "contested", account_id: "cc", email: "cc@example.com", bound_to: twin.person_id, candidates: [CAROL, twin] })]);
+    render(<Workbench />);
+
+    await userEvent.click(picker("cc@example.com"));
+    const holds = await screen.findByRole("group", { name: "Holds this account" });
+    expect(within(holds).getAllByRole("option").map((option) => option.textContent)).toEqual(["CCCarol ChenContractor"]);
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(rowOf("cc@example.com").getByRole("button", { name: "More actions for cc@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Carol Chen (Contractor) holds this account today.");
+  });
+
   it("fills the row with a picked person and decides nothing until the action", async () => {
     render(<Workbench />);
 

@@ -309,6 +309,7 @@ function MatchCells({
           decision: { kind: "assign", person: pressed.to },
           from: pressed.from,
           count: pressed.count,
+          among: pressed.among,
         });
         return;
       case "confirm":
@@ -341,6 +342,7 @@ function MatchCells({
           decision={moving.decision}
           from={moving.from}
           count={moving.count}
+          among={moving.among}
           running={running}
           onConfirm={() => {
             setMoving(null);
@@ -380,6 +382,7 @@ function MatchCells({
           label={t("identities.table.person_for", { label: row.subject })}
           placeholder={row.placeholder}
           shortPlaceholder={row.shortPlaceholder}
+          accounts={row.accounts.length}
           open={picking}
           onOpenChange={setPicking}
           onPick={(person) => onPick(row, person)}

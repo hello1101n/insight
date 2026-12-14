@@ -58,11 +58,11 @@ describe("person naming precedence", () => {
 });
 
 describe("a list of person names", () => {
-  const BOB = { display_name: "Bob Park" };
-  const CAROL = { display_name: "Carol Chen" };
-  const NAMELESS = { display_name: "" };
+  const BOB = { person_id: "p-bob", display_name: "Bob Park" };
+  const CAROL = { person_id: "p-carol", display_name: "Carol Chen" };
+  const NAMELESS = { person_id: "p-nameless", display_name: "" };
 
-  it.each<[string, PersonNaming[], string]>([
+  it.each<[string, Parameters<typeof personNames>[0], string]>([
     ["names one person", [BOB], "Bob Park"],
     ["joins two names", [BOB, CAROL], "Bob Park and Carol Chen"],
     ["names one person with no name as unnamed", [NAMELESS], "an unnamed person"],

@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import { LOCALE } from "@/config/constants";
+import { normalizePersonId } from "@/lib/metrics/entity";
 
 const NAME_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
 
@@ -27,8 +28,23 @@ export function personDetail(person: PersonNaming & { job_title?: string | null 
     .join(" · ");
 }
 
-export function personNames(people: readonly PersonNaming[], t: TFunction): string {
-  const named = people.map(personName).filter((name) => name !== null);
+type NamedPerson = PersonNaming & { person_id: string; job_title?: string | null };
+
+export function distinctName(person: NamedPerson, among: readonly NamedPerson[]): string | null {
+  const name = personName(person);
+  const title = person.job_title?.trim();
+  if (!name || !title) return name;
+  const id = normalizePersonId(person.person_id);
+  const namesake = among.some((other) => normalizePersonId(other.person_id) !== id && personName(other) === name);
+  return namesake ? `${name} (${title})` : name;
+}
+
+export function personNames(
+  people: readonly NamedPerson[],
+  t: TFunction,
+  among: readonly NamedPerson[] = [],
+): string {
+  const named = people.map((person) => distinctName(person, among)).filter((name) => name !== null);
   const unnamed = people.length - named.length;
   if (unnamed === 0) return NAME_LIST.format(named);
   return NAME_LIST.format([...named, t("identities.person.unnamed_people", { count: unnamed })]);

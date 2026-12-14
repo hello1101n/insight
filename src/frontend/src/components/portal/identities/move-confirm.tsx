@@ -5,7 +5,7 @@ import type { PersonSummary } from "@/api/identity-client";
 import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { heldToday } from "@/lib/identities/match-rows";
-import { personName } from "@/lib/identities/person-display";
+import { distinctName } from "@/lib/identities/person-display";
 
 export type MoveDecision = Extract<Decision, { kind: "assign" | "not_a_person" | "separate" }>;
 
@@ -16,10 +16,16 @@ function subjectOf(label: string, accounts: readonly DecidedAccount[], t: TFunct
     : t("identities.confirm.several_accounts", { label, count: accounts.length });
 }
 
-function wording(decision: MoveDecision, subject: string, accounts: number, t: TFunction) {
+function wording(
+  decision: MoveDecision,
+  subject: string,
+  accounts: number,
+  among: readonly PersonSummary[],
+  t: TFunction,
+) {
   switch (decision.kind) {
     case "assign": {
-      const name = personName(decision.person) ?? t("identities.person.unnamed");
+      const name = distinctName(decision.person, among) ?? t("identities.person.unnamed");
       return {
         title: t("identities.person.move_title", { label: subject, name }),
         consequence: null,
@@ -53,6 +59,7 @@ export function MoveConfirm({
   decision,
   from,
   count,
+  among,
   running,
   onConfirm,
   onClose,
@@ -62,14 +69,15 @@ export function MoveConfirm({
   decision: MoveDecision;
   from: readonly PersonSummary[];
   count: number;
+  among: readonly PersonSummary[];
   running: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const subject = subjectOf(label, accounts, t);
-  const { consequence, moves, ...words } = wording(decision, subject, accounts.length, t);
-  const held = heldToday({ from, count }, accounts.length, t);
+  const { consequence, moves, ...words } = wording(decision, subject, accounts.length, among, t);
+  const held = heldToday({ from, count, among }, accounts.length, t);
   const description = [consequence, held, held ? moves : null].filter(Boolean).join(" ");
 
   return (

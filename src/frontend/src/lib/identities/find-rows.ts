@@ -19,17 +19,17 @@ export function decidedAccount(account: AccountMatch): DecidedAccount {
 function suggestions(account: AccountMatch): SuggestedMatch[] {
   const current = account.person ?? null;
   const byEmail = account.address_holder ?? null;
-  if (current && byEmail && samePerson(current, byEmail)) return [{ person: current, hasEmail: true }];
+  if (current && byEmail && samePerson(current, byEmail)) return [{ person: current, hasEmail: true, holds: true }];
   return [
-    ...(current ? [{ person: current, hasEmail: false }] : []),
-    ...(byEmail ? [{ person: byEmail, hasEmail: true }] : []),
+    ...(current ? [{ person: current, hasEmail: false, holds: true }] : []),
+    ...(byEmail ? [{ person: byEmail, hasEmail: true, holds: false }] : []),
   ];
 }
 
 function accountAction(current: PersonSummary | null, filled: PersonSummary | null): RowAction | null {
   if (!filled || (current && samePerson(current, filled))) return null;
   return current
-    ? { kind: "move", from: [current], to: filled, count: 1 }
+    ? { kind: "move", from: [current], to: filled, count: 1, among: [current, filled] }
     : { kind: "assign", decision: { kind: "assign", person: filled } };
 }
 

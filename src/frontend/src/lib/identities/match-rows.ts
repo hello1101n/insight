@@ -10,11 +10,13 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 export interface SuggestedMatch {
   person: PersonSummary;
   hasEmail: boolean;
+  holds: boolean;
 }
 
 export interface Move {
   from: readonly PersonSummary[];
   count: number;
+  among: readonly PersonSummary[];
 }
 
 export type RowAction =
@@ -108,10 +110,10 @@ export function moveOf(
 
   const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
   const from = [...new Set(holderOfEachMoved)].map((id) => known.get(id) ?? { person_id: id });
-  return { from, count: holderOfEachMoved.length };
+  return { from, count: holderOfEachMoved.length, among: people };
 }
 
-const NOBODY_LOSES: Move = { from: [], count: 0 };
+const NOBODY_LOSES: Move = { from: [], count: 0, among: [] };
 
 // SAFETY: Not a person and a new person have no undo, so both ask first even when no person loses an account.
 export function askFirst(
@@ -193,9 +195,10 @@ export function matchRow(
   t: TFunction,
 ): MatchRow {
   const holders = emailHolderIds(row);
-  const suggested = row.people.map(({ person }) => ({
+  const suggested = row.people.map(({ person, holds }) => ({
     person,
     hasEmail: holders.has(normalizePersonId(person.person_id)),
+    holds,
   }));
   const [onlySuggested] = suggested.length === 1 ? suggested : [];
   const named = onlySuggested && personName(onlySuggested.person) ? onlySuggested.person : null;
@@ -224,7 +227,7 @@ export function matchRow(
 
 export function heldToday(move: Move | null, accounts: number, t: TFunction): string | null {
   if (!move || move.count === 0) return null;
-  const name = personNames(move.from, t);
+  const name = personNames(move.from, t, move.among);
   return accounts === 1
     ? t("identities.confirm.held_single", { name })
     : t("identities.confirm.held_several", { name, count: move.count });

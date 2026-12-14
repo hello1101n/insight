@@ -32,11 +32,12 @@ import {
 } from "@/queries/identity-resolution";
 
 interface PersonGroup {
-  value: "has_email" | "suggested" | "found";
+  value: "holds" | "has_email" | "suggested" | "found";
   items: PersonSummary[];
 }
 
 const GROUP_LABEL = {
+  holds: "identities.picker.holds",
   has_email: "identities.account.has_email",
   suggested: "identities.review.suggested",
   found: null,
@@ -113,6 +114,7 @@ export function PersonCombobox({
   label,
   placeholder,
   shortPlaceholder,
+  accounts = 1,
   open,
   onOpenChange,
   onPick,
@@ -125,6 +127,7 @@ export function PersonCombobox({
   label: string;
   placeholder: string;
   shortPlaceholder?: string;
+  accounts?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
@@ -147,12 +150,16 @@ export function PersonCombobox({
     : [];
   const groups: PersonGroup[] = [
     {
+      value: "holds" as const,
+      items: shownSuggestions.flatMap(({ person, holds }) => (holds ? [person] : [])),
+    },
+    {
       value: "has_email" as const,
-      items: shownSuggestions.flatMap(({ person, hasEmail }) => (hasEmail ? [person] : [])),
+      items: shownSuggestions.flatMap(({ person, hasEmail, holds }) => (hasEmail && !holds ? [person] : [])),
     },
     {
       value: "suggested" as const,
-      items: shownSuggestions.flatMap(({ person, hasEmail }) => (hasEmail ? [] : [person])),
+      items: shownSuggestions.flatMap(({ person, hasEmail, holds }) => (hasEmail || holds ? [] : [person])),
     },
     { value: "found" as const, items: found },
   ].filter((group) => group.items.length > 0);
@@ -223,7 +230,7 @@ export function PersonCombobox({
             return (
               <ComboboxGroup key={group.value} items={group.items}>
                 {index > 0 ? <ComboboxSeparator /> : null}
-                {label ? <ComboboxLabel>{t(label)}</ComboboxLabel> : null}
+                {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
                 {group.items.map((person) => (
                   <ComboboxItem key={person.person_id} value={person}>
                     <PersonInline person={person} details />
