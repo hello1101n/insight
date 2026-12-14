@@ -334,6 +334,11 @@ function MatchCells({
         >
           {t(ACTION_LABEL[action.kind].text)}
         </Button>
+      ) : inlineAction ? (
+        // INVARIANT: the unseen button keeps the width of Assign, so a staged pick does not move the picker.
+        <Button key="reserve" type="button" size="sm" tabIndex={-1} aria-hidden className="invisible">
+          {t("identities.table.assign")}
+        </Button>
       ) : null}
       {moving ? (
         <MoveConfirm
