@@ -745,6 +745,7 @@
       "lifetime_365": "1 year (maximum)",
       "lifetime_custom": "Custom date…",
       "custom_date": "Expiry date",
+      "custom_date_placeholder": "Pick a date",
       "custom_date_invalid": "Choose a date from {{min}} to {{max}}.",
       "access": "Access",
       "access_hint": "Choose at least one. You cannot change the access later: create a new token instead.",

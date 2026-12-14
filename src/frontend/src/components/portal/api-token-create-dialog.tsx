@@ -6,6 +6,7 @@ import {
   AlertDescription,
   Button,
   Checkbox,
+  DatePicker,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -30,9 +31,12 @@ import {
 } from "@/lib/portal/api-token-scopes";
 import {
   customDateBounds,
+  customDateRange,
+  fromInputDate,
   expiryAfter,
   lifetimeDays,
   LIFETIME_PRESET_DAYS,
+  toInputDate,
   type LifetimeChoice,
 } from "@/lib/portal/api-token-lifetime";
 import { useCreateApiToken } from "@/queries/api-tokens";
@@ -94,6 +98,7 @@ function CreateTokenForm({
   const [scopes, setScopes] = useState<ReadonlySet<TokenScope>>(new Set());
 
   const bounds = customDateBounds(now);
+  const range = customDateRange(now);
   const choice = choiceOf(option, customDate);
   const days = choice === null ? null : lifetimeDays(choice, now);
   const trimmed = label.trim();
@@ -170,14 +175,16 @@ function CreateTokenForm({
             </SelectContent>
           </Select>
           {option === CUSTOM ? (
-            <Input
-              type="date"
+            <DatePicker
+              id="api-token-expiry-date"
               aria-label={t("api_tokens.create.custom_date")}
-              min={bounds.min}
-              max={bounds.max}
-              value={customDate}
-              aria-invalid={dateInvalid}
-              onChange={(event) => setCustomDate(event.target.value)}
+              placeholder={t("api_tokens.create.custom_date_placeholder")}
+              selected={fromInputDate(customDate) ?? undefined}
+              disabled={[{ before: range.first }, { after: range.last }]}
+              onSelect={(date) => {
+                if (date) setCustomDate(toInputDate(date));
+              }}
+              className="w-full"
             />
           ) : null}
           <span
