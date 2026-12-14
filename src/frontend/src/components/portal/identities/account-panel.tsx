@@ -120,7 +120,7 @@ export function AccountPanel({
       ) : null}
 
       <section className="flex flex-col gap-2">
-        <SectionLabel>{t("identities.review.someone_else")}</SectionLabel>
+        <SectionLabel>{t(holder ? "identities.review.someone_else" : "identities.account.assign_to")}</SectionLabel>
         <SomeoneElsePicker
           exclude={known}
           onPick={(person) =>

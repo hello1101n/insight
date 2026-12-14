@@ -130,6 +130,16 @@ describe("AccountPanel", () => {
     expect(screen.queryByRole("list", { name: "Suggested people" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["no person", "Assign to", account()],
+    ["a person", "Someone else", account({ person: BOB })],
+  ])("labels the picker of an account with %s as %s", (_case, label, subject) => {
+    renderPanel(subject);
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText(label === "Assign to" ? "Someone else" : "Assign to")).not.toBeInTheDocument();
+  });
+
   it("adds a person found under Someone else as a suggestion, and keeps known people out of the search", async () => {
     const subject = account({ person: BOB, address_holder: CAROL });
     const onDecide = renderPanel(subject);
