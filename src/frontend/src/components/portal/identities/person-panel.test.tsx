@@ -152,6 +152,16 @@ describe("PersonPanel", () => {
     expect(await navigator.clipboard.readText()).toBe(ANN.person_id);
   });
 
+  it("puts the role control below the accounts, so the header leads with no role change", () => {
+    renderPanel();
+
+    const role = screen.getByText(`admin control ${ANN.person_id}`);
+    const accounts = screen.getByRole("list");
+    const copy = screen.getByRole("button", { name: "Copy person ID" });
+    expect(accounts.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(copy.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("lists each account with who set it", () => {
     renderPanel();
 

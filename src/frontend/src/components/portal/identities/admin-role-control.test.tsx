@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import { IdentityApiError } from "@/api/identity-client";
+import { toast } from "@gears-frontx/ui-kit";
 
 const hooks = vi.hoisted(() => {
   const verb = () => ({
@@ -25,6 +26,10 @@ const hooks = vi.hoisted(() => {
     revokeAdmin: verb(),
   };
 });
+vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
+  toast: { add: vi.fn() },
+}));
 vi.mock("@/queries/identity-me", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/queries/identity-me")>()),
   useIsAdmin: () => hooks.me,
@@ -39,6 +44,8 @@ import { AdminRoleControl } from "./admin-role-control";
 
 const ANN = "01900000-0000-7000-8000-0000000000a0";
 
+type Settled = { onSuccess: () => void; onSettled: () => void };
+
 function open() {
   return render(<AdminRoleControl personId={ANN} name="Ann Lee" />);
 }
@@ -52,6 +59,7 @@ beforeEach(() => {
   hooks.adminRole.personRoleId = null;
   hooks.adminRole.isPending = false;
   hooks.adminRole.isUnknown = false;
+  vi.mocked(toast.add).mockReset();
   for (const verb of [hooks.grantAdmin, hooks.revokeAdmin]) {
     verb.mutate.mockReset();
     verb.isPending = false;
@@ -70,12 +78,34 @@ describe("the admin role control", () => {
     expect(screen.getByText("Admin")).toBeInTheDocument();
   });
 
-  it("offers the grant to a subject who does not hold it", async () => {
+  it("asks before it grants the admin role, and says the role was given", async () => {
+    hooks.grantAdmin.mutate.mockImplementation((_: unknown, options: Settled) => {
+      options.onSuccess();
+      options.onSettled();
+    });
+    open();
+    expect(screen.getByText("Not an admin")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Make admin" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Give Ann Lee the admin role?" }));
+    expect(confirm.getByText(/Ann Lee can open admin pages/)).toBeInTheDocument();
+    await waitFor(() => expect(confirm.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(hooks.grantAdmin.mutate).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Make admin" }));
+
+    expect(hooks.grantAdmin.mutate).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(toast.add).toHaveBeenCalledWith({ type: "success", title: "Admin role given to Ann Lee" });
+  });
+
+  it("grants nothing when the admin cancels the grant", async () => {
     open();
 
     await userEvent.click(screen.getByRole("button", { name: "Make admin" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
 
-    expect(hooks.grantAdmin.mutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(hooks.grantAdmin.mutate).not.toHaveBeenCalled();
   });
 
   it("asks before it removes the admin role, and revokes by the assignment's own id", async () => {
@@ -89,6 +119,59 @@ describe("the admin role control", () => {
     await userEvent.click(confirm.getByRole("button", { name: "Remove admin" }));
 
     expect(hooks.revokeAdmin.mutate).toHaveBeenCalledWith("pr-1", expect.anything());
+  });
+
+  it("says the admin role was removed after the revoke lands", async () => {
+    hooks.adminRole.isAdmin = true;
+    hooks.adminRole.personRoleId = "pr-1";
+    hooks.revokeAdmin.mutate.mockImplementation((_: unknown, options: Settled) => {
+      options.onSuccess();
+      options.onSettled();
+    });
+    open();
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove admin" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(toast.add).toHaveBeenCalledWith({ type: "success", title: "Admin role removed from Ann Lee" });
+  });
+
+  it.each([
+    [
+      "the last-admin refusal",
+      { status: 409, body: { context: { reason: "last_admin_protected" } } },
+      "The tenant's last admin cannot be removed.",
+    ],
+    ["any other failure", new IdentityApiError(500, null), "The role was not changed. Try again."],
+  ])("closes the removal confirm and names %s beside the role", async (_case, error, text) => {
+    hooks.adminRole.isAdmin = true;
+    hooks.adminRole.personRoleId = "pr-1";
+    hooks.revokeAdmin.mutate.mockImplementation((_: unknown, options: Settled) => {
+      hooks.revokeAdmin.isError = true;
+      hooks.revokeAdmin.error = error;
+      options.onSettled();
+    });
+    open();
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove admin" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(toast.add).not.toHaveBeenCalled();
+  });
+
+  it("disables the removal while the assignment it names is gone", async () => {
+    hooks.adminRole.isAdmin = true;
+    hooks.adminRole.personRoleId = "pr-1";
+    const { rerender } = open();
+    await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
+
+    hooks.adminRole.personRoleId = null;
+    rerender(<AdminRoleControl personId={ANN} name="Ann Lee" />);
+
+    expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove admin" })).toBeDisabled();
   });
 
   it("keeps the admin role when the admin cancels the removal", async () => {

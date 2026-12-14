@@ -75,7 +75,6 @@ export function PersonPanel({
     <div className="flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-2">
         <PersonMarks person={person} />
-        <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
         <CopyValueButton
           value={person.person_id}
           label={t("identities.person.copy_id")}
@@ -119,6 +118,8 @@ export function PersonPanel({
           onPick={add}
         />
       </section>
+
+      <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
 
       <div>
         <Button
