@@ -98,6 +98,25 @@ describe("the admin role control", () => {
     expect(toast.add).toHaveBeenCalledWith({ type: "success", title: "Admin role given to Ann Lee" });
   });
 
+  it.each([
+    ["Make admin", false, true],
+    ["Remove admin", true, false],
+  ])("closes the %s confirm when the role changes before the admin confirms", async (opener, before, after) => {
+    hooks.adminRole.isAdmin = before;
+    hooks.adminRole.personRoleId = before ? "pr-1" : null;
+    const { rerender } = open();
+
+    await userEvent.click(screen.getByRole("button", { name: opener }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    hooks.adminRole.isAdmin = after;
+    hooks.adminRole.personRoleId = after ? "pr-2" : null;
+    rerender(<AdminRoleControl personId={ANN} name="Ann Lee" />);
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(hooks.grantAdmin.mutate).not.toHaveBeenCalled();
+    expect(hooks.revokeAdmin.mutate).not.toHaveBeenCalled();
+  });
+
   it("grants nothing when the admin cancels the grant", async () => {
     open();
 

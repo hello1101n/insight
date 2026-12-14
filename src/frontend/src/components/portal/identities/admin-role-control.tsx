@@ -38,6 +38,9 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
   const held = usePersonAdminRole(viewer.isAdmin ? personId : null);
   const grant = useGrantAdmin(personId);
   const revoke = useRevokeAdmin(personId);
+  const settled = confirming === (held.isAdmin ? "grant" : "revoke");
+  // SAFETY: a confirm that no longer matches the role would grant or revoke a second time.
+  if (settled && !held.isPending && !grant.isPending && !revoke.isPending) setConfirming(null);
 
   if (viewer.isError) {
     return (
