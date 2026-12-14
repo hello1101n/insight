@@ -52,6 +52,21 @@ const EXTRA_PEOPLE: PersonSummary[] = [
 ];
 const [ravi, jordan, aliceTwin] = EXTRA_PEOPLE;
 
+export interface RosterFacts {
+  department: string;
+  supervisor_person_id: string | null;
+}
+
+const EXTRA_FACTS: ReadonlyMap<string, RosterFacts> = new Map([
+  [ravi?.person_id ?? "", { department: "Operations", supervisor_person_id: carol?.person_id ?? null }],
+  [jordan?.person_id ?? "", { department: "Engineering", supervisor_person_id: bob?.person_id ?? null }],
+  [aliceTwin?.person_id ?? "", { department: "Engineering", supervisor_person_id: bob?.person_id ?? null }],
+]);
+
+export function rosterFacts(personId: string): RosterFacts | undefined {
+  return PEOPLE.find((person) => person.person_id === personId) ?? EXTRA_FACTS.get(personId);
+}
+
 export function rosterPeople(): Map<string, PersonSummary> {
   const people = new Map<string, PersonSummary>();
   for (const person of PEOPLE) {

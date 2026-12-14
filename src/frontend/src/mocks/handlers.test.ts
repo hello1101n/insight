@@ -124,6 +124,36 @@ it("lists a person that a decision made, and drops a merged person", async () =>
   expect(await namesFound("persons?q=alice")).toEqual(["Alice Kim"]);
 });
 
+it.each([
+  ["ravi%20menon", "Operations", "Carol Chen"],
+  ["jordan", "Engineering", "Bob Park"],
+  ["contractor", "Engineering", "Bob Park"],
+])("gives the extra person found by %s a department and a manager", async (q, department, manager) => {
+  const response = await fetch(new URL(`/api/identity/v1/people?q=${q}`, window.location.href));
+  const body = (await response.json()) as {
+    items: Array<{ attributes: { department?: string }; manager_name: string | null }>;
+  };
+
+  expect(body.items).toEqual([
+    expect.objectContaining({ attributes: expect.objectContaining({ department }), manager_name: manager }),
+  ]);
+});
+
+it("still serves the session person after a merge takes that person away", async () => {
+  const session = "e8a33e91-2658-58dc-8175-ebf473d8be5c";
+  await postIdentity("merge", {
+    source_person_id: session,
+    target_person_id: "2b6c1926-f785-5693-ac00-bdee2729044d",
+    comment: "",
+  });
+
+  const response = await fetch(new URL(`/api/identity/v1/people/${session}`, window.location.href));
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ person_id: session, display_name: "Carol Chen" });
+  expect(await namesFound("persons?q=carol")).toEqual([]);
+});
+
 it("returns canonical person detail from the people mock", async () => {
   const response = await fetch(
     new URL(

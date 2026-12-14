@@ -24,13 +24,14 @@ import { buildMetricResultsResponse } from "./metric-results-factory";
 import { buildIngestionIntensity } from "./ingestion-factory";
 import { mockPeople } from "./identity-accounts";
 import { identityHandlers } from "./identity-handlers";
+import { rosterFacts, rosterPeople } from "./identity-seed";
 import { pageOf } from "./paging";
 import { buildIdentityTree, PEOPLE, PEOPLE_BY_EMAIL } from "./registry";
 
 const defaultPerson = PEOPLE[0];
 
 function peopleItem(person: PersonSummary) {
-  const rostered = PEOPLE.find((p) => p.person_id === person.person_id);
+  const rostered = rosterFacts(person.person_id);
   const name = person.display_name ?? "";
   const [firstName, ...lastName] = name.split(" ");
   const attributes = {
@@ -56,6 +57,14 @@ function peopleItem(person: PersonSummary) {
       PEOPLE.find((p) => p.person_id === rostered?.supervisor_person_id)
         ?.name ?? null,
   };
+}
+
+// INVARIANT: the shell reads the session person on every page, so a merge in the identity mock
+// must not take it away.
+function sessionPerson(personId: string): PersonSummary | undefined {
+  return personId === MOCK_SESSION.user.toLowerCase()
+    ? rosterPeople().get(MOCK_SESSION.user)
+    : undefined;
 }
 
 function personText(person: PersonSummary): string[] {
@@ -290,9 +299,10 @@ export const handlers = [
   }),
   http.get("/api/identity/v1/people/:personId", ({ params }) => {
     const personId = String(params.personId).toLowerCase();
-    const person = mockPeople().find(
-      (candidate) => candidate.person_id.toLowerCase() === personId
-    );
+    const person =
+      mockPeople().find(
+        (candidate) => candidate.person_id.toLowerCase() === personId
+      ) ?? sessionPerson(personId);
     return person
       ? HttpResponse.json(peopleItem(person))
       : HttpResponse.json(
