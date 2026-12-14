@@ -5,7 +5,7 @@ import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/iden
 import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
-import { MoveConfirm } from "@/components/portal/identities/move-confirm";
+import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import {
   DecisionReport,
   PersonPickDialog,
@@ -29,7 +29,7 @@ import { usePersonAccounts } from "@/queries/identity-resolution";
 type Step =
   | { kind: "idle" }
   | { kind: "reassign"; account: PersonAccountEntry }
-  | { kind: "move"; account: DecidedAccount; from: PersonSummary; to: PersonSummary }
+  | { kind: "move"; account: DecidedAccount; from: PersonSummary; decision: MoveDecision }
   | { kind: "merge_pick" }
   | { kind: "merge"; other: PersonSummary };
 
@@ -65,7 +65,7 @@ export function PersonPanel({
     const from = account.person;
     const chosen = { ...account, bound_to: from?.person_id ?? null };
     if (from && normalizePersonId(from.person_id) !== normalizePersonId(person.person_id)) {
-      setStep({ kind: "move", account: chosen, from, to: person });
+      setStep({ kind: "move", account: chosen, from, decision: { kind: "assign", person } });
       return;
     }
     void decide([chosen], { kind: "assign", person });
@@ -97,7 +97,9 @@ export function PersonPanel({
             personId={person.person_id}
             accounts={accounts}
             running={running}
-            onDecide={(account, decision) => void decide([held(account)], decision)}
+            onDecide={(account, decision) =>
+              setStep({ kind: "move", account: held(account), from: person, decision })
+            }
             onReassign={(account) => setStep({ kind: "reassign", account })}
           />
         )}
@@ -130,7 +132,12 @@ export function PersonPanel({
           title={t("identities.person.reassign_title", { label: accountLabel(step.account) })}
           excludeIds={[person.person_id]}
           onPick={(other) =>
-            setStep({ kind: "move", account: held(step.account), from: person, to: other })
+            setStep({
+              kind: "move",
+              account: held(step.account),
+              from: person,
+              decision: { kind: "assign", person: other },
+            })
           }
           onClose={close}
         />
@@ -138,11 +145,11 @@ export function PersonPanel({
       {step.kind === "move" ? (
         <MoveConfirm
           label={accountLabel(step.account)}
-          decision={{ kind: "assign", person: step.to }}
+          decision={step.decision}
           from={[step.from]}
           count={1}
           running={running}
-          onConfirm={() => void decide([step.account], { kind: "assign", person: step.to })}
+          onConfirm={() => void decide([step.account], step.decision)}
           onClose={close}
         />
       ) : null}

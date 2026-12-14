@@ -2,6 +2,7 @@ import { Ellipsis } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonAccountEntry } from "@/api/identity-client";
+import type { MoveDecision } from "@/components/portal/identities/move-confirm";
 import { SeparateLabel } from "@/components/portal/identities/panel-parts";
 import {
   Badge,
@@ -12,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import { type Decision, detachOffered } from "@/lib/identities/decision";
+import { detachOffered } from "@/lib/identities/decision";
 import { sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 
@@ -26,7 +27,7 @@ export function PersonAccounts({
   personId: string;
   accounts: readonly PersonAccountEntry[];
   running: boolean;
-  onDecide: (account: PersonAccountEntry, decision: Decision) => void;
+  onDecide: (account: PersonAccountEntry, decision: MoveDecision) => void;
   onReassign: (account: PersonAccountEntry) => void;
 }) {
   const { t } = useTranslation();
@@ -60,7 +61,7 @@ function AccountLine({
   account: PersonAccountEntry;
   separable: boolean;
   running: boolean;
-  onDecide: (decision: Decision) => void;
+  onDecide: (decision: MoveDecision) => void;
   onReassign: () => void;
 }) {
   const { t } = useTranslation();
