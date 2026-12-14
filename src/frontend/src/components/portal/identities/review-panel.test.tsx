@@ -152,6 +152,17 @@ describe("ReviewPanel", () => {
     }
   });
 
+  it("decides the one account left after a refetch, even when the admin unticked it before", async () => {
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    const view = render(<ReviewPanel row={rowOf(TWO_ACCOUNTS)} running={false} onDecide={onDecide} />);
+    await userEvent.click(screen.getAllByRole("checkbox", { name: /^include/i })[0]!);
+
+    view.rerender(<ReviewPanel row={rowOf([TWO_ACCOUNTS[0]!])} running={false} onDecide={onDecide} />);
+
+    expect(screen.queryByText("Select at least one account to decide.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^not a person/i })).toBeEnabled();
+  });
+
   it("offers to confirm the person who already has every account, by the verb of the row", () => {
     const held = TWO_ACCOUNTS.map((account) => ({ ...account, bound_to: BOB.person_id }));
     renderPanel(rowOf(held));

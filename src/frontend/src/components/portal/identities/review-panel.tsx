@@ -40,7 +40,9 @@ export function ReviewPanel({
   const [merging, setMerging] = useState(false);
   const [moving, setMoving] = useState<Moving | null>(null);
 
-  const checked = row.accounts.filter((account) => !unchecked.has(accountKey(account)));
+  // INVARIANT: a row with one account shows no checkbox, so a tick removed before a refetch cannot block it.
+  const checked =
+    row.accounts.length === 1 ? row.accounts : row.accounts.filter((account) => !unchecked.has(accountKey(account)));
   const people: SuggestedPerson[] = [
     ...picked.map((person) => ({ person, holds: false })),
     ...row.people,
