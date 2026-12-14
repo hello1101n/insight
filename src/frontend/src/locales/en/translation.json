@@ -638,7 +638,7 @@
     },
     "find": {
       "search": "Search people and accounts by name, email or account",
-      "search_placeholder": "Search people, accounts",
+      "search_placeholder": "Find people, accounts",
       "more_people": "Show more people",
       "none": "No people or accounts to show yet.",
       "no_matches_title": "No people or accounts match",
