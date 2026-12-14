@@ -62,6 +62,11 @@ export function AccountPicker({
           aria-label={placeholder}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || query === "") return;
+            event.stopPropagation();
+            setQuery("");
+          }}
         />
       </div>
       {asked && search.isError ? (

@@ -81,6 +81,24 @@ describe("AccountPicker", () => {
     expect(screen.getByText("annlee")).toBeInTheDocument();
   });
 
+  it("empties a filled field on Escape and lets the next Escape close the drawer", async () => {
+    const drawerEscape = vi.fn();
+    render(
+      <div onKeyDown={(event) => event.key === "Escape" && drawerEscape()}>
+        <AccountPicker onPick={vi.fn()} placeholder={PLACEHOLDER} />
+      </div>,
+    );
+
+    await userEvent.type(field(), "annlee{Escape}");
+
+    expect(field()).toHaveValue("");
+    expect(drawerEscape).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(drawerEscape).toHaveBeenCalledOnce();
+  });
+
   it("searches on a single character", async () => {
     hooks.search.data = { pages: [{ items: [match()] }] };
     pick();
