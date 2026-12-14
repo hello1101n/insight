@@ -551,7 +551,6 @@
       "held_several_other": "Today {{count}} of these accounts belong to {{name}}.",
       "moves_to_one": "It moves to {{name}}.",
       "moves_to_other": "They move to {{name}}.",
-      "no_undo": "You cannot undo this.",
       "assign_later_one": "You can assign it to a person later.",
       "assign_later_other": "You can assign them to people later."
     },

@@ -247,7 +247,7 @@ describe("AccountPanel", () => {
 
   it.each([
     ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
-    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You can assign it to a person later."],
   ] as const)(
     "asks before %s for an account with no person, naming the result",
     async (_case, press, title, result, confirmLabel, decision, final) => {
@@ -266,7 +266,7 @@ describe("AccountPanel", () => {
 
   it.each([
     ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
-    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You can assign it to a person later."],
   ] as const)(
     "asks before %s takes the account from its person, naming that person and the result",
     async (_case, press, title, result, confirmLabel, decision, final) => {

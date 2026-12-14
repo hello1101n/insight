@@ -49,7 +49,7 @@ function wording(
         title: t("identities.person.separate_title", { label: subject }),
         consequence: t("identities.person.separate_description"),
         moves: null,
-        final: t("identities.confirm.no_undo"),
+        final: t("identities.confirm.assign_later", { count: accounts }),
         confirmLabel: t("identities.person.separate_confirm"),
         destructive: false,
       };

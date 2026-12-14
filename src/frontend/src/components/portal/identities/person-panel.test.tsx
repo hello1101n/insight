@@ -230,7 +230,7 @@ describe("PersonPanel", () => {
       item: /make a separate person/i,
       title: "Make ann@example.com (github) a separate person?",
       result: "Insight creates a new person for this account.",
-      final: "You cannot undo this.",
+      final: "You can assign it to a person later.",
       button: "Make a separate person",
       decision: { kind: "separate" } as const,
     },

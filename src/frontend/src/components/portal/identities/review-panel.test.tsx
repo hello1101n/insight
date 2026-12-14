@@ -412,7 +412,7 @@ describe("ReviewPanel", () => {
 
       await separate();
       const confirm = within(screen.getByRole("alertdialog", { name: "Make ann@example.com (github) a separate person?" }));
-      expect(confirm.getByText("Insight creates a new person for this account. You cannot undo this.")).toBeInTheDocument();
+      expect(confirm.getByText("Insight creates a new person for this account. You can assign it to a person later.")).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: "Make a separate person" }));
@@ -425,7 +425,7 @@ describe("ReviewPanel", () => {
       await separate();
       const confirm = within(screen.getByRole("alertdialog", { name: "Make ann@example.com (github) a separate person?" }));
       expect(
-        confirm.getByText("Insight creates a new person for this account. Bob Park holds this account today. You cannot undo this."),
+        confirm.getByText("Insight creates a new person for this account. Bob Park holds this account today. You can assign it to a person later."),
       ).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 

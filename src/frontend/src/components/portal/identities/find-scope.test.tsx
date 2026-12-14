@@ -624,7 +624,7 @@ describe("FindScope", () => {
 
   it.each([
     ["Not a person", "Mark ann@example.com (github) as not a person?", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
-    ["Make a separate person", "Make ann@example.com (github) a separate person?", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
+    ["Make a separate person", "Make ann@example.com (github) a separate person?", "Make a separate person", { kind: "separate" }, "You can assign it to a person later."],
   ] as const)(
     "asks before %s in a row's menu takes the account from its person, naming that person",
     async (item, title, confirmLabel, decision, final) => {
