@@ -25,13 +25,14 @@ export function IdentityDrawer({
           ref={panel}
           side="right"
           // WORKAROUND: Base UI draws no backdrop for a dialog nested in the drawer, so the drawer draws the modal scrim for it.
-          className="content-start max-sm:w-full sm:max-w-xl data-nested-dialog-open:after:fixed data-nested-dialog-open:after:inset-0 data-nested-dialog-open:after:z-10 data-nested-dialog-open:after:bg-(--overlay-modal)"
+          className="content-start [--sheet-inset:var(--space-4)] max-sm:w-full sm:max-w-xl data-nested-dialog-open:after:fixed data-nested-dialog-open:after:inset-0 data-nested-dialog-open:after:z-10 data-nested-dialog-open:after:bg-(--overlay-modal)"
           // SAFETY: the first control of a drawer can be a decision, and the Enter that opened the drawer must not reach it.
           initialFocus={panel}
           finalFocus={finalFocus}
         >
           <SheetHeader>
-            <SheetTitle className="truncate pr-8">{content.title}</SheetTitle>
+            {/* INVARIANT: the title line is as tall as the close button, so the two share a centre line. */}
+            <SheetTitle className="truncate pr-8 leading-(--control-height-md)">{content.title}</SheetTitle>
           </SheetHeader>
           {content.body}
         </SheetContent>
