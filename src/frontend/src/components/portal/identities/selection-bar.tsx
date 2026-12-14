@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Button } from "@gears-frontx/ui-kit";
-import type { Decision } from "@/lib/identities/decision";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { bulkConfirm, type MatchRow } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -33,7 +33,7 @@ export function SelectionBar({
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
 
-  const accounts = rows.flatMap((row) => row.review.accounts);
+  const accounts = rows.flatMap((row) => row.accounts);
   const count = accounts.length;
   const each = bulkConfirm(rows);
   const unnamed = t("identities.person.unnamed");
@@ -42,7 +42,7 @@ export function SelectionBar({
     setStep({ kind: "closed" });
     setFailure(null);
   };
-  const decide = async (chosen: readonly AttentionItem[], decision: Decision) => {
+  const decide = async (chosen: readonly DecidedAccount[], decision: Decision) => {
     const report = await onDecide(chosen, decision);
     if (report === null) return;
     if (report.failure === null) close();
@@ -53,7 +53,7 @@ export function SelectionBar({
     description: string;
     confirmLabel: string;
     destructive?: boolean;
-    accounts: readonly AttentionItem[];
+    accounts: readonly DecidedAccount[];
     decision: Decision;
     children?: React.ReactNode;
   }) => (
@@ -124,8 +124,8 @@ export function SelectionBar({
               <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto text-sm">
                 {rows.flatMap((row) =>
                   row.filled ? (
-                    <li key={row.review.key} className="truncate">
-                      {row.review.label} · {personName(row.filled) ?? unnamed}
+                    <li key={row.key} className="truncate">
+                      {row.label} · {personName(row.filled) ?? unnamed}
                     </li>
                   ) : [],
                 )}

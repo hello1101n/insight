@@ -2,7 +2,6 @@ import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AttentionItem } from "@/api/identity-client";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import { SeparateLabel } from "@/components/portal/identities/panel-parts";
 import {
@@ -12,7 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
-import type { Decision } from "@/lib/identities/decision";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import type { MatchRow } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
@@ -22,7 +21,7 @@ function SeparateItem({
   disabled,
   onSeparate,
 }: {
-  account: AttentionItem | undefined;
+  account: DecidedAccount | undefined;
   disabled: boolean;
   onSeparate: () => void;
 }) {
@@ -49,8 +48,7 @@ export function RowMenu({
 }) {
   const { t } = useTranslation();
   const [merging, setMerging] = useState(false);
-  const { accounts, label } = row.review;
-  const [onlyAccount] = accounts.length === 1 ? accounts : [];
+  const { label, offers } = row;
 
   return (
     <>
@@ -67,19 +65,21 @@ export function RowMenu({
           }
         />
         <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            disabled={running}
-            {...singlePress(() => onDecide({ kind: "not_a_person" }))}
-          >
-            {t("identities.table.not_a_person")}
-          </DropdownMenuItem>
-          {row.suggested.length >= 2 ? (
+          {offers.notAPerson ? (
+            <DropdownMenuItem
+              disabled={running}
+              {...singlePress(() => onDecide({ kind: "not_a_person" }))}
+            >
+              {t("identities.table.not_a_person")}
+            </DropdownMenuItem>
+          ) : null}
+          {offers.merge.length >= 2 ? (
             <DropdownMenuItem disabled={running} onClick={() => setMerging(true)}>
               {t("identities.review.merge")}
             </DropdownMenuItem>
           ) : null}
           <SeparateItem
-            account={onlyAccount}
+            account={offers.separate}
             disabled={running}
             onSeparate={() => onDecide({ kind: "separate" })}
           />
@@ -88,10 +88,7 @@ export function RowMenu({
       </DropdownMenu>
 
       {merging ? (
-        <MergeDialog
-          people={row.suggested.map(({ person }) => person)}
-          onClose={() => setMerging(false)}
-        />
+        <MergeDialog people={offers.merge} onClose={() => setMerging(false)} />
       ) : null}
     </>
   );

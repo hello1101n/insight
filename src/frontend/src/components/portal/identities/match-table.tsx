@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -28,36 +28,67 @@ import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
 const ROW_PX = 72;
 const STACKED_ROW_PX = 120;
+const LOAD_AHEAD_ROWS = 10;
 
 // A narrow row stacks: the account and its menu on line 1, the picker and the button on line 2.
 const CELL = {
   check: "flex w-10 shrink-0 items-center max-md:border-b-0",
-  account:
-    "flex min-w-0 basis-[calc(100%-6.5rem)] items-center max-md:border-b-0 md:basis-0 md:flex-1",
+  account: "flex min-w-0 items-center max-md:border-b-0 md:basis-0 md:flex-1",
   person: "flex min-w-0 flex-1 items-center max-md:order-1 md:w-72 md:flex-none",
   action: "flex shrink-0 items-center max-md:order-1 md:w-32",
   more: "flex w-16 shrink-0 items-center justify-end max-md:border-b-0 md:w-12",
+} as const;
+const ACCOUNT_BASIS = {
+  ticked: "basis-[calc(100%-6.5rem)]",
+  plain: "basis-[calc(100%-4rem)]",
 } as const;
 
 const ACTION_LABEL = {
   confirm: "identities.table.confirm",
   assign: "identities.table.assign",
+  move: "identities.table.assign",
   choose_first: "identities.table.assign",
   not_a_person: "identities.table.not_a_person",
 } as const satisfies Record<RowAction["kind"], string>;
 
-export interface MatchTableProps {
-  rows: readonly MatchRow[];
+export type PressedAction = Exclude<RowAction, { kind: "choose_first" }>;
+
+interface Ticks {
   checked: ReadonlySet<string>;
-  running: boolean;
-  deciding: string | null;
   onCheck: (keys: readonly string[], on: boolean) => void;
-  onPick: (key: string, person: PersonSummary) => void;
-  onDecide: (row: MatchRow, decision: Decision) => void;
-  onOpen: (row: MatchRow) => void;
 }
 
-export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTableProps) {
+interface NextPage {
+  hasNext: boolean;
+  loading: boolean;
+  load: () => void;
+}
+
+interface RowHandlers<R extends MatchRow> {
+  running: boolean;
+  deciding: string | null;
+  onPick: (key: string, person: PersonSummary) => void;
+  onAction: (row: R, action: PressedAction) => void;
+  onDecide: (row: R, decision: Decision) => void;
+  onOpen: (row: R) => void;
+}
+
+export interface MatchTableProps<R extends MatchRow> extends RowHandlers<R> {
+  label: string;
+  rows: readonly R[];
+  ticks?: Ticks;
+  selected?: string | null;
+  next?: NextPage;
+}
+
+export function MatchTable<R extends MatchRow>({
+  label,
+  rows,
+  ticks,
+  selected = null,
+  next,
+  ...handlers
+}: MatchTableProps<R>) {
   const { t } = useTranslation();
   const stacked = useShellLayout() === "phone";
   // WORKAROUND: the virtualizer reads its scroll element on render, and a ref never re-renders.
@@ -67,15 +98,23 @@ export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTablePr
     getScrollElement: () => viewport,
     estimateSize: () => (stacked ? STACKED_ROW_PX : ROW_PX),
     overscan: 10,
-    getItemKey: (index) => rows[index]?.review.key ?? index,
+    getItemKey: (index) => rows[index]?.key ?? index,
+  });
+  const items = virtualizer.getVirtualItems();
+  const lastShown = items.at(-1)?.index ?? -1;
+
+  useEffect(() => {
+    if (!next?.hasNext || next.loading || lastShown < rows.length - LOAD_AHEAD_ROWS) return;
+    next.load();
   });
 
-  const keys = rows.map((row) => row.review.key);
-  const ticked = keys.filter((key) => checked.has(key)).length;
+  const keys = rows.map((row) => row.key);
+  const ticked = ticks ? keys.filter((key) => ticks.checked.has(key)).length : 0;
+  const accountCell = `${CELL.account} ${ticks ? ACCOUNT_BASIS.ticked : ACCOUNT_BASIS.plain}`;
 
   return (
     <Table
-      label={t("identities.table.label")}
+      label={label}
       // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a flex row.
       density="compact"
       containerRef={setViewport}
@@ -84,15 +123,17 @@ export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTablePr
     >
       <TableHeader className="sticky top-0 z-10 grid bg-background">
         <TableRow className="flex w-full">
-          <TableHead className={CELL.check}>
-            <Checkbox
-              checked={ticked > 0 && ticked === keys.length}
-              indeterminate={ticked > 0 && ticked < keys.length}
-              onCheckedChange={(on) => onCheck(keys, on)}
-              aria-label={t("identities.table.select_all")}
-            />
-          </TableHead>
-          <TableHead className={CELL.account}>{t("identities.table.account")}</TableHead>
+          {ticks ? (
+            <TableHead className={CELL.check}>
+              <Checkbox
+                checked={ticked > 0 && ticked === keys.length}
+                indeterminate={ticked > 0 && ticked < keys.length}
+                onCheckedChange={(on) => ticks.onCheck(keys, on)}
+                aria-label={t("identities.table.select_all")}
+              />
+            </TableHead>
+          ) : null}
+          <TableHead className={accountCell}>{t("identities.table.account")}</TableHead>
           <TableHead className={`${CELL.person} max-md:hidden`}>
             {t("identities.table.person")}
           </TableHead>
@@ -105,23 +146,28 @@ export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTablePr
         </TableRow>
       </TableHeader>
       <TableBody className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((item) => {
+        {items.map((item) => {
           const row = rows[item.index];
           if (!row) return null;
           return (
             <TableRow
               key={item.key}
               data-index={item.index}
+              data-state={row.key === selected ? "selected" : undefined}
               ref={virtualizer.measureElement}
               className="absolute top-0 left-0 flex w-full flex-wrap md:flex-nowrap"
               style={{ transform: `translateY(${item.start}px)` }}
             >
-              <MatchCells
-                row={row}
-                checked={checked.has(row.review.key)}
-                onCheck={(on) => onCheck([row.review.key], on)}
-                {...rowProps}
-              />
+              {ticks ? (
+                <TableCell className={CELL.check}>
+                  <Checkbox
+                    checked={ticks.checked.has(row.key)}
+                    onCheckedChange={(on) => ticks.onCheck([row.key], on)}
+                    aria-label={t("identities.review.select_row", { label: row.label })}
+                  />
+                </TableCell>
+              ) : null}
+              <MatchCells row={row} accountCell={accountCell} {...handlers} />
             </TableRow>
           );
         })}
@@ -130,35 +176,23 @@ export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTablePr
   );
 }
 
-function MatchCells({
+function MatchCells<R extends MatchRow>({
   row,
-  checked,
+  accountCell,
   running,
   deciding,
-  onCheck,
   onPick,
+  onAction,
   onDecide,
   onOpen,
-}: Omit<MatchTableProps, "rows" | "checked" | "onCheck"> & {
-  row: MatchRow;
-  checked: boolean;
-  onCheck: (on: boolean) => void;
-}) {
+}: RowHandlers<R> & { row: R; accountCell: string }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
-  const { key, label } = row.review;
-  const { action } = row;
+  const { key, label, action } = row;
 
   return (
     <>
-      <TableCell className={CELL.check}>
-        <Checkbox
-          checked={checked}
-          onCheckedChange={onCheck}
-          aria-label={t("identities.review.select_row", { label })}
-        />
-      </TableCell>
-      <TableCell className={CELL.account}>
+      <TableCell className={accountCell}>
         <Item
           size="xs"
           className="min-w-0 flex-1"
@@ -184,21 +218,23 @@ function MatchCells({
         />
       </TableCell>
       <TableCell className={CELL.action}>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={running}
-          focusableWhenDisabled
-          loading={deciding === key}
-          {...rowActionProps(key)}
-          {...singlePress(() => {
-            if (action.kind === "choose_first") setPicking(true);
-            else onDecide(row, action.decision);
-          })}
-        >
-          {t(ACTION_LABEL[action.kind])}
-        </Button>
+        {action ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={running}
+            focusableWhenDisabled
+            loading={deciding === key}
+            {...rowActionProps(key)}
+            {...singlePress(() => {
+              if (action.kind === "choose_first") setPicking(true);
+              else onAction(row, action);
+            })}
+          >
+            {t(ACTION_LABEL[action.kind])}
+          </Button>
+        ) : null}
       </TableCell>
       <TableCell className={CELL.more}>
         <RowMenu

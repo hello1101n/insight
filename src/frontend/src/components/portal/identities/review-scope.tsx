@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
+import { IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { MatchTable } from "@/components/portal/identities/match-table";
 import {
   firstRowAction,
@@ -22,10 +23,6 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { matchRow } from "@/lib/identities/match-rows";
@@ -121,9 +118,9 @@ function Workspace({
   }
 
   const matchRows = shown.map((row) => matchRow(row, picks.get(row.key), t));
-  const checkedRows = matchRows.filter((row) => checked.has(row.review.key));
+  const checkedRows = matchRows.filter((row) => checked.has(row.key));
   if (checkedRows.length < checked.size) {
-    setChecked(new Set(checkedRows.map((row) => row.review.key)));
+    setChecked(new Set(checkedRows.map((row) => row.key)));
   }
 
   // INVARIANT: reads the DOM, not `shown`, because the drawer asks for it while it unmounts, before this render's effects.
@@ -214,13 +211,17 @@ function Workspace({
       ) : null}
       {matchRows.length > 0 ? (
         <MatchTable
+          label={t("identities.table.label")}
           rows={matchRows}
-          checked={checked}
+          ticks={{ checked, onCheck: check }}
+          selected={opened?.key}
           running={decision.running}
           deciding={deciding}
-          onCheck={check}
           onPick={onPick}
-          onDecide={(row, choice) => void decideRow(row.review, row.review.accounts, choice)}
+          onAction={(row, action) => {
+            if (action.kind !== "move") void decideRow(row.review, row.accounts, action.decision);
+          }}
+          onDecide={(row, choice) => void decideRow(row.review, row.accounts, choice)}
           onOpen={(row) => drawer.open(row.review)}
         />
       ) : null}
@@ -245,29 +246,29 @@ function Workspace({
         />
       ) : null}
 
-      <Sheet open={opened !== null} onOpenChange={(open) => !open && drawer.close()}>
-        {opened ? (
-          <SheetContent
-            side="right"
-            className="content-start max-sm:w-full sm:max-w-xl"
-            finalFocus={drawerFinalFocus}
-          >
-            <SheetHeader>
-              <SheetTitle className="truncate pr-8">{opened.label}</SheetTitle>
-            </SheetHeader>
-            <ReviewPanel
-              key={opened.key}
-              row={opened}
-              running={decision.running}
-              onDecide={async (accounts, choice) => {
-                const report = await decideRow(opened, accounts, choice);
-                if (report?.failure === null) drawer.close();
-                return report;
-              }}
-            />
-          </SheetContent>
-        ) : null}
-      </Sheet>
+      <IdentityDrawer
+        content={
+          opened
+            ? {
+                title: opened.label,
+                body: (
+                  <ReviewPanel
+                    key={opened.key}
+                    row={opened}
+                    running={decision.running}
+                    onDecide={async (accounts, choice) => {
+                      const report = await decideRow(opened, accounts, choice);
+                      if (report?.failure === null) drawer.close();
+                      return report;
+                    }}
+                  />
+                ),
+              }
+            : null
+        }
+        finalFocus={drawerFinalFocus}
+        onClose={drawer.close}
+      />
     </div>
   );
 }

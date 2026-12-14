@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
-import type { Decision } from "@/lib/identities/decision";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -14,16 +14,35 @@ export interface SuggestedMatch {
 
 export type RowAction =
   | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
+  | { kind: "move"; from: PersonSummary; to: PersonSummary }
   | { kind: "choose_first" };
 
+export interface RowOffers {
+  notAPerson: boolean;
+  merge: readonly PersonSummary[];
+  separate: DecidedAccount | undefined;
+}
+
 export interface MatchRow {
-  review: ReviewRow;
+  key: string;
+  label: string;
   detail: string;
   inactive: boolean;
+  accounts: readonly DecidedAccount[];
   suggested: SuggestedMatch[];
   filled: PersonSummary | null;
   placeholder: string;
+  action: RowAction | null;
+  offers: RowOffers;
+}
+
+export interface ReviewMatchRow extends MatchRow {
+  review: ReviewRow;
   action: RowAction;
+}
+
+export function samePerson(left: PersonSummary, right: PersonSummary): boolean {
+  return normalizePersonId(left.person_id) === normalizePersonId(right.person_id);
 }
 
 export function holdsEvery(person: PersonSummary, accounts: readonly AttentionItem[]): boolean {
@@ -86,7 +105,11 @@ function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
     : { kind: "not_a_person", decision: { kind: "not_a_person" } };
 }
 
-export function matchRow(row: ReviewRow, pick: PersonSummary | undefined, t: TFunction): MatchRow {
+export function matchRow(
+  row: ReviewRow,
+  pick: PersonSummary | undefined,
+  t: TFunction,
+): ReviewMatchRow {
   const holders = emailHolderIds(row);
   const suggested = row.people.map(({ person }) => ({
     person,
@@ -94,30 +117,39 @@ export function matchRow(row: ReviewRow, pick: PersonSummary | undefined, t: TFu
   }));
   const [onlySuggested] = suggested;
   const filled = pick ?? (suggested.length === 1 && onlySuggested ? onlySuggested.person : null);
+  const [onlyAccount] = row.accounts.length === 1 ? row.accounts : [];
 
   return {
+    key: row.key,
+    label: row.label,
     review: row,
     detail: rowDetail(row, holders.size, t),
     inactive: row.accounts.some(isInactive),
+    accounts: row.accounts,
     suggested,
     filled,
     placeholder: placeholder(suggested, holders.size, t),
     action: rowAction(row, filled),
+    offers: {
+      notAPerson: true,
+      merge: suggested.length >= 2 ? suggested.map(({ person }) => person) : [],
+      separate: onlyAccount,
+    },
   };
 }
 
 export interface BulkConfirm {
   rows: number;
-  accounts: AttentionItem[];
+  accounts: DecidedAccount[];
   decision: Decision;
 }
 
 export function bulkConfirm(rows: readonly MatchRow[]): BulkConfirm {
   const filled = rows.flatMap((row) => (row.filled ? [{ row, person: row.filled }] : []));
-  const accounts = filled.flatMap(({ row }) => row.review.accounts);
+  const accounts = filled.flatMap(({ row }) => row.accounts);
   const people = new Map(
     filled.flatMap(({ row, person }) =>
-      row.review.accounts.map((account) => [accountKey(account), person] as const),
+      row.accounts.map((account) => [accountKey(account), person] as const),
     ),
   );
   return { rows: filled.length, accounts, decision: { kind: "assign_each", people } };

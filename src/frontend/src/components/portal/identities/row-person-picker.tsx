@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
+import { rowPickerProps } from "@/components/portal/identities/row-action";
 import { PersonMarks } from "@/components/portal/person-cell";
 import {
   Avatar,
@@ -19,7 +20,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import type { MatchRow } from "@/lib/identities/match-rows";
+import { type MatchRow, samePerson } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { searchListState } from "@/lib/identities/search-list";
 import { getInitials } from "@/lib/insight/get-initials";
@@ -35,9 +36,6 @@ interface PersonGroup {
   value: "suggested" | "found";
   items: PersonSummary[];
 }
-
-const samePerson = (left: PersonSummary, right: PersonSummary) =>
-  normalizePersonId(left.person_id) === normalizePersonId(right.person_id);
 
 function PersonInline({
   person,
@@ -145,7 +143,8 @@ export function RowPersonPicker({
       <ComboboxTrigger
         variant="select"
         className="w-full"
-        aria-label={t("identities.table.person_for", { label: row.review.label })}
+        aria-label={t("identities.table.person_for", { label: row.label })}
+        {...rowPickerProps(row.key)}
       >
         {row.filled ? <PersonInline person={row.filled} titleOnWide /> : row.placeholder}
       </ComboboxTrigger>
