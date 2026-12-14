@@ -480,6 +480,11 @@ mod tests {
             "fd20:ce::254",
             "100.100.100.200",
             "::ffff:100.100.100.200",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::6464:64c8",
+            "64:ff9b:1::a9fe:a9fe",
+            "2002:a9fe:a9fe::",
+            "::a9fe:a9fe",
         ]
         .map(ip)
         .into_iter()
