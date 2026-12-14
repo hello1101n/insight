@@ -59,7 +59,7 @@ const rowOf = (label: string) => {
 };
 const picker = (label: string) => screen.getByRole("combobox", { name: `Person for ${label}` });
 const action = (label: string) => {
-  const names = [`Assign ${label}`, `Confirm ${label}`, `Not a person: ${label}`];
+  const names = [`Assign ${label}`, `Confirm ${label}`];
   const buttons = rowOf(label).getAllByRole("button", { name: (name) => names.includes(name) });
   const [only] = buttons;
   if (!only || buttons.length !== 1) throw new Error(`expected one action in ${label}`);
@@ -86,13 +86,13 @@ describe("the review table", () => {
     expect(rowOf("ann@example.com").getByText("nobody has this email · 2 accounts · github +1")).toBeInTheDocument();
 
     expect(picker("bot-1")).toHaveTextContent("Choose a person");
-    expect(action("bot-1")).toHaveTextContent("Not a person");
+    expect(action("bot-1")).toHaveTextContent("Assign");
   });
 
   it.each([
     ["bo@example.com", "Assign bo@example.com", "Assign"],
     ["cy@example.com", "Confirm cy@example.com", "Confirm"],
-    ["bot-1", "Not a person: bot-1", "Not a person"],
+    ["bot-1", "Assign bot-1", "Assign"],
   ])("names the action of the row of %s for its account and keeps its text short", (label, name, text) => {
     render(<Workbench />);
 
@@ -286,7 +286,8 @@ describe("the review table", () => {
     publish([CY, BOT]);
     render(<Workbench />);
 
-    await userEvent.click(action("bot-1"));
+    await userEvent.click(rowOf("bot-1").getByRole("button", { name: "More actions for bot-1" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Mark as not a person" }));
     await waitFor(() => expect(action("cy@example.com")).toHaveFocus());
 
@@ -333,8 +334,8 @@ describe("the review table", () => {
     expect(workbench.exclude).toHaveBeenCalledTimes(2);
   });
 
-  it("asks for a person on a roster record with no email and keeps Not a person in its menu", async () => {
-    publish([item({ kind: "no_evidence", source: "hr", account_id: "hr-9", email: null, display_name: "Nadia Orlov" })]);
+  it("asks for a person on a record with no email from a roster of any name and keeps Not a person in its menu", async () => {
+    publish([item({ kind: "no_evidence", source: "bamboohr", account_id: "hr-9", email: null, display_name: "Nadia Orlov" })]);
     render(<Workbench />);
 
     expect(action("Nadia Orlov")).toHaveTextContent(/^Assign$/);
@@ -342,10 +343,11 @@ describe("the review table", () => {
     expect(await screen.findByRole("menuitem", { name: "Not a person" })).toBeInTheDocument();
   });
 
-  it("asks before the Not a person button of a row decides, and decides nothing on cancel", async () => {
+  it("asks before Not a person in the menu of a row with no email decides, and decides nothing on cancel", async () => {
     render(<Workbench />);
 
-    await userEvent.click(action("bot-1"));
+    await userEvent.click(rowOf("bot-1").getByRole("button", { name: "More actions for bot-1" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark bot-1 (github) as not a person?" }));
     expect(confirm.getByText("This account stays out of the metrics of every person.")).toBeInTheDocument();
     await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));

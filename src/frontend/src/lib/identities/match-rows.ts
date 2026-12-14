@@ -7,9 +7,6 @@ import { personName, personNames } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
-// INVARIANT: a roster record describes an employee, so its row never offers Not a person as the one-press action.
-const ROSTER_SOURCES: ReadonlySet<string> = new Set(["hr"]);
-
 export interface SuggestedMatch {
   person: PersonSummary;
   hasEmail: boolean;
@@ -21,7 +18,7 @@ export interface Move {
 }
 
 export type RowAction =
-  | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
+  | { kind: "confirm" | "assign"; decision: Decision }
   | ({ kind: "move"; to: PersonSummary } & Move)
   | { kind: "choose_first" };
 
@@ -171,14 +168,9 @@ function placeholder(suggested: readonly SuggestedMatch[], t: TFunction): string
     : t("identities.table.either", { first, second });
 }
 
+// SAFETY: a record with no email can be an employee on the roster, and the API does not name the roster source. So Not a person is never a one-press action.
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
-  if (!filled) {
-    const held = row.accounts.some((account) => account.bound_to);
-    const roster = row.accounts.some((account) => ROSTER_SOURCES.has(account.source));
-    return hasEmail(row) || held || roster
-      ? { kind: "choose_first" }
-      : { kind: "not_a_person", decision: { kind: "not_a_person" } };
-  }
+  if (!filled) return { kind: "choose_first" };
   if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep" } };
 
   const decision = { kind: "assign", person: filled } as const;

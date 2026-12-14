@@ -719,7 +719,6 @@
       "assign": "Assign",
       "assign_row": "Assign {{label}}",
       "not_a_person": "Not a person",
-      "not_a_person_row": "Not a person: {{label}}",
       "more": "More actions for {{label}}",
       "open_details": "Open details",
       "reasons": {

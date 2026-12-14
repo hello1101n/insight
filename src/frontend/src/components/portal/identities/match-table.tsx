@@ -61,7 +61,6 @@ const ACTION_LABEL = {
   assign: { text: "identities.table.assign", name: "identities.table.assign_row" },
   move: { text: "identities.table.assign", name: "identities.table.assign_row" },
   choose_first: { text: "identities.table.assign", name: "identities.table.assign_row" },
-  not_a_person: { text: "identities.table.not_a_person", name: "identities.table.not_a_person_row" },
 } as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
 
 const ACTION_VARIANT = {
@@ -69,7 +68,6 @@ const ACTION_VARIANT = {
   assign: "default",
   move: "default",
   choose_first: "outline",
-  not_a_person: "outline",
 } as const satisfies Record<RowAction["kind"], "default" | "outline">;
 
 type Moving = Move & { row: MatchRow; decision: MoveDecision };
@@ -312,9 +310,6 @@ function MatchCells({
           from: pressed.from,
           count: pressed.count,
         });
-        return;
-      case "not_a_person":
-        ask({ kind: "not_a_person" });
         return;
       case "confirm":
       case "assign":
