@@ -65,10 +65,16 @@ def test_fresh_instance_read_and_apply_share_the_named_lock(
     assert options["init_command"] == "SET SESSION max_statement_time=61"
     database.fetchone.assert_not_called()
     calls = database.execute.call_args_list
-    assert calls[1].args == ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", ("example/main", 60))
+    assert calls[1].args == (
+        "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)",
+        (f"{TENANT}/example/main", 60),
+    )
     assert calls[2].args[1] == (TENANT.bytes, "example", "main")
     assert "WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s" in calls[2].args[0]
-    assert calls[-2].args == ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", ("example/main",))
+    assert calls[-2].args == (
+        "SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))",
+        (f"{TENANT}/example/main",),
+    )
 
 
 def test_lock_timeout_never_reads_or_applies(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,8 +160,8 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                     "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, revision, updated_by, updated_at) VALUES (%s, 'example-connector', 'main', %s, 1, UNHEX(REPEAT('00',16)), UTC_TIMESTAMP(3))",
                     (tenant.bytes, crons),
                 )
-            lock_sql = "SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example-connector/main'),256),0)"
-            cursor.execute(lock_sql)
+            lock_key = f"{TENANT}/example-connector/main"
+            cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256),0)", (lock_key,))
             assert cursor.fetchone() == (1,)
             assignments = "\n".join(
                 f"export {name}={shlex.quote(value)}"
@@ -179,7 +185,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                 assert "schedule instance lock is busy" in result.stdout
                 assert not output.exists()
             else:
-                cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example-connector/main'),256))")
+                cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256))", (lock_key,))
                 barrier = tmp_path / "snapshot-read"
                 resume = tmp_path / "resume"
                 overrides += f"""

@@ -10,8 +10,8 @@ async fn instance_locks_serialize_connections_and_a_delayed_old_save_cannot_win(
     };
     let (connector, uri) = identity();
     let instance = crate::domain::connector_schedules::Instance::parse(&connector, "main")?;
-    let guard = crate::domain::connector_schedules::lock::acquire(&db, &instance).await?;
-    let waiting = crate::domain::connector_schedules::lock::acquire(&db, &instance);
+    let guard = crate::domain::connector_schedules::lock::acquire(&db, TENANT, &instance).await?;
+    let waiting = crate::domain::connector_schedules::lock::acquire(&db, TENANT, &instance);
     tokio::pin!(waiting);
     assert!(
         tokio::time::timeout(Duration::from_millis(100), &mut waiting)
@@ -39,6 +39,34 @@ async fn instance_locks_serialize_connections_and_a_delayed_old_save_cannot_win(
         .ok_or("schedule")?;
     assert_eq!(row.crons, json!(["0 6 * * *"]));
     clear(&db, &connector).await
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_MARIADB_URL"]
+async fn an_instance_lock_makes_only_its_own_tenant_wait() -> R {
+    use crate::domain::connector_schedules::{Instance, Tenant, lock};
+
+    let Some(db) = connect_or_skip().await? else {
+        return Ok(());
+    };
+    let (connector, _) = identity();
+    let instance = Instance::parse(&connector, "main")?;
+    let neighbour = Tenant::parse(Uuid::from_u128(3)).ok_or("tenant")?;
+    let guard = lock::acquire(&db, TENANT, &instance).await?;
+    lock::acquire(&db, neighbour, &instance)
+        .await?
+        .release()
+        .await?;
+    let same = lock::acquire(&db, TENANT, &instance);
+    tokio::pin!(same);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut same)
+            .await
+            .is_err()
+    );
+    guard.release().await?;
+    same.await?.release().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -140,7 +168,7 @@ async fn reads_do_not_wait_for_the_instance_lock_and_saves_have_bounded_waits() 
     let history = Mock::new();
     let h = harness(db.clone(), history.url(), context("user", &[])?, true).await?;
     let instance = crate::domain::connector_schedules::Instance::parse(&connector, "main")?;
-    let guard = crate::domain::connector_schedules::lock::acquire(&db, &instance).await?;
+    let guard = crate::domain::connector_schedules::lock::acquire(&db, TENANT, &instance).await?;
     let read = tokio::time::timeout(
         Duration::from_secs(1),
         send((&h, &history), "GET", &uri, None, &[]),
@@ -226,7 +254,7 @@ async fn a_failed_lock_release_does_not_replace_a_finished_save_answer() -> R {
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::MySql,
             "SELECT CAST(IS_USED_LOCK(SHA2(CONCAT(DATABASE(), '/', ?),256)) AS UNSIGNED) AS owner",
-            [format!("{connector}/main").into()],
+            [format!("{TENANT}/{connector}/main").into()],
         ))
         .await?
         .ok_or("lock owner")?

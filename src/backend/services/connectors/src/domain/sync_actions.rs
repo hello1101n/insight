@@ -70,7 +70,7 @@ pub(crate) async fn start(
         .try_acquire()
         .map_err(|_| Error::Unavailable)?;
     let api = observer::workflow_api(&state.cluster).ok_or(Error::Unavailable)?;
-    let lock = lock::acquire(&state.db, instance).await?;
+    let lock = lock::acquire(&state.db, tenant, instance).await?;
     let result = submit(state, &api, tenant, instance, request_id).await;
     if let Err(error) = lock.release().await {
         tracing::warn!(%error, "The sync operation lock release did not complete.");

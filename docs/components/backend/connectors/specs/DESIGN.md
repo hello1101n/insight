@@ -327,7 +327,7 @@ The locked sequence uses MariaDB `GET_LOCK`, scoped to the database and held on 
 on each CronWorkflow. Reset uses that value immediately; the next pass refreshes it if deployment
 inputs changed. The annotation is required only for Reset.
 
-**Shared lock.** Saves, reconcile applies and orphan-row deletion use `GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<connector>/<source_id>'),
+**Shared lock.** Saves, reconcile applies and orphan-row deletion use `GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<tenant>/<connector>/<source_id>'),
 256), <wait_seconds>)` on the connectors database, with a five-second wait for saves and sixty seconds for reconcile. Reconcile reads the row freshly and holds that same
 connection through applying the instance's CronWorkflow. A save, an apply and deletion of a removed request serialize at this
 boundary. Manual edits or a service interruption between write and patch can leave a saved request

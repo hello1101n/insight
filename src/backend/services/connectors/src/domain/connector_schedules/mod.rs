@@ -205,7 +205,7 @@ async fn set_suspension_locked(
     caller: Uuid,
 ) -> Result<ScheduleResponse, Error> {
     let _permit = slot(&state.schedule_slots).await?;
-    let guard = lock::acquire(&state.db, instance)
+    let guard = lock::acquire(&state.db, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     let cluster = state.cluster.for_save();
@@ -300,7 +300,7 @@ async fn save_locked(
     #[cfg(test)]
     save_hooks::checkpoint(instance, "slot").await;
 
-    let guard = lock::acquire(&state.db, instance)
+    let guard = lock::acquire(&state.db, tenant, instance)
         .await
         .map_err(Error::before_write)?;
     #[cfg(test)]

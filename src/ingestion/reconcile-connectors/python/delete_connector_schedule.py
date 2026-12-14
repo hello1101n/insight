@@ -13,14 +13,15 @@ from schedule_lock import LOCK_TIMEOUT_SECS, instance_lock
 def run(env: Mapping[str, str], connector: str, source_id: str) -> None:
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         return
+    tenant = install_tenant(env)
     with (
         connect(env, lock_timeout_secs=LOCK_TIMEOUT_SECS) as connection,
-        instance_lock(connection, connector, source_id),
+        instance_lock(connection, tenant, connector, source_id),
         connection.cursor() as cursor,
     ):
         cursor.execute(
             "DELETE FROM connector_schedules WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s",
-            (install_tenant(env), connector, source_id),
+            (tenant, connector, source_id),
         )
 
 

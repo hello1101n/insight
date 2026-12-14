@@ -173,7 +173,7 @@ when a saved schedule wins with origin `api`. The connectors service uses it to
 restore the deployment schedule when an admin clears a request.
 
 Immediately before each live apply, `python/apply_connector_schedule.py` takes
-`GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<connector>/<source_id>'), 256), 60)` on the
+`GET_LOCK(SHA2(CONCAT(DATABASE(), '/', '<tenant>/<connector>/<source_id>'), 256), 60)` on the
 connectors database, reads that instance's saved schedule freshly, renders the
 final schedule fields and invokes `kubectl apply`. One process holds that database
 connection until apply completes, then releases the lock on that connection. These apply

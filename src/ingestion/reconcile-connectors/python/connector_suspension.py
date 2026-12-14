@@ -183,7 +183,7 @@ def apply_cutover(
         patch(job, starting or was_suspended, "0")
         return
 
-    with instance_lock(connection, connector, source_id):
+    with instance_lock(connection, tenant, connector, source_id):
         job = cronworkflow(namespace, name)
         if job is None:
             return

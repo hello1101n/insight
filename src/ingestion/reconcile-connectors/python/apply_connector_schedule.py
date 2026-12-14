@@ -127,7 +127,11 @@ def locked_apply(
     connection_id: str | None,
     catalog_generation: str | None = None,
 ) -> bool:
-    with cutover_lock(connection), instance_lock(connection, connector, source_id), connection.cursor() as cursor:
+    with (
+        cutover_lock(connection),
+        instance_lock(connection, tenant, connector, source_id),
+        connection.cursor() as cursor,
+    ):
         if submit and suspension.read(connection, tenant, connector, source_id).technical:
             return False
         cursor.execute(

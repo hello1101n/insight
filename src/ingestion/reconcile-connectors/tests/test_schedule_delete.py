@@ -75,12 +75,12 @@ def test_deletion_is_scoped_and_uses_one_connection_under_the_shared_lock(databa
     deleter.run(ENV, "example", "gone")
     calls = database.execute.call_args_list
     assert [call.args for call in calls] == [
-        ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", ("example/gone", 60)),
+        ("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256), %s)", (f"{TENANT}/example/gone", 60)),
         (
             "DELETE FROM connector_schedules WHERE insight_tenant_id = %s AND connector = %s AND source_id = %s",
             (TENANT.bytes, "example", "gone"),
         ),
-        ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", ("example/gone",)),
+        ("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s), 256))", (f"{TENANT}/example/gone",)),
     ]
     pymysql.connect.assert_called_once()
     assert pymysql.connect.call_args.kwargs["read_timeout"] == 65
@@ -246,7 +246,7 @@ def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failu
     env = live_schedules
     with connect(env) as connection, connection.cursor() as cursor:
         if mode == "locked":
-            cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example/gone'),256),0)")
+            cursor.execute("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256),0)", (f"{TENANT}/example/gone",))
             assert cursor.fetchall() == [(1,)]
         if mode == "unreachable":
             env = {**env, "CONNECTOR_SCHEDULES_DB_HOST": "127.0.0.1", "CONNECTOR_SCHEDULES_DB_PORT": "1"}
@@ -277,7 +277,7 @@ def test_live_sweep_deletes_orphans_and_resource_removal_survives_database_failu
                 and "schedule instance lock is busy" in entry["msg"]
                 for entry in errors
             ), result.stdout + result.stderr
-            cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', 'example/gone'),256))")
+            cursor.execute("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), '/', %s),256))", (f"{TENANT}/example/gone",))
             assert cursor.fetchall() == [(1,)]
         cursor.execute(
             "SELECT connector, source_id FROM connector_schedules WHERE insight_tenant_id = %s "
