@@ -42,6 +42,7 @@ const NARROW_ROW = {
     "grid-cols-[auto_minmax(0,1fr)_auto_auto] [grid-template-areas:'check_account_account_more'_'person_person_action_action'] @min-[41.5rem]:flex",
   plain:
     "grid-cols-[minmax(0,1fr)_auto_auto] [grid-template-areas:'account_account_more'_'person_action_action'] @min-[41.5rem]:flex",
+  inline: "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'account_more'_'person_person'] @min-[41.5rem]:flex",
 } as const;
 const CELL = {
   check: "flex w-10 shrink-0 items-center [grid-area:check] @max-[41.5rem]:border-b-0",
@@ -50,6 +51,9 @@ const CELL = {
     "flex min-w-0 items-center [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-56 @min-[41.5rem]:flex-none @5xl:w-72",
   action:
     "flex w-28 shrink-0 items-center justify-end px-2 [grid-area:action] @max-[41.5rem]:w-auto @max-[41.5rem]:pt-0",
+  // INVARIANT: the person cell with its action inside is as wide as the person and action cells together.
+  personWithAction:
+    "flex min-w-0 items-center gap-2 [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-84 @min-[41.5rem]:flex-none @min-[41.5rem]:pe-2 @5xl:w-100",
   more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-[41.5rem]:border-b-0",
 } as const;
 
@@ -94,6 +98,7 @@ interface MatchTableProps extends RowHandlers {
   label: string;
   rows: readonly MatchRow[];
   ticks?: Ticks;
+  inlineAction?: boolean;
   opened?: string | null;
   next?: NextPage;
   footer?: React.ReactNode;
@@ -104,6 +109,7 @@ export function MatchTable({
   label,
   rows,
   ticks,
+  inlineAction = false,
   opened = null,
   next,
   footer = null,
@@ -130,6 +136,7 @@ export function MatchTable({
   });
 
   const ticked = ticks ? rows.filter(ticks.isChecked).length : 0;
+  const layout = ticks ? NARROW_ROW.ticked : inlineAction ? NARROW_ROW.inline : NARROW_ROW.plain;
 
   return (
     <Table
@@ -144,6 +151,7 @@ export function MatchTable({
       className="grid min-w-full"
     >
       <MatchHeader
+        inlineAction={inlineAction}
         check={
           ticks ? (
             <Checkbox
@@ -168,7 +176,7 @@ export function MatchTable({
               data-index={item.index}
               data-state={checked ? "selected" : undefined}
               ref={virtualizer.measureElement}
-              className={`absolute top-0 left-0 grid w-full ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
+              className={`absolute top-0 left-0 grid w-full ${layout}`}
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {ticks ? (
@@ -180,7 +188,7 @@ export function MatchTable({
                   />
                 </TableCell>
               ) : null}
-              <MatchCells row={row} opened={row.key === opened} {...handlers} />
+              <MatchCells row={row} opened={row.key === opened} inlineAction={inlineAction} {...handlers} />
             </TableRow>
           );
         })}
@@ -199,7 +207,7 @@ export function MatchTable({
   );
 }
 
-function MatchHeader({ check }: { check: React.ReactNode }) {
+function MatchHeader({ check, inlineAction = false }: { check: React.ReactNode; inlineAction?: boolean }) {
   const { t } = useTranslation();
   return (
     <TableHeader role="rowgroup" className="sticky top-0 z-10 grid bg-background">
@@ -212,12 +220,17 @@ function MatchHeader({ check }: { check: React.ReactNode }) {
         <TableHead role="columnheader" className={CELL.account}>
           {t("identities.table.account")}
         </TableHead>
-        <TableHead role="columnheader" className={`${CELL.person} @max-[41.5rem]:hidden`}>
+        <TableHead
+          role="columnheader"
+          className={`${inlineAction ? CELL.personWithAction : CELL.person} @max-[41.5rem]:hidden`}
+        >
           {t("identities.table.person")}
         </TableHead>
-        <TableHead role="columnheader" className={`${CELL.action} @max-[41.5rem]:hidden`}>
-          <span className="sr-only">{t("identities.table.action")}</span>
-        </TableHead>
+        {inlineAction ? null : (
+          <TableHead role="columnheader" className={`${CELL.action} @max-[41.5rem]:hidden`}>
+            <span className="sr-only">{t("identities.table.action")}</span>
+          </TableHead>
+        )}
         <TableHead role="columnheader" className={`${CELL.more} @max-[41.5rem]:hidden`}>
           <span className="sr-only">{t("identities.table.more_column")}</span>
         </TableHead>
@@ -274,12 +287,13 @@ export function MatchTableLoading({ label, ticks = false }: { label: string; tic
 function MatchCells({
   row,
   opened,
+  inlineAction,
   running,
   deciding,
   onPick,
   onDecide,
   onOpen,
-}: RowHandlers & { row: MatchRow; opened: boolean }) {
+}: RowHandlers & { row: MatchRow; opened: boolean; inlineAction: boolean }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
   const [moving, setMoving] = useState<Moving | null>(null);
@@ -313,6 +327,41 @@ function MatchCells({
     }
   };
 
+  const actionParts = (
+    <>
+      {action ? (
+        <Button
+          type="button"
+          size="sm"
+          variant={ACTION_VARIANT[action.kind]}
+          disabled={running}
+          focusableWhenDisabled
+          loading={deciding === key}
+          aria-label={t(ACTION_LABEL[action.kind].name, { label })}
+          {...rowActionProps(key)}
+          {...singlePress(() => press(action))}
+        >
+          {t(ACTION_LABEL[action.kind].text)}
+        </Button>
+      ) : null}
+      {moving ? (
+        <MoveConfirm
+          label={moving.row.label}
+          accounts={moving.row.accounts}
+          decision={moving.decision}
+          from={moving.from}
+          count={moving.count}
+          running={running}
+          onConfirm={() => {
+            setMoving(null);
+            onDecide(moving.row, moving.decision);
+          }}
+          onClose={() => setMoving(null)}
+        />
+      ) : null}
+    </>
+  );
+
   return (
     <>
       <TableCell role="cell" className={CELL.account}>
@@ -334,7 +383,7 @@ function MatchCells({
           <span className="max-w-full truncate text-muted-foreground">{row.detail}</span>
         </button>
       </TableCell>
-      <TableCell role="cell" className={CELL.person}>
+      <TableCell role="cell" className={inlineAction ? CELL.personWithAction : CELL.person}>
         <PersonCombobox
           suggested={row.suggested}
           value={row.filled}
@@ -345,39 +394,13 @@ function MatchCells({
           onPick={(person) => onPick(row, person)}
           triggerProps={rowPickerProps(row.key)}
         />
+        {inlineAction ? actionParts : null}
       </TableCell>
-      <TableCell role="cell" className={CELL.action}>
-        {action ? (
-          <Button
-            type="button"
-            size="sm"
-            variant={ACTION_VARIANT[action.kind]}
-            disabled={running}
-            focusableWhenDisabled
-            loading={deciding === key}
-            aria-label={t(ACTION_LABEL[action.kind].name, { label })}
-            {...rowActionProps(key)}
-            {...singlePress(() => press(action))}
-          >
-            {t(ACTION_LABEL[action.kind].text)}
-          </Button>
-        ) : null}
-        {moving ? (
-          <MoveConfirm
-            label={moving.row.label}
-            accounts={moving.row.accounts}
-            decision={moving.decision}
-            from={moving.from}
-            count={moving.count}
-            running={running}
-            onConfirm={() => {
-              setMoving(null);
-              onDecide(moving.row, moving.decision);
-            }}
-            onClose={() => setMoving(null)}
-          />
-        ) : null}
-      </TableCell>
+      {inlineAction ? null : (
+        <TableCell role="cell" className={CELL.action}>
+          {actionParts}
+        </TableCell>
+      )}
       <TableCell role="cell" className={CELL.more}>
         <RowMenu
           row={row}

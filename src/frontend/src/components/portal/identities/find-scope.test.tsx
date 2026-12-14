@@ -489,6 +489,25 @@ describe("FindScope", () => {
     expect(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" })).toBeInTheDocument();
   });
 
+  it("keeps three columns in every account row and puts a staged Assign in the person cell", async () => {
+    renderScope();
+    const accounts = table();
+    const columns = () =>
+      accounts.getAllByRole("row").map((row) => {
+        const cells = within(row);
+        return cells.queryAllByRole("cell").length + cells.queryAllByRole("columnheader").length;
+      });
+    expect(columns().every((count) => count === 3)).toBe(true);
+
+    await userEvent.click(picker("ann@example.com"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
+    await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
+
+    expect(columns().every((count) => count === 3)).toBe(true);
+    const personCell = picker("ann@example.com").closest('[role="cell"]') as HTMLElement;
+    expect(within(personCell).getByRole("button", { name: "Assign ann@example.com" })).toBeInTheDocument();
+  });
+
   it("asks before it takes an account from its current person, naming both", async () => {
     renderScope();
     await userEvent.click(picker("ann@example.com"));

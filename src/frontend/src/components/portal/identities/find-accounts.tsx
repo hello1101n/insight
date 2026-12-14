@@ -106,6 +106,7 @@ export function FindAccounts({
       <MatchTable
         label={t("identities.accounts.list")}
         rows={rows}
+        inlineAction
         opened={selected}
         className="max-h-[75svh]"
         running={running}
