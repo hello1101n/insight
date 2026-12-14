@@ -171,10 +171,8 @@ function Workspace({
       (firstRowAction(tableArea.current) ?? searchRef.current)?.focus();
       return;
     }
-    if (shown.some((row) => row.key === after.key)) {
-      if (!decision.running) focusAfter.current = null;
-      return;
-    }
+    // INVARIANT: the queue drops a decided row in a later render than the one where its decision stops running.
+    if (shown.some((row) => row.key === after.key)) return;
     focusAfter.current = null;
     replacementAt(after.index)?.focus();
   });
@@ -183,9 +181,11 @@ function Workspace({
     if (decision.running) return null;
     focusAfter.current = { kind: "row", key, index: shown.findIndex((row) => row.key === key) };
     setDeciding(key);
+    const decided = shown.find((row) => row.key === key);
     const report = await decision.decide(accounts, choice);
     setDeciding(null);
-    if (report?.failure !== null) focusAfter.current = null;
+    const rowStays = accounts.length < (decided?.accounts.length ?? 0);
+    if (report?.failure !== null || rowStays) focusAfter.current = null;
     return report;
   };
   const decideMany: DecideAccounts = async (accounts, choice) => {

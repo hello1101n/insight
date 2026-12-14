@@ -250,6 +250,22 @@ describe("the review table", () => {
     await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
   });
 
+  it("moves the focus to the row in its place when the queue drops the decided row after the decision lands", async () => {
+    workbench.bind.mockReset().mockResolvedValue({
+      applied: 1,
+      already_decided: 0,
+      items: [{ source: CY.source, source_id: CY.source_id, account_id: CY.account_id, outcome: "applied" }],
+    });
+    render(<Workbench />);
+
+    action("cy@example.com").focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(action("cy@example.com")).not.toHaveAttribute("aria-disabled", "true"));
+    act(() => publish([ANN_GH, ANN_GL, BO, BOT]));
+
+    await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
+  });
+
   it("moves the focus to the row before after the last row, then to the search field", async () => {
     publish([CY, BOT]);
     render(<Workbench />);
