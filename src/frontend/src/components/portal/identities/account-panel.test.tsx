@@ -86,8 +86,7 @@ const suggestions = () =>
   within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("listitem");
 const notAPerson = () => userEvent.click(screen.getByRole("button", { name: "Not a person" }));
 const separate = async () => {
-  await userEvent.click(screen.getByRole("button", { name: "More" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+  await userEvent.click(screen.getByRole("button", { name: "Make a separate person" }));
 };
 
 beforeEach(() => {
@@ -226,7 +225,7 @@ describe("AccountPanel", () => {
     hooks.owned = 1;
     renderPanel(account({ person: BOB }));
 
-    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make a separate person" })).not.toBeInTheDocument();
   });
 
   it("reads the history at once", () => {

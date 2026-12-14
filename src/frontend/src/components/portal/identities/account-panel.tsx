@@ -7,7 +7,7 @@ import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/m
 import {
   DecisionReport,
   SectionLabel,
-  SeparateMenu,
+  SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
 import { PersonLine } from "@/components/portal/person-cell";
@@ -146,7 +146,7 @@ export function AccountPanel({
             {t("identities.review.not_a_person", { count: 1 })}
           </Button>
         )}
-        <SeparateMenu
+        <SeparateButton
           account={decided}
           disabled={running}
           onSeparate={() => ask({ kind: "separate" })}

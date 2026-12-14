@@ -10,29 +10,48 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
-import type { DecidedAccount } from "@/lib/identities/decision";
-import type { MatchRow } from "@/lib/identities/match-rows";
+import type { MatchRow, RowOffers } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 
-function SeparateItem({
-  account,
-  disabled,
-  onSeparate,
+function DecisionItems({
+  offers,
+  running,
+  onDecide,
+  onMerge,
 }: {
-  account: DecidedAccount | undefined;
-  disabled: boolean;
-  onSeparate: () => void;
+  offers: RowOffers;
+  running: boolean;
+  onDecide: (decision: MoveDecision) => void;
+  onMerge: () => void;
 }) {
-  const offered = useSeparateOffered(account);
-  if (!offered) return null;
+  const { t } = useTranslation();
+  const separate = useSeparateOffered(offers.separate);
+  const merge = offers.merge.length > 0;
+  if (!offers.notAPerson && !merge && !separate) return null;
 
   return (
-    <DropdownMenuItem disabled={disabled} {...singlePress(onSeparate)}>
-      <SeparateLabel />
-    </DropdownMenuItem>
+    <>
+      <DropdownMenuSeparator />
+      {offers.notAPerson ? (
+        <DropdownMenuItem disabled={running} {...singlePress(() => onDecide({ kind: "not_a_person" }))}>
+          {t("identities.table.not_a_person")}
+        </DropdownMenuItem>
+      ) : null}
+      {merge ? (
+        <DropdownMenuItem disabled={running} onClick={onMerge}>
+          {t("identities.review.merge")}
+        </DropdownMenuItem>
+      ) : null}
+      {separate ? (
+        <DropdownMenuItem disabled={running} {...singlePress(() => onDecide({ kind: "separate" }))}>
+          <SeparateLabel />
+        </DropdownMenuItem>
+      ) : null}
+    </>
   );
 }
 
@@ -65,26 +84,14 @@ export function RowMenu({
             />
           }
         />
-        <DropdownMenuContent align="end">
-          {offers.notAPerson ? (
-            <DropdownMenuItem
-              disabled={running}
-              {...singlePress(() => onDecide({ kind: "not_a_person" }))}
-            >
-              {t("identities.table.not_a_person")}
-            </DropdownMenuItem>
-          ) : null}
-          {offers.merge.length > 0 ? (
-            <DropdownMenuItem disabled={running} onClick={() => setMerging(true)}>
-              {t("identities.review.merge")}
-            </DropdownMenuItem>
-          ) : null}
-          <SeparateItem
-            account={offers.separate}
-            disabled={running}
-            onSeparate={() => onDecide({ kind: "separate" })}
-          />
+        <DropdownMenuContent align="end" className="w-max">
           <DropdownMenuItem onClick={onOpen}>{t("identities.table.open_details")}</DropdownMenuItem>
+          <DecisionItems
+            offers={offers}
+            running={running}
+            onDecide={onDecide}
+            onMerge={() => setMerging(true)}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
 

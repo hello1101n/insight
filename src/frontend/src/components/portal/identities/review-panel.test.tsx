@@ -336,8 +336,7 @@ describe("ReviewPanel", () => {
   describe("Make a separate person", () => {
     const held = item({ bound_to: BOB.person_id });
     const separate = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "More" }));
-      await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+      await userEvent.click(screen.getByRole("button", { name: "Make a separate person" }));
     };
 
     it("moves one account with no person to a new person in one click", async () => {
@@ -368,7 +367,7 @@ describe("ReviewPanel", () => {
       hooks.owned = owned;
       renderPanel(rowOf(accounts));
 
-      expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Make a separate person" })).not.toBeInTheDocument();
     });
   });
 

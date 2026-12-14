@@ -294,6 +294,22 @@ describe("the review table", () => {
     expect(workbench.exclude).toHaveBeenCalledWith(expect.objectContaining({ account: expect.objectContaining({ id: "cy" }) }));
   });
 
+  it("puts Open details first in a row's menu, apart from the decisions", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("bo@example.com").getByRole("button", { name: "More actions for bo@example.com" }));
+    const menu = within(await screen.findByRole("menu"));
+
+    expect(menu.getAllByRole("menuitem").map((each) => each.textContent)).toEqual([
+      "Open details",
+      "Not a person",
+      "Same person: merge",
+      "Make a separate personCreates a new person for this account.",
+    ]);
+    const separator = menu.getByRole("separator");
+    expect(menu.getByRole("menuitem", { name: "Open details" }).nextElementSibling).toBe(separator);
+  });
+
   it.each([
     ["two suggested people", "bo@example.com", true],
     ["one suggested person", "ann@example.com", false],

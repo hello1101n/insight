@@ -94,7 +94,7 @@ function AccountLine({
             />
           }
         />
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="w-max">
           <DropdownMenuItem onClick={onReassign}>
             {t("identities.person.reassign")}
           </DropdownMenuItem>

@@ -8,7 +8,7 @@ import { PersonSuggestion } from "@/components/portal/identities/person-suggesti
 import {
   DecisionReport,
   SectionLabel,
-  SeparateMenu,
+  SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { ReviewAccounts } from "@/components/portal/identities/review-accounts";
 import { PersonPicker } from "@/components/portal/person-picker";
@@ -136,7 +136,7 @@ export function ReviewPanel({
             {t("identities.review.merge")}
           </Button>
         ) : null}
-        <SeparateMenu
+        <SeparateButton
           account={checked.length === 1 ? checked[0] : undefined}
           disabled={!idle}
           onSeparate={() => ask({ kind: "separate" })}

@@ -1,4 +1,4 @@
-import { Ellipsis, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -12,10 +12,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount } from "@/lib/identities/decision";
 import { singlePress } from "@/lib/identities/single-press";
@@ -41,7 +37,7 @@ export function DecisionReport({ report }: { report: SequenceReport | null }) {
   );
 }
 
-export function SeparateMenu({
+export function SeparateButton({
   account,
   disabled,
   onSeparate,
@@ -55,20 +51,9 @@ export function SeparateMenu({
   if (!offered) return null;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button type="button" variant="ghost" size="sm" icon={<Ellipsis />}>
-            {t("identities.review.more")}
-          </Button>
-        }
-      />
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={disabled} {...singlePress(onSeparate)}>
-          <SeparateLabel />
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Button type="button" variant="outline" size="sm" disabled={disabled} {...singlePress(onSeparate)}>
+      {t("identities.review.separate")}
+    </Button>
   );
 }
 
