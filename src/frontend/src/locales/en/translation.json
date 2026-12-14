@@ -567,8 +567,7 @@
       "list": "Accounts",
       "withheld": "Suggestions are not available for these results.",
       "no_person": "No person",
-      "not_a_person": "Not a person",
-      "none": "No accounts to show yet."
+      "not_a_person": "Not a person"
     },
     "decisions": {
       "assigned_one": "1 account assigned to {{name}}",
@@ -598,8 +597,14 @@
     },
     "scopes": {
       "review": "To review",
-      "accounts": "Accounts",
-      "people": "People"
+      "find": "Find"
+    },
+    "find": {
+      "search": "Search people and accounts by name, email or account",
+      "list": "People and accounts",
+      "more_people": "Show more people",
+      "none": "No people or accounts to show yet.",
+      "no_matches": "No people or accounts match."
     },
     "search": "Search by email, name, account or source",
     "summary": {
@@ -705,18 +710,13 @@
       "excluded": "This account is marked as not a person.",
       "nobody": "No person has this account.",
       "has_email": "Has this email",
-      "pick": "Select an account to see it.",
       "loading": "Loading the account…",
       "load_failed": "The account did not load.",
       "not_found": "This account was not found. The link may be old."
     },
     "people": {
       "list": "People",
-      "search": "Search by name or email",
-      "none": "No people to show yet.",
-      "no_matches": "No person matches the search.",
       "failed": "The list of people did not load.",
-      "pick": "Select a person to see them.",
       "loading": "Loading the person…",
       "load_failed": "The person did not load.",
       "not_found": "This person was not found. The link may be old."

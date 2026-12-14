@@ -1,4 +1,4 @@
-export const SCOPES = ["review", "accounts", "people"] as const;
+export const SCOPES = ["review", "find"] as const;
 
 export type Scope = (typeof SCOPES)[number];
 
@@ -6,7 +6,9 @@ export const DEFAULT_SCOPE: Scope = "review";
 
 const LEGACY_SCOPES: ReadonlyMap<string, Scope> = new Map([
   ["queue", "review"],
-  ["person", "people"],
+  ["person", "find"],
+  ["people", "find"],
+  ["accounts", "find"],
 ]);
 
 export function parseScope(scope: string | undefined): Scope | undefined {

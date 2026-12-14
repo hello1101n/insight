@@ -6,10 +6,11 @@ describe("parseScope", () => {
   it.each([
     [undefined, "review"],
     ["review", "review"],
-    ["accounts", "accounts"],
-    ["people", "people"],
+    ["find", "find"],
     ["queue", "review"],
-    ["person", "people"],
+    ["person", "find"],
+    ["people", "find"],
+    ["accounts", "find"],
     ["nope", undefined],
     ["", undefined],
   ])("reads %j as the %s scope", (raw, scope) => {

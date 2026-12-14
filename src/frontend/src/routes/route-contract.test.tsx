@@ -96,9 +96,9 @@ describe.each([
   ["/manage/assistant", "./_shell.manage.$surface.tsx", ["manage", { item: "ai-assistant" }]],
   ["/manage/identities", "./_shell.manage.identities.index.tsx", ["manage", { item: "identities" }]],
   [
-    "/manage/identities/people",
+    "/manage/identities/find",
     "./_shell.manage.identities.$mode.tsx",
-    ["manage", { item: "identities", mode: "people" }],
+    ["manage", { item: "identities", mode: "find" }],
   ],
   [
     "/manage/ingestion/bamboohr",
@@ -131,18 +131,18 @@ describe("an identities scope in the path", () => {
     return null;
   };
 
-  it.each(["accounts", "people"])("opens the %s scope where it stands", (mode) => {
-    expect(redirectOf(mode)).toBeNull();
+  it("opens the find scope where it stands", () => {
+    expect(redirectOf("find")).toBeNull();
   });
 
   it.each(["review", "queue", "nope"])("sends %s to the review list and keeps the search", (mode) => {
     expect(redirectOf(mode)).toEqual({ to: "/manage/identities", search, replace: true });
   });
 
-  it("sends the old person path to the people scope", () => {
-    expect(redirectOf("person")).toEqual({
+  it.each(["accounts", "people", "person"])("sends the old %s path to find and keeps the search", (mode) => {
+    expect(redirectOf(mode)).toEqual({
       to: "/manage/identities/$mode",
-      params: { mode: "people" },
+      params: { mode: "find" },
       search,
       replace: true,
     });

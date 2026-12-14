@@ -86,15 +86,12 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
 vi.mock("@/components/portal/person-picker", () => ({
   PersonPicker: () => <div>person search</div>,
 }));
-vi.mock("@/components/portal/identities/account-scope", () => ({
-  AccountScope: ({ query, sources }: { query: string; sources: readonly string[] }) => (
+vi.mock("@/components/portal/identities/find-scope", () => ({
+  FindScope: ({ query, sources }: { query: string; sources: readonly string[] }) => (
     <div>
-      account scope {query} {sources.join(",")}
+      find scope {query} {sources.join(",")}
     </div>
   ),
-}));
-vi.mock("@/components/portal/identities/people-scope", () => ({
-  PeopleScope: ({ query }: { query: string }) => <div>people scope {query}</div>,
 }));
 
 import { portalRouter } from "@/test/portal-router";
@@ -195,26 +192,31 @@ describe("Workbench", () => {
     expect(screen.getByText(/· 2\+ to review ·/)).toBeInTheDocument();
   });
 
-  it.each([
-    ["Accounts", "/manage/identities/accounts", "account scope ann github"],
-    ["People", "/manage/identities/people", "people scope ann"],
-  ])("opens the %s scope and keeps the search and sources", async (tab, path, body) => {
+  it("offers two scopes: the review list and find", () => {
+    render(<Workbench />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["To review 4", "Find"]);
+  });
+
+  it("opens find and keeps the search and sources", async () => {
     portalRouter.set({ find: "ann", src: "github", acct: "x" });
     const view = render(<Workbench />);
 
-    await userEvent.click(screen.getByRole("tab", { name: tab }));
+    await userEvent.click(screen.getByRole("tab", { name: "Find" }));
 
-    expect(portalRouter.pathname).toBe(path);
+    expect(portalRouter.pathname).toBe("/manage/identities/find");
     expect(portalRouter.search).toEqual({ find: "ann", src: "github" });
-    view.rerender(<Workbench scope={path.split("/").at(-1)} />);
-    expect(screen.getByText(body)).toBeInTheDocument();
+    view.rerender(<Workbench scope="find" />);
+    expect(screen.getByText("find scope ann github")).toBeInTheDocument();
   });
 
-  it("searches people by name or email, with no sources filter", () => {
-    render(<Workbench scope="people" />);
+  it("searches people and accounts in find, with the sources filter", () => {
+    render(<Workbench scope="find" />);
 
-    expect(screen.getByRole("searchbox", { name: "Search by name or email" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /sources/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /sources/i })).toBeInTheDocument();
   });
 
   it("selects the first row on load", () => {
@@ -241,11 +243,11 @@ describe("Workbench", () => {
     expect(panel()).toHaveTextContent("ann@example.com");
   });
 
-  it("opens an account outside the review list in the accounts scope", () => {
+  it("opens an account outside the review list in find", () => {
     portalRouter.set({ acct: "github:s1:zz", find: "zz" });
     render(<Workbench />);
 
-    expect(portalRouter.pathname).toBe("/manage/identities/accounts");
+    expect(portalRouter.pathname).toBe("/manage/identities/find");
     expect(portalRouter.search).toEqual({ acct: "github:s1:zz", find: "zz" });
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });

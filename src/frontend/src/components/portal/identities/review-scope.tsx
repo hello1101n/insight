@@ -138,7 +138,7 @@ function Workspace({
     if (!outside) return;
     void navigate({
       to: "/manage/identities/$mode",
-      params: { mode: "accounts" },
+      params: { mode: "find" },
       search: (prev: IdentitiesSearch) => prev,
       replace: true,
     });

@@ -3,8 +3,7 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AccountScope } from "@/components/portal/identities/account-scope";
-import { PeopleScope } from "@/components/portal/identities/people-scope";
+import { FindScope } from "@/components/portal/identities/find-scope";
 import { ReviewScope } from "@/components/portal/identities/review-scope";
 import { SourceFilter } from "@/components/portal/source-filter";
 import { Badge, Input, Tabs, TabsList, TabsTrigger } from "@gears-frontx/ui-kit";
@@ -33,7 +32,7 @@ export function Workbench({ scope }: { scope?: string }) {
   const sources = useMemo(() => parseSources(src), [src]);
   const queue = useReviewQueue(sources);
   const observedSources = useAccountSources();
-  const searchLabel = t(active === "people" ? "identities.people.search" : "identities.search");
+  const searchLabel = t(active === "find" ? "identities.find.search" : "identities.search");
 
   const openScope = (next: string) => {
     const search = (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src });
@@ -81,19 +80,16 @@ export function Workbench({ scope }: { scope?: string }) {
             maxLength={MAX_SEARCH_CHARS}
           />
         </div>
-        {active === "people" ? null : (
-          <SourceFilter
-            sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
-            picked={sources}
-            failed={observedSources.isError}
-            onChange={(next) => setSearch({ src: formatSources(next) })}
-          />
-        )}
+        <SourceFilter
+          sources={normalizeSources([...(observedSources.data ?? []), ...sources])}
+          picked={sources}
+          failed={observedSources.isError}
+          onChange={(next) => setSearch({ src: formatSources(next) })}
+        />
       </div>
 
       {active === "review" ? <ReviewScope queue={queue} query={query} sources={sources} /> : null}
-      {active === "accounts" ? <AccountScope query={query} sources={sources} /> : null}
-      {active === "people" ? <PeopleScope query={query} /> : null}
+      {active === "find" ? <FindScope query={query} sources={sources} /> : null}
     </div>
   );
 }
