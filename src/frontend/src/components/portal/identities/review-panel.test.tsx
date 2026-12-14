@@ -256,7 +256,7 @@ describe("ReviewPanel", () => {
     const confirm = within(
       screen.getByRole("alertdialog", { name: "Mark the 2 accounts of ann@example.com as not a person?" }),
     );
-    expect(confirm.getByText("These accounts stay out of the metrics of every person. You cannot undo this.")).toBeInTheDocument();
+    expect(confirm.getByText("These accounts stay out of the metrics of every person. You can assign them to people later.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
@@ -277,7 +277,7 @@ describe("ReviewPanel", () => {
     );
     expect(
       confirm.getByText(
-        "These accounts stay out of the metrics of every person. Today 2 of these accounts belong to Bob Park and Carol Chen. You cannot undo this.",
+        "These accounts stay out of the metrics of every person. Today 2 of these accounts belong to Bob Park and Carol Chen. You can assign them to people later.",
       ),
     ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ describe("ReviewPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Mark 3 accounts as not a person" }));
 
     expect(
-      within(screen.getByRole("alertdialog")).getByText(/Today 3 of these accounts belong to Bob Park and 2 unnamed people\. You cannot undo this\.$/),
+      within(screen.getByRole("alertdialog")).getByText(/Today 3 of these accounts belong to Bob Park and 2 unnamed people\. You can assign them to people later\.$/),
     ).toBeInTheDocument();
   });
 

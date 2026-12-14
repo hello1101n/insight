@@ -286,7 +286,7 @@ export function SelectionBar({
                 bulkMove(rows, { kind: "not_a_person" }),
                 count,
               ),
-              t("identities.confirm.no_undo"),
+              t("identities.confirm.assign_later", { count }),
             ].join(" "),
             confirmLabel: t("identities.selection.not_a_person_confirm"),
             destructive: true,

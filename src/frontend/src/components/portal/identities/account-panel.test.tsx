@@ -246,17 +246,17 @@ describe("AccountPanel", () => {
   });
 
   it.each([
-    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }],
+    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
   ] as const)(
     "asks before %s for an account with no person, naming the result",
-    async (_case, press, title, result, confirmLabel, decision) => {
+    async (_case, press, title, result, confirmLabel, decision, final) => {
       const subject = account();
       const onDecide = renderPanel(subject);
 
       await press();
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(`${result} You cannot undo this.`)).toBeInTheDocument();
+      expect(confirm.getByText(`${result} ${final}`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
@@ -265,17 +265,17 @@ describe("AccountPanel", () => {
   );
 
   it.each([
-    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }],
+    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
   ] as const)(
     "asks before %s takes the account from its person, naming that person and the result",
-    async (_case, press, title, result, confirmLabel, decision) => {
+    async (_case, press, title, result, confirmLabel, decision, final) => {
       const subject = account({ person: BOB });
       const onDecide = renderPanel(subject);
 
       await press();
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(`${result} Bob Park holds this account today. You cannot undo this.`)).toBeInTheDocument();
+      expect(confirm.getByText(`${result} Bob Park holds this account today. ${final}`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

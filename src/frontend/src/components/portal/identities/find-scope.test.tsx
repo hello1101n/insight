@@ -622,18 +622,18 @@ describe("FindScope", () => {
   });
 
   it.each([
-    ["Not a person", "Mark ann@example.com (github) as not a person?", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", "Make ann@example.com (github) a separate person?", "Make a separate person", { kind: "separate" }],
+    ["Not a person", "Mark ann@example.com (github) as not a person?", "Mark as not a person", { kind: "not_a_person" }, "You can assign it to a person later."],
+    ["Make a separate person", "Make ann@example.com (github) a separate person?", "Make a separate person", { kind: "separate" }, "You cannot undo this."],
   ] as const)(
     "asks before %s in a row's menu takes the account from its person, naming that person",
-    async (item, title, confirmLabel, decision) => {
+    async (item, title, confirmLabel, decision, final) => {
       store.owned = 2;
       renderScope();
 
       await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
-      expect(confirm.getByText(/Bob Park holds this account today\. You cannot undo this\.$/)).toBeInTheDocument();
+      expect(confirm.getByText((text) => text.endsWith(`Bob Park holds this account today. ${final}`))).toBeInTheDocument();
       expect(store.decide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

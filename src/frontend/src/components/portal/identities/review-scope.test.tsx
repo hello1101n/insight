@@ -416,7 +416,7 @@ describe("the review table", () => {
     const confirm = within(
       screen.getByRole("alertdialog", { name: "Mark the 2 accounts of ann@example.com as not a person?" }),
     );
-    expect(confirm.getByText("These accounts stay out of the metrics of every person. You cannot undo this.")).toBeInTheDocument();
+    expect(confirm.getByText("These accounts stay out of the metrics of every person. You can assign them to people later.")).toBeInTheDocument();
     expect(workbench.exclude).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
@@ -438,7 +438,7 @@ describe("the review table", () => {
     await userEvent.click(rowOf("bot-1").getByRole("button", { name: "More actions for bot-1" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark bot-1 (github) as not a person?" }));
-    expect(confirm.getByText("This account stays out of the metrics of every person. You cannot undo this.")).toBeInTheDocument();
+    expect(confirm.getByText("This account stays out of the metrics of every person. You can assign it to a person later.")).toBeInTheDocument();
     await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));
 
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -452,7 +452,7 @@ describe("the review table", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark cy@example.com (github) as not a person?" }));
     expect(
-      confirm.getByText("This account stays out of the metrics of every person. Dan Ito holds this account today. You cannot undo this."),
+      confirm.getByText("This account stays out of the metrics of every person. Dan Ito holds this account today. You can assign it to a person later."),
     ).toBeInTheDocument();
     expect(workbench.exclude).not.toHaveBeenCalled();
 

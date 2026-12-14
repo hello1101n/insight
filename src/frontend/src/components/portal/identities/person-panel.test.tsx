@@ -222,6 +222,7 @@ describe("PersonPanel", () => {
       item: /^not a person$/i,
       title: "Mark ann@example.com (github) as not a person?",
       result: "This account stays out of the metrics of every person.",
+      final: "You can assign it to a person later.",
       button: "Mark as not a person",
       decision: { kind: "not_a_person" } as const,
     },
@@ -229,6 +230,7 @@ describe("PersonPanel", () => {
       item: /make a separate person/i,
       title: "Make ann@example.com (github) a separate person?",
       result: "Insight creates a new person for this account.",
+      final: "You cannot undo this.",
       button: "Make a separate person",
       decision: { kind: "separate" } as const,
     },
@@ -237,7 +239,7 @@ describe("PersonPanel", () => {
 
     await act("github · ann-gh", c.item);
     const confirm = screen.getByRole("alertdialog", { name: c.title });
-    expect(confirm).toHaveTextContent(`${c.result} Ann Lee holds this account today. You cannot undo this.`);
+    expect(confirm).toHaveTextContent(`${c.result} Ann Lee holds this account today. ${c.final}`);
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: c.button }));

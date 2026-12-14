@@ -40,7 +40,7 @@ function wording(
         title: t("identities.person.not_a_person_title", { label: subject }),
         consequence: t("identities.person.not_a_person_description", { count: accounts }),
         moves: null,
-        final: t("identities.confirm.no_undo"),
+        final: t("identities.confirm.assign_later", { count: accounts }),
         confirmLabel: t("identities.person.not_a_person_confirm"),
         destructive: true,
       };

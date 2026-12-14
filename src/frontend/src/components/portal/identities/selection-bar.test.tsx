@@ -251,7 +251,7 @@ describe("SelectionBar", () => {
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark 3 accounts as not a person?" }));
     expect(
       confirm.getByText(
-        "These accounts stay out of the metrics of every person. Today 3 of these accounts belong to Dan Ito and Eve Park. You cannot undo this.",
+        "These accounts stay out of the metrics of every person. Today 3 of these accounts belong to Dan Ito and Eve Park. You can assign them to people later.",
       ),
     ).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ describe("SelectionBar", () => {
 
     expect(
       within(screen.getByRole("alertdialog", { name: "Mark 1 account as not a person?" })).getByText(
-        "This account stays out of the metrics of every person. Eve Park holds this account today. You cannot undo this.",
+        "This account stays out of the metrics of every person. Eve Park holds this account today. You can assign it to a person later.",
       ),
     ).toBeInTheDocument();
   });
