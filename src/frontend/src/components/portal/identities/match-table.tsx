@@ -1,5 +1,5 @@
-import { elementScroll, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -130,20 +130,27 @@ export function MatchTable({
   const stacked = useShellLayout() === "phone";
   // WORKAROUND: the virtualizer reads its scroll element on render, and a ref never re-renders.
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  // INVARIANT: on a phone the table has no scroller of its own, so its rows follow the page scroll below what sits above them.
+  const scroller = stacked && viewport ? scrollParent(viewport) : viewport;
+  const [measuredTop, setMeasuredTop] = useState(0);
+  const rowsTop = stacked ? measuredTop : 0;
+  useLayoutEffect(() => {
+    if (!stacked || !scroller) return;
+    const measure = () => setMeasuredTop(rowsOffset(viewport, scroller));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    // INVARIANT: content above the rows that changes size changes the size of the page content too.
+    const observer = new ResizeObserver(measure);
+    for (const child of scroller.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [stacked, viewport, scroller]);
   const virtualizer = useVirtualizer({
     count: rows.length,
-    // INVARIANT: on a phone the table has no scroller of its own, so its rows follow the page scroll, offset by what sits above them.
-    getScrollElement: () => (stacked && viewport ? scrollParent(viewport) : viewport),
-    ...(stacked
-      ? {
-          observeElementOffset: (instance, onOffset) =>
-            observeElementOffset(instance, (offset, scrolling) =>
-              onOffset(offset - rowsOffset(viewport, instance.scrollElement), scrolling),
-            ),
-          scrollToFn: (offset, options, instance) =>
-            elementScroll(offset + rowsOffset(viewport, instance.scrollElement), options, instance),
-        }
-      : {}),
+    // INVARIANT: the virtualizer starts once its scroller is known, at that scroller's offset, so mounting never scrolls the page.
+    enabled: scroller !== null,
+    getScrollElement: () => scroller,
+    initialOffset: () => scroller?.scrollTop ?? 0,
+    scrollMargin: rowsTop,
     estimateSize: () => (stacked ? STACKED_ROW_PX : ROW_PX),
     overscan: 10,
     getItemKey: (index) => rows[index]?.key ?? index,
@@ -200,7 +207,7 @@ export function MatchTable({
                 data-state={checked ? "selected" : undefined}
                 ref={virtualizer.measureElement}
                 className={`absolute top-0 left-0 grid w-full ${layout}`}
-                style={{ transform: `translateY(${item.start}px)` }}
+                style={{ transform: `translateY(${item.start - rowsTop}px)` }}
               >
                 {ticks ? (
                   <TableCell role="cell" className={CELL.check}>
