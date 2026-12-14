@@ -382,7 +382,7 @@ function MatchCells({
         <PersonCombobox
           suggested={row.suggested}
           value={row.filled}
-          label={t("identities.table.person_for", { label })}
+          label={t("identities.table.person_for", { label: row.subject })}
           placeholder={row.placeholder}
           open={picking}
           onOpenChange={setPicking}

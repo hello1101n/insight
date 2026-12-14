@@ -43,10 +43,12 @@ export function accountMatchRow(
   const saved = current ?? offered;
   const filled = pick ?? saved;
   const decided = decidedAccount(account);
+  const label = accountLabel(account);
 
   return {
     key: accountKey(account),
-    label: accountLabel(account),
+    label,
+    subject: t("identities.confirm.single_account", { label, source: account.source }),
     detail: sourceLabel(account),
     inactive: false,
     accounts: [decided],

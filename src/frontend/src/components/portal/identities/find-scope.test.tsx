@@ -171,7 +171,8 @@ const rowOf = (label: string) => {
   if (!row) throw new Error(`no row for ${label}`);
   return within(row);
 };
-const picker = (label: string) => screen.getByRole("combobox", { name: `Person for ${label}` });
+const picker = (label: string) =>
+  screen.getByRole("combobox", { name: (name) => name.startsWith(`Person for ${label} (`) });
 const drawer = () => within(screen.getByRole("dialog"));
 
 const clearedSearch = vi.fn();
@@ -502,6 +503,12 @@ describe("FindScope", () => {
     expect(picker("ann@example.com")).not.toHaveTextContent("Far Away");
     expect(picker("ann@example.com")).not.toHaveAccessibleDescription();
     expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign ann@example.com" })).not.toBeInTheDocument();
+  });
+
+  it("names each row's picker by its account and source", () => {
+    renderScope();
+
+    expect(screen.getByRole("combobox", { name: "Person for ann@example.com (github)" })).toBeInTheDocument();
   });
 
   it("keeps three columns in every account row and puts a staged Assign in the person cell", async () => {

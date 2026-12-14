@@ -34,6 +34,7 @@ export interface RowOffers {
 export interface MatchRow {
   key: string;
   label: string;
+  subject: string;
   detail: string;
   inactive: boolean;
   accounts: readonly DecidedAccount[];
@@ -203,6 +204,7 @@ export function matchRow(
   return {
     key: row.key,
     label: row.label,
+    subject: row.label,
     detail: rowDetail(row, holders.size, t),
     inactive: row.accounts.some(isInactive),
     accounts: row.accounts,
