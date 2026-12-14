@@ -387,6 +387,7 @@ function MatchCells({
           onOpenChange={setPicking}
           onPick={(person) => onPick(row, person)}
           onRevert={row.staged ? () => onPick(row, null) : undefined}
+          offered={row.offered}
           triggerProps={rowPickerProps(row.key)}
         />
         {inlineAction ? actionParts : null}

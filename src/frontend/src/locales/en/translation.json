@@ -716,6 +716,7 @@
       "select_all": "Select every row shown",
       "person_for": "Person for {{label}}",
       "staged": "Not saved. Press Escape to undo the change.",
+      "offered": "Not saved. Insight suggests this person by email.",
       "choose_person": "Choose a person",
       "either": "Choose {{first}} or {{second}}",
       "either_more": "Choose {{first}} or {{second}} +{{count}}",

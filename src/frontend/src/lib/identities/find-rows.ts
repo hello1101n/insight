@@ -55,6 +55,7 @@ export function accountMatchRow(
     suggested: suggestions(account),
     filled,
     staged: isStaged(pick, saved),
+    offered: offered !== null && filled !== null && samePerson(filled, offered),
     placeholder: t(
       account.excluded ? "identities.accounts.not_a_person" : "identities.table.choose_person",
     ),

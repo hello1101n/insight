@@ -40,6 +40,7 @@ export interface MatchRow {
   suggested: SuggestedMatch[];
   filled: PersonSummary | null;
   staged: boolean;
+  offered: boolean;
   placeholder: string;
   shortPlaceholder?: string;
   action: RowAction | null;
@@ -215,6 +216,7 @@ export function matchRow(
     suggested,
     filled,
     staged: isStaged(pick, named),
+    offered: false,
     ...placeholder(suggested, t),
     action: rowAction(row, filled),
     offers: {

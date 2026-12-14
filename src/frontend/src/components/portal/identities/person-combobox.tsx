@@ -115,6 +115,7 @@ export function PersonCombobox({
   placeholder,
   shortPlaceholder,
   accounts = 1,
+  offered = false,
   open,
   onOpenChange,
   onPick,
@@ -128,6 +129,7 @@ export function PersonCombobox({
   placeholder: string;
   shortPlaceholder?: string;
   accounts?: number;
+  offered?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
@@ -136,6 +138,7 @@ export function PersonCombobox({
 }) {
   const { t } = useTranslation();
   const stagedNote = useId();
+  const unsaved = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
   const [typed, setTyped] = useState("");
   const debounced = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
   const term = open ? debounced : "";
@@ -196,9 +199,9 @@ export function PersonCombobox({
     >
       <ComboboxTrigger
         variant="select"
-        className={cn("w-full", onRevert && "border-primary")}
+        className={cn("w-full", unsaved && "border-primary")}
         aria-label={label}
-        aria-describedby={onRevert ? stagedNote : undefined}
+        aria-describedby={unsaved ? stagedNote : undefined}
         onKeyDown={(event) => {
           if (!onRevert || open || event.key !== "Escape") return;
           event.preventDefault();
@@ -208,9 +211,9 @@ export function PersonCombobox({
         {...triggerProps}
       >
         {value ? <PersonInline person={value} /> : <Placeholder text={placeholder} short={shortPlaceholder} />}
-        {onRevert ? (
+        {unsaved ? (
           <span id={stagedNote} hidden>
-            {t("identities.table.staged")}
+            {unsaved}
           </span>
         ) : null}
       </ComboboxTrigger>
