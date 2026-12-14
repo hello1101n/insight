@@ -104,7 +104,7 @@ export function FindAccounts({
         rows={rows}
         inlineAction
         opened={selected}
-        className="max-h-[75svh]"
+        className="md:max-h-[75svh]"
         running={running}
         deciding={deciding}
         next={{

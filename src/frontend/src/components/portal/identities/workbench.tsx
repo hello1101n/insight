@@ -86,8 +86,8 @@ export function Workbench({ scope }: { scope?: string }) {
   return (
     <div
       data-testid="page-manage-identities"
-      // INVARIANT: from sm up, To review fits the viewport and scrolls inside its table; Find, and To review on a phone, scroll the page.
-      className={`flex w-full flex-1 flex-col gap-4 p-6 ${active === "review" ? "sm:min-h-0" : ""}`}
+      // INVARIANT: from md up, To review fits the viewport and scrolls inside its table; Find, and To review on a phone, scroll the page.
+      className={`flex w-full flex-1 flex-col gap-4 p-6 ${active === "review" ? "md:min-h-0" : ""}`}
     >
       <header className="shrink-0">
         <h1 className="text-lg font-semibold tracking-tight">{t("identities.title")}</h1>

@@ -1,4 +1,4 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -102,6 +102,19 @@ interface MatchTableProps extends RowHandlers {
   className?: string;
 }
 
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return null;
+}
+
+function rowsOffset(table: HTMLElement | null, scroller: Element | null): number {
+  const rows = table?.querySelector("tbody");
+  if (!rows || !scroller) return 0;
+  return rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+}
+
 export function MatchTable({
   label,
   rows,
@@ -119,7 +132,18 @@ export function MatchTable({
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => viewport,
+    // INVARIANT: on a phone the table has no scroller of its own, so its rows follow the page scroll, offset by what sits above them.
+    getScrollElement: () => (stacked && viewport ? scrollParent(viewport) : viewport),
+    ...(stacked
+      ? {
+          observeElementOffset: (instance, onOffset) =>
+            observeElementOffset(instance, (offset, scrolling) =>
+              onOffset(offset - rowsOffset(viewport, instance.scrollElement), scrolling),
+            ),
+          scrollToFn: (offset, options, instance) =>
+            elementScroll(offset + rowsOffset(viewport, instance.scrollElement), options, instance),
+        }
+      : {}),
     estimateSize: () => (stacked ? STACKED_ROW_PX : ROW_PX),
     overscan: 10,
     getItemKey: (index) => rows[index]?.key ?? index,
@@ -146,7 +170,7 @@ export function MatchTable({
         // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
         density="compact"
         containerRef={setViewport}
-        containerClassName={`@container min-h-0 overflow-auto rounded-md border ${footer ? "rounded-b-none" : ""} ${className}`}
+        containerClassName={`@container min-h-0 overflow-auto rounded-md border max-md:overflow-visible ${footer ? "rounded-b-none" : ""} ${className}`}
         className="grid min-w-full"
       >
         <MatchHeader
@@ -194,7 +218,9 @@ export function MatchTable({
         </TableBody>
       </Table>
       {footer ? (
-        <div className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5">{footer}</div>
+        <div className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5 max-md:sticky max-md:bottom-0 max-md:z-10">
+          {footer}
+        </div>
       ) : null}
     </div>
   );

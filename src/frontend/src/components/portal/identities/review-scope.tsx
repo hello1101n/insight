@@ -247,7 +247,6 @@ function Workspace({
         <MatchTable
           label={t("identities.table.label")}
           rows={matchRows}
-          className="max-sm:max-h-[75svh]"
           ticks={{ isChecked, onCheck: check }}
           opened={opened?.key}
           running={decision.running}
