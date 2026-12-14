@@ -341,7 +341,12 @@ jobs:
             -o 'go-template={{index .data "manifest"}}' > "$RUNNER_TEMP/stand-manifest.json"
           jq -e '.manifest_version and .personas and .fixtures' "$RUNNER_TEMP/stand-manifest.json" >/dev/null
           status="$(helm status "$STAND_RELEASE" -n "$STAND_NAMESPACE" -o json | jq -er '.info.status')"
-          test "$status" = deployed || { echo '::error::Stand is not deployed; recover it before candidate validation.'; exit 1; }
+          # A failed upgrade keeps the dataset, and the next forward upgrade heals it.
+          # Refusing it would block the fix that heals it.
+          case "$status" in
+            deployed|failed) ;;
+            *) echo "::error::Stand release is '$status'; recover it before candidate validation."; exit 1 ;;
+          esac
 
       - name: 'Stage 1/5 — refuse a version downgrade'
         id: deploy_downgrade_guard
