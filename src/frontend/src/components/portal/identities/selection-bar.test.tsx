@@ -280,6 +280,24 @@ describe("SelectionBar", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["Assign to…", async () => userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }))],
+    ["Not a person", async () => {}],
+  ])("lists each account and who holds it today in the %s confirm", async (opener, choose) => {
+    renderBar({ rows: rows(new Map(), [...DANS_ANN, BOT]) });
+
+    await userEvent.click(screen.getByRole("button", { name: opener }));
+    await choose();
+
+    const list = within(within(screen.getByRole("alertdialog")).getByRole("region", { name: "Accounts and who holds them today" }));
+    expect(list.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "AccountHolds it today",
+      "ann@example.com (github)Dan Ito",
+      "ann@example.com (gitlab)Dan Ito",
+      "bot-1 (github)Nobody",
+    ]);
+  });
+
   it("keeps the dialog open with the reason when the decision stops", async () => {
     const onDecide = vi.fn().mockResolvedValue({
       outcome: { applied: 0, already_decided: 0, items: [] },

@@ -16,7 +16,14 @@ import {
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { bulkConfirm, bulkMove, heldToday, type MatchRow, type Move } from "@/lib/identities/match-rows";
+import {
+  bulkConfirm,
+  bulkMove,
+  heldToday,
+  holderId,
+  type MatchRow,
+  type Move,
+} from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -28,13 +35,40 @@ type Step =
   | { kind: "assign"; person: PersonSummary }
   | { kind: "not_a_person" };
 
-function suggestedPeople(rows: readonly MatchRow[]): PersonSummary[] {
-  const byId = new Map(
+function peopleById(rows: readonly MatchRow[]): Map<string, PersonSummary> {
+  return new Map(
     rows.flatMap((row) =>
       row.suggested.map(({ person }) => [normalizePersonId(person.person_id), person] as const),
     ),
   );
-  return [...byId.values()];
+}
+
+interface ListedAccount {
+  key: string;
+  account: string;
+  person: string;
+}
+
+function AccountTable({ label, head, accounts }: { label: string; head: string; accounts: readonly ListedAccount[] }) {
+  const { t } = useTranslation();
+  return (
+    <Table label={label} density="compact" containerClassName="max-h-60 rounded-md border">
+      <TableHeader>
+        <TableRow>
+          <TableHead>{t("identities.table.account")}</TableHead>
+          <TableHead>{head}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {accounts.map(({ key, account, person }) => (
+          <TableRow key={key}>
+            <TableCell className="max-w-0 truncate">{account}</TableCell>
+            <TableCell className="max-w-0 truncate">{person}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
 }
 
 export function SelectionBar({
@@ -57,8 +91,25 @@ export function SelectionBar({
   const count = accounts.length;
   const each = bulkConfirm(rows);
   const unnamed = t("identities.person.unnamed");
+  const people = peopleById(rows);
   const withMove = (description: string, move: Move | null, accounts: number) =>
     [description, heldToday(move, accounts, t)].filter(Boolean).join(" ");
+  const listed = (person: (account: DecidedAccount, filled: PersonSummary | null) => string | null) =>
+    rows.flatMap(({ label, accounts, filled }) =>
+      accounts.flatMap((account) => {
+        const name = person(account, filled);
+        if (name === null) return [];
+        const shown = t("identities.confirm.single_account", { label, source: account.source });
+        return [{ key: accountKey(account), account: shown, person: name }];
+      }),
+    );
+  const holders = () =>
+    listed((account) => {
+      const holder = holderId(account);
+      if (!holder) return t("identities.selection.nobody");
+      const person = people.get(holder);
+      return (person && personName(person)) ?? unnamed;
+    });
 
   const close = () => {
     setStep({ kind: "closed" });
@@ -154,34 +205,11 @@ export function SelectionBar({
             keepsBar: each.rows < rows.length,
             children: (
               <>
-                <Table
+                <AccountTable
                   label={t("identities.selection.confirm_list")}
-                  density="compact"
-                  containerClassName="max-h-60 rounded-md border"
-                >
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("identities.table.account")}</TableHead>
-                      <TableHead>{t("identities.table.person")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.flatMap(({ filled, label, accounts }) =>
-                      filled
-                        ? accounts.map((account) => (
-                            <TableRow key={accountKey(account)}>
-                              <TableCell className="max-w-0 truncate">
-                                {t("identities.confirm.single_account", { label, source: account.source })}
-                              </TableCell>
-                              <TableCell className="max-w-0 truncate">
-                                {personName(filled) ?? unnamed}
-                              </TableCell>
-                            </TableRow>
-                          ))
-                        : [],
-                    )}
-                  </TableBody>
-                </Table>
+                  head={t("identities.table.person")}
+                  accounts={listed((_account, filled) => (filled ? (personName(filled) ?? unnamed) : null))}
+                />
                 {each.rows < rows.length ? (
                   <p className="text-sm text-muted-foreground">
                     {t("identities.selection.confirm_skipped", { count: rows.length - each.rows })}
@@ -195,7 +223,7 @@ export function SelectionBar({
       {step.kind === "pick" ? (
         <PersonPickDialog
           title={t("identities.selection.pick_title", { count })}
-          suggested={suggestedPeople(rows)}
+          suggested={[...people.values()]}
           onPick={(person) => setStep({ kind: "assign", person })}
           onClose={close}
         />
@@ -215,7 +243,16 @@ export function SelectionBar({
             confirmLabel: t("identities.selection.assign_confirm"),
             accounts,
             decision: { kind: "assign", person: step.person },
-            children: <PersonLine person={step.person} />,
+            children: (
+              <>
+                <PersonLine person={step.person} />
+                <AccountTable
+                  label={t("identities.selection.holders_list")}
+                  head={t("identities.selection.holds_today")}
+                  accounts={holders()}
+                />
+              </>
+            ),
           })
         : null}
 
@@ -231,6 +268,13 @@ export function SelectionBar({
             destructive: true,
             accounts,
             decision: { kind: "not_a_person" },
+            children: (
+              <AccountTable
+                label={t("identities.selection.holders_list")}
+                head={t("identities.selection.holds_today")}
+                accounts={holders()}
+              />
+            ),
           })
         : null}
     </div>

@@ -77,7 +77,7 @@ export function holdsEvery(person: PersonSummary, accounts: readonly AttentionIt
   );
 }
 
-function holderId(account: DecidedAccount): string | null {
+export function holderId(account: DecidedAccount): string | null {
   return account.bound_to ? normalizePersonId(account.bound_to) : null;
 }
 
