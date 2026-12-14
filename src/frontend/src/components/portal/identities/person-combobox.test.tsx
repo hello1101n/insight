@@ -22,6 +22,7 @@ const search = {
   previous: undefined as readonly PersonSummary[] | undefined,
   readers: new Set<() => void>(),
   version: 0,
+  refetching: new Set<string>(),
 };
 
 const matching = (term: string) => PEOPLE.filter((each) => each.display_name?.toLowerCase().includes(term));
@@ -57,7 +58,7 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
     if (got === "failed") return { ...base, data: undefined, isError: true };
     if (got) {
       search.previous = got;
-      return { ...base, data: { pages: [{ items: got }] } };
+      return { ...base, data: { pages: [{ items: got }] }, isFetching: search.refetching.has(term) };
     }
     // INVARIANT: as with keepPreviousData, a term with no answer yet shows the rows of the last answered term.
     return {
@@ -132,6 +133,7 @@ const MODES = {
 beforeEach(() => {
   search.answers.clear();
   search.previous = undefined;
+  search.refetching.clear();
   picked.mockReset();
 });
 
@@ -354,6 +356,22 @@ describe.each(Object.entries(MODES))("the %s person picker", (_mode, { start, st
     answer("ca");
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it.each([
+    ["results", "ca", "ca"],
+    ["no match", "cax", "cax"],
+  ])("keeps the answer for %s in place while the same search refetches", async (_case, keys, term) => {
+    giveTheListAHeight();
+    await start();
+    await typeAndAnswer(keys, term);
+    const shown = () => [screen.queryAllByRole("option").length, screen.queryByRole("status")?.style.minHeight ?? ""];
+    const before = shown();
+
+    search.refetching.add(term);
+    answer(term);
+
+    expect(shown()).toEqual(before);
   });
 
   it("gives the list area its natural height while a search loads after no results", async () => {

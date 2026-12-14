@@ -159,7 +159,7 @@ export function PersonCombobox({
   const offered = answersPreviousTerm ? [] : groups;
   const scroller = useRef<HTMLDivElement>(null);
   const [shownListHeight, setShownListHeight] = useState<number>();
-  const waiting = answersPreviousTerm || (asked && loading && found.length === 0);
+  const waiting = answersPreviousTerm || (asked && loading && list.data === undefined);
   const holdsListHeight = waiting && shownListHeight !== undefined;
   const marker = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
