@@ -308,7 +308,7 @@ function Workspace({
 function NothingToReview() {
   const { t } = useTranslation();
   return (
-    <Empty className="mx-auto">
+    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <PartyPopper />
@@ -323,7 +323,7 @@ function NothingToReview() {
 function NoMatches({ clear }: { clear: ClearFilter }) {
   const { t } = useTranslation();
   return (
-    <Empty className="mx-auto">
+    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <SearchX />

@@ -171,7 +171,7 @@ export function FindScope({
 function NoMatches({ onClear }: { onClear: () => void }) {
   const { t } = useTranslation();
   return (
-    <Empty className="mx-auto">
+    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <SearchX />
