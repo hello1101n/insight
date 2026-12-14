@@ -327,6 +327,21 @@ describe("SelectionBar", () => {
     expect(onDecide).not.toHaveBeenCalled();
   });
 
+  it("closes the Confirm confirm when the person of a row changes before the admin confirms", async () => {
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    const bar = (person: PersonSummary) => (
+      <SelectionBar rows={rows(new Map([[BOT_ROW?.key ?? "", person]]), [BOT])} running={false} onDecide={onDecide} onClear={vi.fn()} />
+    );
+    const { rerender } = render(bar(DAN));
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 1" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Dan Ito");
+    rerender(bar(EVE));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
   it("keeps the dialog open with the reason when the decision stops", async () => {
     const onDecide = vi.fn().mockResolvedValue({
       outcome: { applied: 0, already_decided: 0, items: [] },

@@ -20,6 +20,7 @@ import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/d
 import {
   bulkConfirm,
   bulkMove,
+  choicesChanged,
   heldToday,
   holderId,
   holdersChanged,
@@ -35,7 +36,7 @@ import { cn } from "@/lib/utils";
 type Step =
   | { kind: "closed" }
   | { kind: "pick" }
-  | { kind: "confirm_each"; opened: readonly DecidedAccount[] }
+  | { kind: "confirm_each"; opened: readonly DecidedAccount[]; choices: ReadonlyMap<string, PersonSummary> }
   | { kind: "assign"; person: PersonSummary; opened: readonly DecidedAccount[] }
   | { kind: "not_a_person"; opened: readonly DecidedAccount[] };
 
@@ -119,8 +120,12 @@ export function SelectionBar({
     setStep({ kind: "closed" });
     setFailure(null);
   };
-  // SAFETY: a confirm names who holds each account, so it closes when a holder changes before the admin confirms.
-  if ("opened" in step && !running && failure === null && holdersChanged(step.opened, accounts)) close();
+  // SAFETY: a confirm names who holds and who gets each account, so it closes when either changes before the admin confirms.
+  const changed =
+    "opened" in step &&
+    (holdersChanged(step.opened, accounts) ||
+      (step.kind === "confirm_each" && choicesChanged(step.choices, each.decision.people)));
+  if (changed && !running && failure === null) close();
   const decide = async (chosen: readonly DecidedAccount[], decision: Decision) => {
     const report = await onDecide(chosen, decision);
     if (report === null) return;
@@ -180,7 +185,7 @@ export function SelectionBar({
           type="button"
           size="sm"
           disabled={running}
-          onClick={() => setStep({ kind: "confirm_each", opened: accounts })}
+          onClick={() => setStep({ kind: "confirm_each", opened: accounts, choices: each.decision.people })}
         >
           {each.rows < rows.length
             ? t("identities.selection.confirm_some", { count: each.rows, total: rows.length })

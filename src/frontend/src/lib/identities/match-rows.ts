@@ -135,6 +135,17 @@ export function holdersChanged(
   return snapshot.some((account) => now.get(accountKey(account)) !== holderId(account));
 }
 
+export function choicesChanged(
+  snapshot: ReadonlyMap<string, PersonSummary>,
+  live: ReadonlyMap<string, PersonSummary>,
+): boolean {
+  if (snapshot.size !== live.size) return true;
+  return [...snapshot].some(([key, person]) => {
+    const now = live.get(key);
+    return !now || !samePerson(now, person);
+  });
+}
+
 function hasEmail(row: ReviewRow): boolean {
   return row.accounts.some((account) => Boolean(account.email?.trim()));
 }
@@ -251,7 +262,7 @@ export function bulkMove(rows: readonly MatchRow[], decision: Decision): Move | 
 export interface BulkConfirm {
   rows: number;
   accounts: DecidedAccount[];
-  decision: Decision;
+  decision: Extract<Decision, { kind: "assign_each" }>;
   move: Move | null;
 }
 
