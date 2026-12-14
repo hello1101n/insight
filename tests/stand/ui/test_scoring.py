@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
@@ -41,6 +42,18 @@ def _publish(admin: PersonaSession) -> None:
     assert response.status_code == 200, f"status={response.status_code} {response.text[:400]}"
 
 
+def _make_a_visible_manager(
+    admin: Any, lead: PersonaSession, restore: ExitStack, *, besides: set[str]
+) -> None:
+    listing = lead.client.get(v3_path("/v1/scoring"))
+    assert listing.status_code == 200, listing.text[:400]
+    person = next(
+        row["person_id"] for row in listing.json()["people"] if row["person_id"] not in besides
+    )
+    restore.callback(admin.send_back_to_rule, person)
+    admin.call("set_person_main_role", {"person_id": person, "role_id": admin.role_id("Manager")})
+
+
 def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     start = date.fromisoformat(first)
     last = date.fromisoformat(end_exclusive) - timedelta(days=1)
@@ -53,18 +66,23 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     return re.compile(f"(?<!\\d){part(start)} \u2013 {part(last)}")
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="hello1101n/insight#442 — on a stand seeded by seed-stand.sh no person the dev lead "
-    "sees holds the Manager role, so the view shows no role tabs",
-)
 def test_the_list_opens_a_profile_and_the_records_dialog(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
 ) -> None:
-    _publish(session_for("admin_operator"))
+    operator = session_for("admin_operator")
+    admin = scoring_admin(operator)
     lead = session_for("dev_lead")
-    page = browser_page_for("dev_lead")
+    with ExitStack() as restore:
+        restore.callback(_publish, operator)
+        restore.callback(admin.call, "recalculate_scores")
+        _make_a_visible_manager(admin, lead, restore, besides={lead.person.uuid})
+        admin.call("recalculate_scores")
+        _publish(operator)
+        _walk_the_list_to_a_profile_and_its_records(browser_page_for("dev_lead"), lead)
+
+
+def _walk_the_list_to_a_profile_and_its_records(page: Page, lead: PersonaSession) -> None:
     PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
 
     expect(page.get_by_role("heading", name="Work profiles")).to_be_visible()
@@ -91,11 +109,6 @@ def test_the_list_opens_a_profile_and_the_records_dialog(
     expect(page.get_by_text("Search records")).to_have_count(0)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="hello1101n/insight#442 — on a stand seeded by seed-stand.sh no person the dev lead "
-    "sees holds the Manager role, so the view shows no role tabs",
-)
 def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
@@ -134,6 +147,7 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
             {"person_id": lead.person.uuid, "role_id": reviewer["id"]},
         )
         admin.call("set_person_main_role", {"person_id": cleared, "role_id": None})
+        _make_a_visible_manager(admin, lead, restore, besides={lead.person.uuid, cleared})
         admin.call("recalculate_scores")
         detail = lead.client.get(v3_path("/v1/scoring"), params={"person": lead.person.uuid})
         assert detail.status_code == 200, detail.text[:400]
