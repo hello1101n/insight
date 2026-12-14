@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge, Button } from "@gears-frontx/ui-kit";
 import { apiErrorReason } from "@/lib/query-console/api-error";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -16,8 +18,9 @@ function isLastAdminRefusal(error: unknown): boolean {
   return (context as { reason?: unknown }).reason === LAST_ADMIN_REASON;
 }
 
-export function AdminRoleControl({ personId }: { personId: string }) {
+export function AdminRoleControl({ personId, name }: { personId: string; name: string }) {
   const { t } = useTranslation();
+  const [confirming, setConfirming] = useState(false);
   const viewer = useIsAdmin();
   const held = usePersonAdminRole(viewer.isAdmin ? personId : null);
   const grant = useGrantAdmin(personId);
@@ -58,9 +61,7 @@ export function AdminRoleControl({ personId }: { personId: string }) {
           variant="ghost"
           size="sm"
           disabled={revoke.isPending || held.personRoleId == null}
-          onClick={() => {
-            if (held.personRoleId) revoke.mutate(held.personRoleId);
-          }}
+          onClick={() => setConfirming(true)}
         >
           {t("identities.person.admin_revoke")}
         </Button>
@@ -85,6 +86,21 @@ export function AdminRoleControl({ personId }: { personId: string }) {
             t("identities.person.admin_failed")
           )}
         </span>
+      ) : null}
+      {confirming ? (
+        <ConfirmDialog
+          open
+          onOpenChange={setConfirming}
+          title={t("identities.person.admin_revoke_title", { name })}
+          description={t("identities.person.admin_revoke_description", { name })}
+          confirmLabel={t("identities.person.admin_revoke")}
+          destructive
+          isPending={revoke.isPending}
+          onConfirm={() => {
+            if (!held.personRoleId) return;
+            revoke.mutate(held.personRoleId, { onSettled: () => setConfirming(false) });
+          }}
+        />
       ) : null}
     </>
   );

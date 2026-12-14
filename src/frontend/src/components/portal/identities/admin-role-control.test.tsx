@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,7 +40,7 @@ import { AdminRoleControl } from "./admin-role-control";
 const ANN = "01900000-0000-7000-8000-0000000000a0";
 
 function open() {
-  return render(<AdminRoleControl personId={ANN} />);
+  return render(<AdminRoleControl personId={ANN} name="Ann Lee" />);
 }
 
 beforeEach(() => {
@@ -78,14 +78,29 @@ describe("the admin role control", () => {
     expect(hooks.grantAdmin.mutate).toHaveBeenCalledTimes(1);
   });
 
-  it("revokes by the assignment's own id, not the person's", async () => {
+  it("asks before it removes the admin role, and revokes by the assignment's own id", async () => {
     hooks.adminRole.isAdmin = true;
     hooks.adminRole.personRoleId = "pr-1";
     open();
 
     await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Remove the admin role from Ann Lee?" }));
+    expect(hooks.revokeAdmin.mutate).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Remove admin" }));
 
-    expect(hooks.revokeAdmin.mutate).toHaveBeenCalledWith("pr-1");
+    expect(hooks.revokeAdmin.mutate).toHaveBeenCalledWith("pr-1", expect.anything());
+  });
+
+  it("keeps the admin role when the admin cancels the removal", async () => {
+    hooks.adminRole.isAdmin = true;
+    hooks.adminRole.personRoleId = "pr-1";
+    open();
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(hooks.revokeAdmin.mutate).not.toHaveBeenCalled();
   });
 
   it("offers nothing to a viewer who is not an admin", () => {

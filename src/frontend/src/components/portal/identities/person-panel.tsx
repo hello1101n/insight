@@ -76,7 +76,7 @@ export function PersonPanel({
       <header className="flex flex-wrap items-center gap-1 text-muted-foreground">
         <PersonMarks person={person} />
         <PersonId id={person.person_id} />
-        <AdminRoleControl key={person.person_id} personId={person.person_id} />
+        <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
       </header>
 
       <DecisionReport report={report} />
