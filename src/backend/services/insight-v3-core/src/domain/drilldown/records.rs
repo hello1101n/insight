@@ -4,8 +4,9 @@ use super::{
 };
 use crate::domain::access::PersonId;
 use crate::domain::personal::PersonalMetric;
-use crate::domain::query::metric_query::{MetricQuery, RECORD_TIME_COLUMN};
+use crate::domain::query::metric_query::{MetricQuery, PersonalRead, RECORD_TIME_COLUMN};
 use crate::domain::query::time_window::Window;
+use crate::domain::record_link::{RecordLinks, RecordRelation};
 use crate::domain::surfaces::CustomError;
 
 const SELECTION: &str = "personal_records";
@@ -30,6 +31,10 @@ impl Drilldowns<'_> {
         let resume = asked.cursor.as_deref().map(cursor::decode).transpose()?;
         let query: MetricQuery = serde_json::from_value(personal_metric.body.clone())
             .map_err(|error| DrilldownError::Custom(CustomError::Body(error)))?;
+        let relation = relation_of(self.links, &query);
+        let keys = relation
+            .map(RecordRelation::record_keys)
+            .unwrap_or_default();
         let reading = self
             .runs
             .reading(&query)
@@ -39,9 +44,12 @@ impl Drilldowns<'_> {
             .runs
             .compile_read(&reading, |people, engine, over| {
                 query.personal_records(
-                    &personal_metric.settings,
-                    asked.person,
-                    &asked.window,
+                    &PersonalRead {
+                        settings: &personal_metric.settings,
+                        person: asked.person,
+                        window: &asked.window,
+                        keys: &keys,
+                    },
                     people,
                     engine,
                     over,
@@ -49,7 +57,7 @@ impl Drilldowns<'_> {
             })
             .map_err(DrilldownError::Custom)?;
         let columns = columns_of(
-            &query.personal_record_kinds(reading.declaration()),
+            &query.personal_record_kinds(reading.declaration(), &keys),
             &query.labels(),
             &compiled,
         );
@@ -66,12 +74,20 @@ impl Drilldowns<'_> {
             fingerprint,
             resume,
             limit: asked.limit,
-            relation: None,
+            relation,
             narrowing: point::Narrowing::default(),
             search: asked.search.as_deref(),
         })
         .await
     }
+}
+
+pub(super) fn relation_of(links: &RecordLinks, query: &MetricQuery) -> Option<RecordRelation> {
+    if query.dataset().is_some() {
+        return None;
+    }
+
+    links.relation_of(query.database(), query.table_name())
 }
 
 pub(super) fn bound_to(

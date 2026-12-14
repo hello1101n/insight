@@ -32,7 +32,6 @@ pub struct GearConfig {
     pub clickhouse_cluster_name: String,
     pub clickhouse_query: insight_clickhouse::QueryBounds,
     pub tenant_default_id: String,
-    pub bootstrap_admin_person_id: String,
     pub visibility_policy: VisibilityPolicy,
 }
 
@@ -78,7 +77,6 @@ impl Default for GearConfig {
             clickhouse_cluster_name: String::new(),
             clickhouse_query: insight_clickhouse::QueryBounds::default(),
             tenant_default_id: String::new(),
-            bootstrap_admin_person_id: String::new(),
             visibility_policy: VisibilityPolicy::OrgChart,
         }
     }

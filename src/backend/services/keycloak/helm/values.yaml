@@ -53,11 +53,12 @@ route:
   annotations: {}
 
 # The `insight` login theme, mounted at /opt/keycloak/themes/insight. It
-# overrides only the page Keycloak serves when a request names an execution
-# that no longer matches the authentication session, and inherits everything
-# else from `keycloak.v2`. Always mounted, but inert until a realm binds it
-# with `loginTheme: insight` — so bind it only on a Keycloak this chart
-# deploys.
+# overrides two pages and inherits the others from `keycloak.v2`:
+# - the login page: the identity provider buttons only, with no password form;
+# - the page Keycloak serves when a request names an execution that no longer
+#   matches the authentication session.
+# Always mounted, but inert until a realm binds it with `loginTheme: insight`.
+# Bind it only on a Keycloak this chart deploys.
 theme:
   # Where that page hands the browser back to. Relative on purpose: Keycloak
   # rides /kc on the same Gateway host as the SPA, so "/" is the app. An

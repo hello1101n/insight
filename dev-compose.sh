@@ -200,7 +200,7 @@ ensure_authenticator_dev_key() {
     echo "WARN: openssl unavailable — the authenticator will fail to start without $key" >&2
     return 1
   fi
-  # 0644, not 0600. The authenticator image runs as uid 1000 (its Dockerfile's
+  # 0644, not 0600. The authenticator image runs as uid 10001 (its Dockerfile's
   # `appuser`) and bind-mounts this directory read-only, so an owner-only file
   # is unreadable to it whenever the host uid differs — which is every Linux CI
   # runner, where the checkout belongs to uid 1001. Docker Desktop hides this by
@@ -238,7 +238,7 @@ ensure_one_service_key() {
     return 1
   fi
   openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null
-  # The insight-v3 container reads its private half as uid 1000. The directory
+  # The insight-v3 container reads its private half as uid 10001. The directory
   # is gitignored and the key is generated per checkout.
   chmod 644 "$key"
 }
@@ -2085,7 +2085,8 @@ test_stand_write_env() {
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
-  if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+  # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
+  if [[ "${MCP_ENABLED:-true}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" MCP_ENABLED "true"
     update_env_var "$TEST_STAND_ENV_FILE" MCP_PUBLIC_URL "$(test_stand_origin)"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"

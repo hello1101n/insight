@@ -17,15 +17,9 @@ pub enum Refusal {
         field: &'static str,
         message: String,
     },
-    Tenant(TenantRefusal),
+    TenantMismatch,
     Closed,
     Addressed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TenantRefusal {
-    Unconfigured,
-    Mismatch,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -130,22 +124,12 @@ pub fn parse_principal<'a>(
     })
 }
 
-pub fn provisioning_tenant(
-    configured: &str,
-    asserted: Uuid,
-    ctx: &SecurityContext,
-) -> Result<Uuid, TenantRefusal> {
-    let configured = configured.trim();
-    if configured.is_empty() {
-        return Err(TenantRefusal::Unconfigured);
+pub fn provisioning_tenant(asserted: Uuid, ctx: &SecurityContext) -> Result<Uuid, Refusal> {
+    let token_tenant = ctx.subject_tenant_id();
+    if token_tenant.is_nil() || asserted != token_tenant {
+        return Err(Refusal::TenantMismatch);
     }
-    let Ok(configured) = Uuid::parse_str(configured) else {
-        return Err(TenantRefusal::Unconfigured);
-    };
-    if configured != asserted || asserted != ctx.subject_tenant_id() {
-        return Err(TenantRefusal::Mismatch);
-    }
-    Ok(configured)
+    Ok(token_tenant)
 }
 
 pub fn derived_person_id(tenant: Uuid, account: &SourceAccountKey) -> Uuid {
@@ -268,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn a_write_goes_only_to_the_journals_own_tenant() -> R {
+    fn a_write_goes_only_to_the_tenant_of_the_token() -> R {
         let other = Uuid::from_u128(10);
         let token_of = |tenant: Uuid| {
             SecurityContext::builder()
@@ -278,39 +262,36 @@ mod tests {
                 .build()
                 .map_err(|e| format!("build security context: {e:?}"))
         };
-        for (case, configured, asserted, token, expected) in [
-            ("matching", TENANT.to_string(), TENANT, TENANT, Ok(TENANT)),
+        for (case, asserted, token, expected) in [
+            ("matching", TENANT, TENANT, Ok(TENANT)),
+            ("another matching tenant", other, other, Ok(other)),
             (
                 "another tenant asserted",
-                TENANT.to_string(),
                 other,
-                other,
-                Err(TenantRefusal::Mismatch),
+                TENANT,
+                Err(Refusal::TenantMismatch),
             ),
             (
                 "the token is of another tenant",
-                TENANT.to_string(),
                 TENANT,
                 other,
-                Err(TenantRefusal::Mismatch),
+                Err(Refusal::TenantMismatch),
             ),
             (
-                "unconfigured",
-                String::new(),
+                "the token has no tenant",
                 TENANT,
-                TENANT,
-                Err(TenantRefusal::Unconfigured),
+                Uuid::nil(),
+                Err(Refusal::TenantMismatch),
             ),
             (
-                "unreadable configuration",
-                "not-a-uuid".to_owned(),
-                TENANT,
-                TENANT,
-                Err(TenantRefusal::Unconfigured),
+                "neither names a tenant",
+                Uuid::nil(),
+                Uuid::nil(),
+                Err(Refusal::TenantMismatch),
             ),
         ] {
             assert_eq!(
-                provisioning_tenant(&configured, asserted, &token_of(token)?),
+                provisioning_tenant(asserted, &token_of(token)?),
                 expected,
                 "wrong answer for: {case}"
             );

@@ -53,7 +53,7 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     return re.compile(f"(?<!\\d){part(start)} \u2013 {part(last)}")
 
 
-def test_the_list_opens_a_profile_and_the_records_drawer(
+def test_the_list_opens_a_profile_and_the_records_dialog(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
 ) -> None:
@@ -82,9 +82,8 @@ def test_the_list_opens_a_profile_and_the_records_drawer(
 
     page.get_by_role("button", name="Delivery").click()
     page.get_by_role("button", name=re.compile(r"^Records behind ")).first.click()
-    expect(page.get_by_text("Search records")).to_be_visible()
-    expect(page.get_by_text(re.compile(r"No records|Ref"))).to_be_visible()
-    expect(page.get_by_role("button", name="Export")).to_have_count(0)
+    expect(page.get_by_role("dialog")).to_be_visible()
+    expect(page.get_by_text("Search records")).to_have_count(0)
 
 
 def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(

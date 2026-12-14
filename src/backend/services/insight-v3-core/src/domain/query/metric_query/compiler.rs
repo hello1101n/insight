@@ -12,7 +12,8 @@ use super::over::Over;
 use super::people::{People, PersonHandle};
 use super::{
     ColumnKind, CompiledQuery, FACT_ALIAS, FillTo, GroupKey, MetricQuery, MetricQueryError,
-    RECORD_COLUMN, RECORD_TIME_COLUMN, TWIN_COLUMN, UndatedQuery, carried_column,
+    PersonalRead, RECORD_COLUMN, RECORD_TIME_COLUMN, RecordKeys, RecordName, TWIN_COLUMN,
+    UndatedQuery, carried_column,
 };
 use crate::domain::access::PersonId;
 use crate::domain::kinds::dataset::declaration::{BUCKET_COLUMN, Declaration};
@@ -662,23 +663,8 @@ impl MetricQuery {
         if bound != Bound::Paged || self.groups_its_rows() {
             return (Vec::new(), false);
         }
-        if !over_a_dataset {
-            let mut hidden = Vec::with_capacity(carried.len() + 1);
-            for column in carried {
-                let name = carried_column(column);
-                let read = match qualifier {
-                    Some(alias) => format!("`{alias}`.`{column}`"),
-                    None => format!("`{column}`"),
-                };
-                parts.push(format!("toString({read}) AS `{name}`"));
-                hidden.push(name);
-            }
-            hidden.push(TWIN_COLUMN.to_owned());
 
-            return (hidden, true);
-        }
-
-        identified(over_a_dataset, qualifier, parts)
+        identified(over_a_dataset, qualifier, carried, parts)
     }
 
     fn add_filters(
@@ -847,13 +833,17 @@ impl MetricQuery {
 
     pub(crate) fn personal_records(
         &self,
-        settings: &PersonalSettings,
-        person: PersonId,
-        window: &Window,
+        read: &PersonalRead<'_>,
         people: &People,
         engine: TableEngine,
         over: Option<Over<'_>>,
     ) -> Result<CompiledQuery, MetricQueryError> {
+        let PersonalRead {
+            settings,
+            person,
+            window,
+            keys,
+        } = *read;
         let personal = self.personal(settings, over)?;
         let qualifier = Some(FACT_ALIAS);
         let window = window.clone().unbucketed();
@@ -875,6 +865,13 @@ impl MetricQuery {
         if let Some(clock) = time.as_deref() {
             parts.push(format!("{clock} AS `{RECORD_TIME_COLUMN}`"));
             column_types.insert(RECORD_TIME_COLUMN.to_owned(), FieldType::String);
+        }
+        if let Some(named) = self.record_name(keys) {
+            parts.push(format!(
+                "toString(`{FACT_ALIAS}`.`{}`) AS `{}`",
+                named.column, named.as_name
+            ));
+            column_types.insert(named.as_name.to_owned(), FieldType::String);
         }
 
         for (index, field) in self.record_fields() {
@@ -905,7 +902,7 @@ impl MetricQuery {
             column_types.insert(field.as_name.clone(), read_type);
         }
 
-        let (hidden, numbered) = identified(over.is_some(), qualifier, &mut parts);
+        let (hidden, numbered) = identified(over.is_some(), qualifier, &keys.carried, &mut parts);
 
         let mut where_parts = Vec::with_capacity(self.filters.len() + 4);
         add_window_predicates(&window, time.as_deref(), &mut where_parts, &mut binds)?;
@@ -950,6 +947,7 @@ impl MetricQuery {
     pub(crate) fn personal_record_kinds(
         &self,
         declaration: Option<&Declaration>,
+        keys: &RecordKeys,
     ) -> Vec<(String, ColumnKind)> {
         let clocked = match declaration {
             Some(declaration) => effective_clock(self, declaration).is_some(),
@@ -959,6 +957,9 @@ impl MetricQuery {
         let mut kinds = Vec::with_capacity(self.fields.len() + 1);
         if clocked {
             kinds.push((RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date));
+        }
+        if let Some(named) = self.record_name(keys) {
+            kinds.push((named.as_name.to_owned(), ColumnKind::Text));
         }
         for (_, field) in self.record_fields() {
             let output = super::Output { field, declaration };
@@ -1226,6 +1227,14 @@ impl MetricQuery {
             .map(|(_, field)| field.as_name.as_str())
     }
 
+    fn record_name(&self, keys: &RecordKeys) -> Option<RecordName> {
+        keys.named.filter(|named| {
+            self.fields
+                .iter()
+                .all(|field| field.as_name != named.as_name)
+        })
+    }
+
     fn record_fields(&self) -> impl Iterator<Item = (usize, &Field)> {
         self.fields
             .iter()
@@ -1386,10 +1395,23 @@ pub(crate) fn series_kept(grid: Grid, bound: Bound, limit: Option<u32>) -> Optio
 fn identified(
     over_a_dataset: bool,
     qualifier: Option<&str>,
+    carried: &[&str],
     parts: &mut Vec<String>,
 ) -> (Vec<String>, bool) {
     if !over_a_dataset {
-        return (vec![TWIN_COLUMN.to_owned()], true);
+        let mut hidden = Vec::with_capacity(carried.len() + 1);
+        for column in carried {
+            let name = carried_column(column);
+            let read = match qualifier {
+                Some(alias) => format!("`{alias}`.`{column}`"),
+                None => format!("`{column}`"),
+            };
+            parts.push(format!("toString({read}) AS `{name}`"));
+            hidden.push(name);
+        }
+        hidden.push(TWIN_COLUMN.to_owned());
+
+        return (hidden, true);
     }
 
     let id = match qualifier {

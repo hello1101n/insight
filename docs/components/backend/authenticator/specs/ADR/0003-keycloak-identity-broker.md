@@ -167,7 +167,9 @@ for multi-customer (cloud) installations (see realm selection below).
 - **IdP selection is the realm's login page; realm selection is host-based.** Within one
   customer, no Insight code chooses a provider: an unauthenticated request lands on the broker
   realm's login page, which offers exactly the options its YAML configures (password, social,
-  corporate SSO). Amended 2026-12-08 (#4455): no realm redirects to a default IdP. Across
+  corporate SSO). Amended 2026-12-08 (#4455): no realm redirects to a default IdP.
+  Amended 2026-12-10 (#4460): a tenant realm has no password form. With one IdP, it redirects
+  to that IdP. With more, its login page shows only the IdP buttons. Across
   customers -- the cloud case, where the issuer must be known while the user is still anonymous
   -- the customer's hostname selects the realm: the authenticator's `issuerUrl` becomes a
   host-keyed issuer map, with a single-entry map preserving today's behaviour for dedicated
