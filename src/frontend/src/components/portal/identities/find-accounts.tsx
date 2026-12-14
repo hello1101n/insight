@@ -96,7 +96,7 @@ export function FindAccounts({
   if (rows.length === 0) return null;
 
   return (
-    <section ref={area} className="flex min-h-0 flex-1 flex-col gap-2 max-md:min-h-96">
+    <section ref={area} className="flex flex-col gap-2">
       <SectionLabel>
         <h2>{t("identities.accounts.list")}</h2>
       </SectionLabel>
@@ -107,6 +107,7 @@ export function FindAccounts({
         label={t("identities.accounts.list")}
         rows={rows}
         opened={selected}
+        className="max-h-[75svh]"
         running={running}
         deciding={deciding}
         next={{

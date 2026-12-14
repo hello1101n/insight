@@ -83,12 +83,14 @@ export function FindPeople({
       <ItemGroup
         ref={rows}
         aria-label={t("identities.people.list")}
-        className="max-h-[30vh] gap-0 overflow-y-auto"
+        className="gap-0"
       >
         {shown.map((person) => (
           <Item
             key={person.person_id}
             size="xs"
+            // INVARIANT: the negative margin puts the face on the left edge of the section label.
+            className="-mx-2 w-auto"
             render={
               <button
                 type="button"
@@ -107,7 +109,7 @@ export function FindPeople({
           type="button"
           variant="ghost"
           size="sm"
-          className="self-start"
+          className="-ms-3 self-start"
           disabled={list.isFetchingNextPage}
           onClick={showMore}
         >

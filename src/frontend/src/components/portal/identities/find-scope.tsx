@@ -134,7 +134,7 @@ export function FindScope({
   const nothing = settled && !failed && people.length === 0 && accounts.length === 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       {nothing && debounced.trim() ? <NoMatches onClear={onClearSearch} /> : null}
       {nothing && !debounced.trim() ? (
         <p className="text-sm text-muted-foreground">{t("identities.find.none")}</p>
