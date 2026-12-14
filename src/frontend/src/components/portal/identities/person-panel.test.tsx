@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,11 +31,13 @@ vi.mock("@/components/portal/identities/admin-role-control", () => ({
 }));
 vi.mock("@/components/portal/identities/account-picker", () => ({
   AccountPicker: ({
+    ref,
     excludeKeys,
     disabled,
     placeholder,
     onPick,
   }: {
+    ref?: React.Ref<HTMLInputElement>;
     excludeKeys: string[];
     disabled: boolean;
     placeholder: string;
@@ -45,6 +47,7 @@ vi.mock("@/components/portal/identities/account-picker", () => ({
     return (
       <>
         <p>{placeholder}</p>
+        <input ref={ref} aria-label="Account search" />
         <button type="button" disabled={disabled} onClick={() => onPick(hooks.picked)}>
           Pick the zoom account
         </button>
@@ -250,6 +253,23 @@ describe("PersonPanel", () => {
     expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "assign", person: DAN });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the next account's actions", [GH, GL], [GL], () => screen.getByRole("button", { name: "Actions for gitlab · ann-gl" })],
+    ["the account search when no account is left", [GH], [], () => screen.getByRole("textbox", { name: "Account search" })],
+  ])("moves the focus to %s once an account goes to someone else", async (_case, before, after, target) => {
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: before };
+    const { rerender } = renderPanel();
+
+    await act("github · ann-gh", /assign to someone else/i);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pick Dan Ito" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: after };
+    rerender();
+
+    await waitFor(() => expect(target()).toHaveFocus());
   });
 
   it("asks before it takes an account from another person, and keeps owned accounts out of the search", async () => {

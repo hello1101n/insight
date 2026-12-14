@@ -18,11 +18,13 @@ import {
 import { cn } from "@/lib/utils";
 
 export function AccountPicker({
+  ref,
   onPick,
   excludeKeys = [],
   disabled = false,
   placeholder,
 }: {
+  ref?: React.Ref<HTMLInputElement>;
   onPick: (account: AccountMatch) => void;
   excludeKeys?: string[];
   disabled?: boolean;
@@ -57,6 +59,7 @@ export function AccountPicker({
           <Search />
         </InputGroupAddon>
         <InputGroupInput
+          ref={ref}
           type="search"
           className={cn(loading && "[&::-webkit-search-cancel-button]:hidden")}
           placeholder={placeholder}

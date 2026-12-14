@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/identity-client";
@@ -13,6 +13,7 @@ import {
   SectionLabel,
 } from "@/components/portal/identities/panel-parts";
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
+import { rowActionAt } from "@/components/portal/identities/row-action";
 import { PersonMarks } from "@/components/portal/person-cell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
@@ -98,10 +99,26 @@ export function PersonPanel({
   const owned = usePersonAccounts(person.person_id);
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [report, setReport] = useState<SequenceReport | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const accountList = useRef<HTMLElement>(null);
+  const addField = useRef<HTMLInputElement>(null);
+  const focusAfter = useRef<{ key: string; index: number } | null>(null);
 
   const name = personName(person) ?? t("identities.person.unnamed");
   const accounts = owned.data?.accounts ?? [];
   const close = () => setStep({ kind: "idle" });
+
+  useEffect(() => {
+    const after = focusAfter.current;
+    if (!after || !owned.data || accounts.some((each) => accountKey(each) === after.key)) return;
+    focusAfter.current = null;
+    const active = document.activeElement;
+    const root = panel.current;
+    // SAFETY: the focus moves only when it was lost, never away from a control the admin chose.
+    if (active && root && !active.contains(root) && !root.contains(active)) return;
+    const list = accountList.current;
+    (rowActionAt(list, after.index) ?? rowActionAt(list, after.index - 1) ?? addField.current)?.focus();
+  });
 
   const stillOwned = (account: AccountRef) =>
     owned.data === undefined || accounts.some((each) => accountKey(each) === accountKey(account));
@@ -121,6 +138,7 @@ export function PersonPanel({
     close();
     const report = await onDecide(chosen, decision);
     if (report) setReport(report);
+    if (report?.failure !== null) focusAfter.current = null;
   };
   const held = (account: PersonAccountEntry): DecidedAccount => ({
     ...account,
@@ -137,7 +155,7 @@ export function PersonPanel({
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={panel} className="flex flex-col gap-5">
       <header className="flex flex-wrap items-center gap-2">
         <PersonMarks person={person} />
         <CopyValueButton
@@ -150,7 +168,7 @@ export function PersonPanel({
 
       <DecisionReport report={report} />
 
-      <section className="flex flex-col gap-2">
+      <section ref={accountList} className="flex flex-col gap-2">
         <SectionLabel>{t("identities.person.accounts", { count: accounts.length })}</SectionLabel>
         {owned.isLoading ? (
           <CenteredSpinner className="min-h-16" />
@@ -177,6 +195,7 @@ export function PersonPanel({
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.person.add_account")}</SectionLabel>
         <AccountPicker
+          ref={addField}
           placeholder={t("identities.person.find_account")}
           excludeKeys={accounts.map(accountKey)}
           disabled={running}
@@ -221,7 +240,12 @@ export function PersonPanel({
           from={[step.from]}
           count={1}
           running={running}
-          onConfirm={() => void decide([step.account], step.decision)}
+          onConfirm={() => {
+            const leaving = accountKey(step.account);
+            const index = accounts.findIndex((each) => accountKey(each) === leaving);
+            if (!fromOther) focusAfter.current = { key: leaving, index };
+            void decide([step.account], step.decision);
+          }}
           onClose={close}
         />
       ) : null}

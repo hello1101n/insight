@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { PersonAccountEntry } from "@/api/identity-client";
 import type { MoveDecision } from "@/components/portal/identities/move-confirm";
 import { SeparateLabel } from "@/components/portal/identities/panel-parts";
+import { rowActionProps } from "@/components/portal/identities/row-action";
 import {
   Badge,
   Button,
@@ -37,9 +38,10 @@ export function PersonAccounts({
 
   return (
     <ul className="flex flex-col gap-2">
-      {accounts.map((account) => (
+      {accounts.map((account, index) => (
         <AccountLine
           key={accountKey(account)}
+          index={index}
           account={account}
           separable={detachOffered(personId, accounts.length)}
           running={running}
@@ -52,12 +54,14 @@ export function PersonAccounts({
 }
 
 function AccountLine({
+  index,
   account,
   separable,
   running,
   onDecide,
   onReassign,
 }: {
+  index: number;
   account: PersonAccountEntry;
   separable: boolean;
   running: boolean;
@@ -71,7 +75,7 @@ function AccountLine({
     .join(" · ");
 
   return (
-    <li className="flex items-center gap-2 rounded-md border p-2">
+    <li data-index={index} className="flex items-center gap-2 rounded-md border p-2">
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium select-text">{label}</span>
         {names ? (
@@ -91,6 +95,7 @@ function AccountLine({
               icon={<Ellipsis />}
               disabled={running}
               aria-label={t("identities.person.account_actions", { label })}
+              {...rowActionProps(accountKey(account))}
             />
           }
         />
