@@ -211,7 +211,7 @@ smoke tests skip with a reason naming the missing fixtures.
   },
   "capabilities": {
     "idp": "keycloak", "ingestion": false,
-    "custom_catalogue": false,
+    "v3_core": false, "custom_catalogue": false,
     "files_sharing": false,
     "portal_dashboards": false, "portal_metrics": false,
     "portal_widgets": false, "portal_datasets": false
@@ -219,6 +219,11 @@ smoke tests skip with a reason naming the missing fixtures.
   "seed_revision": "", "data_window": "", "anchor_date": "", "seeded": []
 }
 ```
+
+`v3_core` states that the stand runs insight-v3-core. Tests of the v3 API carry
+`requires_v3_core`, and the gateway coverage reads the same capability. The
+catalogue capabilities below require `v3_core`, and the reader refuses a
+manifest that breaks this rule.
 
 Any `portal_*` definition capability implies `custom_catalogue` and promises an
 existing definition readable by the test's persona. The seed writes the custom

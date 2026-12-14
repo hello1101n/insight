@@ -71,8 +71,7 @@ CAPABILITY_MARKERS: dict[str, str] = {
     "requires_service_principal": "service_principals",
     "requires_connector_schedules": "connector_schedules",
     "requires_custom_catalogue": "custom_catalogue",
-    # INVARIANT: the seeder sets custom_catalogue exactly when the stand runs insight-v3-core.
-    "requires_v3_core": "custom_catalogue",
+    "requires_v3_core": "v3_core",
     "requires_files_sharing": "files_sharing",
     "requires_portal_dashboards": "portal_dashboards",
     "requires_portal_metrics": "portal_metrics",
