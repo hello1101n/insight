@@ -114,7 +114,7 @@ export function FindAccounts({
           loading: list.isFetchingNextPage,
           load: () => void list.fetchNextPage(),
         }}
-        onPick={(key, person) => setPicks((current) => new Map(current).set(key, person))}
+        onPick={(row, person) => setPicks((current) => new Map(current).set(row.key, person))}
         onDecide={(row, decision) => void decideRow(row, decision)}
         onOpen={(row) => onOpen(row.key)}
       />

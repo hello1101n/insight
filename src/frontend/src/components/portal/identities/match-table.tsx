@@ -55,8 +55,8 @@ const ACTION_LABEL = {
 type MoveAction = Extract<RowAction, { kind: "move" }>;
 
 interface Ticks {
-  checked: ReadonlySet<string>;
-  onCheck: (keys: readonly string[], on: boolean) => void;
+  isChecked: (row: MatchRow) => boolean;
+  onCheck: (rows: readonly MatchRow[], on: boolean) => void;
 }
 
 interface NextPage {
@@ -68,7 +68,7 @@ interface NextPage {
 interface RowHandlers {
   running: boolean;
   deciding: string | null;
-  onPick: (key: string, person: PersonSummary) => void;
+  onPick: (row: MatchRow, person: PersonSummary) => void;
   onDecide: (row: MatchRow, decision: Decision) => void;
   onOpen: (row: MatchRow) => void;
 }
@@ -108,8 +108,7 @@ export function MatchTable({
     next.load();
   });
 
-  const keys = rows.map((row) => row.key);
-  const ticked = ticks ? keys.filter((key) => ticks.checked.has(key)).length : 0;
+  const ticked = ticks ? rows.filter(ticks.isChecked).length : 0;
   const accountCell = `${CELL.account} ${ticks ? ACCOUNT_BASIS.ticked : ACCOUNT_BASIS.plain}`;
 
   return (
@@ -126,9 +125,9 @@ export function MatchTable({
           {ticks ? (
             <TableHead className={CELL.check}>
               <Checkbox
-                checked={ticked > 0 && ticked === keys.length}
-                indeterminate={ticked > 0 && ticked < keys.length}
-                onCheckedChange={(on) => ticks.onCheck(keys, on)}
+                checked={ticked > 0 && ticked === rows.length}
+                indeterminate={ticked > 0 && ticked < rows.length}
+                onCheckedChange={(on) => ticks.onCheck(rows, on)}
                 aria-label={t("identities.table.select_all")}
               />
             </TableHead>
@@ -161,8 +160,8 @@ export function MatchTable({
               {ticks ? (
                 <TableCell className={CELL.check}>
                   <Checkbox
-                    checked={ticks.checked.has(row.key)}
-                    onCheckedChange={(on) => ticks.onCheck([row.key], on)}
+                    checked={ticks.isChecked(row)}
+                    onCheckedChange={(on) => ticks.onCheck([row], on)}
                     aria-label={t("identities.review.select_row", { label: row.label })}
                   />
                 </TableCell>
@@ -229,7 +228,7 @@ function MatchCells({
           row={row}
           open={picking}
           onOpenChange={setPicking}
-          onPick={(person) => onPick(key, person)}
+          onPick={(person) => onPick(row, person)}
         />
       </TableCell>
       <TableCell className={CELL.action}>

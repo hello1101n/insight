@@ -25,7 +25,7 @@ import {
   EmptyTitle,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { matchRow } from "@/lib/identities/match-rows";
+import { accountSetKey, matchRow, type MatchRow } from "@/lib/identities/match-rows";
 import type { ReviewRow } from "@/lib/identities/review-rows";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
@@ -39,6 +39,7 @@ interface ScopeProps {
   queue: ReviewQueue;
   rows: readonly ReviewRow[];
   shown: readonly ReviewRow[];
+  sources: readonly string[];
   view: string;
   searchRef: React.RefObject<HTMLInputElement | null>;
 }
@@ -61,10 +62,16 @@ function LoadFailed({ queue }: { queue: ReviewQueue }) {
 
 export function ReviewScope(props: ScopeProps) {
   const [picks, setPicks] = useState<Picks>(new Map());
-  const { queue, rows, shown } = props;
+  const { queue, rows, shown, sources } = props;
   const drawer = useRowDrawer(rows, shown, queue.data !== undefined);
-  if (queue.data && [...picks.keys()].some((key) => !rows.some((row) => row.key === key))) {
-    setPicks(new Map([...picks].filter(([key]) => rows.some((row) => row.key === key))));
+  const live = new Set(rows.map(accountSetKey));
+  const sourcesKey = sources.join(",");
+  const [pickedSources, setPickedSources] = useState(sourcesKey);
+  if (pickedSources !== sourcesKey) {
+    setPickedSources(sourcesKey);
+    setPicks(new Map());
+  } else if (queue.data && [...picks.keys()].some((key) => !live.has(key))) {
+    setPicks(new Map([...picks].filter(([key]) => live.has(key))));
   }
 
   if (queue.data) {
@@ -74,7 +81,9 @@ export function ReviewScope(props: ScopeProps) {
         data={queue.data}
         drawer={drawer}
         picks={picks}
-        onPick={(key, person) => setPicks((current) => new Map(current).set(key, person))}
+        onPick={(row, person) =>
+          setPicks((current) => new Map(current).set(accountSetKey(row), person))
+        }
       />
     );
   }
@@ -102,7 +111,7 @@ function Workspace({
   data: AttentionResponse;
   drawer: RowDrawer;
   picks: Picks;
-  onPick: (key: string, person: PersonSummary) => void;
+  onPick: (row: MatchRow, person: PersonSummary) => void;
 }) {
   const { t } = useTranslation();
   const decision = useDecide();
@@ -117,10 +126,11 @@ function Workspace({
     setChecked(new Set());
   }
 
-  const matchRows = shown.map((row) => matchRow(row, picks.get(row.key), t));
-  const checkedRows = matchRows.filter((row) => checked.has(row.key));
+  const matchRows = shown.map((row) => matchRow(row, picks.get(accountSetKey(row)), t));
+  const isChecked = (row: MatchRow) => checked.has(accountSetKey(row));
+  const checkedRows = matchRows.filter(isChecked);
   if (checkedRows.length < checked.size) {
-    setChecked(new Set(checkedRows.map((row) => row.key)));
+    setChecked(new Set(checkedRows.map(accountSetKey)));
   }
 
   // INVARIANT: reads the DOM, not `shown`, because the drawer asks for it while it unmounts, before this render's effects.
@@ -166,11 +176,11 @@ function Workspace({
     if (report?.failure !== null) focusAfter.current = null;
     return report;
   };
-  const check = (keys: readonly string[], on: boolean) => {
+  const check = (rows: readonly MatchRow[], on: boolean) => {
     if (focusAfter.current?.kind === "first") focusAfter.current = null;
     setChecked((current) => {
       const next = new Set(current);
-      for (const key of keys) {
+      for (const key of rows.map(accountSetKey)) {
         if (on) next.add(key);
         else next.delete(key);
       }
@@ -209,7 +219,7 @@ function Workspace({
         <MatchTable
           label={t("identities.table.label")}
           rows={matchRows}
-          ticks={{ checked, onCheck: check }}
+          ticks={{ isChecked, onCheck: check }}
           selected={opened?.key}
           running={decision.running}
           deciding={deciding}

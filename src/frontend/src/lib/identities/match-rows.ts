@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
-import { accountKey } from "@/lib/identities/account-key";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
@@ -34,6 +34,10 @@ export interface MatchRow {
   placeholder: string;
   action: RowAction | null;
   offers: RowOffers;
+}
+
+export function accountSetKey(row: { key: string; accounts: readonly AccountRef[] }): string {
+  return JSON.stringify([row.key, ...row.accounts.map(accountKey).toSorted()]);
 }
 
 export function samePerson(left: PersonSummary, right: PersonSummary): boolean {

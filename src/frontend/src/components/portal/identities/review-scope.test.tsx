@@ -48,6 +48,8 @@ import { portalRouter } from "@/test/portal-router";
 
 import { Workbench } from "./workbench";
 
+const BO_GL = { ...BO, account_id: "bo-gl", source: "gitlab" };
+
 const rowOf = (label: string) => {
   const box = screen.getByRole("checkbox", { name: `Select ${label}` });
   const row = box.closest("tr");
@@ -115,6 +117,25 @@ describe("the review table", () => {
       "CCCarol ChenEngineerHas this email",
       "DIDan ItoHas this email",
     ]);
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    ["an account with the same email joins the row", () => publish([ANN_GH, ANN_GL, BO, BO_GL, CY, BOT])],
+    ["the sources filter changes", () => portalRouter.set({ src: "github" })],
+  ])("drops the person picked for a row when %s", async (_case, change) => {
+    render(<Workbench />);
+    for (const label of ["ann@example.com", "bo@example.com"]) {
+      await userEvent.click(picker(label));
+      await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+      await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
+    }
+    expect(picker("bo@example.com")).toHaveTextContent("Eve Park");
+
+    act(change);
+
+    expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
+    await userEvent.click(action("bo@example.com"));
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
@@ -317,6 +338,16 @@ describe("ticked rows", () => {
     act(() => publish([ANN_GH, ANN_GL, BO, CY, BOT]));
 
     expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select bo@example.com" })).not.toBeChecked();
+  });
+
+  it("drops the tick of a row when an account with the same email joins it", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+
+    act(() => publish([ANN_GH, ANN_GL, BO, BO_GL, CY, BOT]));
+
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Select bo@example.com" })).not.toBeChecked();
   });
 });

@@ -120,6 +120,7 @@ export function Workbench({ scope }: { scope?: string }) {
           queue={queue}
           rows={rows}
           shown={shown}
+          sources={sources}
           view={`${query}\n${sources.join(",")}\n${kind}`}
           searchRef={searchField}
         />
