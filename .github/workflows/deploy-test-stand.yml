@@ -582,21 +582,14 @@ jobs:
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
 
-      - name: Mask and export the SQL API token
+      - name: Set the SQL API capability for the suite
         if: steps.stages.outputs.run_smoke == 'true' || steps.stages.outputs.run_suite == 'true'
         run: |
           set -euo pipefail
-          secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
-          token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
-            --ignore-not-found -o jsonpath='{.data.token}' | base64 --decode)"
-          if [[ -n "$token" ]]; then
-            if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
-              echo '::error::The SQL API token must be a single line.'
-              exit 1
-            fi
-            printf '::add-mask::%s\n' "${token//%/%25}"
-            printf 'INSIGHT_SQL_API_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
-          fi
+          sql_api="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
+            -o json 2> >(python3 "$REDACT" >&2) | jq '.data.SQL_API_ENABLED == "true"')"
+          jq --argjson sql_api "$sql_api" '.capabilities.sql_api = $sql_api' \
+            "$RUNNER_TEMP/stand-manifest.json" > "$RUNNER_TEMP/stand-suite-manifest.json"
 
       - name: 'Stage 4/5 — smoke the stand through its public URL'
         id: smoke
@@ -608,15 +601,14 @@ jobs:
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
           # tests/lib/insight_stand/manifest.py falls back to this when no
           # --stand-manifest flag is given.
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
         run: |
           set -euo pipefail
           # Explicit: the library default is relative to its own location.
           export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
           mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR"
           .github/workflows/scripts/stand-suite-in-image.sh \
-            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json \
-            2>&1 | python3 "$REDACT"
+            tests/stand -m stand_smoke --stand-manifest /stand/manifest.json
 
       # Every API contract and every browser journey, against the stand this run
       # just deployed and seeded — the smoke gate above says a persona can sign
@@ -636,7 +628,7 @@ jobs:
         env:
           INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
         run: |
           set -euo pipefail
           export INSIGHT_STAND_ARTIFACT_DIR="$RUNNER_TEMP/stand-artifacts"
@@ -647,8 +639,7 @@ jobs:
             tests/stand -ra -m 'not requires_service_principal' --stand-manifest /stand/manifest.json \
             --browser chromium \
             --tracing=retain-on-failure \
-            --screenshot=only-on-failure \
-            2>&1 | python3 "$REDACT"
+            --screenshot=only-on-failure
 
       - name: Require public API endpoint coverage
         if: inputs.candidate_artifact != '' && steps.suite.outcome == 'success'

@@ -7,12 +7,30 @@ set -euo pipefail
 : "${INSIGHT_STAND_PERSONA_PASSWORD:?is required}"
 : "${INSIGHT_STAND_MANIFEST:?is required}"
 : "${INSIGHT_STAND_ARTIFACT_DIR:?is required}"
+: "${VALUES_FILE:?is required}"
+: "${STAND_NAMESPACE:?is required}"
+: "${REDACT:?is required}"
 if [[ ! -f "$INSIGHT_STAND_MANIFEST" ]]; then
   echo '::error::stand manifest was not found; check INSIGHT_STAND_MANIFEST' >&2
   exit 1
 fi
 
 mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR" "$GITHUB_WORKSPACE/test-results"
+
+secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
+secret_key="$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES_FILE")"
+token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
+  --ignore-not-found -o json 2> >(python3 "$REDACT" >&2) \
+  | jq -r --arg key "$secret_key" '.data[$key] // empty' | base64 --decode)"
+unset INSIGHT_SQL_API_TOKEN
+if [[ -n "$token" ]]; then
+  if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
+    echo '::error::The SQL API token must be a single line.' >&2
+    exit 1
+  fi
+  printf '::add-mask::%s\n' "${token//%/%25}"
+  export INSIGHT_SQL_API_TOKEN="$token"
+fi
 
 run_args=(
   --pull never
@@ -43,10 +61,10 @@ if [[ -f "$GITHUB_WORKSPACE/$realm" ]]; then
   run_args+=(-v "$GITHUB_WORKSPACE/$realm:/workspace/$realm:ro")
 fi
 
-exec docker run "${run_args[@]}" "$UI_TESTS_IMAGE" sh -ceu '
+docker run "${run_args[@]}" "$UI_TESTS_IMAGE" sh -ceu '
   python -m pip install --user --no-cache-dir "uv==0.12.0"
   export PATH="$HOME/.local/bin:$PATH"
   uv sync --project /workspace/tests --frozen --no-dev --no-install-project
   export PYTHONPATH="/workspace/tests/lib${PYTHONPATH:+:$PYTHONPATH}"
   uv run --project /workspace/tests --no-sync pytest "$@"
-' sh "$@"
+' sh "$@" 2>&1 | python3 "$REDACT"

@@ -2370,6 +2370,15 @@ test_stand_test_in_image() {
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
+  local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
+  if [[ -z "$sql_api_token" ]]; then
+    sql_api_token="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SQL_API_TOKEN[[:space:]]*=//p' "$TEST_STAND_ENV_FILE" | tail -1)"
+    sql_api_token="$(trim "$sql_api_token")"
+    case "$sql_api_token" in
+      \"*\"|\'*\') sql_api_token="${sql_api_token:1:${#sql_api_token}-2}" ;;
+    esac
+  fi
+  [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the
@@ -2396,6 +2405,7 @@ test_stand_test_in_image() {
   done
 
   echo "=== running the suite in ${image} (namespace: ${TEST_STAND_GATEWAY_CONTAINER}) ==="
+  INSIGHT_SQL_API_TOKEN="$sql_api_token" \
   docker run "${run_args[@]}" "$image" sh -ceu '
     python -m pip install --user --no-cache-dir "uv==0.12.0"
     export PATH="$HOME/.local/bin:$PATH"

@@ -69,6 +69,7 @@ jobs:
     timeout-minutes: 190
     env:
       STAND_NAMESPACE: insight
+      STAND_RELEASE: insight
       VALUES_FILE: deploy/gitops/environments/test-stand/values.yaml
       INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
       # This repo is public. Cluster and pytest output goes through $REDACT on
@@ -225,20 +226,13 @@ jobs:
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
 
-      - name: Mask and export the SQL API token
+      - name: Set the SQL API capability for the suite
         run: |
           set -euo pipefail
-          secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
-          token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
-            --ignore-not-found -o jsonpath='{.data.token}' | base64 --decode)"
-          if [[ -n "$token" ]]; then
-            if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
-              echo '::error::The SQL API token must be a single line.'
-              exit 1
-            fi
-            printf '::add-mask::%s\n' "${token//%/%25}"
-            printf 'INSIGHT_SQL_API_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
-          fi
+          sql_api="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
+            -o json 2> >(python3 "$REDACT" >&2) | jq '.data.SQL_API_ENABLED == "true"')"
+          jq --argjson sql_api "$sql_api" '.capabilities.sql_api = $sql_api' \
+            "$RUNNER_TEMP/stand-manifest.json" > "$RUNNER_TEMP/stand-suite-manifest.json"
 
       # Inputs reach the shell through the environment and are quoted into
       # array elements, never spliced into the command line — a `-k` expression
@@ -249,7 +243,7 @@ jobs:
         env:
           INSIGHT_STAND_BASE_URL: ${{ vars.TEST_STAND_BASE_URL }}
           INSIGHT_STAND_PERSONA_PASSWORD: ${{ secrets.TEST_STAND_PERSONA_PASSWORD }}
-          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-manifest.json
+          INSIGHT_STAND_MANIFEST: ${{ runner.temp }}/stand-suite-manifest.json
           LANE: ${{ inputs.lane }}
           K_EXPRESSION: ${{ inputs.k_expression }}
         run: |
@@ -276,8 +270,7 @@ jobs:
             echo "selection: -k ${K_EXPRESSION}"
           fi
           .github/workflows/scripts/stand-suite-in-image.sh \
-            tests/stand -ra --stand-manifest /stand/manifest.json "${args[@]}" \
-            2>&1 | python3 "$REDACT"
+            tests/stand -ra --stand-manifest /stand/manifest.json "${args[@]}"
 
       # BETWEEN capture and upload, and always. A Playwright trace replays a
       # real signed-in session; the script fails closed, deleting anything it
