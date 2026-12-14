@@ -120,8 +120,8 @@ export function PersonPanel({
     focusAfter.current = null;
     const active = document.activeElement;
     const root = panel.current;
-    // SAFETY: the focus moves only when it was lost, never away from a control the admin chose.
-    if (active && root && !active.contains(root) && !root.contains(active)) return;
+    // SAFETY: the focus moves only when it was lost to the page or the drawer, never away from a control the admin chose.
+    if (active && root && !active.contains(root)) return;
     const list = accountList.current;
     (rowActionAt(list, after.index) ?? rowActionAt(list, after.index - 1) ?? addField.current)?.focus();
   });
@@ -144,7 +144,7 @@ export function PersonPanel({
     close();
     const report = await onDecide(chosen, decision);
     if (report) setReport(report);
-    if (report?.failure !== null) focusAfter.current = null;
+    if (report?.failure !== null || report.outcome.applied === 0) focusAfter.current = null;
   };
   const held = (account: PersonAccountEntry): DecidedAccount => ({
     ...account,

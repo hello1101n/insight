@@ -306,6 +306,24 @@ describe("PersonPanel", () => {
     await waitFor(() => expect(target()).toHaveFocus());
   });
 
+  it.each([
+    ["on a control the admin moved to", CLEAN, () => screen.getByRole("button", { name: "Copy person ID" }).focus(), () => screen.getByRole("button", { name: "Copy person ID" })],
+    ["where it is when the decision applied nothing", { ...CLEAN, outcome: { ...CLEAN.outcome, applied: 0 } }, () => {}, () => document.body],
+  ])("leaves the focus %s when the account leaves later", async (_case, report, moveFocus, target) => {
+    const { rerender } = renderPanel({ onDecide: vi.fn().mockResolvedValue(report) });
+
+    await act("github · ann-gh", /assign to someone else/i);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pick Dan Ito" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    (document.activeElement as HTMLElement | null)?.blur();
+    moveFocus();
+    hooks.accounts.data = { person_id: ANN.person_id, accounts: [GL] };
+    rerender();
+
+    expect(target()).toHaveFocus();
+  });
+
   it("asks before it takes an account from another person, and keeps owned accounts out of the search", async () => {
     const { onDecide } = renderPanel();
     expect(hooks.excludeKeys).toEqual(["github:s1:ann-gh", "gitlab:s1:ann-gl"]);
