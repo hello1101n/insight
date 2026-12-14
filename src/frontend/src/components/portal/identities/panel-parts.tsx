@@ -17,10 +17,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
-import { type DecidedAccount, detachOffered } from "@/lib/identities/decision";
+import type { DecidedAccount } from "@/lib/identities/decision";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
-import { usePersonAccounts } from "@/queries/identity-resolution";
+import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -51,9 +51,8 @@ export function SeparateMenu({
   onSeparate: () => void;
 }) {
   const { t } = useTranslation();
-  const holder = account?.bound_to ?? null;
-  const owned = usePersonAccounts(account ? holder : null);
-  if (!account || !detachOffered(holder, owned.data?.accounts.length)) return null;
+  const offered = useSeparateOffered(account);
+  if (!offered) return null;
 
   return (
     <DropdownMenu>
