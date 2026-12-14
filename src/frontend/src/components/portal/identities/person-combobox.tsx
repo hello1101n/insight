@@ -77,7 +77,8 @@ function Placeholder({ text, short }: { text: string; short?: string }) {
   );
 }
 
-function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: boolean; asked: boolean }) {
+function pickerEmptyKey(state: { stale: boolean; failed: boolean; noMatches: boolean; loading: boolean; asked: boolean }) {
+  if (state.stale) return "identities.picker.loading_more";
   if (state.failed) return "identities.picker.failed";
   if (state.noMatches) return "identities.picker.no_matches";
   if (state.loading) return "identities.picker.loading_more";
@@ -154,6 +155,8 @@ export function PersonCombobox({
     asked,
     shown: found.length,
   });
+  // INVARIANT: every option answers the typed text, so no highlight and no Enter can pick from an older search.
+  const offered = answersPreviousTerm ? [] : groups;
   const scroller = useRef<HTMLDivElement>(null);
   const marker = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
@@ -161,8 +164,7 @@ export function PersonCombobox({
     fetchNextPage: () => void list.fetchNextPage(),
     root: scroller,
   });
-  const highlighted = useRef(false);
-  const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading, asked });
+  const emptyKey = pickerEmptyKey({ stale: answersPreviousTerm, failed: asked && list.isError, noMatches, loading, asked });
   const hint = shown.inline && emptyKey === "identities.picker.hint" ? shown.hint : undefined;
   const empty = hint ?? (emptyKey ? t(emptyKey) : null);
 
@@ -174,18 +176,18 @@ export function PersonCombobox({
       maxLength={MAX_SEARCH_CHARS}
       className="max-md:text-base"
       onKeyDown={(event) => {
-        // WORKAROUND: Base UI closes the popup on an Enter with no option highlighted, and the closing drops the search.
-        if (event.key === "Enter" && !highlighted.current) event.preventBaseUIHandler();
+        // WORKAROUND: Base UI closes the popup on an Enter with no option, and the closing drops the search.
+        if (event.key === "Enter" && offered.length === 0) event.preventBaseUIHandler();
       }}
     />
   );
   const options = (
     <>
       {/* WORKAROUND: the kit pads the empty part even while it hides its text, which leaves a gap above a full list. */}
-      {groups.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
+      {offered.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the list. */}
       <ComboboxList ref={scroller}>
-        {groups.map((group, index) => {
+        {offered.map((group, index) => {
           const label = GROUP_LABEL[group.value];
           return (
             <ComboboxGroup key={group.value} items={group.items}>
@@ -193,12 +195,7 @@ export function PersonCombobox({
               {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
               {group.items.map((person) => (
                 // WORKAROUND: the kit recolours a highlighted option but not its muted detail line, which then fails contrast.
-                <ComboboxItem
-                  key={person.person_id}
-                  value={person}
-                  disabled={answersPreviousTerm}
-                  className="[&[data-highlighted]_p]:text-inherit"
-                >
+                <ComboboxItem key={person.person_id} value={person} className="[&[data-highlighted]_p]:text-inherit">
                   <PersonFace person={person} />
                 </ComboboxItem>
               ))}
@@ -216,16 +213,12 @@ export function PersonCombobox({
 
   return (
     <Combobox<PersonSummary>
-      // INVARIANT: options of the previous term stay in view but offer nothing, so no highlight and no Enter can pick one.
-      items={answersPreviousTerm ? [] : groups}
+      items={offered}
       value={shown.inline ? null : shown.value}
       filter={null}
       itemToStringLabel={(person) => personName(person) ?? t("identities.person.unnamed")}
       isItemEqualToValue={samePerson}
       autoHighlight={HIGHLIGHT_FIRST}
-      onItemHighlighted={(person) => {
-        highlighted.current = person !== undefined;
-      }}
       onValueChange={(person) => {
         if (person) onPick(person);
       }}

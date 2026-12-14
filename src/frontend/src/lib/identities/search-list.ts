@@ -24,7 +24,7 @@ export function searchListState(
 ): SearchListState {
   const loading = list.isFetching && !list.isFetchingNextPage;
   const answersPreviousTerm = query !== debounced || (asked && list.isPlaceholderData);
-  const unreadPage = asked && list.hasNextPage;
+  const unreadPage = asked && list.hasNextPage && !answersPreviousTerm;
 
   return {
     loading,

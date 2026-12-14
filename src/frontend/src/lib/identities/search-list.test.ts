@@ -125,6 +125,12 @@ describe("searchListState", () => {
       false,
     ],
     ["the last page leaves none to read", SETTLED, true, false],
+    [
+      "placeholder rows of the previous term leave no page of this term to read",
+      { ...SETTLED, hasNextPage: true, isPlaceholderData: true },
+      true,
+      false,
+    ],
   ])("%s", (_case, list, asked, expected) => {
     expect(
       searchListState(list, { ...ANSWERED, asked }).unreadPage,
