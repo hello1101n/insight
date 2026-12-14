@@ -34,7 +34,9 @@ import { type RowDrawer, useRowDrawer } from "@/lib/identities/use-row-drawer";
 
 type Picks = ReadonlyMap<string, PersonSummary>;
 
-type FocusAfter = { kind: "row"; key: string; index: number } | { kind: "first"; view: string };
+type FocusAfter = ({ kind: "row"; key: string; index: number } | { kind: "first"; view: string }) & {
+  from: Element | null;
+};
 
 export interface ClearFilter {
   label: string;
@@ -160,10 +162,10 @@ function Workspace({
     if (after?.kind !== "row" || rowActionOf(tableArea.current, after.key)) return true;
     return replacementAt(after.index) ?? true;
   };
-  // SAFETY: a row action decides on Enter, so focus never leaves a control the admin moved to, such as the search.
-  const focusIsFree = () => {
+  // SAFETY: a row action decides on Enter, so the focus moves only when it was lost or stayed where the decision started.
+  const focusIsFree = (from: Element | null) => {
     const active = document.activeElement;
-    return active === null || active === document.body || Boolean(tableArea.current?.contains(active));
+    return active === null || active === document.body || active === from;
   };
   useEffect(() => {
     const after = focusAfter.current;
@@ -172,18 +174,19 @@ function Workspace({
       const sameView = after.view === view;
       if (sameView && (decision.running || checkedRows.length > 0)) return;
       focusAfter.current = null;
-      if (sameView && focusIsFree()) (firstRowAction(tableArea.current) ?? searchRef.current)?.focus();
+      if (sameView && focusIsFree(after.from)) (firstRowAction(tableArea.current) ?? searchRef.current)?.focus();
       return;
     }
     // INVARIANT: the queue drops a decided row in a later render than the one where its decision stops running.
     if (shown.some((row) => row.key === after.key)) return;
     focusAfter.current = null;
-    if (focusIsFree()) replacementAt(after.index)?.focus();
+    if (focusIsFree(after.from)) replacementAt(after.index)?.focus();
   });
 
   const decideRow = async (key: string, accounts: readonly DecidedAccount[], choice: Decision) => {
     if (decision.running) return null;
-    focusAfter.current = { kind: "row", key, index: shown.findIndex((row) => row.key === key) };
+    const index = shown.findIndex((row) => row.key === key);
+    focusAfter.current = { kind: "row", key, index, from: document.activeElement };
     setDeciding(key);
     const decided = shown.find((row) => row.key === key);
     const report = await decision.decide(accounts, choice);
@@ -195,7 +198,7 @@ function Workspace({
   const decideMany: DecideAccounts = async (accounts, choice) => {
     if (decision.running) return null;
     const ticksStay = accounts.length < checkedRows.flatMap((row) => row.accounts).length;
-    focusAfter.current = ticksStay ? null : { kind: "first", view };
+    focusAfter.current = ticksStay ? null : { kind: "first", view, from: document.activeElement };
     const report = await decision.decide(accounts, choice);
     if (report?.failure !== null) focusAfter.current = null;
     return report;

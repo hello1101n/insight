@@ -336,6 +336,34 @@ describe("the review table", () => {
     expect(workbench.bind).toHaveBeenCalledOnce();
   });
 
+  it.each<[string, () => Promise<void>, () => HTMLElement]>([
+    [
+      "in the search typed while the decision runs, when the search hides the row",
+      () => userEvent.type(screen.getByRole("searchbox"), "ann"),
+      () => screen.getByRole("searchbox"),
+    ],
+    [
+      "on the row action the admin moved to while the decision runs",
+      async () => action("bo@example.com").focus(),
+      () => action("bo@example.com"),
+    ],
+  ])("leaves the focus %s", async (_case, move, target) => {
+    let land: () => void = () => {};
+    const applied = { source: CY.source, source_id: CY.source_id, account_id: CY.account_id, outcome: "applied" };
+    workbench.bind.mockReset().mockImplementation(
+      () => new Promise((resolve) => (land = () => resolve({ applied: 1, already_decided: 0, items: [applied] }))),
+    );
+    render(<Workbench />);
+
+    await userEvent.click(action("cy@example.com"));
+    await move();
+    await act(async () => land());
+    act(() => publish([ANN_GH, ANN_GL, BO, BOT]));
+
+    await waitFor(() => expect(workbench.bind).toHaveBeenCalledOnce());
+    expect(target()).toHaveFocus();
+  });
+
   it("leaves the focus alone after a decision that failed", async () => {
     workbench.bind.mockReset().mockRejectedValue(new Error("down"));
     render(<Workbench />);
