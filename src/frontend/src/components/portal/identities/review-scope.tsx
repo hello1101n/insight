@@ -208,18 +208,12 @@ function Workspace({
   };
 
   const { rates, truncated, items_truncated: itemsTruncated } = data;
-  const accounts = rows.reduce((sum, row) => sum + row.accounts.length, 0);
-  const toReview = t("identities.summary.review", {
-    count: accounts,
-    shown: `${accounts}${queue.capped ? "+" : ""}`,
-  });
-  // INVARIANT: the rates cover every source, so a Sources filter labels them instead of mixing them with its own count.
+  // INVARIANT: the rates cover every source, so a Sources filter labels them as such.
   const summary =
     sources.length > 0
-      ? `${toReview} · ${t("identities.summary.all_sources", { bound: rates.bound, observed: rates.observed, count: rates.excluded })}`
+      ? t("identities.summary.all_sources", { bound: rates.bound, observed: rates.observed, count: rates.excluded })
       : [
           t("identities.summary.bound", { bound: rates.bound, observed: rates.observed }),
-          toReview,
           t("identities.summary.excluded", { count: rates.excluded }),
         ].join(" · ");
 

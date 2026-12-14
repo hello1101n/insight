@@ -52,12 +52,11 @@ describe("Workbench", () => {
     expect(screen.getByRole("tab", { name: "To review 4" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("says how many accounts have a person, wait for review, or are not a person", () => {
+  it("says how many accounts have a person or are not a person, and leaves the review count to the tab", () => {
     render(<Workbench />);
 
-    expect(
-      screen.getByText("55 of 60 accounts have a person · 5 accounts to review · 4 not a person"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("55 of 60 accounts have a person · 4 not a person")).toBeInTheDocument();
+    expect(screen.queryByText(/accounts to review/)).not.toBeInTheDocument();
   });
 
   it("labels the counts that cover every source while a sources filter is on", () => {
@@ -65,9 +64,7 @@ describe("Workbench", () => {
     render(<Workbench />);
 
     expect(
-      screen.getByText(
-        "4 accounts to review · All sources: 55 of 60 accounts have a person, 4 not a person",
-      ),
+      screen.getByText("All sources: 55 of 60 accounts have a person, 4 not a person"),
     ).toBeInTheDocument();
   });
 
@@ -76,7 +73,6 @@ describe("Workbench", () => {
     render(<Workbench />);
 
     expect(screen.getByRole("tab", { name: "To review 2+" })).toBeInTheDocument();
-    expect(screen.getByText(/· 2\+ accounts to review ·/)).toBeInTheDocument();
   });
 
   it("offers two scopes: the review table and find", () => {
