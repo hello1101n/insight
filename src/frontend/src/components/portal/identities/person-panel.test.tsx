@@ -152,8 +152,8 @@ describe("PersonPanel", () => {
 
     const lines = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(lines.map((line) => line.textContent)).toEqual([
-      "github · ann-ghann@example.comautomatic",
-      "gitlab · ann-glann@example.comset by an admin",
+      "github · ann-ghann@example.comassigned by Insight",
+      "gitlab · ann-glann@example.comassigned by an admin",
     ]);
     expect(screen.getByText("Accounts · 2")).toBeInTheDocument();
   });

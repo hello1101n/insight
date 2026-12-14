@@ -106,8 +106,8 @@ describe("AccountPanel", () => {
   });
 
   it.each([
-    ["the person an admin set", account({ person: BOB, bound_by_operator: true }), "Bob Park", "set by an admin"],
-    ["the person set automatically", account({ person: BOB }), "Bob Park", "automatic"],
+    ["the person an admin set", account({ person: BOB, bound_by_operator: true }), "Bob Park", "assigned by an admin"],
+    ["the person set automatically", account({ person: BOB }), "Bob Park", "assigned by Insight"],
     ["no person", account(), "No person has this account.", null],
     ["not a person", account({ excluded: true }), "This account is marked as not a person.", null],
   ])("says who has the account now: %s", (_case, subject, holder, mark) => {

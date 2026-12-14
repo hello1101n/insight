@@ -85,7 +85,7 @@ describe("PersonPicker", () => {
     await userEvent.type(screen.getByRole("searchbox"), "bob");
 
     const result = screen.getByRole("button", { name: /bob park/i });
-    expect(result).toHaveTextContent(/created automatically/i);
+    expect(result).toHaveTextContent(/unconfirmed/i);
     expect(result.querySelectorAll("[tabindex], button, a, input")).toHaveLength(0);
   });
 

@@ -487,7 +487,7 @@
       "unnamed_people_one": "an unnamed person",
       "unnamed_people_other": "{{count}} unnamed people",
       "copy_id": "Copy the person id",
-      "provisional": "created automatically",
+      "provisional": "unconfirmed",
       "provisional_hint": "Insight created this person from an account. Nobody confirmed the person yet.",
       "admin_badge": "Admin",
       "admin_grant": "Make admin",
@@ -554,7 +554,7 @@
       "landed_other": "{{count}} accounts changed before the stop."
     },
     "picker": {
-      "placeholder": "Search people by name, email, handle or person id…",
+      "placeholder": "Search people by name or email…",
       "no_matches": "No people found",
       "failed": "Search failed. Try again.",
       "loading_more": "Loading…"
@@ -755,8 +755,8 @@
     },
     "account": {
       "holder": "Assigned to",
-      "by_admin": "set by an admin",
-      "automatic": "automatic",
+      "by_admin": "assigned by an admin",
+      "automatic": "assigned by Insight",
       "excluded": "This account is marked as not a person.",
       "nobody": "No person has this account.",
       "has_email": "Has this email",

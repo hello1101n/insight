@@ -65,7 +65,7 @@ describe("PersonCell", () => {
       <PersonCell person={person({ display_name: "New Joiner", provisional: true })} />,
     );
 
-    const badge = screen.getByText(/^created automatically$/i);
+    const badge = screen.getByText(/^unconfirmed$/i);
     expect(badge).toBeInTheDocument();
     expect(badge).toHaveAttribute("tabindex", "0");
 
