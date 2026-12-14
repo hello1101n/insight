@@ -159,7 +159,8 @@ export function PersonCombobox({
   const offered = answersPreviousTerm ? [] : groups;
   const scroller = useRef<HTMLDivElement>(null);
   const [shownListHeight, setShownListHeight] = useState<number>();
-  const holdsListHeight = answersPreviousTerm && shownListHeight !== undefined;
+  const waiting = answersPreviousTerm || (asked && loading && found.length === 0);
+  const holdsListHeight = waiting && shownListHeight !== undefined;
   const marker = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
     isFetchingNextPage: list.isFetchingNextPage,
@@ -228,7 +229,7 @@ export function PersonCombobox({
       }}
       onInputValueChange={(text) => {
         // INVARIANT: the list is measured before the new text renders, while it still shows the results the admin sees.
-        if (!answersPreviousTerm) setShownListHeight(offered.length > 0 ? scroller.current?.offsetHeight : undefined);
+        if (!waiting) setShownListHeight(offered.length > 0 ? scroller.current?.offsetHeight : undefined);
         setTyped(text);
       }}
       inline={shown.inline}

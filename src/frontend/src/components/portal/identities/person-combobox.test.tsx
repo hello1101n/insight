@@ -333,6 +333,29 @@ describe.each(Object.entries(MODES))("the %s person picker", (_mode, { start, st
     expect(screen.getAllByRole("option")).toHaveLength(2);
   });
 
+  it("keeps the list area as tall as the suggestions while the first search loads, even as the admin types on", async () => {
+    giveTheListAHeight();
+    await start();
+    const holdsTheSuggestionsHeight = () => {
+      expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+      expect(screen.getByRole("status")).toHaveStyle({ minHeight: `${LIST_HEIGHT_PX}px` });
+      expect(screen.queryByRole("listbox")).toBeNull();
+    };
+
+    await user().keyboard("c");
+    holdsTheSuggestionsHeight();
+    letTheDebounceEnd();
+    holdsTheSuggestionsHeight();
+    await user().keyboard("a");
+    holdsTheSuggestionsHeight();
+    letTheDebounceEnd();
+    holdsTheSuggestionsHeight();
+
+    answer("ca");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
   it("gives the list area its natural height while a search loads after no results", async () => {
     giveTheListAHeight();
     await start();
