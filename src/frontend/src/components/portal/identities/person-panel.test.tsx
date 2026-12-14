@@ -162,12 +162,14 @@ describe("PersonPanel", () => {
     {
       item: /^not a person$/i,
       title: "Mark ann@example.com as not a person?",
+      result: "ann@example.com stays out of the metrics of every person.",
       button: "Mark as not a person",
       decision: { kind: "not_a_person" } as const,
     },
     {
       item: /make a separate person/i,
       title: "Make ann@example.com a separate person?",
+      result: "Insight creates a new person for ann@example.com.",
       button: "Make a separate person",
       decision: { kind: "separate" } as const,
     },
@@ -175,8 +177,8 @@ describe("PersonPanel", () => {
     const { onDecide } = renderPanel();
 
     await act("github · ann-gh", c.item);
-    const confirm = screen.getByRole("dialog", { name: c.title });
-    expect(confirm).toHaveTextContent("This account belongs to Ann Lee now.");
+    const confirm = screen.getByRole("alertdialog", { name: c.title });
+    expect(confirm).toHaveTextContent(`${c.result} This account belongs to Ann Lee now.`);
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(within(confirm).getByRole("button", { name: c.button }));
@@ -200,7 +202,7 @@ describe("PersonPanel", () => {
     await act("github · ann-gh", /assign to someone else/i);
     const pick = screen.getByRole("dialog", { name: "Assign ann@example.com to someone else" });
     await userEvent.click(within(pick).getByRole("button", { name: "Pick Dan Ito" }));
-    const confirm = screen.getByRole("dialog", { name: "Assign ann@example.com to Dan Ito?" });
+    const confirm = screen.getByRole("alertdialog", { name: "Assign ann@example.com to Dan Ito?" });
     expect(confirm).toHaveTextContent("This account belongs to Ann Lee now.");
     expect(onDecide).not.toHaveBeenCalled();
 
@@ -208,6 +210,7 @@ describe("PersonPanel", () => {
 
     expect(onDecide).toHaveBeenCalledWith([held(GH)], { kind: "assign", person: DAN });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("asks before it takes an account from another person, and keeps owned accounts out of the search", async () => {
@@ -215,7 +218,7 @@ describe("PersonPanel", () => {
     expect(hooks.excludeKeys).toEqual(["github:s1:ann-gh", "gitlab:s1:ann-gl"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
-    const confirm = screen.getByRole("dialog", { name: "Assign annlee to Ann Lee?" });
+    const confirm = screen.getByRole("alertdialog", { name: "Assign annlee to Ann Lee?" });
     expect(confirm).toHaveTextContent("This account belongs to Bob Park now.");
     expect(onDecide).not.toHaveBeenCalled();
 
@@ -231,9 +234,9 @@ describe("PersonPanel", () => {
     const { onDecide } = renderPanel();
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
   });
 
@@ -243,7 +246,7 @@ describe("PersonPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, person: null, bound_to: null }], {
       kind: "assign",
       person: ANN,

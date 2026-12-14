@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import { SectionLabel } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Button, Checkbox, Label, RadioGroup, RadioGroupItem } from "@gears-frontx/ui-kit";
@@ -58,14 +58,13 @@ export function MergeDialog({
   };
 
   return (
-    <ConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
+    <DecisionConfirm
+      onClose={onClose}
       title={t("identities.merge.title")}
       description={t("identities.merge.description")}
       confirmLabel={t("identities.merge.confirm")}
       destructive
-      isPending={sequence.running}
+      running={sequence.running}
       confirmDisabled={taking.length === 0 || !moving.ready || moving.accounts.length === 0}
       error={sequence.failure}
       onConfirm={() => void confirm()}
@@ -107,7 +106,7 @@ export function MergeDialog({
           name={keptName}
         />
       </div>
-    </ConfirmDialog>
+    </DecisionConfirm>
   );
 }
 

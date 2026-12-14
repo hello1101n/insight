@@ -103,7 +103,7 @@ describe("SelectionBar", () => {
     renderBar({ rows: rows(picks), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
-    const confirm = screen.getByRole("dialog");
+    const confirm = screen.getByRole("alertdialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
     expect(within(confirm).getByText(`${EACH_ROW}.`)).toBeInTheDocument();
     expect(within(confirm).getByRole("row", { name: "ann@example.com Carol Chen" })).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe("SelectionBar", () => {
       [accountKey(ANN[1]!), CAROL],
       [accountKey(BOT), DAN],
     ]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("confirms only the selected rows that have a person and says the others stay", async () => {
@@ -126,11 +126,11 @@ describe("SelectionBar", () => {
     renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 1 of 2" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
-    expect(screen.getByRole("dialog")).toHaveTextContent(
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
       "1 selected row has no person. It stays to review.",
     );
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
 
     const [accounts, decision] = onDecide.mock.calls[0] as [AttentionItem[], Decision];
     expect(accounts).toEqual([BOT]);
@@ -144,14 +144,14 @@ describe("SelectionBar", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Assign 3 accounts to a person");
     await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
 
-    const confirm = screen.getByRole("dialog");
+    const confirm = screen.getByRole("alertdialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to Carol Chen?");
     expect(within(confirm).getByText("Each selected account moves to this person.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Assign" }));
 
     expect(onDecide).toHaveBeenCalledWith(ITEMS, { kind: "assign", person: CAROL });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("names the people who lose accounts when each row goes to the person it shows", async () => {
@@ -164,7 +164,7 @@ describe("SelectionBar", () => {
     renderBar({ rows: rows(picks, held), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
-    const confirm = within(screen.getByRole("dialog"));
+    const confirm = within(screen.getByRole("alertdialog"));
     expect(confirm.getByText(`${EACH_ROW}. 3 accounts belong to Dan Ito and Eve Park now.`)).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Confirm" }));
@@ -185,7 +185,7 @@ describe("SelectionBar", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
     await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
-    const confirm = within(screen.getByRole("dialog"));
+    const confirm = within(screen.getByRole("alertdialog"));
     expect(confirm.getByText("Each selected account moves to this person. 2 accounts belong to Dan Ito now.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
@@ -197,7 +197,7 @@ describe("SelectionBar", () => {
     const { onDecide } = renderBar();
 
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
-    const confirm = screen.getByRole("dialog");
+    const confirm = screen.getByRole("alertdialog");
     expect(confirm).toHaveTextContent("Mark 3 accounts as not a person?");
     await userEvent.click(within(confirm).getByRole("button", { name: "Mark as not a person" }));
 
@@ -210,7 +210,7 @@ describe("SelectionBar", () => {
     renderBar({ rows: rows(new Map(), held), onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
-    const confirm = within(screen.getByRole("dialog", { name: "Mark 3 accounts as not a person?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Mark 3 accounts as not a person?" }));
     expect(
       confirm.getByText(
         "These accounts stay out of the metrics of every person. 3 accounts belong to Dan Ito and Eve Park now.",
@@ -232,7 +232,7 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
     await userEvent.click(screen.getByRole("button", { name: "Mark as not a person" }));
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("The account is locked.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("The account is locked.");
   });
 
   it("clears the selection", async () => {

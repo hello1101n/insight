@@ -84,7 +84,7 @@ describe("the admin role control", () => {
     open();
 
     await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
-    const confirm = within(screen.getByRole("dialog", { name: "Remove the admin role from Ann Lee?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Remove the admin role from Ann Lee?" }));
     expect(hooks.revokeAdmin.mutate).not.toHaveBeenCalled();
     await userEvent.click(confirm.getByRole("button", { name: "Remove admin" }));
 
@@ -97,9 +97,9 @@ describe("the admin role control", () => {
     open();
 
     await userEvent.click(screen.getByRole("button", { name: "Remove admin" }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(hooks.revokeAdmin.mutate).not.toHaveBeenCalled();
   });
 

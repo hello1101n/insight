@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
 import {
@@ -70,19 +70,18 @@ export function SelectionBar({
     decision: Decision;
     children?: React.ReactNode;
   }) => (
-    <ConfirmDialog
-      open
-      onOpenChange={(open) => !open && close()}
+    <DecisionConfirm
+      onClose={close}
       title={props.title}
       description={props.description}
       confirmLabel={props.confirmLabel}
       destructive={props.destructive}
-      isPending={running}
+      running={running}
       error={failure}
       onConfirm={() => void decide(props.accounts, props.decision)}
     >
       {props.children}
-    </ConfirmDialog>
+    </DecisionConfirm>
   );
 
   return (

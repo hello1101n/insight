@@ -130,7 +130,7 @@ describe("MergeDialog", () => {
   it("says a merge cannot be undone", () => {
     render(<MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />);
 
-    expect(screen.getByRole("dialog")).toHaveTextContent(/cannot undo a merge/i);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(/cannot undo a merge/i);
   });
 
   it("shows how many accounts move, and names them", () => {
@@ -139,7 +139,7 @@ describe("MergeDialog", () => {
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
 
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(within(dialog).getByText("2 accounts move to Bob Park:")).toBeInTheDocument();
     expect(within(dialog).getByText(/github · a1@example\.com/)).toBeInTheDocument();
     expect(within(dialog).getByText(/gitlab · a2@example\.com/)).toBeInTheDocument();

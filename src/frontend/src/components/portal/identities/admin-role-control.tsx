@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import { Badge, Button } from "@gears-frontx/ui-kit";
 import { apiErrorReason } from "@/lib/query-console/api-error";
 import { useIsAdmin } from "@/queries/identity-me";
@@ -88,14 +88,13 @@ export function AdminRoleControl({ personId, name }: { personId: string; name: s
         </span>
       ) : null}
       {confirming ? (
-        <ConfirmDialog
-          open
-          onOpenChange={setConfirming}
+        <DecisionConfirm
+          onClose={() => setConfirming(false)}
           title={t("identities.person.admin_revoke_title", { name })}
           description={t("identities.person.admin_revoke_description", { name })}
           confirmLabel={t("identities.person.admin_revoke")}
           destructive
-          isPending={revoke.isPending}
+          running={revoke.isPending}
           onConfirm={() => {
             if (!held.personRoleId) return;
             revoke.mutate(held.personRoleId, { onSettled: () => setConfirming(false) });

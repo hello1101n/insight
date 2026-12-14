@@ -467,7 +467,7 @@ describe("FindScope", () => {
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
 
     await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
-    const confirm = within(screen.getByRole("dialog", { name: "Assign ann@example.com to Far Away?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Far Away?" }));
     expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
     expect(store.decide).not.toHaveBeenCalled();
 
@@ -484,12 +484,12 @@ describe("FindScope", () => {
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
     await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("This account belongs to Bob Park now.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("This account belongs to Bob Park now.");
 
     store.accounts = listing([{ items: [{ ...ANN_GH, person: NEAR }, BOT, CY] }]);
     view.rerender();
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(store.decide).not.toHaveBeenCalled();
   });
 
@@ -500,7 +500,7 @@ describe("FindScope", () => {
 
     await userEvent.click(rowOf("dee@example.com").getByRole("button", { name: "Assign dee@example.com" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(store.decide).toHaveBeenCalledWith(
       [expect.objectContaining({ account_id: "dee", bound_to: null })],
       { kind: "assign", person: ANN },
@@ -533,8 +533,8 @@ describe("FindScope", () => {
 
       await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
-      const confirm = within(screen.getByRole("dialog", { name: title }));
-      expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+      const confirm = within(screen.getByRole("alertdialog", { name: title }));
+      expect(confirm.getByText(/This account belongs to Bob Park now\.$/)).toBeInTheDocument();
       expect(store.decide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));

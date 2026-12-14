@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import type { Decision } from "@/lib/identities/decision";
 import { personName, personNames } from "@/lib/identities/person-display";
 
@@ -14,6 +14,7 @@ function wording(decision: MoveDecision, label: string, t: TFunction) {
       const name = personName(decision.person) ?? t("identities.person.unnamed");
       return {
         title: t("identities.person.move_title", { label, name }),
+        consequence: null,
         confirmLabel: t("identities.person.move_confirm"),
         destructive: false,
       };
@@ -21,12 +22,14 @@ function wording(decision: MoveDecision, label: string, t: TFunction) {
     case "not_a_person":
       return {
         title: t("identities.person.not_a_person_title", { label }),
+        consequence: t("identities.person.not_a_person_description", { label }),
         confirmLabel: t("identities.person.not_a_person_confirm"),
         destructive: true,
       };
     case "separate":
       return {
         title: t("identities.person.separate_title", { label }),
+        consequence: t("identities.person.separate_description", { label }),
         confirmLabel: t("identities.person.separate_confirm"),
         destructive: false,
       };
@@ -52,14 +55,15 @@ export function MoveConfirm({
 }) {
   const { t } = useTranslation();
   const holders = personNames(from, t);
+  const { consequence, ...words } = wording(decision, label, t);
+  const moved = t("identities.person.move_description", { count, name: holders });
 
   return (
-    <ConfirmDialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      {...wording(decision, label, t)}
-      description={t("identities.person.move_description", { count, name: holders })}
-      isPending={running}
+    <DecisionConfirm
+      onClose={onClose}
+      {...words}
+      description={consequence ? `${consequence} ${moved}` : moved}
+      running={running}
       onConfirm={onConfirm}
     />
   );

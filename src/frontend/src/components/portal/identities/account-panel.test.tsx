@@ -145,7 +145,7 @@ describe("AccountPanel", () => {
       "CCCarol ChenHas this emailAssign",
     ]);
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Assign" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Assign" }));
     expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: DAN });
   });
 
@@ -154,13 +154,13 @@ describe("AccountPanel", () => {
     const onDecide = renderPanel(subject);
 
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
-    const confirm = within(screen.getByRole("dialog", { name: "Assign ann@example.com to Carol Chen?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Carol Chen?" }));
     expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
     expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: CAROL });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -173,12 +173,12 @@ describe("AccountPanel", () => {
     const view = render(panel(subject));
 
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
-    expect(screen.getByRole("dialog", { name: "Assign ann@example.com to Carol Chen?" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Assign ann@example.com to Carol Chen?" })).toBeInTheDocument();
 
     view.rerender(panel(changed));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     view.rerender(panel(subject));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onDecide).not.toHaveBeenCalled();
   });
 
@@ -191,27 +191,27 @@ describe("AccountPanel", () => {
 
     await press();
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
   });
 
   it.each([
-    ["Not a person", notAPerson, "Mark ann@example.com as not a person?", "Mark as not a person", { kind: "not_a_person" }],
-    ["Make a separate person", separate, "Make ann@example.com a separate person?", "Make a separate person", { kind: "separate" }],
+    ["Not a person", notAPerson, "Mark ann@example.com as not a person?", "ann@example.com stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", separate, "Make ann@example.com a separate person?", "Insight creates a new person for ann@example.com.", "Make a separate person", { kind: "separate" }],
   ] as const)(
-    "asks before %s takes the account from its person, naming that person",
-    async (_case, press, title, confirmLabel, decision) => {
+    "asks before %s takes the account from its person, naming that person and the result",
+    async (_case, press, title, result, confirmLabel, decision) => {
       const subject = account({ person: BOB });
       const onDecide = renderPanel(subject);
 
       await press();
-      const confirm = within(screen.getByRole("dialog", { name: title }));
-      expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+      const confirm = within(screen.getByRole("alertdialog", { name: title }));
+      expect(confirm.getByText(`${result} This account belongs to Bob Park now.`)).toBeInTheDocument();
       expect(onDecide).not.toHaveBeenCalled();
 
       await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
       expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     },
   );
 

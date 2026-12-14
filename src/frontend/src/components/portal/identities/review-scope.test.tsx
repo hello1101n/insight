@@ -193,7 +193,7 @@ describe("the review table", () => {
     await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
 
     await userEvent.click(action("cy@example.com"));
-    const confirm = within(screen.getByRole("dialog", { name: "Assign cy@example.com to Eve Park?" }));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Assign cy@example.com to Eve Park?" }));
     expect(confirm.getByText("This account belongs to Dan Ito now.")).toBeInTheDocument();
     expect(workbench.bind).not.toHaveBeenCalled();
 
@@ -285,8 +285,10 @@ describe("the review table", () => {
 
     await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: "More actions for cy@example.com" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
-    const confirm = within(screen.getByRole("dialog", { name: "Mark cy@example.com as not a person?" }));
-    expect(confirm.getByText("This account belongs to Dan Ito now.")).toBeInTheDocument();
+    const confirm = within(screen.getByRole("alertdialog", { name: "Mark cy@example.com as not a person?" }));
+    expect(
+      confirm.getByText("cy@example.com stays out of the metrics of every person. This account belongs to Dan Ito now."),
+    ).toBeInTheDocument();
     expect(workbench.exclude).not.toHaveBeenCalled();
 
     await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
@@ -338,7 +340,7 @@ describe("ticked rows", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2 of 4" }));
-    const confirm = screen.getByRole("dialog");
+    const confirm = screen.getByRole("alertdialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
@@ -359,7 +361,7 @@ describe("ticked rows", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
     const bar = within(screen.getByRole("region", { name: "4 selected" }));
     await userEvent.click(bar.getByRole("button", { name: "Not a person" }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark as not a person" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Mark as not a person" }));
 
     expect(workbench.exclude).toHaveBeenCalledTimes(5);
     await waitFor(() => expect(screen.getByText("Nothing to review")).toBeInTheDocument());
@@ -374,7 +376,7 @@ describe("ticked rows", () => {
 
     const bar = within(screen.getByRole("region", { name: "2 selected" }));
     await userEvent.click(bar.getByRole("button", { name: "Not a person" }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark as not a person" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Mark as not a person" }));
 
     await waitFor(() => expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument());
     await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
