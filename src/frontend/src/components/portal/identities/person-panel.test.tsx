@@ -179,14 +179,19 @@ describe("PersonPanel", () => {
     expect(await navigator.clipboard.readText()).toBe(ANN.person_id);
   });
 
-  it("puts the role control below the accounts, so the header leads with no role change", () => {
+  it("puts the accounts first, the role next, Merge under Other decisions, and Copy person ID last", () => {
     renderPanel();
 
-    const role = screen.getByText(`admin control ${ANN.person_id}`);
-    const accounts = screen.getByRole("list");
-    const copy = screen.getByRole("button", { name: "Copy person ID" });
-    expect(accounts.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(copy.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const order = [
+      screen.getByRole("list"),
+      screen.getByText(`admin control ${ANN.person_id}`),
+      screen.getByText("Other decisions"),
+      screen.getByRole("button", { name: "Merge with another person" }),
+      screen.getByRole("button", { name: "Copy person ID" }),
+    ];
+    for (const [before, after] of order.slice(1).map((each, index) => [order[index]!, each] as const)) {
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   it("lists each account and marks only the ones an admin assigned", () => {

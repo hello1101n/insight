@@ -156,14 +156,8 @@ export function PersonPanel({
 
   return (
     <div ref={panel} className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-wrap items-center gap-2 empty:hidden">
         <PersonMarks person={person} />
-        <CopyValueButton
-          value={person.person_id}
-          label={t("identities.person.copy_id")}
-          copiedLabel={t("common.copied")}
-          errorMessage={t("common.copy_failed")}
-        />
       </header>
 
       <DecisionReport report={report} />
@@ -205,7 +199,8 @@ export function PersonPanel({
 
       <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
 
-      <div>
+      <section className="flex flex-col items-start gap-2">
+        <SectionLabel>{t("identities.review.other_decisions")}</SectionLabel>
         <Button
           type="button"
           variant="outline"
@@ -215,6 +210,15 @@ export function PersonPanel({
         >
           {t("identities.person.merge")}
         </Button>
+      </section>
+
+      <div>
+        <CopyValueButton
+          value={person.person_id}
+          label={t("identities.person.copy_id")}
+          copiedLabel={t("common.copied")}
+          errorMessage={t("common.copy_failed")}
+        />
       </div>
 
       {step.kind === "reassign" ? (
