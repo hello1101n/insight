@@ -49,10 +49,10 @@ const CELL = {
   person:
     "flex min-w-0 items-center [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-56 @min-[41.5rem]:flex-none @4xl:w-72",
   action:
-    "flex w-28 shrink-0 items-center justify-end px-2 [grid-area:action] @max-[41.5rem]:w-auto @max-[41.5rem]:pt-0",
+    "flex w-24 shrink-0 items-center justify-end px-2 [grid-area:action] @max-[41.5rem]:w-auto @max-[41.5rem]:pt-0",
   // INVARIANT: the person cell with its action inside is as wide as the person and action cells together.
   personWithAction:
-    "flex min-w-0 items-center gap-2 [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-84 @min-[41.5rem]:flex-none @min-[41.5rem]:pe-2 @4xl:w-100",
+    "flex min-w-0 items-center gap-2 [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-80 @min-[41.5rem]:flex-none @min-[41.5rem]:pe-2 @4xl:w-96",
   more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-[41.5rem]:border-b-0",
 } as const;
 
@@ -192,7 +192,7 @@ export function MatchTable({
         // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
         density="compact"
         containerRef={setViewport}
-        containerClassName={`@container min-h-0 overflow-auto rounded-md border max-md:overflow-visible ${footer ? "rounded-b-none" : ""} ${className}`}
+        containerClassName={`@container min-h-0 overflow-auto rounded-lg border max-md:overflow-visible ${footer ? "rounded-b-none" : ""} ${className}`}
         className="grid min-w-full"
       >
         <MatchHeader
@@ -242,7 +242,7 @@ export function MatchTable({
       {footer ? (
         <div
           ref={setFooterBox}
-          className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5 max-md:sticky max-md:bottom-0 max-md:z-10"
+          className="shrink-0 rounded-b-lg border border-t-0 bg-background px-4 py-1.5 max-md:sticky max-md:bottom-0 max-md:z-10"
         >
           {footer}
         </div>
@@ -292,7 +292,7 @@ export function MatchTableLoading({ label, ticks = false }: { label: string; tic
         label={label}
         aria-hidden
         density="compact"
-        containerClassName="@container min-h-0 overflow-hidden rounded-md border"
+        containerClassName="@container min-h-0 overflow-hidden rounded-lg border"
         className="grid min-w-full"
       >
         <MatchHeader check={ticks ? <Checkbox disabled aria-label={t("identities.table.select_all")} /> : null} />

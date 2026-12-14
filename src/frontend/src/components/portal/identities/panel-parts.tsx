@@ -15,14 +15,13 @@ import {
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount } from "@/lib/identities/decision";
 import { singlePress } from "@/lib/identities/single-press";
+import { TEXT_EYEBROW } from "@/lib/type-scale";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-      {children}
-    </div>
+    <div className={TEXT_EYEBROW}>{children}</div>
   );
 }
 
