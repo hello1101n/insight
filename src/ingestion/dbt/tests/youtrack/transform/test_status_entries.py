@@ -155,25 +155,37 @@ def test_the_initial_status_entry_carries_the_initial_assignee_whatever_the_fiel
     ], f"should give the initial status entry the initial assignee: {rows!r}"
 
 
-def test_an_entry_into_a_status_the_dictionary_lacks_takes_the_name_from_history(case: Warehouse) -> None:
+def test_a_status_only_the_history_shows_gets_one_name_and_an_undefined_category(case: Warehouse) -> None:
+    renamed = {**MERGED, "name": "Ready"}
     bind_roles(case, "field-state")
     status_values(case, "field-state", values=(OPEN, PROGRESS))
     case.issue(FIRST_USER, "SingleUserIssueCustomField", extra_fields=[state_field("field-state", MERGED)])
     user(case, "user-1", "user@example.com", "Example User")
     case.event("assign", None, FIRST_USER, at=CREATED_MS)
     state_change(case, "to-progress", OPEN, PROGRESS, day=0)
-    state_change(case, "to-merged", PROGRESS, MERGED, day=1)
+    state_change(case, "to-ready", PROGRESS, renamed, day=1)
+    state_change(case, "back-to-progress", renamed, PROGRESS, day=2)
+    state_change(case, "to-merged", PROGRESS, MERGED, day=3)
 
     build_entries(case)
 
-    rows = list(
+    statuses = list(
         case.rows("""
-            SELECT status_id, status_name, event_kind
+            SELECT status_id, status_name, status_category
+            FROM silver.class_task_statuses FINAL
+            ORDER BY status_id""")
+    )
+    assert {"status_id": "state-merged", "status_name": "Merged", "status_category": "undefined"} in statuses, (
+        f"should list a status only the history shows, with its latest name: {statuses!r}"
+    )
+    entries = list(
+        case.rows("""
+            SELECT status_id, status_name, status_category
             FROM insight.task_status_entries
+            WHERE status_id = 'state-merged'
             ORDER BY event_order""")
     )
-    assert rows == [
-        {"status_id": "state-open", "status_name": "Open", "event_kind": "synthetic_initial"},
-        {"status_id": "state-progress", "status_name": "In Progress", "event_kind": "changelog"},
-        {"status_id": "state-merged", "status_name": "Merged", "event_kind": "changelog"},
-    ], f"should name a status the dictionary lacks from the history event: {rows!r}"
+    assert entries == [
+        {"status_id": "state-merged", "status_name": "Merged", "status_category": "undefined"},
+        {"status_id": "state-merged", "status_name": "Merged", "status_category": "undefined"},
+    ], f"should give each entry into that status one name and a category: {entries!r}"
