@@ -10,7 +10,7 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
 use super::error::ConnectorHealthError;
-use super::{ADMIN_ONLY, AppState, require_admin};
+use super::{ADMIN_ONLY, AppState, hosts_caller_tenant, require_admin};
 use crate::domain::connector_health::{
     ConnectorHealthResponse, ConnectorName, HISTORY_WINDOW, LedgerFacts, SourceId,
     SyncHistoryResponse, read_health, read_syncs,
@@ -37,13 +37,15 @@ pub async fn get_connector_health(
     };
 
     let mut response = ConnectorHealthResponse::from_facts(facts, Utc::now());
-    if let Err(error) = crate::domain::connector_health::schedules::enrich(
-        &state.db,
-        &state.cluster,
-        &tenant,
-        &mut response,
-    )
-    .await
+    let hosted = hosts_caller_tenant(&state, &ctx);
+    if hosted
+        && let Err(error) = crate::domain::connector_health::schedules::enrich(
+            &state.db,
+            &state.cluster,
+            &tenant,
+            &mut response,
+        )
+        .await
     {
         tracing::error!(error = %error, "connector health schedule read failed");
         response.schedule_read_error =
@@ -55,7 +57,7 @@ pub async fn get_connector_health(
     }
 
     if state.cluster.client.is_some() {
-        response.sync_actions_available = true;
+        response.sync_actions_available = hosted;
         enrich_history(&state.db, &state.cluster.namespace, &tenant, &mut response).await;
     }
     if let Some(error) = ledger_error {

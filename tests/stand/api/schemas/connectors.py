@@ -337,7 +337,7 @@ class ConnectorHealth(BaseModel):
     latest_run: Run | None = None
     schedule: AppliedSchedule | None = None
     schedule_request: HealthScheduleRequest | None = None
-    source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent with `tenant_id`.")
+    source_id: str | None = Field(None, description="The installation's own id within that tenant. Absent when the ledger row has no source id.")
     tenant_id: str = Field(..., description="The caller's tenant. The summary holds only the rows of this tenant.")
 
 

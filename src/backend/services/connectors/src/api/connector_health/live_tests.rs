@@ -22,6 +22,7 @@ type R = Result<(), Box<dyn std::error::Error>>;
 const TENANT: Uuid = Uuid::from_u128(0x0004_438a);
 const OTHER_TENANT: Uuid = Uuid::from_u128(0x0004_438b);
 const SOURCE: &str = "main";
+const STORED_REVISION: u64 = 7;
 
 const LEDGER_MIGRATION: &str = include_str!(
     "../../../../../../ingestion/scripts/migrations/20260827000000_connector-sync-history.sql"
@@ -138,6 +139,24 @@ async fn seed_runs(db: &DatabaseConnection, stand: &str, connector: &str) -> R {
     Ok(())
 }
 
+async fn seed_schedule_request(db: &DatabaseConnection, connector: &str) -> R {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::MySql,
+        "INSERT INTO connector_schedules \
+         (connector, source_id, crons, revision, updated_by, updated_at) VALUES (?,?,?,?,?,?)",
+        vec![
+            connector.into(),
+            SOURCE.into(),
+            json!(["0 6 * * *"]).into(),
+            STORED_REVISION.into(),
+            Uuid::from_u128(1).into(),
+            chrono::Utc::now().into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
 fn run_of(tenant: Uuid, connector: &str) -> String {
     let marker = if tenant == TENANT { "a" } else { "b" };
     format!("{connector}-run-{marker}")
@@ -168,11 +187,13 @@ async fn harness(live: &Live, ctx: SecurityContext) -> Result<Harness, Box<dyn s
         let _ = axum::serve(listener, identity_app).await;
     });
     let cluster = Stub::start(Scenario::Missing, "example-tracker", SOURCE).await?;
+    let mut hosting = cluster.cluster.clone();
+    hosting.tenant_id = TENANT.to_string();
     let state = Arc::new(AppState {
         db: live.db.clone(),
         ch: live.ch(),
         identity,
-        cluster: cluster.cluster.clone(),
+        cluster: hosting,
         schedule_slots: tokio::sync::Semaphore::new(4),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
     });
@@ -281,5 +302,50 @@ async fn an_admin_sees_the_ledger_and_runs_of_their_own_tenant_only() -> R {
         "a tenant in the query string should not open another tenant's runs"
     );
     assert_eq!(foreign["tenant_id"], own.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_CLICKHOUSE_URL and INTEGRATION_TESTS_MARIADB_URL"]
+async fn only_the_hosted_tenant_gets_sync_actions_and_saved_schedule_requests() -> R {
+    let Some(live) = live_or_skip().await? else {
+        return Ok(());
+    };
+    let ch = live.ch();
+    let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
+    apply_ledger_migration(&ch).await?;
+    let connector = crate::test_support::connector_name();
+    seed_ledger(&ch, &connector).await?;
+    seed_schedule_request(&live.db, &connector).await?;
+
+    for (tenant, sync_actions, saved_revision) in [
+        (TENANT, true, json!(STORED_REVISION)),
+        (OTHER_TENANT, false, Value::Null),
+    ] {
+        let h = harness(&live, caller(tenant)?).await?;
+        let health = get(&h, "/v1/connector-health").await?;
+        let row = health["connectors"]
+            .as_array()
+            .ok_or("connectors must be an array")?
+            .iter()
+            .find(|row| row["connector"] == connector.as_str())
+            .ok_or("the summary must hold the caller's instance")?;
+        assert_eq!(
+            row["schedule_request"]["revision"], saved_revision,
+            "the saved schedule request shown to tenant {tenant}: {row}"
+        );
+        assert_eq!(
+            health["sync_actions_available"], sync_actions,
+            "sync actions offered to tenant {tenant}"
+        );
+    }
+
+    live.db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "DELETE FROM connector_schedules WHERE connector = ?",
+            [connector.into()],
+        ))
+        .await?;
     Ok(())
 }
