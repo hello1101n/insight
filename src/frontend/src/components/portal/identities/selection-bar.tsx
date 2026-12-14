@@ -28,6 +28,8 @@ import {
 import { personName } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
+import { TEXT_NAME } from "@/lib/type-scale";
+import { cn } from "@/lib/utils";
 
 type Step =
   | { kind: "closed" }
@@ -156,7 +158,7 @@ export function SelectionBar({
       aria-label={t("identities.selection.count", { count: rows.length })}
       className="flex flex-wrap items-center gap-2"
     >
-      <span className="font-medium tabular-nums">
+      <span className={cn(TEXT_NAME, "tabular-nums")}>
         {t("identities.selection.count", { count: rows.length })}
       </span>
       {each.rows > 0 ? (
