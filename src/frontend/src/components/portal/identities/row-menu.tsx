@@ -73,7 +73,7 @@ export function RowMenu({
               {t("identities.table.not_a_person")}
             </DropdownMenuItem>
           ) : null}
-          {offers.merge.length >= 2 ? (
+          {offers.merge.length > 0 ? (
             <DropdownMenuItem disabled={running} onClick={() => setMerging(true)}>
               {t("identities.review.merge")}
             </DropdownMenuItem>

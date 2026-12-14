@@ -11,7 +11,6 @@ import { Badge, Input, Tabs, TabsList, TabsTrigger } from "@gears-frontx/ui-kit"
 import {
   inReviewKind,
   matchesReviewSearch,
-  parseReviewKind,
   reviewKindCounts,
   reviewRows,
 } from "@/lib/identities/review-rows";
@@ -39,7 +38,7 @@ export function Workbench({ scope }: { scope?: string }) {
     setQuery(find ?? "");
   }
   const sources = useMemo(() => parseSources(src), [src]);
-  const kind = parseReviewKind(kindParam);
+  const kind = kindParam ?? "all";
   const queue = useReviewQueue(sources);
   const observedSources = useAccountSources();
   const searchLabel = t(active === "find" ? "identities.find.search" : "identities.search");

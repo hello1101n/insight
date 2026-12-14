@@ -71,6 +71,13 @@ function PersonInline({
   );
 }
 
+function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: boolean }) {
+  if (state.failed) return "identities.picker.failed";
+  if (state.noMatches) return "identities.picker.no_matches";
+  if (state.loading) return "identities.picker.loading_more";
+  return null;
+}
+
 export function RowPersonPicker({
   row,
   open,
@@ -118,13 +125,8 @@ export function RowPersonPicker({
     fetchNextPage: () => void list.fetchNextPage(),
     root: scroller,
   });
-  const empty = asked && list.isError
-    ? t("identities.picker.failed")
-    : noMatches
-      ? t("identities.picker.no_matches")
-      : loading
-        ? t("identities.picker.loading_more")
-        : null;
+  const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading });
+  const empty = emptyKey ? t(emptyKey) : null;
 
   return (
     <Combobox<PersonSummary>
