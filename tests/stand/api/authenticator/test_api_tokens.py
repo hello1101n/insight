@@ -519,6 +519,7 @@ def _board_ids(response: ApiResponse, who: str) -> set[str]:
     return {board.id for board in response.parse(_V3Boards).items}
 
 
+@pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.versatility
 def test_a_personal_token_sees_the_v3_boards_its_owner_sees(
@@ -530,6 +531,7 @@ def test_a_personal_token_sees_the_v3_boards_its_owner_sees(
     assert by_token == by_session
 
 
+@pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.security
 def test_a_revoked_token_loses_the_v3_api_within_the_cache_window(
@@ -550,6 +552,7 @@ def test_a_revoked_token_loses_the_v3_api_within_the_cache_window(
     )
 
 
+@pytest.mark.requires_v3_core
 @pytest.mark.security
 def test_an_unknown_well_formed_token_gets_401_on_the_v3_api(api_client: ApiClient) -> None:
     response = _v3_boards(api_client, UNKNOWN_TOKEN)
@@ -568,6 +571,7 @@ def sql_only_token(admin_operator_session: PersonaSession) -> Iterator[PersonalT
         _release(client, token.token_id)
 
 
+@pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.security
 def test_a_token_without_the_v3_api_scope_is_refused_on_the_v3_api(
@@ -585,6 +589,7 @@ def test_a_token_without_the_v3_api_scope_is_refused_on_the_v3_api(
 
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.requires_sql_api
+@pytest.mark.requires_v3_core
 @pytest.mark.security
 def test_a_token_without_the_sql_scope_is_refused_on_the_sql_api(
     admin_operator_session: PersonaSession, api_client: ApiClient, instance_token: str
@@ -610,6 +615,7 @@ def _raw_record(client: ApiClient, token: str) -> ApiResponse:
     )
 
 
+@pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.security
 @pytest.mark.parametrize(
