@@ -43,15 +43,17 @@ def _publish(admin: PersonaSession) -> None:
 
 
 def _make_a_visible_manager(
-    admin: Any, lead: PersonaSession, restore: ExitStack, *, besides: set[str]
+    admin: Any, manifest: Manifest, restore: ExitStack, *, besides: set[str]
 ) -> None:
-    listing = lead.client.get(v3_path("/v1/scoring"))
-    assert listing.status_code == 200, listing.text[:400]
+    lead = manifest.fixture("dev_lead")
     person = next(
-        row["person_id"] for row in listing.json()["people"] if row["person_id"] not in besides
+        p.uuid
+        for p in manifest.personas
+        if p.team == lead.team and p.role == "ic" and p.uuid not in besides
     )
+    manager = admin.role_id("Manager")
     restore.callback(admin.send_back_to_rule, person)
-    admin.call("set_person_main_role", {"person_id": person, "role_id": admin.role_id("Manager")})
+    admin.call("set_person_main_role", {"person_id": person, "role_id": manager})
 
 
 def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
@@ -69,14 +71,16 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
 def test_the_list_opens_a_profile_and_the_records_dialog(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
+    stand_manifest: Manifest,
 ) -> None:
     operator = session_for("admin_operator")
     admin = scoring_admin(operator)
     lead = session_for("dev_lead")
+    besides = {lead.person.uuid, stand_manifest.fixture("development_ic").uuid}
     with ExitStack() as restore:
         restore.callback(_publish, operator)
         restore.callback(admin.call, "recalculate_scores")
-        _make_a_visible_manager(admin, lead, restore, besides={lead.person.uuid})
+        _make_a_visible_manager(admin, stand_manifest, restore, besides=besides)
         admin.call("recalculate_scores")
         _publish(operator)
         _walk_the_list_to_a_profile_and_its_records(browser_page_for("dev_lead"), lead)
@@ -147,7 +151,7 @@ def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
             {"person_id": lead.person.uuid, "role_id": reviewer["id"]},
         )
         admin.call("set_person_main_role", {"person_id": cleared, "role_id": None})
-        _make_a_visible_manager(admin, lead, restore, besides={lead.person.uuid, cleared})
+        _make_a_visible_manager(admin, stand_manifest, restore, besides={lead.person.uuid, cleared})
         admin.call("recalculate_scores")
         detail = lead.client.get(v3_path("/v1/scoring"), params={"person": lead.person.uuid})
         assert detail.status_code == 200, detail.text[:400]
