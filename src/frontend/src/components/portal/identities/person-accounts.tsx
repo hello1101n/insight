@@ -73,7 +73,7 @@ function AccountLine({
   return (
     <li className="flex items-center gap-2 rounded-md border p-2">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-mono text-sm font-medium select-text">{label}</span>
+        <span className="truncate text-sm font-medium select-text">{label}</span>
         {names ? (
           <span className="truncate text-xs text-muted-foreground select-text">{names}</span>
         ) : null}

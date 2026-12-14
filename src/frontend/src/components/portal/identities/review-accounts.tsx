@@ -87,7 +87,7 @@ function AccountLine({
               aria-label={t("identities.review.include", { label })}
             />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate font-mono text-sm font-medium select-text">{label}</span>
+              <span className="truncate text-sm font-medium select-text">{label}</span>
               {facts ? (
                 <span className="truncate text-xs text-muted-foreground select-text">{facts}</span>
               ) : null}
@@ -97,7 +97,7 @@ function AccountLine({
             <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
           ) : null}
           <CollapsibleTrigger
-            className="w-auto shrink-0"
+            className="w-auto shrink-0 text-xs"
             render={
               <Button
                 type="button"
@@ -111,7 +111,8 @@ function AccountLine({
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          <div className="px-2 pb-2">
+          {/* INVARIANT: the start padding puts the history under the account label, past the checkbox. */}
+          <div className="ps-8 pe-2 pb-2">
             <AccountHistory accountRef={account} known={people} />
           </div>
         </CollapsibleContent>

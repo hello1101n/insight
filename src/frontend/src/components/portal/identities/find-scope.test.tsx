@@ -315,13 +315,21 @@ describe("FindScope", () => {
     expect(portalRouter.search).toEqual({ person: BOB.person_id });
   });
 
-  it("describes the open person by job title and email under the name", async () => {
+  it("describes the open person by job title and email, and the open account by source and id", async () => {
     renderScope();
 
     await userEvent.click(personRow(/^Ann Lee/));
 
     expect(screen.getByRole("dialog", { name: "Ann Lee" })).toHaveAccessibleDescription(
       "Designer · ann@example.com",
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: /^cy@example\.com/ }));
+
+    expect(screen.getByRole("dialog", { name: "cy@example.com" })).toHaveAccessibleDescription(
+      `${CY.source} · ${CY.account_id}`,
     );
   });
 

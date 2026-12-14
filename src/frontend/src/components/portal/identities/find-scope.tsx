@@ -19,7 +19,7 @@ import {
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
 import { personDetail, personName } from "@/lib/identities/person-display";
-import { accountLabel } from "@/lib/identities/review-rows";
+import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -110,6 +110,7 @@ export function FindScope({
     linked.state === "ready"
       ? {
           title: accountLabel(linked.subject),
+          description: sourceLabel(linked.subject),
           body: (
             <AccountPanel
               key={accountKey(linked.subject)}

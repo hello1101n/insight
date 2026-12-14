@@ -16,7 +16,7 @@ import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
 import { holdersChanged, type Move, moveOf } from "@/lib/identities/match-rows";
-import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
+import { accountLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -82,10 +82,6 @@ export function AccountPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <p className="truncate font-mono text-xs text-muted-foreground select-text">
-        {sourceLabel(account)}
-      </p>
-
       <DecisionReport report={report} />
 
       <section className="flex flex-col gap-2">

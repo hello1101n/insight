@@ -99,12 +99,6 @@ beforeEach(() => {
 });
 
 describe("AccountPanel", () => {
-  it("names the source and the id of the account", () => {
-    renderPanel(account());
-
-    expect(screen.getByText("github · dev-1")).toBeInTheDocument();
-  });
-
   it.each([
     ["the person an admin set", account({ person: BOB, bound_by_operator: true }), "Bob Park", "assigned by an admin"],
     ["the person set automatically", account({ person: BOB }), "Bob Park", "assigned by Insight"],

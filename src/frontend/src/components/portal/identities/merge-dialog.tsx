@@ -144,7 +144,7 @@ function MergePreview({
         {moving.accounts.slice(0, PREVIEW_ROWS).map((account) => (
           <li
             key={`${account.source}:${account.source_id}:${account.account_id}`}
-            className="truncate font-mono text-xs text-muted-foreground"
+            className="truncate text-xs text-muted-foreground"
           >
             {account.source} · {account.email ?? account.username ?? account.account_id}
           </li>
