@@ -186,8 +186,8 @@ describe("matchRow", () => {
     ["names two suggested people", [ANN, BOB], "Ann Lee or Bob Park"],
     ["counts the people past two", [ANN, BOB, CY], "Ann Lee or Bob Park +1"],
     ["names a person with no name as unnamed", [NAMELESS, BOB], "Unnamed person or Bob Park"],
-    ["counts the people with the email when two share a name", [ANN, ANN_TWIN], "2 people have this email"],
-    ["counts every person with the email when two of three share a name", [ANN, ANN_TWIN, BOB], "3 people have this email"],
+    ["asks for a person when two share a name", [ANN, ANN_TWIN], "Choose a person"],
+    ["asks for a person when two of three share a name", [ANN, ANN_TWIN, BOB], "Choose a person"],
   ])("%s in the empty picker", (_case, candidates, placeholder) => {
     const row = matchRow(rowOf(item({ kind: "contested", candidates })), undefined, t);
 

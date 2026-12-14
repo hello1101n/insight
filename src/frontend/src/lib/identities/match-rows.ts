@@ -124,17 +124,13 @@ function rowDetail(row: ReviewRow, holders: number, t: TFunction): string {
   return `${reason} · ${accounts}`;
 }
 
-function placeholder(suggested: readonly SuggestedMatch[], holders: number, t: TFunction): string {
+function placeholder(suggested: readonly SuggestedMatch[], t: TFunction): string {
   const names = suggested.map(
     ({ person }) => personName(person) ?? t("identities.person.unnamed"),
   );
   const [first, second] = names;
   if (first === undefined || second === undefined) return t("identities.table.choose_person");
-  if (new Set(names).size < names.length) {
-    return holders > 1
-      ? t("identities.table.reasons.shared_email", { count: holders })
-      : t("identities.table.choose_person");
-  }
+  if (new Set(names).size < names.length) return t("identities.table.choose_person");
 
   const more = names.length - 2;
   return more > 0
@@ -179,7 +175,7 @@ export function matchRow(
     accounts: row.accounts,
     suggested,
     filled,
-    placeholder: placeholder(suggested, holders.size, t),
+    placeholder: placeholder(suggested, t),
     action: rowAction(row, filled),
     offers: {
       notAPerson: true,

@@ -81,7 +81,7 @@ describe("the review table", () => {
     expect(picker("cy@example.com")).toHaveTextContent("Dan Ito");
     expect(action("cy@example.com")).toHaveTextContent("Confirm");
 
-    expect(picker("ann@example.com")).toHaveTextContent("Carol ChenEngineer");
+    expect(picker("ann@example.com")).toHaveTextContent(/^CCCarol Chen$/);
     expect(action("ann@example.com")).toHaveTextContent("Assign");
     expect(rowOf("ann@example.com").getByText("nobody has this email · 2 accounts · github +1")).toBeInTheDocument();
 
@@ -103,10 +103,10 @@ describe("the review table", () => {
     render(<Workbench />);
 
     await userEvent.click(picker("bo@example.com"));
-    const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "CCCarol ChenEngineerHas this email",
-      "DIDan ItoHas this email",
+    const hasEmail = await screen.findByRole("group", { name: "Has this email" });
+    expect(within(hasEmail).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "CCCarol ChenEngineer",
+      "DIDan Ito",
     ]);
     await userEvent.click(screen.getByRole("option", { name: /Dan Ito/ }));
 
@@ -126,10 +126,24 @@ describe("the review table", () => {
 
     await waitFor(() => expect(screen.getByRole("combobox", { name: /Search people/ })).toHaveFocus());
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "CCCarol ChenEngineerHas this email",
-      "DIDan ItoHas this email",
+      "CCCarol ChenEngineer",
+      "DIDan Ito",
     ]);
     expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
+  it("swaps the suggested people for the search results once the admin types", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(picker("bo@example.com"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "EPEve Park",
+      ]),
+    );
+    expect(screen.queryByRole("group", { name: "Has this email" })).not.toBeInTheDocument();
   });
 
   it.each<[string, () => void]>([

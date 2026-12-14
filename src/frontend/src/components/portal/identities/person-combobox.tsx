@@ -6,13 +6,13 @@ import { PersonMarks } from "@/components/portal/person-cell";
 import {
   Avatar,
   AvatarFallback,
-  Badge,
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
   ComboboxGroup,
   ComboboxInput,
   ComboboxItem,
+  ComboboxLabel,
   ComboboxList,
   ComboboxSeparator,
   ComboboxTrigger,
@@ -23,7 +23,6 @@ import { samePerson, type SuggestedMatch } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { searchListState } from "@/lib/identities/search-list";
 import { getInitials } from "@/lib/insight/get-initials";
-import { normalizePersonId } from "@/lib/metrics/entity";
 import {
   listsAnyone,
   MAX_SEARCH_CHARS,
@@ -32,40 +31,34 @@ import {
 } from "@/queries/identity-resolution";
 
 interface PersonGroup {
-  value: "suggested" | "found";
+  value: "has_email" | "suggested" | "found";
   items: PersonSummary[];
 }
 
-function PersonInline({
-  person,
-  note,
-  marks = false,
-  titleOnWide = false,
-}: {
-  person: PersonSummary;
-  note?: string;
-  marks?: boolean;
-  titleOnWide?: boolean;
-}) {
+const GROUP_LABEL = {
+  has_email: "identities.account.has_email",
+  suggested: "identities.review.suggested",
+  found: null,
+} as const satisfies Record<PersonGroup["value"], string | null>;
+
+function PersonInline({ person, details = false }: { person: PersonSummary; details?: boolean }) {
   const { t } = useTranslation();
   const name = personName(person);
-  const title = person.job_title?.trim();
+  const title = details ? person.job_title?.trim() : undefined;
 
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Avatar size="sm" aria-hidden>
         <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
       </Avatar>
-      <span className="truncate">{name ?? t("identities.person.unnamed")}</span>
-      {title ? (
-        <span
-          className={`shrink-999 truncate text-muted-foreground ${titleOnWide ? "max-md:hidden" : ""}`}
-        >
-          {title}
+      {/* INVARIANT: the name gives way last, after the title and the marks. */}
+      <span className="max-w-full shrink-0 truncate">{name ?? t("identities.person.unnamed")}</span>
+      {title ? <span className="shrink-999 truncate text-muted-foreground">{title}</span> : null}
+      {details ? (
+        <span className="flex min-w-0 shrink overflow-hidden">
+          <PersonMarks person={person} insideButton />
         </span>
       ) : null}
-      {marks ? <PersonMarks person={person} insideButton /> : null}
-      {note ? <Badge variant="outline">{note}</Badge> : null}
     </span>
   );
 }
@@ -105,22 +98,23 @@ export function PersonCombobox({
   const asked = listsAnyone(term, "match");
   const list = usePersonList(term, "match");
 
-  const suggested = suggestions.map(({ person }) => person);
-  const known = [...suggested, ...exclude];
+  const shownSuggestions = asked ? [] : suggestions;
   const found = asked
     ? (list.data?.pages ?? [])
         .flatMap((page) => page.items)
-        .filter((person) => !known.some((each) => samePerson(each, person)))
+        .filter((person) => !exclude.some((each) => samePerson(each, person)))
     : [];
   const groups: PersonGroup[] = [
-    { value: "suggested" as const, items: suggested },
+    {
+      value: "has_email" as const,
+      items: shownSuggestions.flatMap(({ person, hasEmail }) => (hasEmail ? [person] : [])),
+    },
+    {
+      value: "suggested" as const,
+      items: shownSuggestions.flatMap(({ person, hasEmail }) => (hasEmail ? [] : [person])),
+    },
     { value: "found" as const, items: found },
   ].filter((group) => group.items.length > 0);
-  const hasEmail = new Set(
-    suggestions.flatMap(({ person, hasEmail }) =>
-      hasEmail ? [normalizePersonId(person.person_id)] : [],
-    ),
-  );
 
   const { loading, unreadPage, noMatches } = searchListState(list, {
     query: open ? typed : "",
@@ -158,7 +152,7 @@ export function PersonCombobox({
         aria-label={label}
         {...triggerProps}
       >
-        {value ? <PersonInline person={value} titleOnWide /> : placeholder}
+        {value ? <PersonInline person={value} /> : placeholder}
       </ComboboxTrigger>
       <ComboboxContent className="min-w-80 md:min-w-96">
         <ComboboxInput
@@ -171,24 +165,20 @@ export function PersonCombobox({
         {groups.length === 0 && empty ? <ComboboxEmpty>{empty}</ComboboxEmpty> : null}
         {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the list. */}
         <ComboboxList ref={scroller}>
-          {groups.map((group) => (
-            <ComboboxGroup key={group.value} items={group.items}>
-              {group.value === "found" && suggested.length > 0 ? <ComboboxSeparator /> : null}
-              {group.items.map((person) => (
-                <ComboboxItem key={person.person_id} value={person}>
-                  <PersonInline
-                    person={person}
-                    marks
-                    note={
-                      hasEmail.has(normalizePersonId(person.person_id))
-                        ? t("identities.account.has_email")
-                        : undefined
-                    }
-                  />
-                </ComboboxItem>
-              ))}
-            </ComboboxGroup>
-          ))}
+          {groups.map((group, index) => {
+            const label = GROUP_LABEL[group.value];
+            return (
+              <ComboboxGroup key={group.value} items={group.items}>
+                {index > 0 ? <ComboboxSeparator /> : null}
+                {label ? <ComboboxLabel>{t(label)}</ComboboxLabel> : null}
+                {group.items.map((person) => (
+                  <ComboboxItem key={person.person_id} value={person}>
+                    <PersonInline person={person} details />
+                  </ComboboxItem>
+                ))}
+              </ComboboxGroup>
+            );
+          })}
           {unreadPage ? (
             <p ref={marker} aria-live="polite" className="px-3 py-2 text-sm text-muted-foreground">
               {list.isFetchingNextPage ? t("identities.picker.loading_more") : null}
