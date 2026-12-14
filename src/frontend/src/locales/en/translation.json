@@ -715,6 +715,7 @@
       "choose_person": "Choose a person",
       "either": "Choose {{first}} or {{second}}",
       "either_more": "Choose {{first}} or {{second}} +{{count}}",
+      "either_short": "Choose one of {{count}} people",
       "confirm": "Confirm",
       "confirm_row": "Confirm {{label}}",
       "assign": "Assign",

@@ -47,12 +47,12 @@ const CELL = {
   check: "flex w-10 shrink-0 items-center [grid-area:check] @max-[41.5rem]:border-b-0",
   account: "flex min-w-0 flex-1 items-center [grid-area:account] @max-[41.5rem]:border-b-0",
   person:
-    "flex min-w-0 items-center [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-56 @min-[41.5rem]:flex-none @5xl:w-72",
+    "flex min-w-0 items-center [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-56 @min-[41.5rem]:flex-none @4xl:w-72",
   action:
     "flex w-28 shrink-0 items-center justify-end px-2 [grid-area:action] @max-[41.5rem]:w-auto @max-[41.5rem]:pt-0",
   // INVARIANT: the person cell with its action inside is as wide as the person and action cells together.
   personWithAction:
-    "flex min-w-0 items-center gap-2 [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-84 @min-[41.5rem]:flex-none @min-[41.5rem]:pe-2 @5xl:w-100",
+    "flex min-w-0 items-center gap-2 [grid-area:person] @max-[41.5rem]:pt-0 @min-[41.5rem]:w-84 @min-[41.5rem]:flex-none @min-[41.5rem]:pe-2 @4xl:w-100",
   more: "flex w-12 shrink-0 items-center justify-end px-2 [grid-area:more] @max-[41.5rem]:border-b-0",
 } as const;
 
@@ -379,6 +379,7 @@ function MatchCells({
           value={row.filled}
           label={t("identities.table.person_for", { label: row.subject })}
           placeholder={row.placeholder}
+          shortPlaceholder={row.shortPlaceholder}
           open={picking}
           onOpenChange={setPicking}
           onPick={(person) => onPick(row, person)}

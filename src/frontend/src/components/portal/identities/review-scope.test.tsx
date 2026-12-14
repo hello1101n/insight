@@ -89,6 +89,21 @@ describe("the review table", () => {
     expect(action("bot-1")).toHaveTextContent("Assign");
   });
 
+  it("counts the suggested people in the empty picker when their names do not fit", () => {
+    const width = (value: number) => ({ configurable: true, get: () => value });
+    Object.defineProperty(HTMLElement.prototype, "scrollWidth", width(300));
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", width(200));
+    try {
+      render(<Workbench />);
+
+      expect(within(picker("bo@example.com")).getByText("Choose one of 2 people")).toBeInTheDocument();
+      expect(within(picker("bot-1")).queryByText(/one of/)).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
+      Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    }
+  });
+
   it.each([
     ["bo@example.com", "Assign bo@example.com", "Assign"],
     ["cy@example.com", "Confirm cy@example.com", "Confirm"],

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -64,6 +64,40 @@ function PersonInline({ person, details = false }: { person: PersonSummary; deta
   );
 }
 
+function Placeholder({ text, short }: { text: string; short?: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(true);
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || !short) return;
+    const fit = () => setFits(element.scrollWidth <= element.clientWidth);
+
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, short]);
+
+  if (!short || fits) {
+    return (
+      <span ref={box} className="block truncate">
+        {text}
+      </span>
+    );
+  }
+  // INVARIANT: the full text stays in the flow, unseen, so the box can tell when it fits again.
+  return (
+    <span ref={box} className="relative block truncate">
+      <span aria-hidden className="invisible">
+        {text}
+      </span>
+      <span className="absolute inset-0 truncate">{short}</span>
+    </span>
+  );
+}
+
 function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: boolean; asked: boolean }) {
   if (state.failed) return "identities.picker.failed";
   if (state.noMatches) return "identities.picker.no_matches";
@@ -78,6 +112,7 @@ export function PersonCombobox({
   exclude = [],
   label,
   placeholder,
+  shortPlaceholder,
   open,
   onOpenChange,
   onPick,
@@ -89,6 +124,7 @@ export function PersonCombobox({
   exclude?: readonly PersonSummary[];
   label: string;
   placeholder: string;
+  shortPlaceholder?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
@@ -164,7 +200,7 @@ export function PersonCombobox({
         }}
         {...triggerProps}
       >
-        {value ? <PersonInline person={value} /> : placeholder}
+        {value ? <PersonInline person={value} /> : <Placeholder text={placeholder} short={shortPlaceholder} />}
         {onRevert ? (
           <span id={stagedNote} hidden>
             {t("identities.table.staged")}

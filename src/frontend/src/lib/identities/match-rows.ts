@@ -39,6 +39,7 @@ export interface MatchRow {
   filled: PersonSummary | null;
   staged: boolean;
   placeholder: string;
+  shortPlaceholder?: string;
   action: RowAction | null;
   offers: RowOffers;
 }
@@ -154,18 +155,26 @@ function rowDetail(row: ReviewRow, holders: number, t: TFunction): string {
   return `${reason} · ${accounts}`;
 }
 
-function placeholder(suggested: readonly SuggestedMatch[], t: TFunction): string {
+function placeholder(
+  suggested: readonly SuggestedMatch[],
+  t: TFunction,
+): Pick<MatchRow, "placeholder" | "shortPlaceholder"> {
   const names = suggested.map(
     ({ person }) => personName(person) ?? t("identities.person.unnamed"),
   );
   const [first, second] = names;
-  if (first === undefined || second === undefined) return t("identities.table.choose_person");
-  if (new Set(names).size < names.length) return t("identities.table.choose_person");
+  const sameNames = new Set(names).size < names.length;
+  if (first === undefined || second === undefined || sameNames) {
+    return { placeholder: t("identities.table.choose_person") };
+  }
 
   const more = names.length - 2;
-  return more > 0
-    ? t("identities.table.either_more", { first, second, count: more })
-    : t("identities.table.either", { first, second });
+  return {
+    placeholder: more > 0
+      ? t("identities.table.either_more", { first, second, count: more })
+      : t("identities.table.either", { first, second }),
+    shortPlaceholder: t("identities.table.either_short", { count: names.length }),
+  };
 }
 
 // SAFETY: a record with no email can be an employee on the roster, and the API does not name the roster source. So Not a person is never a one-press action.
@@ -203,7 +212,7 @@ export function matchRow(
     suggested,
     filled,
     staged: isStaged(pick, named),
-    placeholder: placeholder(suggested, t),
+    ...placeholder(suggested, t),
     action: rowAction(row, filled),
     offers: {
       notAPerson: true,
