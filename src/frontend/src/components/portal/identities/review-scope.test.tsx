@@ -261,6 +261,20 @@ describe("ticked rows", () => {
     expect(workbench.exclude).toHaveBeenCalledTimes(5);
     await waitFor(() => expect(screen.getByText("Nothing to review")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("searchbox")).toHaveFocus());
+  });
+
+  it("moves the focus to the action of the first row left after a bulk action", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bo@example.com" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+
+    const bar = within(screen.getByRole("region", { name: "2 selected" }));
+    await userEvent.click(bar.getByRole("button", { name: "Not a person" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark as not a person" }));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(action("ann@example.com")).toHaveFocus());
   });
 
   it.each<[string, () => Promise<void> | void]>([

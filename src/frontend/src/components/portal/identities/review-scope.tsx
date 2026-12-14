@@ -4,7 +4,11 @@ import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
 import { MatchTable } from "@/components/portal/identities/match-table";
-import { rowActionAt, rowActionOf } from "@/components/portal/identities/row-action";
+import {
+  firstRowAction,
+  rowActionAt,
+  rowActionOf,
+} from "@/components/portal/identities/row-action";
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
@@ -31,6 +35,8 @@ import type { ReviewQueue } from "@/lib/identities/use-review-queue";
 import { type RowDrawer, useRowDrawer } from "@/lib/identities/use-row-drawer";
 
 type Picks = ReadonlyMap<string, PersonSummary>;
+
+type FocusAfter = { kind: "row"; key: string; index: number } | { kind: "first" };
 
 interface ScopeProps {
   queue: ReviewQueue;
@@ -105,7 +111,7 @@ function Workspace({
   const decision = useDecide();
   const opened = drawer.row;
   const tableArea = useRef<HTMLDivElement>(null);
-  const focusAfter = useRef<{ key: string; index: number } | null>(null);
+  const focusAfter = useRef<FocusAfter | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [shownView, setShownView] = useState(view);
@@ -127,12 +133,18 @@ function Workspace({
   };
   const drawerFinalFocus = () => {
     const after = focusAfter.current;
-    if (!after || rowActionOf(tableArea.current, after.key)) return true;
+    if (after?.kind !== "row" || rowActionOf(tableArea.current, after.key)) return true;
     return replacementAt(after.index) ?? true;
   };
   useEffect(() => {
     const after = focusAfter.current;
     if (!after || opened) return;
+    if (after.kind === "first") {
+      if (decision.running || checkedRows.length > 0) return;
+      focusAfter.current = null;
+      (firstRowAction(tableArea.current) ?? searchRef.current)?.focus();
+      return;
+    }
     if (shown.some((row) => row.key === after.key)) {
       if (!decision.running) focusAfter.current = null;
       return;
@@ -147,16 +159,22 @@ function Workspace({
     choice: Decision,
   ) => {
     if (decision.running) return null;
-    focusAfter.current = { key: row.key, index: shown.indexOf(row) };
+    focusAfter.current = { kind: "row", key: row.key, index: shown.indexOf(row) };
     setDeciding(row.key);
     const report = await decision.decide(accounts, choice);
     setDeciding(null);
     if (report?.failure !== null) focusAfter.current = null;
     return report;
   };
-  const decideMany: DecideAccounts = (accounts, choice) =>
-    decision.running ? Promise.resolve(null) : decision.decide(accounts, choice);
-  const check = (keys: readonly string[], on: boolean) =>
+  const decideMany: DecideAccounts = async (accounts, choice) => {
+    if (decision.running) return null;
+    focusAfter.current = { kind: "first" };
+    const report = await decision.decide(accounts, choice);
+    if (report?.failure !== null) focusAfter.current = null;
+    return report;
+  };
+  const check = (keys: readonly string[], on: boolean) => {
+    if (focusAfter.current?.kind === "first") focusAfter.current = null;
     setChecked((current) => {
       const next = new Set(current);
       for (const key of keys) {
@@ -165,6 +183,7 @@ function Workspace({
       }
       return next;
     });
+  };
 
   const { rates, truncated, items_truncated: itemsTruncated } = data;
   const summary = [
