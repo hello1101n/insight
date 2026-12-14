@@ -24,10 +24,6 @@ pub(crate) const MCP_PATH: &str = "/mcp/v3";
 
 const PERSON_SUBJECT_TYPES: [&str; 2] = ["user", "api_token"];
 
-const API_TOKEN_SUBJECT_TYPE: &str = "api_token";
-
-const DATA_WRITE_SCOPE: &str = "v3:data-write";
-
 #[derive(Debug, Deserialize)]
 pub(crate) struct McpAccessClaims {
     sub: String,
@@ -54,11 +50,7 @@ pub(crate) struct McpDataWrite;
 
 impl McpAccessClaims {
     pub(crate) fn may_write_data(&self) -> bool {
-        self.sub_type != API_TOKEN_SUBJECT_TYPE
-            || self
-                .scope
-                .split_whitespace()
-                .any(|scope| scope == DATA_WRITE_SCOPE)
+        crate::domain::data_write::may_write_data(&self.sub_type, &self.scope)
     }
 }
 

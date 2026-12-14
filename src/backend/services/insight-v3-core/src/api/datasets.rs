@@ -11,10 +11,10 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http, resource_error};
 use utoipa::ToSchema;
 
-use super::AppState;
 use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use super::tags::tags_in;
+use super::{AppState, data_write};
 use crate::domain::dataset_lifecycle::{Broken, DatasetChangeError, Removal};
 use crate::domain::dataset_records::PreviewError;
 use crate::domain::datasets::{Dataset, Refused};
@@ -496,27 +496,28 @@ async fn data_writer(
     state: &AppState,
     headers: &axum::http::HeaderMap,
 ) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    let person = admin_only(state, headers).await?;
-    crate::api::data_write::require_data_write(headers, || {
-        DatasetApiError::permission_denied()
-            .with_reason(crate::api::data_write::DATA_WRITE_REQUIRED)
-            .create()
-    })?;
+    let admitted = data_write::admit_administrator(state, headers, not_admin).await?;
 
-    Ok(person)
+    data_write::require_data_write(&admitted, refused)
 }
 
 async fn admin_only(
     state: &AppState,
     headers: &axum::http::HeaderMap,
 ) -> Result<crate::domain::access::PersonId, CanonicalError> {
-    crate::api::require_admin(state, headers, || {
-        DatasetApiError::permission_denied()
-            .with_reason(crate::api::ADMIN_ONLY)
-            .create()
-    })
-    .await
-    .map(|caller| caller.person)
+    crate::api::require_admin(state, headers, not_admin)
+        .await
+        .map(|caller| caller.person)
+}
+
+fn not_admin() -> CanonicalError {
+    refused(crate::api::ADMIN_ONLY)
+}
+
+fn refused(reason: &'static str) -> CanonicalError {
+    DatasetApiError::permission_denied()
+        .with_reason(reason)
+        .create()
 }
 
 fn not_found(name: &str) -> CanonicalError {

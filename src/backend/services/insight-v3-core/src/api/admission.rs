@@ -12,7 +12,7 @@ use toolkit::api::ParamSpec;
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 
-use super::AppState;
+use super::{AppState, data_write};
 use crate::config::{MAX_INGEST_TOKEN_BYTES, MIN_INGEST_TOKEN_BYTES};
 
 pub(crate) const MAX_CONCURRENT_WRITES: usize = 64;
@@ -127,8 +127,9 @@ fn screen(gate: &Gate, headers: &HeaderMap) -> Result<Credential, CanonicalError
 }
 
 async fn admit_bearer(gate: &Gate, headers: &HeaderMap) -> Result<(), CanonicalError> {
-    super::require_admin(&gate.state, headers, admin_only).await?;
-    super::data_write::require_data_write(headers, data_write_withheld)
+    let admitted = data_write::admit_administrator(&gate.state, headers, admin_only).await?;
+
+    data_write::require_data_write(&admitted, data_write_refused).map(|_| ())
 }
 
 async fn authenticate(
@@ -177,9 +178,9 @@ fn admin_only() -> CanonicalError {
         .create()
 }
 
-fn data_write_withheld() -> CanonicalError {
+fn data_write_refused(reason: &'static str) -> CanonicalError {
     AdmissionError::permission_denied()
-        .with_reason(super::data_write::DATA_WRITE_REQUIRED)
+        .with_reason(reason)
         .create()
 }
 

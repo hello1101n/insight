@@ -116,7 +116,7 @@ async function fillAndSubmit(
 
 function scopeBox(dialog: HTMLElement, title: string): HTMLElement {
   return within(dialog).getByRole("checkbox", {
-    name: new RegExp(`^${title}`),
+    name: (name) => name.startsWith(title),
   });
 }
 
