@@ -517,7 +517,7 @@ describe("PersonPanel", () => {
   it("asks for an email, a name or a source in the account search, never an id", () => {
     renderPanel();
 
-    expect(screen.getByText("Search accounts by email, name or source")).toBeInTheDocument();
+    expect(screen.getByText("Search by email, name or source")).toBeInTheDocument();
   });
 
   it("says when the person has no accounts", () => {
