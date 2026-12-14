@@ -127,8 +127,9 @@ export function matchRow(
     person,
     hasEmail: holders.has(normalizePersonId(person.person_id)),
   }));
-  const [onlySuggested] = suggested;
-  const filled = pick ?? (suggested.length === 1 && onlySuggested ? onlySuggested.person : null);
+  const [onlySuggested] = suggested.length === 1 ? suggested : [];
+  const named = onlySuggested && personName(onlySuggested.person) ? onlySuggested.person : null;
+  const filled = pick ?? named;
   const [onlyAccount] = row.accounts.length === 1 ? row.accounts : [];
 
   return {

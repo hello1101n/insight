@@ -98,6 +98,13 @@ describe("matchRow", () => {
       "assign Ann Lee",
     ],
     [
+      "leaves the person empty when the one suggested person has no name",
+      [item({ kind: "provisioned_at_login", bound_to: NAMELESS.person_id })],
+      undefined,
+      null,
+      "choose_first",
+    ],
+    [
       "leaves the person empty when two people are suggested",
       [item({ kind: "contested", candidates: [ANN, BOB] })],
       undefined,
