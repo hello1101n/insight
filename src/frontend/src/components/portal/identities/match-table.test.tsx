@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
@@ -77,7 +77,9 @@ describe("MatchTable on a phone", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    shell.layout = "phone";
   });
 
   it.each([0, 150])("leaves the page at %i px when the table mounts below other content", (scrolled) => {
@@ -109,6 +111,48 @@ describe("MatchTable on a phone", () => {
     expect(page.style.scrollPaddingBottom).toBe(`${FOOTER_PX}px`);
 
     view.rerender(onPhonePage());
+    expect(page.style.scrollPaddingBottom).toBe("");
+  });
+
+  it("pads the page by the footer's height as the footer wraps, and drops the pad once the screen widens", () => {
+    const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        targets: Element[] = [];
+        callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.callback = callback;
+          observers.push(this);
+        }
+        observe(target: Element) {
+          this.targets.push(target);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let footerPx = FOOTER_PX;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === "TR") return STACKED_ROW_PX;
+      return this.querySelector("[data-testid=bar]") ? footerPx : 0;
+    });
+    const bar = <span data-testid="bar">2 selected</span>;
+    const view = render(onPhonePage(bar));
+    const page = screen.getByTestId("page");
+    const footer = screen.getByTestId("bar").parentElement!;
+    expect(page.style.scrollPaddingBottom).toBe(`${FOOTER_PX}px`);
+
+    footerPx = 2 * FOOTER_PX;
+    act(() => {
+      for (const observer of observers.filter(({ targets }) => targets.includes(footer))) {
+        observer.callback([], observer as unknown as ResizeObserver);
+      }
+    });
+    expect(page.style.scrollPaddingBottom).toBe(`${2 * FOOTER_PX}px`);
+
+    shell.layout = "wide";
+    view.rerender(onPhonePage(bar));
     expect(page.style.scrollPaddingBottom).toBe("");
   });
 });
