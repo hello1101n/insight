@@ -24,6 +24,7 @@ WINDOW_END = {"data_quality_as_of": "2026-12-15"}
 
 
 def _findings(dbt_runner: DbtRunner, instance_cfg: InstanceConfig) -> list[tuple[str, str]]:
+    clickhouse.execute(instance_cfg, f"DROP TABLE IF EXISTS dbt_test__audit.{CHECK}")
     dbt_runner.build(CHECK, dbt_vars=WINDOW_END)
     rows = clickhouse.query(
         instance_cfg,

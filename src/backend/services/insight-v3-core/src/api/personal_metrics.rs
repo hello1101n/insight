@@ -214,6 +214,7 @@ async fn read_records(
     let asked = Records {
         person,
         window,
+        search: None,
         cursor: request.cursor,
         limit: DEFAULT_PAGE_ROWS,
     };

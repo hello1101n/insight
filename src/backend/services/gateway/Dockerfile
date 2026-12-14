@@ -28,7 +28,7 @@ FROM openresty/openresty:1.31.1.1-2-alpine@sha256:5f621903212ed7194a6bd31de7a76c
 # The base digest is pinned, so the upgrade layer replays from cache until its
 # parent changes. Bump the epoch to re-run it when a fix lands in Alpine without
 # the base digest moving.
-ARG SECURITY_EPOCH=2026-10-29
+ARG SECURITY_EPOCH=2026-12-11
 RUN echo "security epoch ${SECURITY_EPOCH}" \
     && apk upgrade --no-cache \
     && apk add --no-cache libuuid \

@@ -38,6 +38,10 @@ LEASE = "example-airbyte-capacity"
 NODES_PATH = "/api/v1/nodes"
 PODS_PATH = "/api/v1/namespaces/example-airbyte/pods"
 BUSY = "busy"
+LEASE_METADATA = {
+    "labels": {"app.kubernetes.io/instance": "example", "app.kubernetes.io/managed-by": "Helm"},
+    "annotations": {"meta.helm.sh/release-name": "example", "meta.helm.sh/release-namespace": "example-app"},
+}
 SETTINGS = json.dumps(
     {
         "nodeSelector": {"pool": "jobs"},
@@ -79,6 +83,9 @@ class Fixture:
     require_lease: bool = True
     hide_pod_while_leased: bool = False
     lease_error: int | None = None
+    lease_exists: bool = True
+    lease_created_by_another: bool = False
+    created_lease: dict[str, object] = field(default_factory=dict)
     started_at: str = "2026-01-01T00:00:00Z"
     previous_jobs: tuple[int, ...] = (19,)
     job_id: int = 20
@@ -111,7 +118,20 @@ class Fixture:
                 "metadata": {"uid": str(UID), VERSION: str(self.workflow_version), "annotations": self.workflow},
                 "status": {"startedAt": self.started_at},
             }
+        elif path.endswith("/leases") and request.get_method() == "POST":
+            assert patch["metadata"]["name"] == LEASE
+            self.created_lease = patch
+            if self.lease_error is not None:
+                code, self.lease_error = self.lease_error, None
+                raise http_error(code)
+            self.lease_exists = True
+            if self.lease_created_by_another:
+                raise http_error(409)
+            self.events.append("create")
+            reply = {"metadata": {VERSION: str(self.lease_version)}, "spec": self.lease}
         elif path.endswith(f"/leases/{LEASE}"):
+            if not self.lease_exists:
+                raise http_error(404)
             if self.lease_error is not None:
                 code, self.lease_error = self.lease_error, None
                 raise http_error(code)
@@ -245,6 +265,7 @@ def fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Fixture:
         "AIRBYTE_CAPACITY_CHECK_ENABLED": "true",
         "AIRBYTE_CAPACITY_SETTINGS": SETTINGS,
         "AIRBYTE_CAPACITY_LEASE": LEASE,
+        "AIRBYTE_CAPACITY_LEASE_METADATA": json.dumps(LEASE_METADATA),
         "AIRBYTE_CAPACITY_NAMESPACES": "example-airbyte",
         "CONNECTION_ID": str(CONNECTION),
         "LAUNCH_CONFIRMATION_SECONDS": "600",
@@ -375,15 +396,17 @@ def test_nodes_configuration_error_stops_without_a_launch(
     assert len(log) == 1 and "/api/v1/nodes" in log[0] and f"HTTP {code}" in log[0]
 
 
-@pytest.mark.parametrize("code", [403, 404])
+@pytest.mark.parametrize(("code", "missing"), [(403, False), (403, True)], ids=["read", "create"])
 def test_lease_configuration_error_stops_without_a_launch(
-    fixture: Fixture, code: int, capsys: pytest.CaptureFixture[str]
+    fixture: Fixture, code: int, missing: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    fixture.lease_exists = not missing
     fixture.lease_error = code
     assert trigger.main() == trigger.CAPACITY_CONFIGURATION
     assert fixture.events == []
     log = capsys.readouterr().err.splitlines()
-    assert len(log) == 1 and "/leases/" in log[0] and f"HTTP {code}" in log[0]
+    request = "POST /apis/coordination.k8s.io/v1/namespaces/example-app/leases returned" if missing else "/leases/"
+    assert len(log) == 1 and request in log[0] and f"HTTP {code}" in log[0]
 
 
 @pytest.mark.parametrize("which", ["kubernetes", "airbyte"])
@@ -442,6 +465,33 @@ def test_lease_expiry_uses_local_elapsed_time_for_an_unchanged_holder_and_renewa
         assert fixture.lease["leaseDurationSeconds"] <= 60
         lease.ensure_held()
     assert fixture.lease["holderIdentity"] is None
+
+
+@pytest.mark.parametrize("created_by_another", [False, True], ids=["created", "race"])
+def test_lease_is_created_when_missing_before_the_take(
+    fixture: Fixture, tmp_path: Path, created_by_another: bool
+) -> None:
+    fixture.lease_exists = False
+    fixture.lease_created_by_another = created_by_another
+    client = LeaseClient(Kubernetes(ssl.create_default_context(), tmp_path / "token"), "example-app", "original", LEASE)
+    lease = client.take()
+    assert lease is not None
+    with lease:
+        lease.ensure_held()
+    expected = ["take", "release"] if created_by_another else ["create", "take", "release"]
+    assert fixture.events == expected, f"should create only when no other step did: {created_by_another!r}"
+
+
+def test_launch_creates_a_missing_lease_with_the_release_metadata(fixture: Fixture) -> None:
+    fixture.lease_exists = False
+    assert trigger.main() == 0
+    assert fixture.events[:2] == ["create", "take"]
+    assert fixture.created_lease == {
+        "apiVersion": "coordination.k8s.io/v1",
+        "kind": "Lease",
+        "metadata": {"name": LEASE, **LEASE_METADATA},
+        "spec": {},
+    }
 
 
 def test_lease_renews_while_held_and_releases_at_the_deadline(

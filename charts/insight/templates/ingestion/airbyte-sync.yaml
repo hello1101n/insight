@@ -3,6 +3,10 @@
   value: "true"
 - name: AIRBYTE_CAPACITY_LEASE
   value: {{ printf "%s-airbyte-capacity" (include "insight.fullname" .) | quote }}
+{{- $leaseLabels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/managed-by" .Release.Service "app.kubernetes.io/part-of" "insight" }}
+{{- $leaseAnnotations := dict "meta.helm.sh/release-name" .Release.Name "meta.helm.sh/release-namespace" .Release.Namespace }}
+- name: AIRBYTE_CAPACITY_LEASE_METADATA
+  value: {{ dict "labels" $leaseLabels "annotations" $leaseAnnotations | toJson | quote }}
 - name: AIRBYTE_CAPACITY_NAMESPACES
   value: {{ include "insight.airbyteCapacity.namespaces" . | quote }}
 - name: AIRBYTE_CAPACITY_SETTINGS
@@ -35,6 +39,9 @@ metadata:
     {{- include "insight.labels" . | nindent 4 }}
     app.kubernetes.io/component: ingestion-template
 spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
   # Without this, manual `kubectl create -f` triggers fall back to the
   # namespace default SA and fail on `workflowtaskresults.argoproj.io`
   # RBAC (exit code 64). CronWorkflow callers also pin the same SA via

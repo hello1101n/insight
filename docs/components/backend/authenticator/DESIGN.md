@@ -917,6 +917,7 @@ Step-10 additions (all defaulted; the config struct mirrors them 1:1):
 | `authenticator.rate_limit.login_state_max` | `1000` | Cap on concurrent live login states; excess `/auth/login` → 429. |
 | `authenticator.rate_limit.refresh_burst` / `refresh_per_minute` | `5` / `6` | Per-session `/auth/refresh` token bucket (burst 0 disables). |
 | `authenticator.override_enabled` | `false` | Honor `__override=<email>` on `/auth/login` (view-as, DD-AUTH-09). Dev/demo environments ONLY — never set where real users log in. |
+| `authenticator.token_login_enabled` | `false` | Serve `POST /auth/token-login` for stand smoke tests. Off: the route does not exist. The session has no IdP data: no strict cap, no refresh, no RP logout. |
 | `authenticator.rate_limit.callback_burst` / `callback_per_minute` | `5` / `10` | Per-state `/auth/callback` token bucket. |
 | `authenticator.audit.brokers` | `""` | Redpanda bootstrap servers for audit events; empty = disabled (structured log only). |
 | `authenticator.audit.topic` | `insight.audit.events` | The platform audit topic. |

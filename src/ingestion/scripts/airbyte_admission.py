@@ -14,7 +14,14 @@ from airbyte_estimate import Settings
 from airbyte_launch import CAPACITY_WAIT, CapacityWait, Launch, WorkflowLaunch, WorkflowMetadata
 from airbyte_resources import Response, parse
 from api_response import transient_error
-from capacity_lease import API_TIMEOUT_SECONDS, CapacityConfigurationError, HeldLease, Kubernetes, LeaseClient
+from capacity_lease import (
+    API_TIMEOUT_SECONDS,
+    CapacityConfigurationError,
+    HeldLease,
+    Kubernetes,
+    LeaseClient,
+    LeaseTemplate,
+)
 from pod_capacity import Node, Placement, Pod, PodRequest, placement
 from pydantic import Field
 
@@ -39,7 +46,11 @@ class Admission:
             self.namespace = os.environ["AIRBYTE_AUTH_SECRET_NAMESPACE"]
             self.namespaces = tuple(dict.fromkeys(os.environ["AIRBYTE_CAPACITY_NAMESPACES"].split(",")))
             self.lease = LeaseClient(
-                self.api, os.environ["WORKFLOW_NAMESPACE"], os.environ["POD_UID"], os.environ["AIRBYTE_CAPACITY_LEASE"]
+                self.api,
+                os.environ["WORKFLOW_NAMESPACE"],
+                os.environ["POD_UID"],
+                os.environ["AIRBYTE_CAPACITY_LEASE"],
+                parse(LeaseTemplate, os.environ["AIRBYTE_CAPACITY_LEASE_METADATA"]),
             )
             self.settings = parse(Settings, os.environ["AIRBYTE_CAPACITY_SETTINGS"])
             self.settings.requests.validate_quantities()

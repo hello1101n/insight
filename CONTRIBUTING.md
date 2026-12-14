@@ -465,7 +465,7 @@ seed roster. Do not point the authenticator at an upstream identity provider
 (Entra, Okta, GitHub, …): its tokens carry no `tenant_id` claim, and the
 authenticator refuses them. Register the provider in the broker realm instead:
 
-- **K8s** — add the provider to the tenant in `keycloakConfig.tenants` of
+- **K8s** — add the provider to the tenant in the top-level `tenants` value of
   the env values. The chart renders one realm per tenant, with the tenant
   pin and the `idp_sub` stamp on each provider
   ([deploy/gitops/README.md](deploy/gitops/README.md#keycloak-broker-realms-as-code)).

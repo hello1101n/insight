@@ -26,6 +26,10 @@ class CapacityConfigurationError(RuntimeError):
     pass
 
 
+class ResourceMissing(CapacityConfigurationError):
+    pass
+
+
 class LeaseLost(OSError):
     pass
 
@@ -47,13 +51,25 @@ class Kubernetes:
         *,
         timeout: float = API_TIMEOUT_SECONDS,
     ) -> Model:
+        if patch is None:
+            return self._send("GET", path, model, None, timeout=timeout)
+        return self._send("PATCH", path, model, patch, timeout=timeout)
+
+    def create[Model: Response](
+        self, path: str, model: type[Model], body: dict[str, JsonValue], *, timeout: float = API_TIMEOUT_SECONDS
+    ) -> Model:
+        return self._send("POST", path, model, body, timeout=timeout)
+
+    def _send[Model: Response](
+        self, method: str, path: str, model: type[Model], body: dict[str, JsonValue] | None, *, timeout: float
+    ) -> Model:
         request = urllib.request.Request(
             f"https://kubernetes.default.svc{path}",
-            data=json.dumps(patch).encode() if patch is not None else None,
-            method="PATCH" if patch is not None else "GET",
+            data=json.dumps(body).encode() if body is not None else None,
+            method=method,
             headers={
                 "Authorization": f"Bearer {self.token.read_text().strip()}",
-                "Content-Type": "application/merge-patch+json",
+                "Content-Type": "application/merge-patch+json" if method == "PATCH" else "application/json",
             },
         )
         try:
@@ -61,11 +77,13 @@ class Kubernetes:
             with response_errors(), urllib.request.urlopen(request, timeout=timeout, context=self.context) as response:
                 return parse_response(model, response.read())
         except urllib.error.HTTPError as error:
-            if not (transient_error(error) or (patch is not None and lease_conflict(error))):
-                operation = request.get_method()
-                resource = path.partition("?")[0]
-                raise CapacityConfigurationError(f"{operation} {resource} returned HTTP {error.code}") from None
-            raise
+            if transient_error(error) or (body is not None and lease_conflict(error)):
+                raise
+            resource = path.partition("?")[0]
+            message = f"{method} {resource} returned HTTP {error.code}"
+            if method == "GET" and error.code == 404:
+                raise ResourceMissing(message) from None
+            raise CapacityConfigurationError(message) from None
 
 
 class LeaseSpec(Response):
@@ -83,10 +101,20 @@ class Lease(Response):
     spec: LeaseSpec = LeaseSpec()
 
 
+class LeaseTemplate(Response):
+    labels: dict[str, str] = {}
+    annotations: dict[str, str] = {}
+
+
 class LeaseClient:
-    def __init__(self, api: Kubernetes, namespace: str, holder: str, name: str) -> None:
+    def __init__(
+        self, api: Kubernetes, namespace: str, holder: str, name: str, template: LeaseTemplate = LeaseTemplate()
+    ) -> None:
         self.api = api
-        self.path = f"/apis/coordination.k8s.io/v1/namespaces/{namespace}/leases/{name}"
+        self.collection = f"/apis/coordination.k8s.io/v1/namespaces/{namespace}/leases"
+        self.name = name
+        self.template = template
+        self.path = f"{self.collection}/{name}"
         self.holder = holder
         self.observed: tuple[str | None, datetime | None] | None = None
         self.observed_at = 0.0
@@ -106,8 +134,30 @@ class LeaseClient:
             timeout=timeout,
         )
 
+    def current(self) -> Lease:
+        try:
+            return self.api.read(self.path, Lease)
+        except ResourceMissing:
+            pass
+        manifest: dict[str, JsonValue] = {
+            "apiVersion": "coordination.k8s.io/v1",
+            "kind": "Lease",
+            "metadata": {
+                "name": self.name,
+                "labels": dict(self.template.labels),
+                "annotations": dict(self.template.annotations),
+            },
+            "spec": {},
+        }
+        try:
+            return self.api.create(self.collection, Lease, manifest)
+        except urllib.error.HTTPError as error:
+            if not lease_conflict(error):
+                raise
+        return self.api.read(self.path, Lease)
+
     def take(self) -> HeldLease | None:
-        current = self.api.read(self.path, Lease)
+        current = self.current()
         now = time.monotonic()
         spec = current.spec
         identity = (spec.holder, spec.renewed_at)

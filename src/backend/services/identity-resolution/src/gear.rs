@@ -51,8 +51,20 @@ pub async fn run_migrate(app: &toolkit::bootstrap::AppConfig) -> anyhow::Result<
         !cfg.database_url.expose_secret().is_empty(),
         "`gears.identity-resolution.config.database_url` is required for migrate"
     );
-    crate::infra::db::run_migrations(cfg.database_url.expose_secret(), &cfg).await?;
+    crate::infra::db::run_migrations(cfg.database_url.expose_secret()).await?;
     Ok(())
+}
+
+pub async fn run_seed_admins(
+    app: &toolkit::bootstrap::AppConfig,
+    file: &std::path::Path,
+) -> anyhow::Result<()> {
+    let cfg = extract_gear_config(app)?;
+    anyhow::ensure!(
+        !cfg.database_url.expose_secret().is_empty(),
+        "`gears.identity-resolution.config.database_url` is required for seed-admins"
+    );
+    crate::admin_seed_runner::run(cfg.database_url.expose_secret(), file).await
 }
 
 pub async fn run_seed(

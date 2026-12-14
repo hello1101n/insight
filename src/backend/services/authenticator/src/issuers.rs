@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::AuthenticatorConfig;
+use secrecy::SecretString;
+
+use crate::config::{AuthenticatorConfig, HostIdpConfig};
 use crate::oidc::OidcClient;
 
 pub struct IssuerSelector {
@@ -12,6 +14,13 @@ pub struct IssuerSelector {
 
 impl IssuerSelector {
     pub fn build(cfg: &AuthenticatorConfig) -> anyhow::Result<Self> {
+        Self::build_with_env(cfg, |name| std::env::var(name).ok())
+    }
+
+    fn build_with_env(
+        cfg: &AuthenticatorConfig,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Self> {
         let idp = &cfg.idp;
         let http = crate::oidc::build_http(idp)?;
 
@@ -27,9 +36,14 @@ impl IssuerSelector {
         let mut by_host = HashMap::new();
         let mut by_issuer: HashMap<String, Arc<OidcClient>> = HashMap::new();
         for (host, entry) in &idp.hosts {
+            let tenant = entry
+                .tenant_id
+                .ok_or_else(|| anyhow::anyhow!("idp.hosts.{host}.tenant_id is required"))?;
             let client = Arc::new(OidcClient::for_host(
                 idp,
                 entry,
+                host_client_secret(host, entry, &env)?,
+                tenant,
                 &cfg.redirect_uri,
                 http.clone(),
             ));
@@ -74,6 +88,20 @@ impl IssuerSelector {
     }
 }
 
+fn host_client_secret(
+    host: &str,
+    entry: &HostIdpConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<Option<SecretString>> {
+    let Some(name) = &entry.client_secret_env else {
+        return Ok(entry.client_secret.clone());
+    };
+    let secret = env(name).filter(|value| !value.is_empty()).ok_or_else(|| {
+        anyhow::anyhow!("idp.hosts.{host}.client_secret_env names {name:?}, which is not set")
+    })?;
+    Ok(Some(SecretString::from(secret)))
+}
+
 #[must_use]
 pub fn normalize_host(raw: &str) -> String {
     let host = raw.trim().to_ascii_lowercase();
@@ -97,8 +125,10 @@ pub fn unverified_issuer(jwt: &str) -> Option<String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use secrecy::ExposeSecret as _;
+
     use super::*;
-    use crate::config::{HostIdpConfig, IdpConfig};
+    use crate::config::IdpConfig;
 
     fn cfg_with_hosts(hosts: &[(&str, &str)]) -> AuthenticatorConfig {
         AuthenticatorConfig {
@@ -114,6 +144,10 @@ mod tests {
                             HostIdpConfig {
                                 issuer_url: (*issuer).to_owned(),
                                 client_id: format!("client-{issuer}"),
+                                tenant_id: Some(uuid::Uuid::new_v5(
+                                    &uuid::Uuid::NAMESPACE_DNS,
+                                    host.as_bytes(),
+                                )),
                                 ..HostIdpConfig::default()
                             },
                         )
@@ -131,6 +165,11 @@ mod tests {
         for host in ["a.example", "b.example:8443", "ANYTHING", ""] {
             let client = selector.for_host(host).expect("degenerate matches all");
             assert_eq!(client.issuer(), "https://idp.example", "host {host:?}");
+            assert_eq!(
+                client.host_tenant(),
+                None,
+                "the flat config binds no tenant"
+            );
         }
         assert!(selector.for_issuer("https://idp.example").is_some());
         assert!(selector.for_stored_issuer("").is_some());
@@ -159,6 +198,13 @@ mod tests {
                 "should fail closed: {unknown:?}"
             );
         }
+        assert_ne!(a.host_tenant(), None, "a host client carries its tenant");
+        assert_ne!(
+            a.host_tenant(),
+            b.host_tenant(),
+            "each host has its own tenant"
+        );
+
         assert!(selector.for_issuer("https://idp.example").is_none());
         assert!(selector.for_stored_issuer("").is_none());
         assert!(
@@ -187,6 +233,50 @@ mod tests {
             ("b.example", "https://kc.example/realms/shared"),
         ]);
         assert!(IssuerSelector::build(&cfg).is_err());
+    }
+
+    #[test]
+    fn a_host_reads_its_client_secret_from_the_named_env_var() {
+        let env = |name: &str| (name == "TENANT_A_SECRET").then(|| "from-env".to_owned());
+        let cases = [
+            ("no secret: the flat one applies", None, None, Ok(None)),
+            ("inline secret", Some("inline"), None, Ok(Some("inline"))),
+            (
+                "secret from the env var",
+                None,
+                Some("TENANT_A_SECRET"),
+                Ok(Some("from-env")),
+            ),
+            ("env var not set", None, Some("MISSING"), Err(())),
+        ];
+        for (case, inline, env_name, expected) in cases {
+            let entry = HostIdpConfig {
+                client_secret: inline.map(|s| SecretString::from(s.to_owned())),
+                client_secret_env: env_name.map(str::to_owned),
+                ..HostIdpConfig::default()
+            };
+            let secret = host_client_secret("a.example", &entry, env)
+                .map(|secret| secret.map(|s| s.expose_secret().to_owned()))
+                .map_err(|_| ());
+            assert_eq!(
+                secret,
+                expected.map(|s| s.map(str::to_owned)),
+                "case: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_client_secret_env_var_stops_the_start() {
+        let mut cfg = cfg_with_hosts(&[("a.example", "https://kc.example/realms/a")]);
+        cfg.idp
+            .hosts
+            .get_mut("a.example")
+            .unwrap()
+            .client_secret_env = Some("TENANT_A_SECRET".to_owned());
+
+        assert!(IssuerSelector::build_with_env(&cfg, |_| None).is_err());
+        assert!(IssuerSelector::build_with_env(&cfg, |_| Some("s".to_owned())).is_ok());
     }
 
     #[test]

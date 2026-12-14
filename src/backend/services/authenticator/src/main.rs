@@ -9,6 +9,7 @@ mod config;
 mod cookie;
 mod csrf;
 mod gear;
+mod host_binding;
 mod identity;
 mod issuers;
 mod janitor;

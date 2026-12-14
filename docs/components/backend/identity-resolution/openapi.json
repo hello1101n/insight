@@ -308,6 +308,12 @@
             "minItems": 1,
             "type": "array",
             "uniqueItems": true
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

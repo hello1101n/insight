@@ -5,20 +5,28 @@ Static part: every committed env realm file and every realm the chart renders
 from two-tenants.values.yaml passes realm_contract.realm_violations, and the
 check refuses the broken realms that broken_realms() builds.
 
-Live part: boots quay.io/keycloak/keycloak, serves an upstream realm, imports
-the two rendered tenant realms (env placeholders substituted with synthetic
-values) and asserts:
+Live part: boots quay.io/keycloak/keycloak with the login theme the chart
+ships, serves an upstream realm, imports the two rendered tenant realms (env
+placeholders substituted with synthetic values) and asserts:
 
 1. issuer per host    -> each realm advertises https://<tenant host>/kc
-2. login page         -> lists every provider of its tenant and no other,
-                         and does not redirect to one provider
+2. login page         -> no password form; a tenant with one provider
+                         redirects to it, a tenant with more lists every
+                         provider of its tenant and no other
 3. one e-mail, two    -> sign-ins to A, B, A give one user per realm; each
-   tenants               token and user keeps the tenant of its realm
+   tenants               token and user keeps the tenant of its realm; the
+                         upstream user has no name and gets no profile form
 4. no pin             -> token carries NO tenant_id (fail closed)
 5. tenant group       -> does not change the token; the realm scan flags it
 6. linked providers   -> an account linked to GitHub and to an OIDC provider
                          gets, on each login, the upstream ID of that provider
                          and its alias; GitHub gives its numeric profile `id`
+7. offline_access     -> a sign-in that requests it gets an offline token
+                         that ends with the realm's offline session lifespan
+8. trusted e-mail     -> a first sign-in through a provider with trustEmail
+                         links to the user with the same e-mail; through a
+                         provider without it, the sign-in fails and links
+                         nothing
 
 Requires docker, helm and PyYAML. Exit 0 = contract holds.
 """
@@ -29,8 +37,10 @@ import base64
 import copy
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +56,7 @@ from realm_contract import realm_violations
 REPO_ROOT = Path(__file__).resolve().parents[4]
 CHART = REPO_ROOT / "charts/insight"
 CHART_VALUES = CHART / "tests/values.yaml"
+KEYCLOAK_CHART = REPO_ROOT / "src/backend/services/keycloak/helm"
 TENANT_VALUES = Path(__file__).with_name("two-tenants.values.yaml")
 KC_IMAGE = "quay.io/keycloak/keycloak:26.7"
 KC_PORT = 18086
@@ -86,6 +97,25 @@ def render_tenant_realms() -> list[dict]:
     return [yaml.safe_load(doc) for _, doc in sorted(configmap["data"].items())]
 
 
+def render_theme(theme_dir: Path) -> None:
+    """Write the login theme as the Keycloak chart mounts it."""
+    rendered = sh(
+        "helm", "template", "guard", str(KEYCLOAK_CHART),
+        "--set", "admin.existingSecret=kc-admin", "--set", "database.host=mariadb",
+        "--set", "database.username=keycloak", "--set", "database.passwordSecret.name=kc-db",
+        "--set", "database.passwordSecret.key=password", "--set", "hostname=https://example.test/kc",
+        "--show-only", "templates/configmap-theme.yaml",
+    )  # fmt: skip
+    login = theme_dir / "login"
+    login.mkdir(parents=True)
+    for name, body in yaml.safe_load(rendered)["data"].items():
+        (login / name).write_text(body)
+        (login / name).chmod(0o644)
+    # The Keycloak user of the image is not the owner of the directory.
+    for directory in (theme_dir, login):
+        directory.chmod(0o755)
+
+
 def substitute(node):
     if isinstance(node, str):
         return PLACEHOLDER.sub(lambda m: SYNTHETIC[m.group(1)], node)
@@ -122,6 +152,26 @@ def broken_realms(realm: dict) -> dict[str, dict]:
     def drop_pin(r: dict) -> None:
         r["identityProviderMappers"] = [m for m in r["identityProviderMappers"] if m not in pins(r)]
 
+    def browser_flow(r: dict) -> dict:
+        return next(f for f in r["authenticationFlows"] if f["alias"] == r["browserFlow"])
+
+    def add_second_provider(r: dict) -> None:
+        second = copy.deepcopy(r["identityProviders"][0]) | {"alias": "second"}
+        r["identityProviders"].append(second)
+        for mapper in [m for m in r["identityProviderMappers"] if m["identityProviderAlias"] == alias]:
+            twin = copy.deepcopy(mapper) | {"identityProviderAlias": "second"}
+            if twin["config"].get("attribute") == "idp_sub_alias":
+                twin["config"]["attribute.value"] = "second"
+            r["identityProviderMappers"].append(twin)
+
+    def drop_page_and_redirect(r: dict) -> None:
+        flow = browser_flow(r)
+        flow["authenticationExecutions"] = [
+            e for e in flow["authenticationExecutions"] if e["authenticator"] != "auth-username-password-form"
+        ]
+        for execution in flow["authenticationExecutions"]:
+            execution.pop("authenticatorConfig", None)
+
     return {
         "idp pins another tenant": mutate(lambda r: pins(r)[0]["config"].update({"attribute.value": OTHER_TENANT})),
         "idp pins no tenant": mutate(drop_pin),
@@ -141,9 +191,31 @@ def broken_realms(realm: dict) -> dict[str, dict]:
                 }
             )
         ),
-        "login redirects to one provider": mutate(
-            lambda r: r.setdefault("authenticatorConfig", []).append(
-                {"alias": "redirect", "config": {"defaultProvider": alias}}
+        "built-in browser flow": mutate(lambda r: r.update({"browserFlow": "browser"})),
+        "password step in the flow": mutate(
+            lambda r: browser_flow(r)["authenticationExecutions"].append(
+                {"authenticator": "auth-username-form", "requirement": "ALTERNATIVE", "priority": 40}
+            )
+        ),
+        "login page without the insight theme": mutate(lambda r: r.pop("loginTheme")),
+        "redirect to another provider": mutate(
+            lambda r: r["authenticatorConfig"][0]["config"].update({"defaultProvider": "other"})
+        ),
+        "redirect to one of several providers": mutate(add_second_provider),
+        "provider hidden on the login page": mutate(lambda r: r["identityProviders"][0].update({"hideOnLogin": True})),
+        "no provider reachable": mutate(drop_page_and_redirect),
+        "page step disabled": mutate(
+            lambda r: browser_flow(r)["authenticationExecutions"][-1].update({"requirement": "DISABLED"})
+        ),
+        "client binds its own browser flow": mutate(
+            lambda r: r["clients"][0].update({"authenticationFlowBindingOverrides": {"browser": "browser"}})
+        ),
+        "first sign-in reviews the profile": mutate(
+            lambda r: r["identityProviders"][0].update({"firstBrokerLoginFlowAlias": "first broker login"})
+        ),
+        "untrusted provider links by e-mail": mutate(
+            lambda r: r["identityProviders"][0].update(
+                {"firstBrokerLoginFlowAlias": "insight-tenant-first-broker-login-link"}
             )
         ),
     }
@@ -206,7 +278,7 @@ def start_fake_github() -> None:
     )  # fmt: skip
 
 
-def start_keycloak() -> None:
+def start_keycloak(theme_dir: Path) -> None:
     remove_containers()
     sh("docker", "network", "create", NETWORK)
     start_fake_github()
@@ -217,6 +289,7 @@ def start_keycloak() -> None:
         "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=admin",
         "-e", f"KC_HTTP_PORT={KC_PORT}",
         "-e", "KC_HTTP_RELATIVE_PATH=/kc",
+        "-v", f"{theme_dir}:/opt/keycloak/themes/insight:ro",
         KC_IMAGE, "start-dev",
     )  # fmt: skip
     deadline = time.monotonic() + 180
@@ -241,8 +314,6 @@ def import_realms(admin: Admin, tenant_realms: list[dict]) -> None:
                 {
                     "username": UPSTREAM_USER["username"],
                     "email": UPSTREAM_USER["email"],
-                    "firstName": "Alice",
-                    "lastName": "Example",
                     "enabled": True,
                     "emailVerified": True,
                     "credentials": [{"type": "password", "value": UPSTREAM_USER["password"], "temporary": False}],
@@ -259,9 +330,13 @@ def import_realms(admin: Admin, tenant_realms: list[dict]) -> None:
             ],
         },
     )
+    # The upstream user has no name: the upstream realm must not ask for one.
+    verify_profile = admin.realm("upstream", "/authentication/required-actions/VERIFY_PROFILE")
+    admin.realm(
+        "upstream", "/authentication/required-actions/VERIFY_PROFILE", "PUT", verify_profile | {"enabled": False}
+    )
     for realm in tenant_realms:
-        # The insight login theme ships with the chart's Keycloak, not with this image.
-        admin.call("/admin/realms", "POST", {k: v for k, v in substitute(realm).items() if k != "loginTheme"})
+        admin.call("/admin/realms", "POST", substitute(realm))
 
 
 def frontend(realm: dict) -> str:
@@ -277,13 +352,13 @@ def callback(realm: dict) -> str:
     return next(c for c in realm["clients"] if c["clientId"] == "insight-authenticator")["redirectUris"][0]
 
 
-def login_page(browser: Browser, realm: dict) -> Page | str:
+def login_page(browser: Browser, realm: dict, scope: str = "openid") -> Page | str:
     query = urllib.parse.urlencode(
         {
             "client_id": "insight-authenticator",
             "redirect_uri": callback(realm),
             "response_type": "code",
-            "scope": "openid",
+            "scope": scope,
             # A repeat sign-in goes through the provider again, not through the realm session.
             "prompt": "login",
         }
@@ -293,13 +368,17 @@ def login_page(browser: Browser, realm: dict) -> Page | str:
     )
 
 
-def broker_sign_in(browser: Browser, realm: dict, alias: str) -> dict:
-    """Sign in to the realm through one provider and return the id_token claims."""
-    page = login_page(browser, realm)
-    if not isinstance(page, Page):
-        raise BrokerLoginError(f"{realm['realm']}: the login page redirected to {page}")
+def in_realm(page: Page, realm: dict) -> bool:
+    return f"/realms/{realm['realm']}/" in urllib.parse.urlsplit(page.url).path
 
-    step = browser.walk(page.social_links()[alias], callback(realm))
+
+def broker_sign_in(browser: Browser, realm: dict, alias: str, scope: str = "openid") -> dict:
+    """Sign in to the realm through one provider and return the token response with the id_token claims."""
+    step = login_page(browser, realm, scope)
+    if not isinstance(step, Page):
+        raise BrokerLoginError(f"{realm['realm']}: the login page redirected to {step}")
+    if in_realm(step, realm):
+        step = browser.walk(step.social_links()[alias], callback(realm))
     if isinstance(step, Page):
         action = step.login_form_action()
         if action is None:
@@ -323,18 +402,10 @@ def broker_sign_in(browser: Browser, realm: dict, alias: str) -> dict:
         },
     )
     payload = tokens["id_token"].split(".")[1]
-    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-
-
-def allow_unmanaged_attributes(admin: Admin, realm: str, policy: str) -> None:
-    profile = admin.realm(realm, "/users/profile")
-    profile["unmanagedAttributePolicy"] = policy
-    admin.realm(realm, "/users/profile", "PUT", profile)
+    return tokens | {"claims": json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))}
 
 
 def users_by_email(admin: Admin, realm: dict) -> list[dict]:
-    # The admin API hides tenant_id, an unmanaged attribute, unless the profile shows it.
-    allow_unmanaged_attributes(admin, realm["realm"], "ADMIN_VIEW")
     return admin.realm(realm["realm"], f"/users?email={UPSTREAM_USER['email']}&exact=true")
 
 
@@ -353,15 +424,22 @@ def live_tenant_checks(check: Check, admin: Admin, tenant_realms: list[dict]) ->
         check(f"issuer({name})", issuer == f"{frontend(realm)}/realms/{name}", issuer)
 
         page = login_page(browser_for(tenant_realms), realm)
-        expected = {idp["alias"] for idp in realm["identityProviders"]}
-        shown = set(page.social_links()) if isinstance(page, Page) else set()
-        check(f"login-page({name})", shown == expected, f"shows {sorted(shown)}, the tenant has {sorted(expected)}")
+        if not isinstance(page, Page):
+            check(f"login-page({name})", False, f"ended at {page} with no page")
+            continue
+        aliases = sorted(idp["alias"] for idp in realm["identityProviders"])
+        if len(aliases) == 1:
+            check(f"login-page({name})", not in_realm(page, realm), f"one provider {aliases}: ended at {page.url}")
+            continue
+        shown = sorted(page.social_links())
+        check(f"login-page({name})", shown == aliases, f"shows {shown}, the tenant has {aliases}")
+        check(f"no-password-form({name})", page.login_form_action() is None, "the login page has no kc-form-login")
 
     first, second = tenant_realms
     sign_ins = [first, second, first]
     for realm in sign_ins:
         alias = realm["identityProviders"][0]["alias"]
-        claims = broker_sign_in(browser, realm, alias)
+        claims = broker_sign_in(browser, realm, alias)["claims"]
         tenant = realm["attributes"]["insightTenantId"]
         check(
             f"sign-in({realm['realm']})",
@@ -395,13 +473,54 @@ def live_linked_provider_checks(check: Check, admin: Admin, realm: dict) -> None
     upstream_id = admin.realm("upstream", f"/users?username={UPSTREAM_USER['username']}&exact=true")[0]["id"]
 
     for alias, upstream_sub in [("github", github_id), ("upstream", upstream_id), ("github", github_id)]:
-        claims = broker_sign_in(browser, realm, alias)
+        claims = broker_sign_in(browser, realm, alias)["claims"]
         pair = (claims.get("idp_alias"), claims.get("idp_sub_alias"), claims.get("idp_sub"))
         check(
             f"linked-provider({name}, {alias})",
             pair == (alias, alias, upstream_sub) and claims.get("sub") == user["id"],
             f"idp_alias, idp_sub_alias, idp_sub = {pair}, sub {claims.get('sub')!r}",
         )
+
+
+def live_auto_link_check(check: Check, admin: Admin, realm: dict) -> None:
+    (user,) = users_by_email(admin, realm)
+    claims = broker_sign_in(browser_for([realm]), realm, "partner")["claims"]
+    check(
+        f"auto-link({realm['realm']})",
+        claims.get("sub") == user["id"] and claims.get("idp_alias") == "partner",
+        f"sub {claims.get('sub')!r}, the user with the e-mail is {user['id']!r}",
+    )
+
+
+def live_untrusted_link_check(check: Check, admin: Admin, realm: dict) -> None:
+    (user,) = users_by_email(admin, realm)
+    try:
+        claims = broker_sign_in(browser_for([realm]), realm, "outsider")["claims"]
+        outcome = f"signed in as {claims.get('sub')!r}"
+    except BrokerLoginError as e:
+        outcome = f"refused: {e}"[:160]
+    links = [
+        link["identityProvider"] for link in admin.realm(realm["realm"], f"/users/{user['id']}/federated-identity")
+    ]
+    users = users_by_email(admin, realm)
+    check(
+        f"untrusted-no-link({realm['realm']})",
+        outcome.startswith("refused") and "outsider" not in links and len(users) == 1,
+        f"{outcome}; links {sorted(links)}; users with the e-mail {len(users)}",
+    )
+
+
+def live_offline_access_check(check: Check, realm: dict) -> None:
+    alias = realm["identityProviders"][0]["alias"]
+    tokens = broker_sign_in(browser_for([realm]), realm, alias, scope="openid offline_access")
+    refresh = tokens.get("refresh_token", "").split(".")[1]
+    payload = json.loads(base64.urlsafe_b64decode(refresh + "=" * (-len(refresh) % 4)))
+    lifespan = payload.get("exp", 0) - payload.get("iat", 0)
+    check(
+        f"offline-access({realm['realm']})",
+        payload.get("typ") == "Offline" and 0 < lifespan <= realm["offlineSessionMaxLifespan"],
+        f"refresh token type {payload.get('typ')!r}, lifespan {lifespan} s",
+    )
 
 
 def tenant_claim(admin: Admin, realm: str, client_id: str, user_id: str):
@@ -419,8 +538,6 @@ def tenant_bearing_groups(admin: Admin, realm: str) -> list[str]:
 def live_claim_checks(check: Check, admin: Admin, realm: dict) -> None:
     name = realm["realm"]
     tenant = realm["attributes"]["insightTenantId"]
-
-    allow_unmanaged_attributes(admin, name, "ADMIN_EDIT")
 
     check("clean-baseline", not tenant_bearing_groups(admin, name), "the tenant realm ships zero tenant groups")
 
@@ -461,7 +578,9 @@ def main() -> int:
     tenant_realms = render_tenant_realms()
     static_checks(check, tenant_realms)
 
-    start_keycloak()
+    theme_dir = Path(tempfile.mkdtemp(prefix="tenant-guard-theme-"))
+    render_theme(theme_dir)
+    start_keycloak(theme_dir)
     try:
         admin = Admin()
         try:
@@ -471,9 +590,13 @@ def main() -> int:
             return 1
         live_tenant_checks(check, admin, tenant_realms)
         live_linked_provider_checks(check, admin, tenant_realms[1])
+        live_auto_link_check(check, admin, tenant_realms[1])
+        live_untrusted_link_check(check, admin, tenant_realms[1])
+        live_offline_access_check(check, tenant_realms[0])
         live_claim_checks(check, admin, tenant_realms[0])
     finally:
         remove_containers()
+        shutil.rmtree(theme_dir, ignore_errors=True)
 
     if failures:
         print(f"\ntenant-contract guard FAILED: {failures}")

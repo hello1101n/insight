@@ -29,6 +29,10 @@ route:
     # Target listener on the Gateway (e.g. https). Empty = all listeners.
     sectionName: ""
   host: "" # Leave empty for local (no host-based routing)
+  # More hostnames for the same route, e.g. "*.insight.example" for one
+  # subdomain per tenant. The shared Gateway listener needs a certificate
+  # that covers each of them.
+  hosts: []
   annotations: {}
 
 # Gateway upstreams + route table. Every URL is a Helm template rendered with

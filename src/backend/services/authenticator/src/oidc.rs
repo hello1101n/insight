@@ -86,6 +86,7 @@ pub struct OidcClient {
     client_id: String,
     client_secret: Option<SecretString>,
     redirect_uri: String,
+    host_tenant: Option<Uuid>,
     login_sources: LoginSources,
     resolve_by: ResolveBy,
     http: reqwest::Client,
@@ -110,6 +111,7 @@ impl OidcClient {
             client_id: idp.client_id.clone(),
             client_secret: idp.client_secret.clone(),
             redirect_uri: redirect_uri.to_owned(),
+            host_tenant: None,
             login_sources: idp.login_sources(),
             resolve_by: idp.resolve_by,
             http,
@@ -121,17 +123,20 @@ impl OidcClient {
     pub fn for_host(
         idp: &IdpConfig,
         entry: &HostIdpConfig,
+        client_secret: Option<SecretString>,
+        host_tenant: Uuid,
         default_redirect_uri: &str,
         http: reqwest::Client,
     ) -> Self {
         Self {
             issuer_url: entry.issuer_url.clone(),
             client_id: entry.client_id.clone(),
-            client_secret: entry.client_secret.clone(),
+            client_secret: client_secret.or_else(|| idp.client_secret.clone()),
             redirect_uri: entry
                 .redirect_uri
                 .clone()
                 .unwrap_or_else(|| default_redirect_uri.to_owned()),
+            host_tenant: Some(host_tenant),
             login_sources: idp.login_sources(),
             resolve_by: idp.resolve_by,
             http,
@@ -349,6 +354,11 @@ impl OidcClient {
     #[must_use]
     pub fn issuer(&self) -> &str {
         &self.issuer_url
+    }
+
+    #[must_use]
+    pub fn host_tenant(&self) -> Option<Uuid> {
+        self.host_tenant
     }
 
     #[must_use]

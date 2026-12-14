@@ -1,18 +1,25 @@
-import { BASE, readJson } from "@/api/custom-client";
+import { BASE, CustomApiError, readJson } from "@/api/custom-client";
 import { fetchWithAuth } from "@/api/fetch-with-auth";
+
+export interface ScoreRole {
+  id: string;
+  name: string;
+  score?: number | null;
+  band?: string | null;
+}
 
 export interface ScorePillarHead {
   id: string;
-  label: string;
+  name: string;
   weight: number;
 }
 
 export interface ScorePillarPoints {
   id: string;
+  name: string;
   points: number;
   level: number;
-  band_id: string;
-  band_label: string;
+  band: string | null;
 }
 
 export interface ScoreRow {
@@ -20,10 +27,11 @@ export interface ScoreRow {
   name: string;
   scored: boolean;
   score: number | null;
-  band_id: string | null;
-  band_label: string | null;
+  band: string | null;
   rank: number | null;
   delta: number | null;
+  main_role: ScoreRole | null;
+  is_additional: boolean;
   pillars: ScorePillarPoints[];
 }
 
@@ -33,71 +41,50 @@ export interface ScoreList {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  scoring_version: string;
-  config_version: number | null;
+  formula_version: string | null;
   show_ranks: boolean;
+  has_reports: boolean;
   scored: number;
   median: number | null;
+  roles: ScoreRole[];
+  role: ScoreRole | null;
   pillars: ScorePillarHead[];
   people: ScoreRow[];
 }
 
-export interface ScoreFactor {
-  id: string;
+export interface ScoreMetric {
+  metric_id: string;
   label: string;
   unit: string | null;
-  raw: number;
+  raw: number | null;
   percentile: number;
   median: number | null;
-  weight: number | null;
-  direction: "higher_is_better" | "lower_is_better" | null;
-  source?: ScoreFactorSource | null;
+  weight: number;
+  better: "more" | "less";
+  source?: ScoreMetricSource | null;
 }
 
-export type ScoreFactorSource =
+export type ScoreMetricSource =
   | { kind: "builtin"; metric_key: string }
   | { kind: "personal"; metric_id: string };
 
 export interface ScorePillar {
   id: string;
-  label: string;
+  name: string;
   weight: number;
   points: number;
   level: number;
-  band_id: string;
-  band_label: string;
-  factors: ScoreFactor[];
+  band: string | null;
+  metrics: ScoreMetric[];
 }
 
 export interface ScoreChange {
   was: number;
   now: number;
   total: number;
-  from_you: number | null;
-  from_team: number | null;
+  from_this_person: number | null;
+  from_peers: number | null;
   pillars: Array<{ id: string; was: number; now: number; delta: number }>;
-}
-
-export interface ScoreAhead {
-  person_id: string;
-  name: string;
-  rank: number | null;
-  gap: number | null;
-  pillar_id: string;
-  pillar_label: string;
-  factor_id: string | null;
-  factor_label: string | null;
-  unit: string | null;
-  you: number | null;
-  them: number | null;
-}
-
-export interface ScoreContext {
-  id: string;
-  label: string;
-  description: string;
-  format: "number" | "percent";
-  value: number | null;
 }
 
 export interface ScorePerson {
@@ -105,13 +92,18 @@ export interface ScorePerson {
   name: string;
   scored: boolean;
   score: number | null;
-  band_id: string | null;
-  band_label: string | null;
+  band: string | null;
   rank: number | null;
+  main_role: ScoreRole | null;
+  is_additional: boolean;
   pillars: ScorePillar[];
   change: ScoreChange | null;
-  ahead: ScoreAhead | null;
-  context: ScoreContext[];
+}
+
+export interface ScoreBand {
+  name: string;
+  from: number;
+  to: number;
 }
 
 export interface ScoreDetail {
@@ -120,29 +112,49 @@ export interface ScoreDetail {
   to: string;
   compare_from: string | null;
   compare_to: string | null;
-  scoring_version: string;
-  config_version: number | null;
+  formula_version: string | null;
   show_ranks: boolean;
-  normalization: string;
+  has_reports: boolean;
   winsor_low: number | null;
   winsor_high: number | null;
   scored: number;
   median: number | null;
-  bands: Array<{ id: string; label: string; min: number }>;
+  bands: ScoreBand[];
+  roles: ScoreRole[];
+  role: ScoreRole | null;
+  main_role: ScoreRole | null;
+  additional_roles: ScoreRole[];
+  is_additional: boolean;
   person: ScorePerson;
+}
+
+function scoringPath(path: string, role?: string): string {
+  if (!role) return path;
+  const join = path.includes("?") ? "&" : "?";
+  return `${path}${join}role=${encodeURIComponent(role)}`;
 }
 
 async function readScore(path: string): Promise<Response> {
   return fetchWithAuth(`${BASE}${path}`);
 }
 
-export async function fetchScoreList(): Promise<ScoreList | null> {
-  const res = await readScore("/scoring");
-  if (res.status === 404) return null;
-  return readJson<ScoreList>(res);
+function namesNoRun(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  const context = (body as { context?: { resource_name?: unknown } }).context;
+  return context?.resource_name === "scoring";
 }
 
-export async function fetchScoreDetail(personId: string): Promise<ScoreDetail> {
-  const res = await readScore(`/scoring?person=${encodeURIComponent(personId)}`);
+export async function fetchScoreList(role?: string): Promise<ScoreList | null> {
+  const res = await readScore(scoringPath("/scoring", role));
+  if (res.status !== 404) return readJson<ScoreList>(res);
+
+  const body: unknown = await res.json().catch(() => null);
+  if (!role || namesNoRun(body)) return null;
+  throw new CustomApiError(404, body);
+}
+
+export async function fetchScoreDetail(personId: string, role?: string): Promise<ScoreDetail> {
+  const path = scoringPath(`/scoring?person=${encodeURIComponent(personId)}`, role);
+  const res = await readScore(path);
   return readJson<ScoreDetail>(res);
 }

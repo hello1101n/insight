@@ -318,13 +318,30 @@ const FLAT_PEOPLE_ITEMS: PeopleItems = [
   { id: "scoring", label: { key: "nav.items.scoring" }, icon: Gauge },
 ];
 
+const COHORT_PEOPLE_ITEM_IDS: ReadonlySet<string> = new Set([
+  "roster",
+  "employees",
+  "scoring",
+]);
+
+export interface PeopleItemGates {
+  canSeeOthers: boolean;
+}
+
 export function peopleItemsFor(
   isFlat: boolean,
-  policy: InstanceNavPolicy = navPolicy()
+  policy: InstanceNavPolicy = navPolicy(),
+  gates: PeopleItemGates = { canSeeOthers: true },
 ): readonly PaneItem[] {
   const items = isFlat ? FLAT_PEOPLE_ITEMS : PEOPLE_ITEMS;
+  // INVARIANT: roster, employees and scoring are the cohort views.
+  // Metrics view stays when the viewer cannot see other people.
   return items
-    .filter((item) => !itemHidden("people", item.id, policy))
+    .filter(
+      (item) =>
+        (gates.canSeeOthers || !COHORT_PEOPLE_ITEM_IDS.has(item.id)) &&
+        !itemHidden("people", item.id, policy),
+    )
     .map((item) => withConfigReadiness("people", item, policy));
 }
 

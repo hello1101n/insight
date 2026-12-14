@@ -24,7 +24,11 @@ FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c68
 # WORKAROUND: the base image runs unprivileged, and the steps below write under /etc/nginx.
 USER root
 
-RUN apk upgrade --no-cache
+# WORKAROUND: the pinned base digest keeps this layer cached until the parent
+# changes. Bump the epoch so the upgrade runs again when Alpine ships a fix.
+ARG SECURITY_EPOCH=2026-12-10
+RUN echo "security epoch ${SECURITY_EPOCH}" \
+    && apk upgrade --no-cache
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY docker-entrypoint.sh /docker-entrypoint.sh

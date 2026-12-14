@@ -2331,9 +2331,12 @@ fn personal_records_of_a_ratio_with_a_side_that_reads_every_row_keep_every_row()
 
     let compiled = metric
         .personal_records(
-            &personal_metric("author", "per_observation"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("author", "per_observation"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             &people(),
             TableEngine::Other,
             None,
@@ -2354,9 +2357,12 @@ fn personal_records_of_a_ratio_with_a_side_that_reads_every_row_keep_every_row()
 fn personal_records_carry_the_identity_drilldown_pages_by() {
     let over_a_table = merged_lines()
         .personal_records(
-            &personal_metric("author", "lines"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("author", "lines"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             &people(),
             TableEngine::Other,
             None,
@@ -2374,9 +2380,12 @@ fn personal_records_carry_the_identity_drilldown_pages_by() {
     };
     let over_a_dataset = comments_by_reviewer()
         .personal_records(
-            &personal_metric("reviewer", "comments"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("reviewer", "comments"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             &people(),
             TableEngine::Other,
             Some(over),
@@ -2399,7 +2408,7 @@ fn personal_record_kinds_name_the_columns_the_records_select() {
     let declaration = reviews_declaration();
 
     assert_eq!(
-        merged_lines().personal_record_kinds(None),
+        merged_lines().personal_record_kinds(None, &RecordKeys::default()),
         vec![
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
             ("author".to_owned(), ColumnKind::Text),
@@ -2407,7 +2416,7 @@ fn personal_record_kinds_name_the_columns_the_records_select() {
         ]
     );
     assert_eq!(
-        comments_by_reviewer().personal_record_kinds(Some(&declaration)),
+        comments_by_reviewer().personal_record_kinds(Some(&declaration), &RecordKeys::default()),
         vec![
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
             ("reviewer".to_owned(), ColumnKind::Text),
@@ -2465,9 +2474,12 @@ fn personal_records_refuse_a_person_field_that_reads_no_column() {
     }));
 
     let refusal = metric.personal_records(
-        &personal_metric("author", "lines"),
-        person(1),
-        &september_week(),
+        &PersonalRead {
+            settings: &personal_metric("author", "lines"),
+            person: person(1),
+            window: &september_week(),
+            keys: &RecordKeys::default(),
+        },
         &people(),
         TableEngine::Other,
         None,
@@ -2613,9 +2625,12 @@ fn a_cents_field_answers_whole_units_of_its_currency_on_every_read() {
         .unwrap_or_else(|error| panic!("compiles: {error}"));
     let records = priced_runs()
         .personal_records(
-            &settings,
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &settings,
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             &people(),
             TableEngine::Other,
             None,

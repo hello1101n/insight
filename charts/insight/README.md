@@ -137,11 +137,16 @@ The size check cannot see DaemonSet pods in namespaces outside `podNamespaces`.
 Both steps use the trigger service account to read capacity and write launch marks.
 The account has a cluster grant for `get` and `list` on nodes and a `list` grant for pods in each configured namespace.
 The steps hold the release's Lease through submission.
+The first step that needs the Lease creates it. The chart does not render it, because Argo CD excludes `Lease` objects by default.
+The step gives the Lease the release labels and the Helm ownership annotations, so a rollback to an older chart adopts it.
+`helm uninstall` keeps the Lease. Delete it after an uninstall: `kubectl delete lease <fullname>-airbyte-capacity -n <namespace>`.
 Ingestion requires the `admissionregistration.k8s.io/v1` API for `ValidatingAdmissionPolicy` and its binding.
-The chart creates the policy and its `Deny` binding whenever ingestion templates are enabled.
+The chart creates the policy and its `Deny` binding when ingestion templates are enabled and `clusterResources.create` is `true`.
 The policy permits a pod to change only the launch annotations on its own Workflow.
+A second policy permits the trigger account to create only the release's capacity Lease.
 Use Argo v2 pod names for these steps.
 Give the deploy account permission to manage the chart's cluster RBAC, admission objects, and Roles and RoleBindings in the configured namespaces.
+If the deploy account cannot manage cluster-scoped objects, install them outside the chart ([Cluster-scoped objects](#cluster-scoped-objects)).
 Give it the permissions in the roles that the chart creates so Kubernetes permits the deploy account to grant them.
 The step releases the Lease when it sees the replication pod or when Airbyte settles the launch without a job.
 The step holds the Lease for at most 120 seconds.
@@ -411,15 +416,42 @@ Before going to prod:
     - **Dry run**. `helm install --dry-run=client` skips `lookup` and shows the chart creating `insight-db-creds`.
       Use `helm install --dry-run=server` to check whether Helm finds your Secret.
   - Rendering under a GitOps controller (`helm template`): set `deploymentMode: gitops` and `autoGenerate: false`, and supply the config Secrets out-of-band — the validator refuses `gitops` + `autoGenerate: true`.
-- [ ] Turn on the Keycloak broker: `keycloak.deploy: true` and `keycloakConfig.enabled: true`. It is the only sign-in path; the validator refuses a render without it. Register each upstream identity provider under its tenant in `keycloakConfig.tenants`. The chart renders one realm per tenant ([deploy/HELM_DEPLOY.md](../../deploy/HELM_DEPLOY.md)).
+- [ ] Turn on the Keycloak broker: `keycloak.deploy: true` and `keycloakConfig.enabled: true`. It is the only sign-in path; the validator refuses a render without it. Register each upstream identity provider under its tenant in the top-level `tenants` value. The chart renders one realm per tenant ([deploy/HELM_DEPLOY.md](../../deploy/HELM_DEPLOY.md)).
 - [ ] Configure OIDC under `authenticator.oidc.*`: `issuerUrl` (the broker realm), `clientId`, `redirectUri`, and the client secret via a Secret (never inline in a committed values file).
-- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID. Write the same UUID as `tenantId` of the tenant in `keycloakConfig.tenants`; its realm stamps it as the `tenant_id` claim.
+- [ ] Set `authenticator.oidc.defaultTenantId` — the install's one tenant, a lowercase UUID. Write the same UUID as `tenantId` of the tenant in `tenants`; its realm stamps it as the `tenant_id` claim.
 - [ ] Provide `insight-authenticator-signing-keys` (ES256 `current.pem`) — not auto-generated.
 - [ ] With `global.insightV3Core.deploy` on, on every install path — GitOps or imperative — provide `insight-v3-core-token` with a `token` key of at least 32 bytes (`openssl rand -hex 32`). The v3 Deployment reads it by `secretKeyRef` (`insightV3Core.ingest.tokenSecret` / `.tokenKey`); without the Secret the pod does not start. Rotation: [raw-data ingest guide](../../deploy/RAW_DATA_INGEST.md).
 - [ ] Attach routes to the shared Gateway: `gateway.route`, `frontend.route` (TLS terminates at the Gateway listener)
 - [ ] Bump resources where needed (default `requests` are conservative)
 - [ ] Provision the L2 infra (ClickHouse / MariaDB / Redis / Redpanda) out-of-chart and fill `<dep>.host` / `.port` / `.passwordSecret`. App-service URLs follow automatically (resolved by helpers).
 - [ ] Set `global.imagePullSecrets` if pulling from a private registry
+
+## Cluster-scoped objects
+
+When ingestion templates are enabled, the chart renders these cluster-scoped objects.
+`<fullname>` is the release fullname, and `<namespace>` is the release namespace.
+
+| Kind | Name | Purpose |
+| --- | --- | --- |
+| `ClusterRole` and `ClusterRoleBinding` | `<fullname>-connectors.<namespace>` | The connectors account reads nodes (`get`, `list`). |
+| `ClusterRole` and `ClusterRoleBinding` | `<fullname>-airbyte-capacity.<namespace>` | The Airbyte trigger account reads nodes (`get`, `list`). The capacity check must be enabled. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-connectors-workflows.<namespace>` | Limits the Workflow writes of the connectors account. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger.<namespace>` | Limits the Workflow writes of the Airbyte launch steps. |
+| `ValidatingAdmissionPolicy` and binding | `<fullname>-airbyte-trigger-lease.<namespace>` | Limits the Lease creates of the Airbyte trigger account to the capacity Lease. The capacity check must be enabled. |
+
+Set `clusterResources.create` to `false` when the deploy account cannot manage cluster-scoped objects.
+The chart then renders none of them. All namespaced objects stay the same.
+
+Do not set `clusterResources.create` to `false` without a replacement.
+Ingestion cannot read node capacity without the cluster roles.
+Without the admission policies, the service accounts can change any Workflow in the namespace.
+
+To install the objects outside the chart:
+
+1. Render the chart with `clusterResources.create` set to `true`.
+2. Copy the objects in the table from the output.
+3. Apply them with the cluster tooling.
+4. Do these steps again after each chart upgrade, because the rules can change.
 
 ## Infra wiring
 
@@ -610,13 +642,14 @@ See comments in [`values.yaml`](./values.yaml) — every block is documented inl
 Key groups:
 
 - `credentials.deploymentMode` / `credentials.autoGenerate` — who owns the generated Secrets (`helm` with lookup-based reuse, or `gitops` with out-of-band Secrets)
+- `clusterResources.create` — whether the chart renders its cluster-scoped objects, see [Cluster-scoped objects](#cluster-scoped-objects)
 - `global.*` — cluster-wide defaults (pull secrets, storage class, `observability.logs.{level,format}`, `observability.otlp.endpoint`)
 - `<dep>.host` / `<dep>.port` / `<dep>.passwordSecret` (Redpanda: `<dep>.brokers`) — external-infra wiring for ClickHouse, MariaDB, Redis, Redpanda
 - `gateway` / `authenticator` / `analytics` — **mandatory** app services (no deploy flag; the gateway is the single entrance and the product is one unit)
 - `global.insightV3Core.deploy` + `insightV3Core.*` — insight-v3-core, off by default (it needs `insightV3Core.ingest.tokenSecret` to exist first); the same flag drops the gateway's v3 routes and the `insight_v3_ro` ClickHouse role, which reads every table so that an install without the assistant does not carry it. Turning the flag off on a running install strips that role's grants; the role and its user are left standing, since the deploy did not create the identity
 - `authenticator.oidc.*` — OIDC upstream, login-resolution mode (`resolveBy: external_id | email`) and `defaultTenantId`, the install's tenant
 - `identityResolution.*` — identity-resolution service (must stay deployed; `rosterSourceType` for email-mode logins)
-- `keycloak.deploy` + `keycloakConfig.*` — the in-stack identity broker and its realms-as-code hook; `keycloakConfig.tenants` renders one realm per tenant
+- `keycloak.deploy` + `keycloakConfig.*` — the in-stack identity broker and its realms-as-code hook; `tenants` renders one realm per tenant, with its identity providers (`admins` feeds the `identity-resolution-seed-admins` hook Job, which grants each admin the `admin` role)
 - `clickhouse.clusterMode` / `clickhouse.clusterName` — warehouse topology, see [ClickHouse topology](#clickhouse-topology)
 - `clickhouse.createDatabases` — whether the pre-install Hook creates the release's ClickHouse databases. `false` is for a warehouse provisioned out of band: the post-install Hook converges them only with `clickhouse.runMigrations: true` and `ingestion.toolboxImage` set, and on a fresh install with v3-core deployed its pre-install migrate Job (weight 10) asserts `insight_datasets` before that Hook runs, so the install fails unless the database already stands (see [ClickHouse topology](#clickhouse-topology))
 - `clickhouse.provisionAccess` — whether the release provisions the ClickHouse roles and grant-less users beside them; `false` leaves access to the operator (a cluster without a replicated user directory)

@@ -13,6 +13,8 @@ The rig needs the same realm plus what only the e2e suites care about:
   or admin disable must never reach a sibling's live session;
 - one test user without a `tenant_id` attribute, so its id_token carries no
   tenant claim (`e2e_login_loop`);
+- one test user of another tenant (`--other-tenant-id`), so a sign-in on the
+  host of the realm tenant returns a token of another tenant (`e2e_hostmap`);
 - a second, user-less realm (`--second-realm`) as the second issuer of the
   host-keyed map (`e2e_hostmap`). User-less because Keycloak's user ids are
   globally unique across realms, so importing the roster twice collides;
@@ -30,7 +32,8 @@ Usage:
         --access-token-lifespan 15 \
         --brokered-realm insight-brokered --upstream-realm upstream \
         --brokered-redirect http://localhost:8089/auth/callback \
-        --kc-base http://localhost:8084
+        --kc-base http://localhost:8084 \
+        --other-tenant-id 00000000-0000-4000-8000-00000000000b
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ TEST_USERS = {
 }
 
 NO_TENANT_USER = "no-tenant@example.com"
+OTHER_TENANT_USER = "other-tenant@example.com"
 
 # Brokered IdP alias -> its upstream user. Each IdP gets its own user: a second
 # IdP login with the address of an existing user stops at Keycloak's account
@@ -210,6 +214,7 @@ def main() -> None:
         "--brokered-redirect", required=True, help="Callback of the authenticator on the brokered realm"
     )
     parser.add_argument("--kc-base", required=True, help="Keycloak origin as the browser reaches it")
+    parser.add_argument("--other-tenant-id", required=True, help="Tenant UUID of the other-tenant test user")
     args = parser.parse_args()
 
     realm = json.loads(Path(args.realm).read_text())
@@ -226,6 +231,7 @@ def main() -> None:
     tenant_id = seed_user["attributes"]["tenant_id"][0]
     realm["users"].extend(_test_user(email, password, tenant_id) for email in TEST_USERS)
     realm["users"].append(_test_user(NO_TENANT_USER, password, None))
+    realm["users"].append(_test_user(OTHER_TENANT_USER, password, args.other_tenant_id))
 
     second = copy.deepcopy(realm)
     second["realm"] = args.second_realm

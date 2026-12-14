@@ -40,11 +40,11 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 class StandSession(Protocol):
     """Anything that can authenticate a request.
 
-    Two implementations, and the interface exists only because there are two:
-    `LoginSession` (a person, via the real IdP login) and `ServiceTokenSession`
-    (a service principal, exchanged at the authenticator's token endpoint).
-    Every product surface can be called by both, so the client must not care
-    which it holds.
+    Three implementations: `LoginSession` (a person, via the real IdP login),
+    `TokenLoginSession` (a person, via a personal API token at
+    `/auth/token-login`, for a stand with no password form) and
+    `ServiceTokenSession` (a service principal, exchanged at the
+    authenticator's token endpoint). The client must not care which it holds.
 
     Anonymity is deliberately NOT a third implementation. `session is None`
     means no header is attached at all, which is what makes the 401 sweep in

@@ -10,6 +10,7 @@ use toolkit_security::crypto::{constant_time_eq, hash::Sha256};
 use crate::api::AppState;
 use crate::api::error::SessionError;
 use crate::cookie;
+use crate::issuers::normalize_host;
 use crate::session::SessionRecord;
 
 const EXEMPT_PATHS: &[&str] = &[
@@ -17,6 +18,7 @@ const EXEMPT_PATHS: &[&str] = &[
     "/auth/oauth/register",
     "/auth/oauth/token",
     "/auth/oauth/revoke",
+    "/auth/token-login",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,11 +27,18 @@ enum Verdict {
     Forbidden(&'static str),
 }
 
-fn verdict(
+#[derive(Debug)]
+struct OriginPolicy<'a, F: Fn(&str) -> bool> {
+    allowlist: &'a [String],
+    request_host: &'a str,
+    is_tenant_host: F,
+}
+
+fn verdict<F: Fn(&str) -> bool>(
     header_token: Option<&str>,
     session_token: &str,
     origin: Option<&str>,
-    allowlist: &[String],
+    policy: &OriginPolicy<'_, F>,
 ) -> Verdict {
     if let Some(presented) = header_token {
         if tokens_match(presented, session_token) {
@@ -38,11 +47,21 @@ fn verdict(
         return Verdict::Forbidden("csrf_token_mismatch");
     }
     if let Some(origin) = origin
-        && allowlist.iter().any(|allowed| allowed == origin)
+        && origin_allowed(origin, policy)
     {
         return Verdict::Pass;
     }
     Verdict::Forbidden("csrf_token_required")
+}
+
+// SAFETY: tenant hosts share a site, so SameSite lets a page of tenant B post to
+// tenant A. The origin of a tenant host passes on its own host only.
+fn origin_allowed<F: Fn(&str) -> bool>(origin: &str, policy: &OriginPolicy<'_, F>) -> bool {
+    if !policy.allowlist.iter().any(|allowed| allowed == origin) {
+        return false;
+    }
+    let origin_host = normalize_host(origin.split_once("://").map_or(origin, |(_, host)| host));
+    !(policy.is_tenant_host)(&origin_host) || origin_host == normalize_host(policy.request_host)
 }
 
 fn tokens_match(presented: &str, expected: &str) -> bool {
@@ -106,13 +125,22 @@ pub async fn middleware(
         .headers()
         .get("origin")
         .and_then(|v| v.to_str().ok());
+    let policy = OriginPolicy {
+        allowlist: &state.cfg.csrf_origins,
+        request_host: request
+            .headers()
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+        is_tenant_host: |host: &str| {
+            state
+                .oidc
+                .for_host(host)
+                .is_some_and(|client| client.host_tenant().is_some())
+        },
+    };
 
-    match verdict(
-        header_token,
-        &record.csrf_token,
-        origin,
-        &state.cfg.csrf_origins,
-    ) {
+    match verdict(header_token, &record.csrf_token, origin, &policy) {
         Verdict::Pass => next.run(request).await,
         Verdict::Forbidden(reason) => {
             tracing::warn!(
@@ -136,11 +164,21 @@ mod tests {
     use super::*;
 
     const SESSION_TOKEN: &str = "csrf-abc-123";
+    const TENANT_A: &str = "https://tenant-a.example";
+    const TENANT_B: &str = "https://tenant-b.example";
+
+    fn flat(allowlist: &[String]) -> OriginPolicy<'_, fn(&str) -> bool> {
+        OriginPolicy {
+            allowlist,
+            request_host: "app.example",
+            is_tenant_host: |_| false,
+        }
+    }
 
     #[test]
     fn matching_header_token_passes() {
         assert_eq!(
-            verdict(Some(SESSION_TOKEN), SESSION_TOKEN, None, &[]),
+            verdict(Some(SESSION_TOKEN), SESSION_TOKEN, None, &flat(&[])),
             Verdict::Pass
         );
     }
@@ -153,7 +191,7 @@ mod tests {
                 Some("wrong"),
                 SESSION_TOKEN,
                 Some("https://app.example"),
-                &allow
+                &flat(&allow)
             ),
             Verdict::Forbidden("csrf_token_mismatch")
         );
@@ -163,23 +201,86 @@ mod tests {
     fn origin_allowlist_is_the_fallback() {
         let allow = vec!["https://app.example".to_owned()];
         assert_eq!(
-            verdict(None, SESSION_TOKEN, Some("https://app.example"), &allow),
+            verdict(
+                None,
+                SESSION_TOKEN,
+                Some("https://app.example"),
+                &flat(&allow)
+            ),
             Verdict::Pass
         );
         assert_eq!(
-            verdict(None, SESSION_TOKEN, Some("https://evil.example"), &allow),
+            verdict(
+                None,
+                SESSION_TOKEN,
+                Some("https://evil.example"),
+                &flat(&allow)
+            ),
             Verdict::Forbidden("csrf_token_required")
         );
     }
 
     #[test]
+    fn a_tenant_origin_passes_only_on_its_own_host() {
+        let allow = vec![
+            TENANT_A.to_owned(),
+            TENANT_B.to_owned(),
+            "https://admin.example".to_owned(),
+        ];
+        let cases = [
+            ("own host", TENANT_A, "tenant-a.example", true),
+            (
+                "own host with a port",
+                TENANT_A,
+                "Tenant-A.example:443",
+                true,
+            ),
+            (
+                "host of another tenant",
+                TENANT_B,
+                "tenant-a.example",
+                false,
+            ),
+            (
+                "a non-tenant origin on a tenant host",
+                "https://admin.example",
+                "tenant-a.example",
+                true,
+            ),
+            (
+                "unlisted origin on its own host",
+                "https://tenant-c.example",
+                "tenant-c.example",
+                false,
+            ),
+        ];
+        for (case, origin, request_host, passes) in cases {
+            let policy = OriginPolicy {
+                allowlist: &allow,
+                request_host,
+                is_tenant_host: |host: &str| host.starts_with("tenant-"),
+            };
+            let expected = if passes {
+                Verdict::Pass
+            } else {
+                Verdict::Forbidden("csrf_token_required")
+            };
+            assert_eq!(
+                verdict(None, SESSION_TOKEN, Some(origin), &policy),
+                expected,
+                "case: {case}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_allowlist_fails_closed() {
         assert_eq!(
-            verdict(None, SESSION_TOKEN, Some("https://app.example"), &[]),
+            verdict(None, SESSION_TOKEN, Some("https://app.example"), &flat(&[])),
             Verdict::Forbidden("csrf_token_required")
         );
         assert_eq!(
-            verdict(None, SESSION_TOKEN, None, &[]),
+            verdict(None, SESSION_TOKEN, None, &flat(&[])),
             Verdict::Forbidden("csrf_token_required")
         );
     }
@@ -187,7 +288,7 @@ mod tests {
     #[test]
     fn empty_session_token_never_matches() {
         assert_eq!(
-            verdict(Some(""), "", None, &[]),
+            verdict(Some(""), "", None, &flat(&[])),
             Verdict::Forbidden("csrf_token_mismatch")
         );
     }

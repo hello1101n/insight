@@ -26,11 +26,14 @@ spec:
       {{- end }}
       {{- end }}
       enableServiceLinks: false
-      restartPolicy: OnFailure
+      restartPolicy: Never
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: migrate
           image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -43,8 +46,7 @@ spec:
               exec /app/identity-resolution -c /tmp/migrate.yaml migrate
           envFrom:
             # Provides the APP__gears__identity-resolution__config__* leaf
-            # overrides (database_url, tenant_default_id,
-            # bootstrap_admin_person_id). Optional: on a fresh install this
+            # overrides (database_url, tenant_default_id). Optional: on a fresh install this
             # release resource does not exist yet when the pre-install hook
             # runs; the migrate-env hook Secret below covers that case.
             - secretRef:
@@ -66,6 +68,8 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:

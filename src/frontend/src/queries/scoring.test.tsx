@@ -54,6 +54,20 @@ describe("useScoreDetail", () => {
     expect(result.current.data).toEqual({ run_id: "run-1" });
   });
 
+  it("reads a named role as its own request", async () => {
+    const role = "00000000-0000-4000-8000-0000000000a2";
+    mockDetail.mockResolvedValue({ run_id: "run-1" } as Awaited<
+      ReturnType<typeof client.fetchScoreDetail>
+    >);
+
+    const { result } = renderHook(() => useScoreDetail("p-1", role), {
+      wrapper: wrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockDetail).toHaveBeenCalledWith("p-1", role);
+  });
+
   it("reads nothing until a person is named", () => {
     const { result } = renderHook(() => useScoreDetail(undefined), {
       wrapper: wrapper(),

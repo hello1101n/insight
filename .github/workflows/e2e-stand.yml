@@ -374,6 +374,7 @@ jobs:
         id: stand-up
         continue-on-error: true
         env:
+          MCP_ENABLED: "true"
           BUILD_BACKEND: ${{ needs.changes.outputs.backend }}
           PREBUILT_BACKEND: ${{ needs.changes.outputs.backend_artifacts }}
           BUILD_FRONTEND: ${{ needs.changes.outputs.frontend }}

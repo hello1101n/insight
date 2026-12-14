@@ -1,9 +1,9 @@
 {{/*
-One keycloak-config-cli realm file per keycloakConfig.tenants entry (#4455).
+One keycloak-config-cli realm file per `tenants` entry (#4455).
 The keycloak-config Job mounts this ConfigMap beside the env's realm files.
 */}}
 {{- if .Values.keycloakConfig.enabled }}
-{{- $tenants := include "insight.keycloakTenants" . | fromYamlArray }}
+{{- $tenants := include "insight.tenants" . | fromYamlArray }}
 {{- if $tenants }}
 {{- $kcPath := (urlParse (tpl (required "keycloak.hostname is required: each tenant realm serves its issuer on the tenant host under its path" .Values.keycloak.hostname) .)).path }}
 apiVersion: v1

@@ -24,9 +24,9 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .api import ApiClient
-from .errors import PersonaError, validation_problems
+from .errors import PersonaError, TokenOwnerError, validation_problems
 from .manifest import Manifest, Person
-from .session import LoginSession
+from .session import TOKEN_ENV, LoginSession, TokenLoginSession, login_token
 
 _REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
 
@@ -234,7 +234,7 @@ class PersonaSession:
 
     name: str
     person: Person
-    session: LoginSession
+    session: LoginSession | TokenLoginSession
     client: ApiClient
 
     @property
@@ -249,6 +249,8 @@ class PersonaSession:
         form themselves — reusing it guarantees the API session and the browser
         session authenticate as the same human with the same secret.
         """
+        if isinstance(self.session, TokenLoginSession):
+            raise PersonaError(f"{self.email!r} signed in with {TOKEN_ENV}; there is no password")
         return self.session.password
 
     @property
@@ -257,6 +259,21 @@ class PersonaSession:
 
     def has_realm_role(self, role: str) -> bool:
         return role in self.person.realm_roles
+
+
+def check_token_owner(owner: str | None, person: Person) -> None:
+    """Raise `TokenOwnerError` unless the token session belongs to `person`.
+
+    Token sign-in accepts only an admin token, so it runs only the tests of
+    the token owner. Other personas need a stand with a password form.
+    """
+    if owner == person.uuid:
+        return
+    raise TokenOwnerError(
+        f"the login token signs in as {owner}, not as the {person.email} persona "
+        f"({person.uuid}). Token sign-in runs only the tests of the token owner, an "
+        "admin; run this test on a stand with a password form"
+    )
 
 
 def open_session(
@@ -271,16 +288,26 @@ def open_session(
 
     `name` is a key in the manifest's `fixtures{}` catalog — never an email or
     a UUID, so a roster change moves the person without touching the tests.
+
+    With `INSIGHT_STAND_LOGIN_TOKEN` set, signs in at `/auth/token-login`
+    instead of the password form; see `check_token_owner`.
     """
     person = manifest.fixture(name)
     verify_realm_roles(person, realm_path=realm_path)
-    session = LoginSession(
-        base_url=base_url,
-        email=person.email,
-        password=persona_password(person.email, realm_path=realm_path),
-        timeout_s=timeout_s,
-    )
-    session.login()
+    session: LoginSession | TokenLoginSession
+    token = login_token()
+    if token:
+        session = TokenLoginSession(base_url=base_url, token=token, timeout_s=timeout_s)
+        session.login()
+        check_token_owner(session.person_id, person)
+    else:
+        session = LoginSession(
+            base_url=base_url,
+            email=person.email,
+            password=persona_password(person.email, realm_path=realm_path),
+            timeout_s=timeout_s,
+        )
+        session.login()
     return PersonaSession(
         name=name,
         person=person,
@@ -328,6 +355,7 @@ __all__: Sequence[str] = (
     "REALM_EXPORT_PATH",
     "ROLE_TO_REALM_ROLES",
     "PersonaSession",
+    "check_token_owner",
     "expected_realm_roles",
     "open_session",
     "persona_password",

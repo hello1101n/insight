@@ -1,7 +1,7 @@
 use insight_external_sources::ExternalSourceRegistry;
 use serde_json::{Map, Value};
 
-use super::query::metric_query::carried_column;
+use super::query::metric_query::{RecordKeys, RecordName, carried_column};
 
 const SILVER_DATABASE: &str = "silver";
 const PROVIDER_COLUMN: &str = "data_source";
@@ -82,6 +82,18 @@ impl RecordRelation {
         }
 
         keys
+    }
+
+    pub(crate) fn record_keys(self) -> RecordKeys {
+        let shape = self.shape();
+
+        RecordKeys {
+            carried: self.keys(),
+            named: Some(RecordName {
+                column: shape.reference,
+                as_name: shape.kind,
+            }),
+        }
     }
 }
 

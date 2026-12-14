@@ -32,6 +32,8 @@ pub struct BatchProfilesRequest {
     #[serde(deserialize_with = "deserialize_batch_person_ids")]
     #[schema(schema_with = batch_person_ids_schema)]
     pub person_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 fn batch_person_ids_schema() -> Array {
@@ -233,6 +235,16 @@ pub fn assemble_batch_profile(
         attributes: safe_attributes(observations),
         supervisor,
     }
+}
+
+pub fn observations_from_source(
+    observations: Vec<persons::Model>,
+    source: &str,
+) -> Vec<persons::Model> {
+    observations
+        .into_iter()
+        .filter(|row| row.insight_source_type == source)
+        .collect()
 }
 
 fn safe_attributes(observations: Vec<persons::Model>) -> BTreeMap<String, String> {
@@ -562,6 +574,39 @@ mod tests {
             Some("User")
         );
         assert!(!profile.attributes.contains_key("department"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_named_source_decides_the_job_title() -> anyhow::Result<()> {
+        let earlier: DateTime = "2026-01-01T00:00:00".parse()?;
+        let later: DateTime = "2026-06-01T00:00:00".parse()?;
+        let mut directory = obs("job_title", "Director", later);
+        directory.insight_source_type = "directory".to_owned();
+        directory.id = 2;
+        let mut hr = obs("job_title", "Engineer", earlier);
+        hr.insight_source_type = "bamboohr".to_owned();
+        hr.id = 1;
+
+        let merged = assemble_batch_profile(
+            Uuid::from_u128(1),
+            vec![hr.clone(), directory.clone()],
+            None,
+        );
+        assert_eq!(
+            merged.attributes.get("job_title").map(String::as_str),
+            Some("Director")
+        );
+
+        let named = assemble_batch_profile(
+            Uuid::from_u128(1),
+            observations_from_source(vec![hr, directory], "bamboohr"),
+            None,
+        );
+        assert_eq!(
+            named.attributes.get("job_title").map(String::as_str),
+            Some("Engineer")
+        );
         Ok(())
     }
 

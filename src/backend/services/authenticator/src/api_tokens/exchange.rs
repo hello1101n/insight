@@ -29,7 +29,8 @@ pub(crate) struct ExchangeEnv<'a> {
     pub(crate) resolver: &'a dyn PersonResolver,
 }
 
-enum Refusal {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
     Unauthenticated,
     Unavailable,
 }
@@ -78,43 +79,7 @@ async fn exchange(
     authorization: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
-    let token = authorization
-        .and_then(bearer_token)
-        .ok_or(Refusal::Unauthenticated)?;
-    let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
-
-    let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
-    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, env.slots.acquire()).await else {
-        tracing::warn!(
-            timeout_ms = LOOKUP_TIMEOUT.as_millis(),
-            "API token exchange refused: no lookup slot freed in time"
-        );
-        return Err(Refusal::Unavailable);
-    };
-
-    let stored = match tokio::time::timeout_at(deadline, store::holder(env.db, key_id, now)).await {
-        Ok(Ok(Some(stored))) => stored,
-        Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
-            return Err(Refusal::Unavailable);
-        }
-        Err(_) => {
-            tracing::warn!(
-                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
-                "API token exchange refused: MariaDB lookup passed its time bound"
-            );
-            return Err(Refusal::Unavailable);
-        }
-    };
-
-    if !secret_matches(token, key_id, &stored.hash, deadline).await? {
-        tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
-        return Err(Refusal::Unauthenticated);
-    }
-    let holder = stored.holder;
-
-    require_admin_owner(env, &holder, deadline).await?;
+    let holder = authenticate(env.db, env.slots, env.resolver, authorization, now).await?;
 
     let iat = seconds(now);
     let exp = (iat + env.cfg.jwt_ttl_seconds).min(seconds(holder.expires_at));
@@ -143,6 +108,53 @@ async fn exchange(
     Ok(Exchanged { jwt, exp })
 }
 
+pub(crate) async fn authenticate(
+    db: &DatabaseConnection,
+    slots: &Semaphore,
+    resolver: &dyn PersonResolver,
+    authorization: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<TokenHolder, Refusal> {
+    let token = authorization
+        .and_then(bearer_token)
+        .ok_or(Refusal::Unauthenticated)?;
+    let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
+
+    let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
+    let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, slots.acquire()).await else {
+        tracing::warn!(
+            timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+            "API token exchange refused: no lookup slot freed in time"
+        );
+        return Err(Refusal::Unavailable);
+    };
+
+    let stored = match tokio::time::timeout_at(deadline, store::holder(db, key_id, now)).await {
+        Ok(Ok(Some(stored))) => stored,
+        Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
+            return Err(Refusal::Unavailable);
+        }
+        Err(_) => {
+            tracing::warn!(
+                timeout_ms = LOOKUP_TIMEOUT.as_millis(),
+                "API token exchange refused: MariaDB lookup passed its time bound"
+            );
+            return Err(Refusal::Unavailable);
+        }
+    };
+
+    if !secret_matches(token, key_id, &stored.hash, deadline).await? {
+        tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
+        return Err(Refusal::Unauthenticated);
+    }
+    let holder = stored.holder;
+
+    require_admin_owner(resolver, &holder, deadline).await?;
+    Ok(holder)
+}
+
 async fn secret_matches(
     token: &str,
     key_id: Uuid,
@@ -169,7 +181,7 @@ async fn secret_matches(
 }
 
 async fn require_admin_owner(
-    env: &ExchangeEnv<'_>,
+    resolver: &dyn PersonResolver,
     holder: &TokenHolder,
     deadline: tokio::time::Instant,
 ) -> Result<(), Refusal> {
@@ -177,7 +189,7 @@ async fn require_admin_owner(
         tenant_id: holder.tenant_id,
         person_id: holder.person_id,
     };
-    let check = has_admin_role(env.resolver, owner);
+    let check = has_admin_role(resolver, owner);
     match tokio::time::timeout_at(deadline, check).await {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => {

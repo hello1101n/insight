@@ -1,5 +1,6 @@
 pub mod error;
 pub mod handlers;
+mod token_login;
 
 use std::sync::Arc;
 
@@ -100,6 +101,7 @@ pub(crate) mod test_support;
 
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let router = register_auth_routes(router, openapi);
+    let router = register_token_login_route(router, openapi);
     let router = register_mcp_oauth_routes(router, openapi);
     let router = register_session_routes(router, openapi);
     let router = register_api_token_routes(router, openapi);
@@ -247,6 +249,25 @@ fn register_auth_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Router
         .exposed()
         .text_response(StatusCode::OK, "RP-logout URL", "application/json")
         .handler(handlers::logout)
+        .register(router, openapi)
+}
+
+fn register_token_login_route(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
+    OperationBuilder::post("/auth/token-login")
+        .operation_id("authenticator.token_login")
+        .summary(
+            "Sign in with a personal API token of an admin and set the session cookie \
+             (served only when token_login_enabled)",
+        )
+        .tag("auth")
+        .anonymous()
+        .exposed()
+        .no_content_response(StatusCode::NO_CONTENT, "Session cookie set")
+        .error_401(openapi)
+        .error_403(openapi)
+        .error_404(openapi)
+        .error_503(openapi)
+        .handler(token_login::token_login)
         .register(router, openapi)
 }
 

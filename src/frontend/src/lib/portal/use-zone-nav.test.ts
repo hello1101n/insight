@@ -38,12 +38,12 @@ function zoneIds(): string[] {
 }
 
 describe("useZoneNav", () => {
-  it("offers a viewer with no cohort Home, their own page, Reports and the dashboards shared with them", () => {
+  it("keeps the people zone for a viewer with no cohort", () => {
     mocks.canSeeOthers = false;
     mocks.reachPending = false;
     mocks.isAdmin = false;
 
-    expect(zoneIds()).toEqual(["overview", "person", "reports", "custom"]);
+    expect(zoneIds()).toEqual(["overview", "person", "people", "reports", "custom"]);
   });
 
   it("opens Custom to a member who manages a cohort", () => {
@@ -63,6 +63,7 @@ describe("useZoneNav", () => {
     expect(zoneIds()).toEqual([
       "overview",
       "person",
+      "people",
       "reports",
       "custom",
       "manage",

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import type { ScoreDetail, ScoreList } from "@/api/scoring-client";
 import { ScoreDetailView, ScoreListView } from "@/components/portal/scoring-view";
+import { roleChoices } from "@/lib/portal/score-role-choices";
 import i18n from "@/i18n";
 
 void i18n.changeLanguage("en");
@@ -14,19 +15,24 @@ const LOWER_IS_BETTER = new Set(["stale", "reopened"]);
 
 const LIST: ScoreList = {
   run_id: "run-1",
-  from: "2026-06-06",
-  to: "2026-07-07",
-  compare_from: "2026-05-06",
-  compare_to: "2026-06-06",
-  scoring_version: "2.0",
-  config_version: 4,
+  from: "2026-09-11",
+  to: "2026-12-10",
+  compare_from: "2026-06-13",
+  compare_to: "2026-09-11",
+  formula_version: "2.0",
   show_ranks: true,
+  has_reports: true,
   scored: 3,
   median: 61,
+  roles: [
+    { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+    { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" },
+  ],
+  role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
   pillars: [
-    { id: "delivery", label: "Delivery", weight: 34 },
-    { id: "quality", label: "Quality", weight: 33 },
-    { id: "engagement", label: "Engagement", weight: 33 },
+    { id: "delivery", name: "Delivery", weight: 34 },
+    { id: "quality", name: "Quality", weight: 33 },
+    { id: "engagement", name: "Engagement", weight: 33 },
   ],
   people: [
     row(MANAGER, "Ada Example", 70, 1, 3, [24, 22, 24]),
@@ -44,53 +50,63 @@ function row(
   points: number[],
 ): ScoreList["people"][number] {
   const ids = ["delivery", "quality", "engagement"];
+  const names = ["Delivery", "Quality", "Engagement"];
   return {
     person_id: id,
     name,
     scored: true,
     score,
-    band_id: score >= 70 ? "strong" : score >= 50 ? "solid" : "developing",
-    band_label: score >= 70 ? "Strong" : score >= 50 ? "Solid" : "Developing",
+    band: score >= 70 ? "Strong" : score >= 50 ? "Solid" : "Developing",
     rank,
     delta,
+    main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+    is_additional: false,
     pillars: ids.map((pillar, index) => ({
       id: pillar,
+      name: names[index] ?? pillar,
       points: points[index] ?? 0,
       level: 50,
-      band_id: "solid",
-      band_label: "Solid",
+      band: "Solid",
     })),
   };
 }
 
 const DETAIL: ScoreDetail = {
   run_id: "run-1",
-  from: "2026-06-06",
-  to: "2026-07-07",
-  compare_from: "2026-05-06",
-  compare_to: "2026-06-06",
-  scoring_version: "2.0",
-  config_version: 4,
+  from: "2026-09-11",
+  to: "2026-12-10",
+  compare_from: "2026-06-13",
+  compare_to: "2026-09-11",
+  formula_version: "2.0",
   show_ranks: true,
-  normalization: "org_relative",
+  has_reports: true,
   winsor_low: 5,
   winsor_high: 95,
   scored: 3,
   median: 61,
   bands: [
-    { id: "building", label: "Building", min: 0 },
-    { id: "developing", label: "Developing", min: 30 },
-    { id: "solid", label: "Solid", min: 50 },
-    { id: "strong", label: "Strong", min: 70 },
+    { name: "Building", from: 0, to: 29 },
+    { name: "Developing", from: 30, to: 49 },
+    { name: "Solid", from: 50, to: 69 },
+    { name: "Strong", from: 70, to: 100 },
   ],
+  roles: [],
+  role: null,
+  main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC", score: 61, band: "Solid" },
+  additional_roles: [
+    { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager", score: 70, band: "Strong" },
+    { id: "00000000-0000-4000-8000-0000000000a3", name: "Reviewer", score: 54, band: "Solid" },
+  ],
+  is_additional: false,
   person: {
     person_id: REPORT,
     name: "Bea Example",
     scored: true,
     score: 61,
-    band_id: "solid",
-    band_label: "Solid",
+    band: "Solid",
     rank: 2,
+    main_role: { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" },
+    is_additional: false,
     pillars: [
       pillar("delivery", "Delivery", 34, 19, 56, "solid", "Solid", [
         ["closed", "Tasks closed", "tasks", 12, 9, 75, 34],
@@ -113,28 +129,14 @@ const DETAIL: ScoreDetail = {
       was: 57,
       now: 61,
       total: 4,
-      from_you: 6,
-      from_team: -2,
+      from_this_person: 6,
+      from_peers: -2,
       pillars: [
         { id: "delivery", was: 17, now: 19, delta: 2 },
         { id: "quality", was: 20, now: 19, delta: -1 },
         { id: "engagement", was: 20, now: 23, delta: 3 },
       ],
     },
-    ahead: {
-      person_id: MANAGER,
-      name: "Ada Example",
-      rank: 1,
-      gap: 9,
-      pillar_id: "delivery",
-      pillar_label: "Delivery",
-      factor_id: "merged",
-      factor_label: "PRs merged",
-      unit: "PRs",
-      you: 6,
-      them: 11,
-    },
-    context: [],
   },
 };
 
@@ -144,41 +146,132 @@ function pillar(
   weight: number,
   points: number,
   level: number,
-  band: string,
+  _band: string,
   bandLabel: string,
-  factors: Array<[string, string, string, number, number, number, number]>,
+  metrics: Array<[string, string, string, number, number, number, number]>,
 ): ScoreDetail["person"]["pillars"][number] {
   return {
     id,
-    label,
+    name: label,
     weight,
     points,
     level,
-    band_id: band,
-    band_label: bandLabel,
-    factors: factors.map(([factorId, factorLabel, unit, raw, median, percentile, share]) => ({
-      id: factorId,
+    band: bandLabel,
+    metrics: metrics.map(([factorId, factorLabel, unit, raw, median, percentile, share]) => ({
+      metric_id: factorId,
       label: factorLabel,
       unit,
       raw,
       percentile,
       median,
       weight: share,
-      direction: LOWER_IS_BETTER.has(factorId) ? "lower_is_better" : "higher_is_better",
+      better: LOWER_IS_BETTER.has(factorId) ? "less" as const : "more" as const,
     })),
+  };
+}
+
+const IC_ROLE = { id: "00000000-0000-4000-8000-0000000000a1", name: "IC" };
+const MANAGER_ROLE = { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" };
+const PM_ROLE = { id: "00000000-0000-4000-8000-0000000000a3", name: "PM" };
+
+function roster(roles: ScoreList["roles"], people: ScoreList["people"]): ScoreList {
+  return {
+    ...LIST,
+    role: null,
+    show_ranks: false,
+    pillars: [],
+    roles,
+    people,
+    scored: people.filter((person) => person.scored).length,
+    median: null,
+  };
+}
+
+function member(
+  id: string,
+  name: string,
+  score: number,
+  rank: number,
+  role: ScoreList["roles"][number],
+): ScoreList["people"][number] {
+  return { ...row(id, name, score, rank, 0, []), main_role: role, pillars: [] };
+}
+
+const FOURTH = "00000000-0000-4000-8000-000000000004";
+
+const ONLY_IC = roster(
+  [IC_ROLE, MANAGER_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 70, 2, IC_ROLE),
+    member(INDIRECT, "Cio Example", 61, 3, IC_ROLE),
+    member(FOURTH, "Dea Example", 44, 4, IC_ROLE),
+  ],
+);
+
+const IC_AND_MANAGER = roster(
+  [IC_ROLE, MANAGER_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, IC_ROLE),
+    member(INDIRECT, "Cio Example", 70, 3, MANAGER_ROLE),
+    member(FOURTH, "Dea Example", 44, 4, MANAGER_ROLE),
+  ],
+);
+
+const IC_AND_PM = roster(
+  [IC_ROLE, MANAGER_ROLE, PM_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, PM_ROLE),
+    member(INDIRECT, "Cio Example", 44, 3, IC_ROLE),
+    member(FOURTH, "Dea Example", 55, 4, PM_ROLE),
+  ],
+);
+
+const THREE_ROLES = roster(
+  [IC_ROLE, MANAGER_ROLE, PM_ROLE],
+  [
+    member(MANAGER, "Ada Example", 70, 1, IC_ROLE),
+    member(REPORT, "Bea Example", 61, 2, MANAGER_ROLE),
+    member(INDIRECT, "Cio Example", 44, 3, PM_ROLE),
+    member(FOURTH, "Dea Example", 52, 4, IC_ROLE),
+  ],
+);
+
+const MANAGER_FILTER_ON_ONLY_IC: ScoreList = {
+  ...ONLY_IC,
+  role: MANAGER_ROLE,
+  people: [{ ...ONLY_IC.people[1]!, is_additional: true }],
+  scored: 1,
+};
+
+function roleStory(list: ScoreList, visibleSet: ScoreList = list): ListStory {
+  return {
+    args: { list, roleChoices: roleChoices(list, visibleSet) },
+    parameters: { layout: "fullscreen", frameFill: true },
   };
 }
 
 const listMeta: Meta<typeof ScoreListView> = {
   title: "Portal/Scoring",
   component: ScoreListView,
-  args: { list: LIST, onOpen: () => undefined },
+  args: { list: LIST, roleChoices: roleChoices(LIST, LIST), onOpen: () => undefined },
   decorators: [
-    (Story) => (
-      <div style={{ width: 960, background: "white" }}>
-        <Story />
-      </div>
-    ),
+    (Story, context) => {
+      const fill = context.parameters.frameFill === true;
+      return (
+        <div
+          style={{
+            width: fill ? "100%" : 960,
+            background: fill ? "#f4f5f7" : "white",
+            minHeight: fill ? "100vh" : undefined,
+          }}
+        >
+          <Story />
+        </div>
+      );
+    },
   ],
 };
 
@@ -188,8 +281,57 @@ type ListStory = StoryObj<typeof ScoreListView>;
 
 export const ManagerList: ListStory = {};
 
+export const OnlyIc: ListStory = roleStory(ONLY_IC);
+
+export const IcAndManager: ListStory = roleStory(IC_AND_MANAGER);
+
+export const IcAndPm: ListStory = roleStory(IC_AND_PM);
+
+export const ThreeRoles: ListStory = roleStory(THREE_ROLES);
+
+export const AdditionalRoleFilter: ListStory = roleStory(MANAGER_FILTER_ON_ONLY_IC, ONLY_IC);
+
 export const PersonScore: ListStory = {
   render: () => (
     <ScoreDetailView detail={DETAIL} pending={false} error={false} onBack={() => undefined} />
+  ),
+};
+
+export const AdditionalRole: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        is_additional: true,
+        role: { id: "00000000-0000-4000-8000-0000000000a2", name: "Manager" },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
+  ),
+};
+
+export const NotScored: ListStory = {
+  render: () => (
+    <ScoreDetailView
+      detail={{
+        ...DETAIL,
+        main_role: null,
+        additional_roles: [],
+        person: {
+          ...DETAIL.person,
+          scored: false,
+          score: null,
+          band: null,
+          rank: null,
+          change: null,
+          pillars: [],
+        },
+      }}
+      pending={false}
+      error={false}
+      onBack={() => undefined}
+    />
   ),
 };

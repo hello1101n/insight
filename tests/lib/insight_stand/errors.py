@@ -48,6 +48,14 @@ class PersonaError(StandError):
     """
 
 
+class TokenOwnerError(PersonaError):
+    """The login token belongs to another person than the persona asked for.
+
+    A token signs in as its owner only. A caller skips the test instead of
+    letting it assert as the wrong person.
+    """
+
+
 class LoginNotCompletedError(StandError):
     """A real login was started but could not be carried to a session.
 

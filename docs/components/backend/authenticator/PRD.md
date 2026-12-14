@@ -563,6 +563,7 @@ If Redis is unreachable, `/internal/authz` and `/auth/*` mutations **MUST** fail
 | GET | `/auth/callback` | OIDC callback; creates session + linked JWT; sets cookie; 302 to SPA. Failures also 302 to the SPA, with `auth_error=<reason>` (5.1). |
 | POST | `/auth/refresh` | Rotate cookie, extend session TTL; return `{expires_at, refresh_at}`. |
 | POST | `/auth/logout` | Revoke current session; clear cookie; return RP-logout URL. |
+| POST | `/auth/token-login` | 404 unless `token_login_enabled`. `Authorization: Bearer <personal API token>` of an admin; the token tenant must be the tenant of the request Host. Sets the cookie; 204. Refusals: 401 for a bad, expired or non-admin token; 403 for another tenant or an unknown Host. |
 | GET | `/auth/me` | Current user, tenants, plus `{expires_at, refresh_at}`; `impersonator_email` on view-as sessions (5.16). |
 | GET | `/auth/sessions` | List active sessions for current user. |
 | DELETE | `/auth/sessions/{id}` | Revoke a specific session. |

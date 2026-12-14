@@ -11,6 +11,13 @@
         "autoGenerate":   { "type": "boolean" }
       }
     },
+    "clusterResources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" }
+      }
+    },
 
     "connectors": {
       "type": "object",

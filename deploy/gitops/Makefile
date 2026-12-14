@@ -566,7 +566,8 @@ keycloak-realm: kube-ctx values-present
 .PHONY: keycloak-broker-realms
 # Pack environments/$(ENV)/keycloak/realms/* into the ConfigMap the
 # umbrella's keycloak-config-cli hook Job applies (ADR-0003). Chained into
-# deploy-insight; no-op unless keycloakConfig.enabled=true.
+# deploy-insight; no-op unless keycloakConfig.enabled=true and
+# keycloakConfig.filesLocations is set.
 keycloak-broker-realms: kube-ctx values-present
 	@# `external` means the realm ConfigMap is written outside this repository.
 	@# Keyed on ownership, not on keycloakConfig.enabled.
@@ -574,6 +575,8 @@ keycloak-broker-realms: kube-ctx values-present
 	  echo "$(C_YEL)skip$(C_RST) keycloak-broker-realms (inventory.keycloak.realms=external — $(RELEASE)-keycloak-config-realms is owned outside this repo)"; exit 0; fi; \
 	if [ "$$(yq -r '.keycloakConfig.enabled // false' $(VALUES))" != "true" ]; then \
 	  echo "$(C_YEL)skip$(C_RST) keycloak-broker-realms (keycloakConfig.enabled != true)"; exit 0; fi; \
+	if [ "$$(yq -r '.keycloakConfig | (has("filesLocations") and (.filesLocations == null or .filesLocations == ""))' $(VALUES))" = "true" ]; then \
+	  echo "$(C_YEL)skip$(C_RST) keycloak-broker-realms (keycloakConfig.filesLocations is empty or null: tenants hold all realms)"; exit 0; fi; \
 	DIR=environments/$(ENV)/keycloak/realms; \
 	ls $$DIR/* >/dev/null 2>&1 \
 	  || { echo "$(C_RED)ERROR$(C_RST): keycloakConfig.enabled=true but no realm files in $$DIR/"; exit 1; }; \

@@ -2,6 +2,9 @@
 A script the stand's edge injects from another origin is not the portal's, so its
 failure to load fails nothing.
 
+These checks need a browser. They live with the browser journeys. The API lane
+installs no browser, so it does not collect this module.
+
 Run 44624330960 went red because the CDN reset the connection carrying the
 cached entry script: the shell stayed blank and the next click timed out 30 s
 later with no word about why. These tests serve the shell from a local server
@@ -18,7 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from playwright.sync_api import Browser, Page
-from ui.pages.portal_shell import PortalShell
+
+from .pages.portal_shell import PortalShell
 
 pytestmark = pytest.mark.reliability
 

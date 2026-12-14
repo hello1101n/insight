@@ -22,7 +22,7 @@ from __future__ import annotations
 import pytest
 from insight_stand import ApiClient
 
-from .operations import ALL_OPERATIONS, Operation
+from .operations import ALL_OPERATIONS, OPTIONAL_SERVICES, Operation
 from .schemas import PROBLEM_CONTENT_TYPE, ProblemDocument
 
 # Quality vector of this module's tests.
@@ -33,7 +33,13 @@ pytestmark = pytest.mark.security
 _METHODS_WITHOUT_BODY = frozenset({"GET", "DELETE"})
 
 
-@pytest.mark.parametrize("operation", ALL_OPERATIONS, ids=lambda op: op.label)
+def _sweep_case(operation: Operation) -> object:
+    capability = OPTIONAL_SERVICES.get(operation.service)
+    marks = [getattr(pytest.mark, f"requires_{capability}")] if capability else []
+    return pytest.param(operation, id=operation.label, marks=marks)
+
+
+@pytest.mark.parametrize("operation", [_sweep_case(op) for op in ALL_OPERATIONS])
 def test_operation_is_refused_without_a_session(
     api_client: ApiClient, operation: Operation
 ) -> None:

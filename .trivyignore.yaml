@@ -17,6 +17,17 @@ misconfigurations:
       process that has already finished. Revisit if this connector is ever run as
       a service rather than as a command.
 
+  - id: AVD-DS-0026
+    paths:
+      - "src/ingestion/tools/seed/Dockerfile"
+    statement: >-
+      Not applicable. Docker polls a HEALTHCHECK on a long-running service.
+      This image runs insight-seed once and exits.
+      Compose runs it with `docker compose run --rm`.
+      The cluster runs it as a Job with restartPolicy Never.
+      Nothing reads a Docker health status.
+      Revisit this waiver if this image becomes a long-running service.
+
 vulnerabilities:
   - id: CVE-2026-59890
     paths:

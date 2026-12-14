@@ -4,6 +4,9 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use chrono::Utc;
+use insight_external_sources::{
+    ExternalSourceConfig, ExternalSourceProvider, ExternalSourceRegistry,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -19,9 +22,10 @@ use crate::domain::personal::{
 };
 use crate::domain::query::metric_query::over::Over;
 use crate::domain::query::metric_query::{
-    MetricQuery, MetricRunner, People, RunResult, TableEngine,
+    MetricQuery, MetricRunner, People, PersonalRead, RecordKeys, RunResult, TableEngine,
 };
 use crate::domain::query::time_window::{RequestedRange, Window};
+use crate::domain::record_link::RecordLinks;
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
@@ -250,6 +254,10 @@ impl Stand {
     }
 
     async fn state(&self, metric: &str, body: &Value) -> Arc<AppState> {
+        Arc::new(self.app(metric, body).await)
+    }
+
+    async fn app(&self, metric: &str, body: &Value) -> AppState {
         let definitions = Arc::new(MemoryDefinitions::new());
         let id = DefinitionId::parse(metric)
             .unwrap_or_else(|error| panic!("`{metric}` is an id: {error}"));
@@ -264,7 +272,7 @@ impl Stand {
             .await
             .unwrap_or_else(|error| panic!("the settings are stored: {error}"));
 
-        Arc::new(AppState::new(
+        AppState::new(
             MetricRunner::new(
                 insight_clickhouse::Client::new(self.client.config().clone()),
                 People::new(self.database.clone()),
@@ -274,7 +282,48 @@ impl Stand {
             IdentityClient::fixed(true),
             crate::api::Datasets::offline("http://offline.invalid"),
             crate::store::catalog::Catalog::fixed(Vec::new()),
-        ))
+        )
+    }
+
+    async fn seed_issues(&self, rows: &[(&str, &str, &str, &str)]) {
+        execute(
+            &self.client,
+            &format!(
+                "CREATE TABLE {}.task_issue_state (data_source String, \
+                 insight_source_id String, id_readable String, assignee_email String, \
+                 closed_at DateTime) ENGINE = MergeTree ORDER BY closed_at",
+                self.database
+            ),
+        )
+        .await;
+
+        let issues: Vec<String> = rows
+            .iter()
+            .map(|(source, reference, name, at)| {
+                format!("('youtrack', '{source}', '{reference}', '{name}@example.com', '{at}')")
+            })
+            .collect();
+        execute(
+            &self.client,
+            &format!(
+                "INSERT INTO {}.task_issue_state (data_source, insight_source_id, id_readable, \
+                 assignee_email, closed_at) VALUES {}",
+                self.database,
+                issues.join(", ")
+            ),
+        )
+        .await;
+    }
+
+    fn issue_links(&self) -> RecordLinks {
+        let sources = ExternalSourceRegistry::new(&[ExternalSourceConfig {
+            id: "tracker-a".to_owned(),
+            provider: ExternalSourceProvider::Youtrack,
+            web_base_url: "https://tracker.example.com".to_owned(),
+        }])
+        .unwrap_or_else(|error| panic!("the source must be valid: {error}"));
+
+        RecordLinks::new(sources, &self.database)
     }
 
     async fn run(&self, compiled: &crate::domain::query::metric_query::CompiledQuery) -> RunResult {
@@ -489,9 +538,12 @@ async fn a_person_without_a_display_name_still_has_a_value() {
     ] {
         let records = metric
             .personal_records(
-                &personal_metric("lines"),
-                person(5),
-                &september_week(),
+                &PersonalRead {
+                    settings: &personal_metric("lines"),
+                    person: person(5),
+                    window: &september_week(),
+                    keys: &RecordKeys::default(),
+                },
                 stand.runner.people(),
                 TableEngine::MergeTree,
                 None,
@@ -610,9 +662,12 @@ async fn personal_records_of_a_ratio_list_only_the_rows_either_side_reads() {
     let compiled = stand
         .metric(&pass_rate())
         .personal_records(
-            &personal_metric("pass_rate"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("pass_rate"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             stand.runner.people(),
             TableEngine::MergeTree,
             None,
@@ -758,6 +813,7 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     let page = |cursor: Option<String>| Records {
         person: person(1),
         window: september_week(),
+        search: None,
         cursor,
         limit: 2,
     };
@@ -780,6 +836,162 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     assert!(first.next_cursor.is_some());
     assert_eq!(times(&second), ["2026-09-02 10:00:00"]);
     assert_eq!(second.next_cursor, None);
+
+    stand.drop_database().await;
+}
+
+fn named_and_linked(page: &Page) -> Vec<(&str, Option<&str>)> {
+    page.rows
+        .iter()
+        .map(|row| {
+            let name = row
+                .values
+                .get("issue")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+
+            (name, row.link.as_deref())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_records_over_a_linked_table_name_each_record_and_link_it_page_by_page() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    stand
+        .seed_issues(&[
+            ("tracker-a", "EX-0", "alice", "2026-08-01 10:00:00"),
+            ("tracker-a", "EX-1", "alice", "2026-09-02 10:00:00"),
+            ("tracker-z", "EX-2", "alice", "2026-09-04 10:00:00"),
+            ("tracker-a", "EX-4", "bob", "2026-09-05 10:00:00"),
+            ("tracker-a", "EX-3", "alice", "2026-09-06 10:00:00"),
+        ])
+        .await;
+    let body = json!({
+        "database": stand.database,
+        "table": "task_issue_state",
+        "time": { "column": "closed_at", "type": "datetime" },
+        "fields": [
+            { "column": "assignee_email", "type": "string", "as_name": "author", "person": "email" },
+            { "agg": "count", "type": "int", "as_name": "closed" }
+        ],
+        "group_by": ["author"]
+    });
+    let state = stand
+        .app("issues_closed", &body)
+        .await
+        .with_record_links(stand.issue_links());
+    let held = PersonalMetric {
+        id: "issues_closed".to_owned(),
+        name: "Issues closed".to_owned(),
+        settings: personal_metric("closed"),
+        body,
+    };
+    let page = |cursor: Option<String>| Records {
+        person: person(1),
+        window: september_week(),
+        search: None,
+        cursor,
+        limit: 2,
+    };
+
+    let first = state
+        .drilldowns()
+        .records(&held, &page(None))
+        .await
+        .unwrap_or_else(|error| panic!("the first page reads: {error}"));
+    let second = state
+        .drilldowns()
+        .records(&held, &page(first.next_cursor.clone()))
+        .await
+        .unwrap_or_else(|error| panic!("the second page reads: {error}"));
+
+    let keys: Vec<&str> = first
+        .columns
+        .iter()
+        .map(|column| column.key.as_str())
+        .collect();
+    assert_eq!(keys, ["time", "issue", "author"]);
+    assert_eq!(
+        named_and_linked(&first),
+        [
+            ("EX-3", Some("https://tracker.example.com/issue/EX-3")),
+            ("EX-2", None)
+        ]
+    );
+    assert!(first.next_cursor.is_some());
+    assert_eq!(
+        named_and_linked(&second),
+        [("EX-1", Some("https://tracker.example.com/issue/EX-1"))]
+    );
+    assert_eq!(second.next_cursor, None);
+    for row in first.rows.iter().chain(&second.rows) {
+        let mut shown: Vec<&str> = row.values.keys().map(String::as_str).collect();
+        shown.sort_unstable();
+        assert_eq!(
+            shown,
+            ["author", "issue", "time"],
+            "should show no carried key"
+        );
+    }
+
+    stand.drop_database().await;
+}
+
+#[tokio::test]
+async fn a_record_search_keeps_the_rows_that_hold_the_text_in_a_shown_column() {
+    let Some(stand) = stand_or_skip().await else {
+        return;
+    };
+    stand.seed().await;
+    stand
+        .observe(&[(1, "alice", "lines", 20, "main", "2026-09-06 10:00:00")])
+        .await;
+    let body = stand.body_by(
+        json!({
+            "column": "author_email", "type": "string", "as_name": "author", "person": "email"
+        }),
+        &lines(),
+    );
+    let state = stand.state("lines_merged", &body).await;
+    let held = PersonalMetric {
+        id: "lines_merged".to_owned(),
+        name: "Lines merged".to_owned(),
+        settings: personal_metric("lines"),
+        body,
+    };
+    let found = |search: &str, limit: usize, cursor: Option<String>| Records {
+        person: person(1),
+        window: september_week(),
+        search: Some(search.to_owned()),
+        cursor,
+        limit,
+    };
+    let read = async |asked: Records| {
+        state
+            .drilldowns()
+            .records(&held, &asked)
+            .await
+            .unwrap_or_else(|error| panic!("the page reads: {error}"))
+    };
+
+    let by_clock = read(found("09-03", 10, None)).await;
+    let by_name = read(found("ALICE", 2, None)).await;
+    let by_name_next = read(found("ALICE", 2, by_name.next_cursor.clone())).await;
+    let by_nothing = read(found("no such text", 10, None)).await;
+
+    assert_eq!(times(&by_clock), ["2026-09-03 10:00:00"]);
+    assert_eq!(by_clock.next_cursor, None);
+    assert_eq!(
+        times(&by_name),
+        ["2026-09-06 10:00:00", "2026-09-03 10:00:00"]
+    );
+    assert_eq!(times(&by_name_next), ["2026-09-02 10:00:00"]);
+    assert_eq!(by_name_next.next_cursor, None);
+    assert!(by_nothing.rows.is_empty());
 
     stand.drop_database().await;
 }
@@ -911,9 +1123,12 @@ async fn personal_records_over_a_dataset_carry_each_records_id() {
 
     let compiled = dataset_metric("author")
         .personal_records(
-            &personal_metric("lines"),
-            person(1),
-            &september_week(),
+            &PersonalRead {
+                settings: &personal_metric("lines"),
+                person: person(1),
+                window: &september_week(),
+                keys: &RecordKeys::default(),
+            },
             stand.runner.people(),
             TableEngine::Other,
             Some(stand.over(&declaration)),

@@ -37,24 +37,33 @@
       "Band": {
         "additionalProperties": false,
         "properties": {
-          "id": {
+          "from": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
             "type": "string"
           },
-          "label": {
-            "type": "string"
-          },
-          "min": {
+          "to": {
             "format": "int32",
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "id",
-          "label",
-          "min"
+          "name",
+          "from",
+          "to"
         ],
         "type": "object"
+      },
+      "Better": {
+        "enum": [
+          "more",
+          "less"
+        ],
+        "type": "string"
       },
       "ChatRequest": {
         "properties": {
@@ -92,78 +101,6 @@
         ],
         "type": "object"
       },
-      "ContextMetric": {
-        "additionalProperties": false,
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "format": {
-            "$ref": "#/components/schemas/ValueFormat"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ContextSource"
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "description",
-          "format",
-          "source"
-        ],
-        "type": "object"
-      },
-      "ContextSource": {
-        "oneOf": [
-          {
-            "properties": {
-              "kind": {
-                "enum": [
-                  "value"
-                ],
-                "type": "string"
-              },
-              "source": {
-                "$ref": "#/components/schemas/FactorSource"
-              }
-            },
-            "required": [
-              "source",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "denominator": {
-                "$ref": "#/components/schemas/FactorSource"
-              },
-              "kind": {
-                "enum": [
-                  "ratio"
-                ],
-                "type": "string"
-              },
-              "numerator": {
-                "$ref": "#/components/schemas/FactorSource"
-              }
-            },
-            "required": [
-              "numerator",
-              "denominator",
-              "kind"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "CountShape": {
         "properties": {
           "op": {
@@ -181,12 +118,6 @@
           "value"
         ],
         "type": "object"
-      },
-      "Decomposition": {
-        "enum": [
-          "shapley"
-        ],
-        "type": "string"
       },
       "DefinitionRequest": {
         "properties": {
@@ -327,20 +258,87 @@
         ],
         "type": "object"
       },
-      "Factor": {
+      "Formula": {
         "additionalProperties": false,
         "properties": {
-          "direction": {
-            "$ref": "#/components/schemas/ScoringDirection"
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/Band"
+            },
+            "type": "array"
           },
           "id": {
             "type": "string"
           },
+          "pillars": {
+            "items": {
+              "$ref": "#/components/schemas/Pillar"
+            },
+            "type": "array"
+          },
+          "show_ranks": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "show_ranks",
+          "bands",
+          "pillars"
+        ],
+        "type": "object"
+      },
+      "GrantRequest": {
+        "properties": {
+          "level": {
+            "description": "`viewer` or `editor`. An editor who is not an administrator only\nviews.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "type": "object"
+      },
+      "LeafShape": {
+        "description": "One test on one result column. Which operators apply depends on what\nthe column holds: a number takes `>`, `>=`, `<`, `<=`, `==`, `!=`,\n`between`; text takes `==`, `!=`, `contains`, `starts_with`,\n`ends_with`, `in`, `not_in`, comparing exactly; a date takes `before`,\n`after`, `between`, `older_than`, `newer_than`.",
+        "properties": {
+          "column": {
+            "description": "The result column, by the `as_name` the metric gives it.",
+            "type": "string"
+          },
+          "op": {
+            "$ref": "#/components/schemas/OperatorShape"
+          },
+          "value": {
+            "description": "A number, or an integer written as digits; text up to 256\ncharacters; an RFC 3339 timestamp; a list of two for `between`; a\nlist of 1 to 50 texts for `in` and `not_in`; a duration such as\n`P7D`, `P2W`, `PT6H` or `PT30M` for `older_than` and `newer_than`,\nmeasured back from the check."
+          }
+        },
+        "required": [
+          "column",
+          "op",
+          "value"
+        ],
+        "type": "object"
+      },
+      "MetricEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "better": {
+            "$ref": "#/components/schemas/Better"
+          },
           "label": {
             "type": "string"
           },
+          "metric_id": {
+            "type": "string"
+          },
           "source": {
-            "$ref": "#/components/schemas/FactorSource"
+            "$ref": "#/components/schemas/MetricSource"
           },
           "unit": {
             "type": [
@@ -355,15 +353,15 @@
           }
         },
         "required": [
-          "id",
+          "metric_id",
           "label",
-          "source",
-          "direction",
-          "weight"
+          "weight",
+          "better",
+          "source"
         ],
         "type": "object"
       },
-      "FactorSource": {
+      "MetricSource": {
         "oneOf": [
           {
             "properties": {
@@ -402,39 +400,6 @@
             "type": "object"
           }
         ]
-      },
-      "GrantRequest": {
-        "properties": {
-          "level": {
-            "description": "`viewer` or `editor`. An editor who is not an administrator only\nviews.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "level"
-        ],
-        "type": "object"
-      },
-      "LeafShape": {
-        "description": "One test on one result column. Which operators apply depends on what\nthe column holds: a number takes `>`, `>=`, `<`, `<=`, `==`, `!=`,\n`between`; text takes `==`, `!=`, `contains`, `starts_with`,\n`ends_with`, `in`, `not_in`, comparing exactly; a date takes `before`,\n`after`, `between`, `older_than`, `newer_than`.",
-        "properties": {
-          "column": {
-            "description": "The result column, by the `as_name` the metric gives it.",
-            "type": "string"
-          },
-          "op": {
-            "$ref": "#/components/schemas/OperatorShape"
-          },
-          "value": {
-            "description": "A number, or an integer written as digits; text up to 256\ncharacters; an RFC 3339 timestamp; a list of two for `between`; a\nlist of 1 to 50 texts for `in` and `not_in`; a duration such as\n`P7D`, `P2W`, `PT6H` or `PT30M` for `older_than` and `newer_than`,\nmeasured back from the check."
-          }
-        },
-        "required": [
-          "column",
-          "op",
-          "value"
-        ],
-        "type": "object"
       },
       "NameRequest": {
         "properties": {
@@ -496,12 +461,6 @@
             "$ref": "#/components/schemas/LeafShape"
           }
         ]
-      },
-      "Normalization": {
-        "enum": [
-          "org_relative"
-        ],
-        "type": "string"
       },
       "NotificationResponse": {
         "properties": {
@@ -636,16 +595,16 @@
       "Pillar": {
         "additionalProperties": false,
         "properties": {
-          "factors": {
-            "items": {
-              "$ref": "#/components/schemas/Factor"
-            },
-            "type": "array"
-          },
           "id": {
             "type": "string"
           },
-          "label": {
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricEntry"
+            },
+            "type": "array"
+          },
+          "name": {
             "type": "string"
           },
           "weight": {
@@ -656,9 +615,9 @@
         },
         "required": [
           "id",
-          "label",
+          "name",
           "weight",
-          "factors"
+          "metrics"
         ],
         "type": "object"
       },
@@ -778,49 +737,6 @@
       },
       "RecalculateRequest": {
         "additionalProperties": false,
-        "properties": {
-          "compare_from": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "compare_to": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "config_version": {
-            "format": "int64",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "dry_run": {
-            "description": "Calculate and return a summary. Do not store a run.",
-            "type": "boolean"
-          },
-          "from": {
-            "type": "string"
-          },
-          "scoring_version": {
-            "description": "A new scoring version for this run. A value that differs from the config's saves a copy of the config with it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "to": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "from",
-          "to"
-        ],
         "type": "object"
       },
       "RecordsRequest": {
@@ -1015,87 +931,6 @@
         ],
         "type": "object"
       },
-      "ScoringConfig": {
-        "additionalProperties": false,
-        "properties": {
-          "bands": {
-            "items": {
-              "$ref": "#/components/schemas/Band"
-            },
-            "type": "array"
-          },
-          "context": {
-            "items": {
-              "$ref": "#/components/schemas/ContextMetric"
-            },
-            "type": "array"
-          },
-          "decomposition": {
-            "$ref": "#/components/schemas/Decomposition"
-          },
-          "min_factors": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "min_peers": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "normalization": {
-            "$ref": "#/components/schemas/Normalization"
-          },
-          "notes": {
-            "type": "string"
-          },
-          "pillars": {
-            "items": {
-              "$ref": "#/components/schemas/Pillar"
-            },
-            "type": "array"
-          },
-          "scoring_version": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "show_ranks": {
-            "type": "boolean"
-          },
-          "winsor_high": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "winsor_low": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "show_ranks",
-          "normalization",
-          "decomposition",
-          "winsor_low",
-          "winsor_high",
-          "min_factors",
-          "min_peers",
-          "bands",
-          "pillars",
-          "context"
-        ],
-        "type": "object"
-      },
-      "ScoringDirection": {
-        "enum": [
-          "higher_is_better",
-          "lower_is_better"
-        ],
-        "type": "string"
-      },
       "SortBody": {
         "properties": {
           "direction": {
@@ -1247,13 +1082,6 @@
         "type": "object"
       },
       "Value": {},
-      "ValueFormat": {
-        "enum": [
-          "number",
-          "percent"
-        ],
-        "type": "string"
-      },
       "ValuesRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7184,6 +7012,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "One role id. Omit it for each person's main role.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7195,7 +7032,17 @@
                 }
               }
             },
-            "description": "The latest run: a list, or one person's score when `person` is set"
+            "description": "The latest run: a list, or one person's score when `person` is set. A live role with no report answers 200 with no rows. An unknown role answers 404. A profile with no score has `formula_version` null, `bands` empty and `median` null"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -7245,6 +7092,17 @@
     "/v1/scoring/config": {
       "get": {
         "operationId": "insight_v3_core.scoring.config",
+        "parameters": [
+          {
+            "description": "One role id. Omit it for the individual contributor role.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7255,6 +7113,16 @@
               }
             },
             "description": "The config and its version"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -7292,15 +7160,35 @@
       },
       "put": {
         "operationId": "insight_v3_core.scoring.config.put",
+        "parameters": [
+          {
+            "description": "One role id. Omit it to save for the individual contributor role.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the caller read last. The save is refused with 409 when a newer one exists.",
+            "in": "query",
+            "name": "expected_version",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ScoringConfig"
+                "$ref": "#/components/schemas/Formula"
               }
             }
           },
-          "description": "The scoring config",
+          "description": "The scoring formula",
           "required": true
         },
         "responses": {
@@ -7343,6 +7231,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "500": {
             "content": {

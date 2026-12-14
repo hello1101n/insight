@@ -252,6 +252,16 @@ describe("peopleItemsFor", () => {
     expect(items.map((item) => resolveText(i18n.t, item.label))).toEqual(["Overview", "Roster", "Metrics view", "Work profiles"]);
   });
 
+  it.each([false, true])(
+    "keeps Metrics view and hides the cohort views when the viewer cannot see other people (flat: %s)",
+    (flat) => {
+      const items = peopleItemsFor(flat, EMPTY_NAV_POLICY, { canSeeOthers: false });
+
+      expect(items.map((item) => item.id), `flat=${flat}`).toEqual(["metrics"]);
+      expect(resolveText(i18n.t, items[0]!.label), `flat=${flat}`).toBe("Metrics view");
+    },
+  );
+
   it.each([false, true])("lists a planned Scoring only while planned sections are on (flat: %s)", (flat) => {
     const policy = parseNavPolicy({ planned: ["zone:people/item:scoring"] });
     const ids = (showPlanned: boolean) =>
