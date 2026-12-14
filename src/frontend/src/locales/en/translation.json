@@ -637,7 +637,7 @@
     },
     "find": {
       "search": "Search people and accounts by name, email or account",
-      "search_placeholder": "Search people and accounts",
+      "search_placeholder": "Search people, accounts",
       "more_people": "Show more people",
       "none": "No people or accounts to show yet.",
       "no_matches_title": "No people or accounts match",
@@ -703,7 +703,6 @@
       "history": "History",
       "reports_to": "reports to {{manager}}",
       "separate": "Make a separate person",
-      "separate_description": "Creates a new person for this account.",
       "none_checked": "Select at least one account to decide."
     },
     "table": {

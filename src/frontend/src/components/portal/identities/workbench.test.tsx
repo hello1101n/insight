@@ -98,7 +98,7 @@ describe("Workbench", () => {
 
     expect(
       screen.getByRole("searchbox", { name: "Search people and accounts by name, email or account" }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("placeholder", "Search people, accounts");
     expect(screen.getByRole("button", { name: /sources/i })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Filter by reason" })).not.toBeInTheDocument();
   });
