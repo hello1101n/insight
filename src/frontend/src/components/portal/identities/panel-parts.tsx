@@ -84,6 +84,7 @@ export function PersonPickDialog({
   onPick: (person: PersonSummary) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       {/* INVARIANT: the dialog is as tall as a full result list, so results never resize or move it. */}
@@ -94,7 +95,7 @@ export function PersonPickDialog({
         <PersonPicker
           excludeIds={excludeIds}
           suggested={suggested}
-          emptyHint={emptyHint}
+          emptyHint={emptyHint ?? t("identities.picker.hint")}
           onPick={onPick}
           fill
         />

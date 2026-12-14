@@ -570,6 +570,7 @@
     },
     "picker": {
       "placeholder": "Search people by name or email…",
+      "hint": "Type a name or email",
       "no_matches": "No people found",
       "failed": "Search failed. Try again.",
       "loading_more": "Loading…"

@@ -42,6 +42,14 @@ const ACCOUNT: AccountMatch = {
 };
 
 describe("the account drawer's person search", () => {
+  it("says what to type before the admin types", async () => {
+    render(<AccountPanel account={{ ...ACCOUNT, address_holder: null }} running={false} onDecide={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Someone else" }));
+
+    expect(await screen.findByText("Type a name or email")).toBeInTheDocument();
+  });
+
   it("hides the holder and the suggested people, and a pick only adds a suggestion", async () => {
     const onDecide = vi.fn();
     render(<AccountPanel account={ACCOUNT} running={false} onDecide={onDecide} />);

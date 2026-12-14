@@ -64,10 +64,11 @@ function PersonInline({ person, details = false }: { person: PersonSummary; deta
   );
 }
 
-function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: boolean }) {
+function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: boolean; asked: boolean }) {
   if (state.failed) return "identities.picker.failed";
   if (state.noMatches) return "identities.picker.no_matches";
   if (state.loading) return "identities.picker.loading_more";
+  if (!state.asked) return "identities.picker.hint";
   return null;
 }
 
@@ -133,7 +134,7 @@ export function PersonCombobox({
     fetchNextPage: () => void list.fetchNextPage(),
     root: scroller,
   });
-  const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading });
+  const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading, asked });
   const empty = emptyKey ? t(emptyKey) : null;
 
   return (
