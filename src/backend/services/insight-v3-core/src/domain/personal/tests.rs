@@ -538,6 +538,10 @@ fn record_columns_refuse_a_key_the_records_cannot_show() {
         Err(SettingsError::RecordTimeKey)
     );
     assert_eq!(
+        read(json!([entry("ref")])),
+        Err(SettingsError::RecordRefKey)
+    );
+    assert_eq!(
         read(json!([entry("title"), entry("title")])),
         Err(SettingsError::RepeatedRecordKey("title".to_owned()))
     );

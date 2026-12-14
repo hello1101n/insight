@@ -2504,7 +2504,7 @@ fn personal_records_with_record_columns_select_the_reference_those_columns_and_t
             .unwrap_or_else(|| panic!("should select `{alias}`: {selected}"))
     };
     assert!(
-        selected.starts_with("toString(`__f`.`pr_number`) AS `pull_request`, `__f`.`title` AS `title`, `__f`.`destination_branch` AS `branch`, "),
+        selected.starts_with("toString(`__f`.`pr_number`) AS `ref`, `__f`.`title` AS `title`, `__f`.`destination_branch` AS `branch`, "),
         "{selected}"
     );
     assert!(at("branch") < at("time"), "{selected}");
@@ -2551,7 +2551,7 @@ fn personal_records_with_an_empty_record_columns_list_show_the_reference_and_the
 
     let selected = after_the_people(&compiled.sql);
     assert!(
-        selected.starts_with("toString(`__f`.`pr_number`) AS `pull_request`, "),
+        selected.starts_with("toString(`__f`.`pr_number`) AS `ref`, "),
         "{selected}"
     );
     for body in ["author", "lines", "merged"] {
@@ -2564,13 +2564,13 @@ fn personal_records_with_an_empty_record_columns_list_show_the_reference_and_the
     assert_eq!(
         merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
         vec![
-            ("pull_request".to_owned(), ColumnKind::Text),
+            ("ref".to_owned(), ColumnKind::Text),
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
         ]
     );
     assert_eq!(
         label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
-        [("pull_request", "Ref"), ("time", "Date")]
+        [("ref", "Ref"), ("time", "Date")]
     );
 }
 
@@ -2581,7 +2581,7 @@ fn personal_record_kinds_and_labels_follow_the_record_columns() {
     assert_eq!(
         merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
         vec![
-            ("pull_request".to_owned(), ColumnKind::Text),
+            ("ref".to_owned(), ColumnKind::Text),
             ("title".to_owned(), ColumnKind::Text),
             ("branch".to_owned(), ColumnKind::Text),
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
@@ -2591,7 +2591,7 @@ fn personal_record_kinds_and_labels_follow_the_record_columns() {
         label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
         [
             ("branch", "Target branch"),
-            ("pull_request", "Ref"),
+            ("ref", "Ref"),
             ("time", "Date"),
             ("title", "Title"),
         ]
@@ -2665,7 +2665,7 @@ fn personal_records_with_record_columns_read_dataset_fields_through_the_declarat
 }
 
 #[test]
-fn a_record_column_named_like_the_record_takes_its_place() {
+fn a_record_column_named_like_the_relation_keeps_the_reference_beside_it() {
     let settings = listed(
         "author",
         "lines",
@@ -2674,23 +2674,41 @@ fn a_record_column_named_like_the_record_takes_its_place() {
 
     let compiled = listed_records(&merged_lines(), &settings, &pull_request_keys(), None);
 
-    assert_eq!(
-        compiled.sql.matches("AS `pull_request`").count(),
-        1,
-        "{}",
-        compiled.sql
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected
+            .starts_with("toString(`__f`.`pr_number`) AS `ref`, `__f`.`title` AS `pull_request`, "),
+        "{selected}"
     );
     assert_eq!(
         merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
         vec![
+            ("ref".to_owned(), ColumnKind::Text),
             ("pull_request".to_owned(), ColumnKind::Text),
             (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
         ]
     );
     assert_eq!(
         label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
-        [("pull_request", "Title"), ("time", "Date")]
+        [("pull_request", "Title"), ("ref", "Ref"), ("time", "Date")]
     );
+}
+
+#[test]
+fn personal_records_with_no_record_columns_name_the_reference_after_the_relation() {
+    let compiled = listed_records(
+        &merged_lines(),
+        &personal_metric("author", "lines"),
+        &pull_request_keys(),
+        None,
+    );
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.contains("toString(`__f`.`pr_number`) AS `pull_request`"),
+        "{selected}"
+    );
+    assert!(!selected.contains("AS `ref`"), "{selected}");
 }
 
 #[test]

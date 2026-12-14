@@ -415,6 +415,14 @@ fn make_metric_personal_tells_a_client_how_to_name_the_record_columns() {
     );
     assert!(description.contains("\"Ref\""), "{description}");
     assert!(description.contains("\"Date\""), "{description}");
+    assert!(
+        description.contains("not `time`, not `ref`"),
+        "{description}"
+    );
+    assert!(
+        description.contains("An empty list [] shows only the reference and the date."),
+        "{description}"
+    );
 
     let schema = Value::Object((*tool.input_schema).clone());
     let record = &schema["$defs"]["RecordColumn"];

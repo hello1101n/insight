@@ -1060,7 +1060,7 @@ fn personal_records_with_record_columns_show_the_reference_those_columns_and_the
     assert_eq!(
         page.shown(),
         [
-            ("issue", ColumnKind::Text),
+            ("ref", ColumnKind::Text),
             ("title", ColumnKind::Text),
             ("kind", ColumnKind::Text),
             ("time", ColumnKind::Date)
@@ -1082,7 +1082,7 @@ fn personal_records_with_record_columns_show_the_reference_those_columns_and_the
         ("insight_source_id", "tracker-a"),
         ("id_readable", "EX-7"),
     ];
-    let mut read = read_row("issue", "EX-7", &carried);
+    let mut read = read_row("ref", "EX-7", &carried);
     read["title"] = json!("Fix the login page");
     read["kind"] = json!("Bug");
     let (link, _) = page.row(&links, read);

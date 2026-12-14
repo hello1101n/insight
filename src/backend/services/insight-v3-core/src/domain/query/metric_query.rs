@@ -52,6 +52,8 @@ pub(crate) const TWIN_COLUMN: &str = "__drilldown_twin";
 
 pub(crate) const RECORD_TIME_COLUMN: &str = "time";
 
+pub(crate) const RECORD_REF_COLUMN: &str = "ref";
+
 const RECORD_NAME_LABEL: &str = "Ref";
 
 const RECORD_DATE_LABEL: &str = "Date";

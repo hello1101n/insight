@@ -841,13 +841,13 @@ async fn the_records_of_a_person_come_newest_first_one_page_at_a_time() {
     stand.drop_database().await;
 }
 
-fn named_and_linked(page: &Page) -> Vec<(&str, Option<&str>)> {
+fn named_and_linked<'a>(page: &'a Page, named: &str) -> Vec<(&'a str, Option<&'a str>)> {
     page.rows
         .iter()
         .map(|row| {
             let name = row
                 .values
-                .get("issue")
+                .get(named)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
 
@@ -917,7 +917,7 @@ async fn the_records_over_a_linked_table_name_each_record_and_link_it_page_by_pa
         .collect();
     assert_eq!(keys, ["time", "issue", "author"]);
     assert_eq!(
-        named_and_linked(&first),
+        named_and_linked(&first, "issue"),
         [
             ("EX-3", Some("https://tracker.example.com/issue/EX-3")),
             ("EX-2", None)
@@ -925,7 +925,7 @@ async fn the_records_over_a_linked_table_name_each_record_and_link_it_page_by_pa
     );
     assert!(first.next_cursor.is_some());
     assert_eq!(
-        named_and_linked(&second),
+        named_and_linked(&second, "issue"),
         [("EX-1", Some("https://tracker.example.com/issue/EX-1"))]
     );
     assert_eq!(second.next_cursor, None);
@@ -1012,20 +1012,20 @@ async fn the_records_with_record_columns_show_the_reference_those_columns_and_th
     assert_eq!(
         shown,
         [
-            ("issue", Some("Ref")),
+            ("ref", Some("Ref")),
             ("source", Some("Source")),
             ("time", Some("Date"))
         ]
     );
     assert_eq!(
-        named_and_linked(&first),
+        named_and_linked(&first, "ref"),
         [
             ("EX-3", Some("https://tracker.example.com/issue/EX-3")),
             ("EX-2", None)
         ]
     );
     assert_eq!(
-        named_and_linked(&second),
+        named_and_linked(&second, "ref"),
         [("EX-1", Some("https://tracker.example.com/issue/EX-1"))]
     );
     assert_eq!(second.next_cursor, None);
@@ -1036,7 +1036,7 @@ async fn the_records_with_record_columns_show_the_reference_those_columns_and_th
     for row in first.rows.iter().chain(&second.rows) {
         let mut keys: Vec<&str> = row.values.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["issue", "source", "time"]);
+        assert_eq!(keys, ["ref", "source", "time"]);
     }
 
     stand.drop_database().await;

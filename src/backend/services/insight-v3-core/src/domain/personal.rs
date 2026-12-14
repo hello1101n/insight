@@ -10,7 +10,8 @@ use crate::domain::definition::{DefinitionId, DefinitionStoreError};
 use crate::domain::kinds::dataset::declaration::Declaration;
 use crate::domain::kinds::metric::answerable;
 use crate::domain::query::metric_query::{
-    Agg, ColumnKind, FieldLabel, FieldType, MetricQuery, Output, RECORD_TIME_COLUMN, is_identifier,
+    Agg, ColumnKind, FieldLabel, FieldType, MetricQuery, Output, RECORD_REF_COLUMN,
+    RECORD_TIME_COLUMN, is_identifier,
 };
 
 pub(crate) mod values;
@@ -158,6 +159,11 @@ pub(crate) enum SettingsError {
          give that record column another `key`"
     )]
     RecordTimeKey,
+    #[error(
+        "`{RECORD_REF_COLUMN}` names the reference of each personal record; \
+         give that record column another `key`"
+    )]
+    RecordRefKey,
     #[error("`record_columns` names the key `{0}` twice")]
     RepeatedRecordKey(String),
     #[error(
@@ -300,6 +306,9 @@ impl RecordColumn {
         }
         if key == RECORD_TIME_COLUMN {
             return Err(SettingsError::RecordTimeKey);
+        }
+        if key == RECORD_REF_COLUMN {
+            return Err(SettingsError::RecordRefKey);
         }
 
         Ok(())
