@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import { accountKey } from "@/lib/identities/account-key";
+import { SEARCH_DEBOUNCE_MS } from "@/queries/identity-resolution";
 
 vi.mock("@tanstack/react-router", async () => {
   const { portalRouterMock } = await import("@/test/portal-router");
@@ -66,9 +67,27 @@ const action = (label: string) => {
   return only;
 };
 const drawer = () => screen.getByRole("dialog");
+const highlighted = () => screen.queryAllByRole("option").filter((option) => option.hasAttribute("data-highlighted"));
+const offered = () => screen.queryAllByRole("option").filter((option) => option.getAttribute("aria-disabled") !== "true");
+const typeBeforeTheSearchAnswers = async (keys: string) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // WORKAROUND: Testing Library flushes its async wrapper with a zero timeout that it advances only under `jest`.
+  vi.stubGlobal("jest", { advanceTimersByTime: vi.advanceTimersByTime });
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).keyboard(keys);
+};
+const letTheSearchAnswer = () => {
+  act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS));
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+};
 
 beforeEach(() => {
   resetWorkbench();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("the review table", () => {
@@ -236,6 +255,30 @@ describe("the review table", () => {
     expect(picker("bot-1")).toHaveAccessibleDescription("Not saved. Press Escape to undo the change.");
     expect(workbench.bind).not.toHaveBeenCalled();
   });
+
+  it.each(["bo@example.com", "bot-1"])(
+    "picks nobody on an Enter typed before the search answers in the picker of %s, and keeps the search open",
+    async (label) => {
+      render(<Workbench />);
+      await userEvent.click(picker(label));
+      const search = await screen.findByRole("combobox", { name: /Search people/ });
+      await waitFor(() => expect(search).toHaveFocus());
+
+      await typeBeforeTheSearchAnswers("eve{Enter}");
+
+      expect(picker(label)).toHaveAttribute("aria-expanded", "true");
+      expect(search).toHaveValue("eve");
+      expect(highlighted()).toEqual([]);
+      expect(offered()).toEqual([]);
+      expect(picker(label)).not.toHaveAccessibleDescription();
+      letTheSearchAnswer();
+
+      expect(screen.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted");
+      await userEvent.keyboard("{Enter}");
+      expect(picker(label)).toHaveTextContent("Eve Park");
+      expect(workbench.bind).not.toHaveBeenCalled();
+    },
+  );
 
   it.each<[string, () => void]>([
     ["an account with the same email joins the row", () => publish([ANN_GH, ANN_GL, BO, BO_GL, CY, BOT])],
@@ -561,6 +604,24 @@ describe("ticked rows", () => {
       await waitFor(() => expect(dialog.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted"));
       await userEvent.keyboard("{Enter}");
 
+      expect(await screen.findByRole("alertdialog", { name: "Assign 2 accounts to Eve Park?" })).toBeInTheDocument();
+      expect(workbench.bind).not.toHaveBeenCalled();
+    });
+
+    it("opens no confirm on an Enter typed before the search answers, and keeps the search", async () => {
+      const dialog = await open();
+      const search = dialog.getByRole("combobox", { name: /Search people/ });
+
+      await typeBeforeTheSearchAnswers("eve{Enter}");
+
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(search).toHaveValue("eve");
+      expect(highlighted()).toEqual([]);
+      expect(offered()).toEqual([]);
+      letTheSearchAnswer();
+
+      expect(dialog.getByRole("option", { name: /Eve Park/ })).toHaveAttribute("data-highlighted");
+      await userEvent.keyboard("{Enter}");
       expect(await screen.findByRole("alertdialog", { name: "Assign 2 accounts to Eve Park?" })).toBeInTheDocument();
       expect(workbench.bind).not.toHaveBeenCalled();
     });

@@ -23,7 +23,7 @@ export function searchListState(
   }: { query: string; debounced: string; asked: boolean; shown: number }
 ): SearchListState {
   const loading = list.isFetching && !list.isFetchingNextPage;
-  const answersPreviousTerm = query !== debounced || list.isPlaceholderData;
+  const answersPreviousTerm = query !== debounced || (asked && list.isPlaceholderData);
   const unreadPage = asked && list.hasNextPage;
 
   return {

@@ -148,7 +148,7 @@ export function PersonCombobox({
     { value: "found" as const, items: found },
   ].filter((group) => group.items.length > 0);
 
-  const { loading, unreadPage, noMatches } = searchListState(list, {
+  const { loading, answersPreviousTerm, unreadPage, noMatches } = searchListState(list, {
     query: open ? typed : "",
     debounced: term,
     asked,
@@ -161,6 +161,7 @@ export function PersonCombobox({
     fetchNextPage: () => void list.fetchNextPage(),
     root: scroller,
   });
+  const highlighted = useRef(false);
   const emptyKey = pickerEmptyKey({ failed: asked && list.isError, noMatches, loading, asked });
   const hint = shown.inline && emptyKey === "identities.picker.hint" ? shown.hint : undefined;
   const empty = hint ?? (emptyKey ? t(emptyKey) : null);
@@ -172,6 +173,10 @@ export function PersonCombobox({
       placeholder={t("identities.picker.placeholder")}
       maxLength={MAX_SEARCH_CHARS}
       className="max-md:text-base"
+      onKeyDown={(event) => {
+        // WORKAROUND: Base UI closes the popup on an Enter with no option highlighted, and the closing drops the search.
+        if (event.key === "Enter" && !highlighted.current) event.preventBaseUIHandler();
+      }}
     />
   );
   const options = (
@@ -188,7 +193,12 @@ export function PersonCombobox({
               {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
               {group.items.map((person) => (
                 // WORKAROUND: the kit recolours a highlighted option but not its muted detail line, which then fails contrast.
-                <ComboboxItem key={person.person_id} value={person} className="[&[data-highlighted]_p]:text-inherit">
+                <ComboboxItem
+                  key={person.person_id}
+                  value={person}
+                  disabled={answersPreviousTerm}
+                  className="[&[data-highlighted]_p]:text-inherit"
+                >
                   <PersonFace person={person} />
                 </ComboboxItem>
               ))}
@@ -206,12 +216,16 @@ export function PersonCombobox({
 
   return (
     <Combobox<PersonSummary>
-      items={groups}
+      // INVARIANT: options of the previous term stay in view but offer nothing, so no highlight and no Enter can pick one.
+      items={answersPreviousTerm ? [] : groups}
       value={shown.inline ? null : shown.value}
       filter={null}
       itemToStringLabel={(person) => personName(person) ?? t("identities.person.unnamed")}
       isItemEqualToValue={samePerson}
       autoHighlight={HIGHLIGHT_FIRST}
+      onItemHighlighted={(person) => {
+        highlighted.current = person !== undefined;
+      }}
       onValueChange={(person) => {
         if (person) onPick(person);
       }}

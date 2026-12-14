@@ -81,6 +81,12 @@ describe("searchListState", () => {
       true,
     ],
     ["rows fetched for the field answer it", SETTLED, ANSWERED, false],
+    [
+      "placeholder rows of a cleared field answer nothing, since nothing is asked",
+      { ...SETTLED, isPlaceholderData: true },
+      { query: "", debounced: "", asked: false, shown: 0 },
+      false,
+    ],
   ])("%s", (_case, list, terms, expected) => {
     expect(
       searchListState(list, terms).answersPreviousTerm,
