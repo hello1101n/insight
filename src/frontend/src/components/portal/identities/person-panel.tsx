@@ -151,6 +151,8 @@ export function PersonPanel({
   });
   // SAFETY: the search can show an account as free that someone holds now, so an add reads the live holder first.
   const add = async (account: AccountMatch) => {
+    // INVARIANT: the picked result locks and then leaves the list, so the focus waits in the search for the next pick.
+    addField.current?.focus();
     setAdding(true);
     const live = await readBinding(account).catch(() => null);
     setAdding(false);

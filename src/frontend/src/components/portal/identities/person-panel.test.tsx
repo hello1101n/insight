@@ -370,6 +370,22 @@ describe("PersonPanel", () => {
     expect(onDecide).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an account that belongs to nobody", null, null],
+    ["an account someone holds, after the confirm", BOB, "Assign"],
+    ["an account someone holds, after a cancel", BOB, "Cancel"],
+  ])("returns the focus to the account search after adding %s", async (_case, holder, press) => {
+    hooks.picked = { ...ZOOM, person: holder };
+    const { onDecide } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+    if (press) await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: press }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(onDecide).toHaveBeenCalledTimes(press === "Cancel" ? 0 : 1);
+    expect(screen.getByRole("textbox", { name: "Account search" })).toHaveFocus();
+  });
+
   it("adds nothing and says why when it cannot read who holds the account", async () => {
     hooks.picked = { ...ZOOM, person: null };
     hooks.readBinding.mockRejectedValue(new Error("offline"));
