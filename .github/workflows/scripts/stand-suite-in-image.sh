@@ -17,16 +17,20 @@ fi
 
 mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR" "$GITHUB_WORKSPACE/test-results"
 
-secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
-secret_key="$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES_FILE")"
-if ! secret="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
-  --ignore-not-found -o json 2> >(python3 "$REDACT" >&2))"; then
-  echo "::error::could not read secret/$secret_name, so the SQL API tests have no token." >&2
-  exit 1
-fi
-token="$(jq -r --arg key "$secret_key" '.data[$key] // empty' <<<"${secret:-null}" | base64 --decode)"
 unset INSIGHT_SQL_API_TOKEN
-if [[ -n "$token" ]]; then
+if jq -e '.capabilities.sql_api == true' "$INSIGHT_STAND_MANIFEST" >/dev/null; then
+  secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
+  secret_key="$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES_FILE")"
+  if ! secret="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
+    -o json 2> >(python3 "$REDACT" >&2))"; then
+    echo "::error::the stand declares the SQL API, and secret/$secret_name could not be read." >&2
+    exit 1
+  fi
+  token="$(jq -r --arg key "$secret_key" '.data[$key] // empty' <<<"$secret" | base64 --decode)"
+  if [[ -z "$token" ]]; then
+    echo "::error::the stand declares the SQL API, and secret/$secret_name has no value under $secret_key." >&2
+    exit 1
+  fi
   if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
     echo '::error::The SQL API token must be a single line.' >&2
     exit 1
