@@ -27,7 +27,7 @@ fn settings(person: &str, value: &str) -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Reviews left in the period".to_owned(),
-        record_columns: Vec::new(),
+        record_columns: None,
     }
 }
 
@@ -382,7 +382,7 @@ fn settings_read_format_and_direction_in_snake_case() {
             format: MetricFormat::Duration,
             direction: Direction::LowerIsBetter,
             description: "Hours to the first review".to_owned(),
-            record_columns: Vec::new(),
+            record_columns: None,
         }
     );
     assert_eq!(
@@ -430,7 +430,19 @@ fn settings_with_no_record_columns_write_the_same_json_as_before() {
 
     let read: PersonalSettings =
         serde_json::from_value(written).unwrap_or_else(|error| panic!("settings read: {error}"));
-    assert!(read.record_columns.is_empty(), "{read:?}");
+    assert_eq!(read.record_columns, None, "{read:?}");
+}
+
+#[test]
+fn settings_keep_an_empty_record_columns_list() {
+    let read = with_record_columns("assignee", "resolved", json!([]));
+
+    assert_eq!(read.record_columns, Some(Vec::new()), "{read:?}");
+    assert_eq!(read.listed_columns(), Some([].as_slice()));
+
+    let written =
+        serde_json::to_value(&read).unwrap_or_else(|error| panic!("settings write: {error}"));
+    assert_eq!(written["record_columns"], json!([]));
 }
 
 #[test]
@@ -444,14 +456,11 @@ fn settings_read_record_columns_in_their_order() {
         ]),
     );
 
-    let keys: Vec<&str> = read
-        .record_columns
-        .iter()
-        .map(|column| column.key.as_str())
-        .collect();
+    let listed = read.listed_columns().unwrap_or_default();
+    let keys: Vec<&str> = listed.iter().map(|column| column.key.as_str()).collect();
     assert_eq!(keys, ["title", "kind"]);
-    assert_eq!(read.record_columns[0].column.as_deref(), Some("summary"));
-    assert_eq!(read.record_columns[1].label.as_str(), "Type");
+    assert_eq!(listed[0].column.as_deref(), Some("summary"));
+    assert_eq!(listed[1].label.as_str(), "Type");
 
     let written =
         serde_json::to_value(&read).unwrap_or_else(|error| panic!("settings write: {error}"));

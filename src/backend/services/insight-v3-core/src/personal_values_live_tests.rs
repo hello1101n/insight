@@ -402,7 +402,7 @@ fn personal_metric(value_field: &str) -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Lines merged in the period".to_owned(),
-        record_columns: Vec::new(),
+        record_columns: None,
     }
 }
 

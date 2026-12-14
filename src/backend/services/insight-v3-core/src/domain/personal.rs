@@ -34,8 +34,8 @@ pub(crate) struct PersonalSettings {
     pub(crate) description: String,
     /// The columns of the records dialog, in this order. Leave it out to show
     /// the time and the fields of the metric.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) record_columns: Vec<RecordColumn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) record_columns: Option<Vec<RecordColumn>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -171,7 +171,7 @@ pub(crate) enum SettingsError {
 
 impl PersonalSettings {
     pub(crate) fn listed_columns(&self) -> Option<&[RecordColumn]> {
-        (!self.record_columns.is_empty()).then_some(self.record_columns.as_slice())
+        self.record_columns.as_deref()
     }
 
     pub(crate) fn check_timed(
@@ -244,9 +244,10 @@ impl PersonalSettings {
         query: &MetricQuery,
         declaration: Option<&Declaration>,
     ) -> Result<(), SettingsError> {
-        let mut keys = HashSet::with_capacity(self.record_columns.len());
+        let listed = self.listed_columns().unwrap_or_default();
+        let mut keys = HashSet::with_capacity(listed.len());
 
-        for (at, record) in self.record_columns.iter().enumerate() {
+        for (at, record) in listed.iter().enumerate() {
             record.check_source(at, query.dataset().is_some(), declaration)?;
             record.check_key()?;
             if !keys.insert(record.key.as_str()) {

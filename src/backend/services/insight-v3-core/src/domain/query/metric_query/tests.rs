@@ -2544,6 +2544,37 @@ fn personal_records_with_record_columns_show_the_day_of_the_record_time() {
 }
 
 #[test]
+fn personal_records_with_an_empty_record_columns_list_show_the_reference_and_the_date() {
+    let settings = listed("author", "lines", json!([]));
+
+    let compiled = listed_records(&merged_lines(), &settings, &pull_request_keys(), None);
+
+    let selected = after_the_people(&compiled.sql);
+    assert!(
+        selected.starts_with("toString(`__f`.`pr_number`) AS `pull_request`, "),
+        "{selected}"
+    );
+    for body in ["author", "lines", "merged"] {
+        assert!(
+            !selected.contains(&format!("AS `{body}`")),
+            "should not show the metric field `{body}`: {selected}"
+        );
+    }
+    assert_eq!(compiled.days(), [RECORD_TIME_COLUMN]);
+    assert_eq!(
+        merged_lines().personal_record_kinds(&settings, None, &pull_request_keys()),
+        vec![
+            ("pull_request".to_owned(), ColumnKind::Text),
+            (RECORD_TIME_COLUMN.to_owned(), ColumnKind::Date),
+        ]
+    );
+    assert_eq!(
+        label_texts(&merged_lines().personal_record_labels(&settings, &pull_request_keys())),
+        [("pull_request", "Ref"), ("time", "Date")]
+    );
+}
+
+#[test]
 fn personal_record_kinds_and_labels_follow_the_record_columns() {
     let settings = listed("author", "lines", titled_and_branched());
 
