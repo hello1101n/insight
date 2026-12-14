@@ -15,7 +15,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -139,71 +138,67 @@ export function MatchTable({
   const layout = ticks ? NARROW_ROW.ticked : inlineAction ? NARROW_ROW.inline : NARROW_ROW.plain;
 
   return (
-    <Table
-      label={label}
-      role="table"
-      // INVARIANT: ARIA counts the header as row 1, so the data starts at 2.
-      aria-rowcount={rows.length + (footer ? 2 : 1)}
-      // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
-      density="compact"
-      containerRef={setViewport}
-      containerClassName={`@container min-h-0 overflow-auto rounded-md border ${className}`}
-      className="grid min-w-full"
-    >
-      <MatchHeader
-        inlineAction={inlineAction}
-        check={
-          ticks ? (
-            <Checkbox
-              checked={ticked > 0 && ticked === rows.length}
-              indeterminate={ticked > 0 && ticked < rows.length}
-              onCheckedChange={(on) => ticks.onCheck(rows, on)}
-              aria-label={t("identities.table.select_all")}
-            />
-          ) : null
-        }
-      />
-      <TableBody role="rowgroup" className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
-        {items.map((item) => {
-          const row = rows[item.index];
-          if (!row) return null;
-          const checked = ticks?.isChecked(row) ?? false;
-          return (
-            <TableRow
-              key={item.key}
-              role="row"
-              aria-rowindex={item.index + 2}
-              data-index={item.index}
-              data-state={checked ? "selected" : undefined}
-              ref={virtualizer.measureElement}
-              className={`absolute top-0 left-0 grid w-full ${layout}`}
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              {ticks ? (
-                <TableCell role="cell" className={CELL.check}>
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={(on) => ticks.onCheck([row], on)}
-                    aria-label={t("identities.review.select_row", { label: row.label })}
-                  />
-                </TableCell>
-              ) : null}
-              <MatchCells row={row} opened={row.key === opened} inlineAction={inlineAction} {...handlers} />
-            </TableRow>
-          );
-        })}
-      </TableBody>
+    // INVARIANT: the wrapper stays when the footer comes and goes, so the table keeps its scroll and focus.
+    <div className="flex min-h-0 flex-col">
+      <Table
+        label={label}
+        role="table"
+        // INVARIANT: ARIA counts the header as row 1, so the data starts at 2.
+        aria-rowcount={rows.length + 1}
+        // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
+        density="compact"
+        containerRef={setViewport}
+        containerClassName={`@container min-h-0 overflow-auto rounded-md border ${footer ? "rounded-b-none" : ""} ${className}`}
+        className="grid min-w-full"
+      >
+        <MatchHeader
+          inlineAction={inlineAction}
+          check={
+            ticks ? (
+              <Checkbox
+                checked={ticked > 0 && ticked === rows.length}
+                indeterminate={ticked > 0 && ticked < rows.length}
+                onCheckedChange={(on) => ticks.onCheck(rows, on)}
+                aria-label={t("identities.table.select_all")}
+              />
+            ) : null
+          }
+        />
+        <TableBody role="rowgroup" className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
+          {items.map((item) => {
+            const row = rows[item.index];
+            if (!row) return null;
+            const checked = ticks?.isChecked(row) ?? false;
+            return (
+              <TableRow
+                key={item.key}
+                role="row"
+                aria-rowindex={item.index + 2}
+                data-index={item.index}
+                data-state={checked ? "selected" : undefined}
+                ref={virtualizer.measureElement}
+                className={`absolute top-0 left-0 grid w-full ${layout}`}
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                {ticks ? (
+                  <TableCell role="cell" className={CELL.check}>
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={(on) => ticks.onCheck([row], on)}
+                      aria-label={t("identities.review.select_row", { label: row.label })}
+                    />
+                  </TableCell>
+                ) : null}
+                <MatchCells row={row} opened={row.key === opened} inlineAction={inlineAction} {...handlers} />
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
       {footer ? (
-        // INVARIANT: the footer sticks to the bottom of the scroll area and takes its own room, so no row hides under it.
-        <TableFooter role="rowgroup" className="sticky bottom-0 z-10 -mt-px grid border-t bg-background">
-          <TableRow role="row" aria-rowindex={rows.length + 2} className="flex w-full">
-            <TableCell role="cell" className="w-full">
-              {footer}
-            </TableCell>
-          </TableRow>
-        </TableFooter>
+        <div className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5">{footer}</div>
       ) : null}
-    </Table>
+    </div>
   );
 }
 

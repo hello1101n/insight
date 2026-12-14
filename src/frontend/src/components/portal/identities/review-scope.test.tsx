@@ -409,6 +409,19 @@ describe("ticked rows", () => {
     expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument();
   });
 
+  it("keeps the selection bar out of the table and its row count", async () => {
+    render(<Workbench />);
+    const table = screen.getByRole("table");
+    const rowcount = table.getAttribute("aria-rowcount");
+
+    const tick = within(table).getAllByRole("checkbox", { name: /^Select / })[1]!;
+    await userEvent.click(tick);
+
+    expect(table).not.toContainElement(screen.getByRole("region", { name: "1 selected" }));
+    expect(table).toHaveAttribute("aria-rowcount", rowcount);
+    expect(tick).toHaveFocus();
+  });
+
   it("assigns each ticked row to the person in its row after one confirm", async () => {
     render(<Workbench />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
