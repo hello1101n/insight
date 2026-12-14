@@ -30,7 +30,10 @@ import {
   useAccountBinding,
   usePersonAccounts,
   usePersonList,
+  useReadAccountBinding,
 } from "@/queries/identity-resolution";
+
+const NOTHING_APPLIED = { applied: 0, already_decided: 0, items: [] };
 
 const same = (left: string | null | undefined, right: string) =>
   right !== "" && left?.trim().toLowerCase() === right;
@@ -97,6 +100,8 @@ export function PersonPanel({
 }) {
   const { t } = useTranslation();
   const owned = usePersonAccounts(person.person_id);
+  const readBinding = useReadAccountBinding();
+  const [adding, setAdding] = useState(false);
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [report, setReport] = useState<SequenceReport | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -144,10 +149,21 @@ export function PersonPanel({
     ...account,
     bound_to: person.person_id,
   });
-  const add = (account: AccountMatch) => {
-    const from = account.person;
-    const chosen = { ...account, bound_to: from?.person_id ?? null };
-    if (from && normalizePersonId(from.person_id) !== normalizePersonId(person.person_id)) {
+  // SAFETY: the search can show an account as free that someone holds now, so an add reads the live holder first.
+  const add = async (account: AccountMatch) => {
+    setAdding(true);
+    const live = await readBinding(account).catch(() => null);
+    setAdding(false);
+    if (!live) {
+      setReport({ outcome: NOTHING_APPLIED, failure: t("identities.person.binding_failed") });
+      return;
+    }
+
+    const holder = live.person_id ?? null;
+    const chosen = { ...account, bound_to: holder };
+    if (holder && normalizePersonId(holder) !== normalizePersonId(person.person_id)) {
+      const entry = live.history.find((each) => normalizePersonId(each.person_id) === normalizePersonId(holder));
+      const from = entry?.person ?? { person_id: holder };
       setStep({ kind: "move", account: chosen, from, decision: { kind: "assign", person } });
       return;
     }
@@ -192,8 +208,8 @@ export function PersonPanel({
           ref={addField}
           placeholder={t("identities.person.find_account")}
           excludeKeys={accounts.map(accountKey)}
-          disabled={running}
-          onPick={add}
+          disabled={running || adding}
+          onPick={(account) => void add(account)}
         />
       </section>
 

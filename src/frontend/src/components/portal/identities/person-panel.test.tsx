@@ -17,6 +17,7 @@ const hooks = vi.hoisted(() => ({
   excludeKeys: [] as string[],
   picked: undefined as unknown as AccountMatch,
   binding: { data: undefined as { person_id: string | null } | undefined },
+  readBinding: vi.fn(),
   found: [] as PersonSummary[],
 }));
 
@@ -24,6 +25,7 @@ vi.mock("@/queries/identity-resolution", () => ({
   MAX_SEARCH_CHARS: 200,
   usePersonAccounts: () => hooks.accounts,
   useAccountBinding: () => hooks.binding,
+  useReadAccountBinding: () => hooks.readBinding,
   usePersonList: () => ({ data: { pages: [{ items: hooks.found }] }, isLoading: false }),
 }));
 vi.mock("@/components/portal/identities/admin-role-control", () => ({
@@ -162,6 +164,14 @@ beforeEach(() => {
   hooks.excludeKeys = [];
   hooks.picked = ZOOM;
   hooks.binding.data = undefined;
+  hooks.readBinding.mockReset();
+  hooks.readBinding.mockImplementation(async () => {
+    const holder = hooks.picked.person;
+    return {
+      person_id: holder?.person_id ?? null,
+      history: holder ? [{ person_id: holder.person_id, person: holder }] : [],
+    };
+  });
   hooks.found = [];
 });
 
@@ -339,11 +349,36 @@ describe("PersonPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
 
+    await waitFor(() =>
+      expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, person: null, bound_to: null }], {
+        kind: "assign",
+        person: ANN,
+      }),
+    );
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(onDecide).toHaveBeenCalledWith([{ ...ZOOM, person: null, bound_to: null }], {
-      kind: "assign",
-      person: ANN,
-    });
+  });
+
+  it("asks before it adds an account the search showed as free that someone holds now", async () => {
+    hooks.picked = { ...ZOOM, person: null };
+    hooks.readBinding.mockResolvedValue({ person_id: BOB.person_id, history: [{ person_id: BOB.person_id, person: BOB }] });
+    const { onDecide } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+
+    const confirm = await screen.findByRole("alertdialog", { name: "Assign annlee (zoom) to Ann Lee?" });
+    expect(confirm).toHaveTextContent("Bob Park holds this account today. It moves to Ann Lee.");
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("adds nothing and says why when it cannot read who holds the account", async () => {
+    hooks.picked = { ...ZOOM, person: null };
+    hooks.readBinding.mockRejectedValue(new Error("offline"));
+    const { onDecide } = renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Insight did not read who holds this account. Try again.");
+    expect(onDecide).not.toHaveBeenCalled();
   });
 
   it("merges with a person found by search and reports whom the merge kept", async () => {

@@ -79,21 +79,17 @@ export function useAttention(
   });
 }
 
+function accountBindingKey(sessionScope: string | null, ref: AccountRef | null) {
+  return ["identity", "resolution", "account", sessionScope, ref?.source, ref?.source_id, ref?.account_id];
+}
+
 export function useAccountBinding(
   ref: AccountRef | null,
 ): UseQueryResult<AccountBinding> {
   const { session } = useAuth();
   const sessionScope = sessionAuthorizationScope(session);
   return useQuery({
-    queryKey: [
-      "identity",
-      "resolution",
-      "account",
-      sessionScope,
-      ref?.source,
-      ref?.source_id,
-      ref?.account_id,
-    ],
+    queryKey: accountBindingKey(sessionScope, ref),
     queryFn: () => {
       if (!ref) throw new Error("account ref is missing");
       return getAccountBinding(ref);
@@ -101,6 +97,18 @@ export function useAccountBinding(
     staleTime: ATTENTION_STALE_TIME,
     enabled: sessionScope != null && ref != null,
   });
+}
+
+export function useReadAccountBinding(): (ref: AccountRef) => Promise<AccountBinding> {
+  const { session } = useAuth();
+  const sessionScope = sessionAuthorizationScope(session);
+  const client = useQueryClient();
+  return (ref) =>
+    client.fetchQuery({
+      queryKey: accountBindingKey(sessionScope, ref),
+      queryFn: () => getAccountBinding(ref),
+      staleTime: 0,
+    });
 }
 
 const RESOLUTION_KEY = ["identity", "resolution"] as const;
