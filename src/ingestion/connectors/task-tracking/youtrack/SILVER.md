@@ -95,7 +95,7 @@ Only the fixed `summary` property has a built-in role.
 The status dimension lists every value of a field bound to `status` that a
 bundle lists, an operator decides, or the history shows. A value that only the
 history shows, such as a removed state, takes its latest name from the history
-and is `undefined` until an operator decides it. A state
+and its `isResolved` from the latest issue snapshot that holds it. A state
 value's `isResolved` is YouTrack's own statement that it closes an issue, so it
 is `done` without configuration, as Jira's status category is. Whether an open
 value means `new` or `in_progress` YouTrack does not state: that is a
