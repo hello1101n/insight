@@ -27,6 +27,7 @@ import {
   useExcludeAccount,
   useMergePersons,
   usePersonList,
+  useReadAccountBinding,
 } from "./identity-resolution";
 
 const searchPersons = vi.mocked(identityClient.searchPersons);
@@ -82,6 +83,24 @@ function harness() {
 beforeEach(() => {
   vi.resetAllMocks();
   session.value = { scope: "tenant-a" };
+});
+
+describe("useReadAccountBinding", () => {
+  const getAccountBinding = vi.mocked(identityClient.getAccountBinding);
+
+  it("asks the server each time, even when the binding of the account is cached", async () => {
+    const { wrapper } = harness();
+    getAccountBinding
+      .mockResolvedValueOnce({ ...REF, person_id: null, history: [] })
+      .mockResolvedValueOnce({ ...REF, person_id: "01900000-0000-7000-8000-0000000000b2", history: [] });
+    const { result } = renderHook(() => useReadAccountBinding(), { wrapper });
+
+    await result.current(REF);
+    const live = await result.current(REF);
+
+    expect(live.person_id).toBe("01900000-0000-7000-8000-0000000000b2");
+    expect(getAccountBinding).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("useBindAccounts cache behavior", () => {
