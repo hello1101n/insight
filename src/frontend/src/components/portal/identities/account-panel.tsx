@@ -105,7 +105,7 @@ export function AccountPanel({
                 size="sm"
                 className="ms-auto"
                 disabled={running}
-                {...singlePress(() => void decide({ kind: "keep" }))}
+                {...singlePress(() => void decide({ kind: "keep", person: holder }))}
               >
                 {t("identities.table.confirm")}
               </Button>

@@ -10,17 +10,17 @@ import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 export type Decision =
   | { kind: "assign"; person: PersonSummary }
   | { kind: "assign_each"; people: ReadonlyMap<string, PersonSummary> }
-  | { kind: "keep" }
+  | { kind: "keep"; person: PersonSummary }
   | { kind: "not_a_person" }
   | { kind: "separate" };
 
 export function peopleOf(decision: Decision): PersonSummary[] {
   switch (decision.kind) {
     case "assign":
+    case "keep":
       return [decision.person];
     case "assign_each":
       return [...decision.people.values()];
-    case "keep":
     case "not_a_person":
     case "separate":
       return [];

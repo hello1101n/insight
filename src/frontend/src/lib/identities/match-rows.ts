@@ -201,7 +201,7 @@ function placeholder(
 // SAFETY: a record with no email can be an employee on the roster, and the API does not name the roster source. So Not a person is never a one-press action.
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
   if (!filled) return { kind: "choose_first" };
-  if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep" } };
+  if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep", person: filled } };
 
   const decision = { kind: "assign", person: filled } as const;
   const move = moveOf(row.accounts, decision, row.people.map(({ person }) => person));

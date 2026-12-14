@@ -45,7 +45,7 @@ describe("correctionCalls", () => {
   it("keeps each account with the person it has and leaves out an account with nobody", () => {
     const calls = correctionCalls(
       [account("a1", { bound_to: HOLDER }), account("a2", { bound_to: null }), account("a3", { bound_to: ANN.person_id })],
-      { kind: "keep" },
+      { kind: "keep", person: ANN },
     );
 
     expect(calls).toEqual([
@@ -90,7 +90,7 @@ describe("correctionCalls", () => {
   it.each<Decision>([
     { kind: "assign", person: ANN },
     { kind: "assign_each", people: new Map([[accountKey(account("a1")), ANN]]) },
-    { kind: "keep" },
+    { kind: "keep", person: ANN },
     { kind: "not_a_person" },
     { kind: "separate" },
   ])("sends nothing for $kind with no account", (decision) => {

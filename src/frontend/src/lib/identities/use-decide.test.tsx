@@ -9,6 +9,7 @@ import {
   type WireAccountRef,
 } from "@/api/identity-client";
 import { accountKey } from "@/lib/identities/account-key";
+import type { Decision } from "@/lib/identities/decision";
 import { toastsOf } from "@/test/toast";
 
 const verbs = vi.hoisted(() => ({
@@ -153,13 +154,13 @@ describe("useDecide", () => {
     await act(() =>
       result.current.decide(
         [{ ...ACCOUNTS[0]!, bound_to: CAROL.person_id }],
-        { kind: "keep" },
+        { kind: "keep", person: CAROL },
       ),
     );
 
     expect(verbs.bind.mutateAsync).toHaveBeenCalledWith({
       bindings: [{ account: { source: "github", source_id: SOURCE_ID, id: "a1" }, person_id: CAROL.person_id }],
-      people: [],
+      people: [CAROL],
     });
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "1 account kept with its person",
@@ -218,6 +219,17 @@ describe("useDecide", () => {
       src: "github",
       person: CAROL.person_id,
     });
+  });
+
+  it.each<[string, () => Decision]>([
+    ["a Confirm", () => ({ kind: "keep", person: CAROL })],
+    ["a bulk Confirm to one person", () => ({ kind: "assign_each", people: new Map([[accountKey(ACCOUNTS[0]!), CAROL]]) })],
+  ])("names the person in View person after %s", async (_case, decision) => {
+    const { result } = renderHook(() => useDecide());
+    await act(() => result.current.decide([{ ...ACCOUNTS[0]!, bound_to: CAROL.person_id }], decision()));
+
+    const [[shown]] = verbs.toast.add.mock.calls as [[Followed]];
+    expect(shown.actionProps?.["aria-label"]).toBe("View person Carol Chen");
   });
 
   it("keeps a toast with View person for 10 s, and a toast with no action for the default time", async () => {

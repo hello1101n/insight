@@ -207,7 +207,7 @@ describe("matchRow", () => {
       t,
     );
 
-    expect(row.action).toEqual({ kind: "confirm", decision: { kind: "keep" } });
+    expect(row.action).toEqual({ kind: "confirm", decision: { kind: "keep", person: ANN } });
   });
 
   it.each<[string, PersonSummary[], string]>([

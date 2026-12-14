@@ -185,7 +185,7 @@ describe("AccountPanel", () => {
 
     await userEvent.click(within(screen.getByText("Assigned to").parentElement!).getByRole("button", { name: "Confirm" }));
 
-    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "keep" });
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "keep", person: BOB });
   });
 
   it.each([

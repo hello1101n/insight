@@ -107,8 +107,9 @@ export function useDecide() {
       (outcome) => doneTitle(decision, outcome.applied),
       (outcome) => {
         const personId = personAfter(accounts, decision, outcome);
-        const name = decision.kind === "assign" ? personName(decision.person) : null;
-        return personId ? viewPerson(personId, name) : null;
+        if (!personId) return null;
+        const after = people.find((person) => normalizePersonId(person.person_id) === personId);
+        return viewPerson(personId, after ? personName(after) : null);
       },
     );
   };
