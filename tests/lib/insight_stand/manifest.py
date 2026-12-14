@@ -75,6 +75,7 @@ BOOLEAN_CAPABILITIES: Final[frozenset[str]] = frozenset(
         "ingestion",
         "service_principals",
         "connector_schedules",
+        "sql_api",
         "custom_catalogue",
         "files_sharing",
         "portal_dashboards",
@@ -183,6 +184,7 @@ class Capabilities:
     portal_datasets: bool = False
     custom_catalogue: bool = False
     files_sharing: bool = False
+    sql_api: bool = False
 
     @classmethod
     def parse(cls, doc: Mapping[str, Any]) -> Capabilities:
@@ -200,6 +202,7 @@ class Capabilities:
             portal_datasets=_capability(doc, "portal_datasets"),
             custom_catalogue=_capability(doc, "custom_catalogue"),
             files_sharing=_capability(doc, "files_sharing"),
+            sql_api=_capability(doc, "sql_api"),
         )
 
     def has(self, name: str) -> bool:

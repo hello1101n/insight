@@ -582,6 +582,22 @@ jobs:
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
 
+      - name: Mask and export the SQL API token
+        if: steps.stages.outputs.run_smoke == 'true' || steps.stages.outputs.run_suite == 'true'
+        run: |
+          set -euo pipefail
+          secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
+          token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
+            --ignore-not-found -o jsonpath='{.data.token}' | base64 --decode)"
+          if [[ -n "$token" ]]; then
+            if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
+              echo '::error::The SQL API token must be a single line.'
+              exit 1
+            fi
+            printf '::add-mask::%s\n' "${token//%/%25}"
+            printf 'INSIGHT_SQL_API_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+          fi
+
       - name: 'Stage 4/5 — smoke the stand through its public URL'
         id: smoke
         if: steps.stages.outputs.run_smoke == 'true'

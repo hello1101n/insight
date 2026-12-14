@@ -23,6 +23,7 @@ run_args=(
   --user "$(id -u):$(id -g)"
   -e INSIGHT_STAND_BASE_URL
   -e INSIGHT_STAND_PERSONA_PASSWORD
+  -e INSIGHT_SQL_API_TOKEN
   -v "$INSIGHT_STAND_MANIFEST:/stand/manifest.json:ro"
   -e INSIGHT_STAND_MANIFEST=/stand/manifest.json
   -v "$GITHUB_WORKSPACE/tests:/workspace/tests:ro"

@@ -69,6 +69,7 @@ jobs:
     timeout-minutes: 190
     env:
       STAND_NAMESPACE: insight
+      VALUES_FILE: deploy/gitops/environments/test-stand/values.yaml
       INVENTORY_FILE: deploy/gitops/environments/test-stand/inventory.yaml
       # This repo is public. Cluster and pytest output goes through $REDACT on
       # its way to the console — the pipes below, not a blanket property of the
@@ -101,8 +102,8 @@ jobs:
           RESEED: ${{ inputs.reseed }}
         run: |
           set -euo pipefail
-          tools="kubectl jq python3"
-          if [ "$RESEED" = "true" ]; then tools="$tools helm yq envsubst"; fi
+          tools="kubectl jq python3 yq"
+          if [ "$RESEED" = "true" ]; then tools="$tools helm envsubst"; fi
           missing=""
           for tool in $tools; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
@@ -223,6 +224,21 @@ jobs:
       - name: Pull the browser image the journeys drive
         timeout-minutes: 10
         run: docker pull "$UI_TESTS_IMAGE"
+
+      - name: Mask and export the SQL API token
+        run: |
+          set -euo pipefail
+          secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
+          token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
+            --ignore-not-found -o jsonpath='{.data.token}' | base64 --decode)"
+          if [[ -n "$token" ]]; then
+            if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then
+              echo '::error::The SQL API token must be a single line.'
+              exit 1
+            fi
+            printf '::add-mask::%s\n' "${token//%/%25}"
+            printf 'INSIGHT_SQL_API_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+          fi
 
       # Inputs reach the shell through the environment and are quoted into
       # array elements, never spliced into the command line — a `-k` expression

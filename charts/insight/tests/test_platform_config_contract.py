@@ -45,3 +45,28 @@ def test_platform_config_names_the_v3_database_only_when_v3_core_is_deployed(
         assert "MARIADB_V3_DATABASE" not in data
     else:
         assert data["MARIADB_V3_DATABASE"] == expected_database
+
+
+@pytest.mark.parametrize("enabled", ["true", "false"])
+def test_platform_config_declares_whether_the_sql_api_is_enabled(enabled: str) -> None:
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            "contract",
+            str(CHART),
+            "-f",
+            str(CHART / "tests/values.yaml"),
+            "--set",
+            f"global.sqlApi.enabled={enabled}",
+            "--show-only",
+            "templates/platform-config.yaml",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    data = yaml.safe_load(result.stdout)["data"]
+
+    assert data["SQL_API_ENABLED"] == enabled
