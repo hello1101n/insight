@@ -269,6 +269,7 @@ function Workspace({
                 onClear={() => {
                   dropFirstTarget();
                   setChecked(new Set());
+                  tableArea.current?.querySelector<HTMLElement>("thead [role=checkbox]")?.focus();
                 }}
               />
             ) : null

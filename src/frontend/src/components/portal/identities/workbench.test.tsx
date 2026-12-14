@@ -189,6 +189,7 @@ describe("Workbench", () => {
       expect(screen.getByText("No account from the chosen sources needs review.")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
       expect(portalRouter.search.src).toBeUndefined();
+      expect(screen.getByRole("searchbox")).toHaveFocus();
     });
 
     it("offers every reason when the chosen reason has no rows left", async () => {
@@ -199,6 +200,7 @@ describe("Workbench", () => {
       expect(screen.getByText("No accounts match")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Show all reasons" }));
       expect(portalRouter.search.kind).toBeUndefined();
+      expect(screen.getByRole("searchbox")).toHaveFocus();
     });
 
     it("counts only the rows the search leaves", async () => {

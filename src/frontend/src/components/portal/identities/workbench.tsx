@@ -72,7 +72,10 @@ export function Workbench({ scope }: { scope?: string }) {
       ? {
           label: t("identities.review.clear_sources"),
           description: t("identities.review.no_matches_sources"),
-          run: () => setSearch({ src: undefined }),
+          run: () => {
+            setSearch({ src: undefined });
+            searchField.current?.focus();
+          },
         }
       : query
         ? {
@@ -83,7 +86,10 @@ export function Workbench({ scope }: { scope?: string }) {
         : {
             label: t("identities.review.all_reasons"),
             description: t("identities.review.no_matches_reason"),
-            run: () => setSearch({ kind: undefined }, { replace: true }),
+            run: () => {
+              setSearch({ kind: undefined }, { replace: true });
+              searchField.current?.focus();
+            },
           };
 
   const openScope = (next: string) => {

@@ -502,6 +502,16 @@ describe("ticked rows", () => {
     expect(tick).toHaveFocus();
   });
 
+  it("moves the focus to the header tick when the selection is cleared", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select every row shown" })).toHaveFocus();
+  });
+
   it("assigns each ticked row to the person in its row after one confirm", async () => {
     render(<Workbench />);
     await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
