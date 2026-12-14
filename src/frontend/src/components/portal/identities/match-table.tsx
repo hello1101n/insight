@@ -31,17 +31,17 @@ const ROW_PX = 72;
 const STACKED_ROW_PX = 120;
 const LOAD_AHEAD_ROWS = 10;
 
-// A narrow row stacks: the account and its menu on line 1, the picker and the button on line 2.
-const CELL = {
-  check: "flex w-10 shrink-0 items-center max-md:border-b-0",
-  account: "flex min-w-0 items-center max-md:border-b-0 md:basis-0 md:flex-1",
-  person: "flex min-w-0 flex-1 items-center max-md:order-1 md:w-72 md:flex-none",
-  action: "flex shrink-0 items-center max-md:order-1 md:w-32",
-  more: "flex w-16 shrink-0 items-center justify-end max-md:border-b-0 md:w-12",
+const NARROW_ROW = {
+  ticked:
+    "grid-cols-[auto_minmax(0,1fr)_auto] [grid-template-areas:'check_account_more'_'person_person_action']",
+  plain: "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'account_more'_'person_action']",
 } as const;
-const ACCOUNT_BASIS = {
-  ticked: "basis-[calc(100%-6.5rem)]",
-  plain: "basis-[calc(100%-4rem)]",
+const CELL = {
+  check: "flex w-10 shrink-0 items-center [grid-area:check] max-md:border-b-0",
+  account: "flex min-w-0 flex-1 items-center [grid-area:account] max-md:border-b-0",
+  person: "flex min-w-0 items-center [grid-area:person] md:w-72 md:flex-none",
+  action: "flex shrink-0 items-center [grid-area:action] md:w-32",
+  more: "flex shrink-0 items-center justify-end [grid-area:more] max-md:border-b-0 md:w-12",
 } as const;
 
 const ACTION_LABEL = {
@@ -109,12 +109,11 @@ export function MatchTable({
   });
 
   const ticked = ticks ? rows.filter(ticks.isChecked).length : 0;
-  const accountCell = `${CELL.account} ${ticks ? ACCOUNT_BASIS.ticked : ACCOUNT_BASIS.plain}`;
 
   return (
     <Table
       label={label}
-      // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a flex row.
+      // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
       density="compact"
       containerRef={setViewport}
       containerClassName="min-h-0 flex-1 overflow-auto rounded-md border"
@@ -132,7 +131,7 @@ export function MatchTable({
               />
             </TableHead>
           ) : null}
-          <TableHead className={accountCell}>{t("identities.table.account")}</TableHead>
+          <TableHead className={CELL.account}>{t("identities.table.account")}</TableHead>
           <TableHead className={`${CELL.person} max-md:hidden`}>
             {t("identities.table.person")}
           </TableHead>
@@ -154,7 +153,7 @@ export function MatchTable({
               data-index={item.index}
               data-state={row.key === selected ? "selected" : undefined}
               ref={virtualizer.measureElement}
-              className="absolute top-0 left-0 flex w-full flex-wrap md:flex-nowrap"
+              className={`absolute top-0 left-0 grid w-full md:flex ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {ticks ? (
@@ -166,7 +165,7 @@ export function MatchTable({
                   />
                 </TableCell>
               ) : null}
-              <MatchCells row={row} accountCell={accountCell} {...handlers} />
+              <MatchCells row={row} {...handlers} />
             </TableRow>
           );
         })}
@@ -177,13 +176,12 @@ export function MatchTable({
 
 function MatchCells({
   row,
-  accountCell,
   running,
   deciding,
   onPick,
   onDecide,
   onOpen,
-}: RowHandlers & { row: MatchRow; accountCell: string }) {
+}: RowHandlers & { row: MatchRow }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
   const [moving, setMoving] = useState<{ row: MatchRow; move: MoveAction } | null>(null);
@@ -206,7 +204,7 @@ function MatchCells({
 
   return (
     <>
-      <TableCell className={accountCell}>
+      <TableCell className={CELL.account}>
         <Item
           size="xs"
           className="min-w-0 flex-1"
