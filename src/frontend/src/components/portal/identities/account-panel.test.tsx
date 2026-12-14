@@ -141,7 +141,22 @@ describe("AccountPanel", () => {
       "CCCarol ChenHas this emailAssign",
     ]);
     await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Assign" }));
     expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: DAN });
+  });
+
+  it("asks before it takes the account from its person, naming that person", async () => {
+    const subject = account({ person: BOB, address_holder: CAROL });
+    const onDecide = renderPanel(subject);
+
+    await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Assign ann@example.com to Carol Chen?" }));
+    expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: CAROL });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("marks the account as not a person in one click", async () => {

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
 import { AccountHistory } from "@/components/portal/identities/account-history";
+import { MoveConfirm } from "@/components/portal/identities/move-confirm";
 import {
   DecisionReport,
   SectionLabel,
@@ -14,7 +15,8 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
-import { sourceLabel } from "@/lib/identities/review-rows";
+import { samePerson } from "@/lib/identities/match-rows";
+import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -56,6 +58,7 @@ export function AccountPanel({
   const { t } = useTranslation();
   const [picked, setPicked] = useState<PersonSummary[]>([]);
   const [report, setReport] = useState<SequenceReport | null>(null);
+  const [moving, setMoving] = useState<PersonSummary | null>(null);
 
   const holder = account.person ?? null;
   const decided = decidedAccount(account);
@@ -65,6 +68,10 @@ export function AccountPanel({
   const decide = async (decision: Decision) => {
     const report = await onDecide([decided], decision);
     if (report) setReport(report);
+  };
+  const assign = (person: PersonSummary) => {
+    if (holder && !samePerson(holder, person)) setMoving(person);
+    else void decide({ kind: "assign", person });
   };
 
   return (
@@ -103,7 +110,7 @@ export function AccountPanel({
                 action={t("identities.review.assign", { count: 1 })}
                 primary={suggested.length === 1}
                 disabled={running}
-                onDecide={() => void decide({ kind: "assign", person })}
+                onDecide={() => assign(person)}
               />
             ))}
           </ItemGroup>
@@ -146,6 +153,21 @@ export function AccountPanel({
         <SectionLabel>{t("identities.review.history")}</SectionLabel>
         <AccountHistory accountRef={account} known={known} />
       </section>
+
+      {holder && moving ? (
+        <MoveConfirm
+          label={accountLabel(account)}
+          from={[holder]}
+          to={moving}
+          count={1}
+          running={running}
+          onConfirm={() => {
+            setMoving(null);
+            void decide({ kind: "assign", person: moving });
+          }}
+          onClose={() => setMoving(null)}
+        />
+      ) : null}
     </div>
   );
 }
