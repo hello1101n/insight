@@ -45,12 +45,12 @@ const ACCOUNT_BASIS = {
 } as const;
 
 const ACTION_LABEL = {
-  confirm: "identities.table.confirm",
-  assign: "identities.table.assign",
-  move: "identities.table.assign",
-  choose_first: "identities.table.assign",
-  not_a_person: "identities.table.not_a_person",
-} as const satisfies Record<RowAction["kind"], string>;
+  confirm: { text: "identities.table.confirm", name: "identities.table.confirm_row" },
+  assign: { text: "identities.table.assign", name: "identities.table.assign_row" },
+  move: { text: "identities.table.assign", name: "identities.table.assign_row" },
+  choose_first: { text: "identities.table.assign", name: "identities.table.assign_row" },
+  not_a_person: { text: "identities.table.not_a_person", name: "identities.table.not_a_person_row" },
+} as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
 
 type MoveAction = Extract<RowAction, { kind: "move" }>;
 
@@ -240,10 +240,11 @@ function MatchCells({
             disabled={running}
             focusableWhenDisabled
             loading={deciding === key}
+            aria-label={t(ACTION_LABEL[action.kind].name, { label })}
             {...rowActionProps(key)}
             {...singlePress(() => press(action))}
           >
-            {t(ACTION_LABEL[action.kind])}
+            {t(ACTION_LABEL[action.kind].text)}
           </Button>
         ) : null}
         {moving ? (

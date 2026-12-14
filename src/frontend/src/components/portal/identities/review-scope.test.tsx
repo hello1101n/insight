@@ -58,7 +58,8 @@ const rowOf = (label: string) => {
 };
 const picker = (label: string) => screen.getByRole("combobox", { name: `Person for ${label}` });
 const action = (label: string) => {
-  const buttons = rowOf(label).getAllByRole("button", { name: /^(Assign|Confirm|Not a person)$/ });
+  const names = [`Assign ${label}`, `Confirm ${label}`, `Not a person: ${label}`];
+  const buttons = rowOf(label).getAllByRole("button", { name: (name) => names.includes(name) });
   const [only] = buttons;
   if (!only || buttons.length !== 1) throw new Error(`expected one action in ${label}`);
   return only;
@@ -85,6 +86,16 @@ describe("the review table", () => {
 
     expect(picker("bot-1")).toHaveTextContent("Choose a person");
     expect(action("bot-1")).toHaveTextContent("Not a person");
+  });
+
+  it.each([
+    ["bo@example.com", "Assign bo@example.com", "Assign"],
+    ["cy@example.com", "Confirm cy@example.com", "Confirm"],
+    ["bot-1", "Not a person: bot-1", "Not a person"],
+  ])("names the action of the row of %s for its account and keeps its text short", (label, name, text) => {
+    render(<Workbench />);
+
+    expect(rowOf(label).getByRole("button", { name })).toHaveTextContent(new RegExp(`^${text}$`));
   });
 
   it("fills the row with a picked person and decides nothing until the action", async () => {

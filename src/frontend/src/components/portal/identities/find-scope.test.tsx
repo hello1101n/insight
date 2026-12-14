@@ -440,16 +440,16 @@ describe("FindScope", () => {
 
   it("offers Assign only when the picked person differs from the current one", async () => {
     renderScope();
-    expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign" })).not.toBeInTheDocument();
+    expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign ann@example.com" })).not.toBeInTheDocument();
 
     await userEvent.click(picker("ann@example.com"));
     await userEvent.click(await screen.findByRole("option", { name: /Bob Park/ }));
-    expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign" })).not.toBeInTheDocument();
+    expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign ann@example.com" })).not.toBeInTheDocument();
 
     await userEvent.click(picker("ann@example.com"));
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
-    expect(rowOf("ann@example.com").getByRole("button", { name: "Assign" })).toBeInTheDocument();
+    expect(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" })).toBeInTheDocument();
   });
 
   it("asks before it takes an account from its current person, naming both", async () => {
@@ -458,7 +458,7 @@ describe("FindScope", () => {
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
     await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
 
-    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign" }));
+    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
     const confirm = within(screen.getByRole("dialog", { name: "Assign ann@example.com to Far Away?" }));
     expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
     expect(store.decide).not.toHaveBeenCalled();
@@ -475,7 +475,7 @@ describe("FindScope", () => {
     renderScope();
     expect(picker("dee@example.com")).toHaveTextContent("Ann Lee");
 
-    await userEvent.click(rowOf("dee@example.com").getByRole("button", { name: "Assign" }));
+    await userEvent.click(rowOf("dee@example.com").getByRole("button", { name: "Assign dee@example.com" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(store.decide).toHaveBeenCalledWith(
@@ -492,11 +492,11 @@ describe("FindScope", () => {
     });
     const view = renderScope();
 
-    await userEvent.click(rowOf("dee@example.com").getByRole("button", { name: "Assign" }));
+    await userEvent.click(rowOf("dee@example.com").getByRole("button", { name: "Assign dee@example.com" }));
     view.rerender();
 
     await waitFor(() => expect(picker("dee@example.com")).toHaveFocus());
-    expect(rowOf("dee@example.com").queryByRole("button", { name: "Assign" })).not.toBeInTheDocument();
+    expect(rowOf("dee@example.com").queryByRole("button", { name: "Assign dee@example.com" })).not.toBeInTheDocument();
   });
 
   it("leaves Not a person out of the menu of an account that is not a person", async () => {

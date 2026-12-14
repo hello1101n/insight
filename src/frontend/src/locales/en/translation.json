@@ -677,8 +677,11 @@
       "either": "{{first}} or {{second}}",
       "either_more": "{{first}} or {{second}} +{{count}}",
       "confirm": "Confirm",
+      "confirm_row": "Confirm {{label}}",
       "assign": "Assign",
+      "assign_row": "Assign {{label}}",
       "not_a_person": "Not a person",
+      "not_a_person_row": "Not a person: {{label}}",
       "more": "More actions for {{label}}",
       "open_details": "Open details",
       "reasons": {
