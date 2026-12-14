@@ -412,6 +412,17 @@ describe("the row drawer", () => {
     expect(portalRouter.navigations.at(-1)).toMatchObject({ replace: true });
   });
 
+  it("takes the focus itself on open, so the Enter that opened it decides nothing", async () => {
+    render(<Workbench />);
+
+    rowOf("cy@example.com").getByRole("button", { name: /^cy@example\.com/ }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(drawer()).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
   it("opens from the menu", async () => {
     render(<Workbench />);
 
