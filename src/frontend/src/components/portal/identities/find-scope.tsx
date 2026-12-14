@@ -10,7 +10,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
 import { personName } from "@/lib/identities/person-display";
 import { accountLabel } from "@/lib/identities/review-rows";
-import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
+import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { usePortalSearch, useSetPortalSearch } from "@/lib/portal/portal-search";
@@ -61,8 +61,6 @@ export function FindScope({
     search.isPending,
   );
 
-  const decide: DecideAccounts = (chosen, choice) =>
-    decision.running ? Promise.resolve(null) : decision.decide(chosen, choice);
   const openPerson = (person: PersonSummary) =>
     setSearch({ person: normalizePersonId(person.person_id), acct: undefined }, { replace: true });
   const openAccount = (account: AccountMatch) =>
@@ -89,7 +87,7 @@ export function FindScope({
               key={normalizePersonId(linked.subject.person_id)}
               person={linked.subject}
               running={decision.running}
-              onDecide={decide}
+              onDecide={decision.decide}
               onMerged={openPerson}
             />
           ),
@@ -104,7 +102,7 @@ export function FindScope({
               key={accountKey(linked.subject)}
               account={linked.subject}
               running={decision.running}
-              onDecide={decide}
+              onDecide={decision.decide}
             />
           ),
         }
@@ -144,7 +142,7 @@ export function FindScope({
             withheld={accountPages.some((page) => page.address_holders_withheld === true)}
             selected={link.person ? null : (link.acct ?? null)}
             running={decision.running}
-            decide={decide}
+            decide={decision.decide}
             searchRef={searchRef}
             onOpen={openAccount}
           />
