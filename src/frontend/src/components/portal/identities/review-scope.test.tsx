@@ -83,7 +83,7 @@ describe("the review table", () => {
 
     expect(picker("ann@example.com")).toHaveTextContent("Carol ChenEngineer");
     expect(action("ann@example.com")).toHaveTextContent("Assign");
-    expect(rowOf("ann@example.com").getByText("2 accounts · github, gitlab · nobody has this email")).toBeInTheDocument();
+    expect(rowOf("ann@example.com").getByText("nobody has this email · 2 accounts · github +1")).toBeInTheDocument();
 
     expect(picker("bot-1")).toHaveTextContent("Choose a person");
     expect(action("bot-1")).toHaveTextContent("Not a person");

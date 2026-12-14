@@ -116,12 +116,12 @@ function emailHolderIds(row: ReviewRow): Set<string> {
 
 function rowDetail(row: ReviewRow, holders: number, t: TFunction): string {
   const reason = t(`identities.table.reasons.${row.reason}`, { count: holders });
-  const [only] = row.accounts;
-  if (row.accounts.length === 1 && only) return `${only.source} · ${reason}`;
+  const [first, ...rest] = [...new Set(row.accounts.map((account) => account.source))];
+  if (row.accounts.length === 1) return `${reason} · ${first}`;
 
-  const sources = [...new Set(row.accounts.map((account) => account.source))].join(", ");
+  const sources = rest.length > 0 ? `${first} +${rest.length}` : first;
   const accounts = t("identities.review.row_accounts", { count: row.accounts.length, sources });
-  return `${accounts} · ${reason}`;
+  return `${reason} · ${accounts}`;
 }
 
 function placeholder(suggested: readonly SuggestedMatch[], holders: number, t: TFunction): string {

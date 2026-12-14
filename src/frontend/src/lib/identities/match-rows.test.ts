@@ -49,25 +49,25 @@ function actionName(action: RowAction | null): string | null {
 
 describe("matchRow", () => {
   it.each<[string, AttentionItem[], string]>([
-    ["one account by its source and reason", [item({})], "github · nobody has this email"],
+    ["one account by its reason and source", [item({})], "nobody has this email · github"],
     [
-      "several accounts by count, distinct sources and reason",
+      "several accounts by reason, count and distinct sources",
       [
         item({ kind: "contested", candidates: [ANN, BOB] }),
         item({ kind: "contested", account_id: "a2", source: "gitlab", candidates: [ANN] }),
         item({ kind: "contested", account_id: "a3", candidates: [BOB] }),
       ],
-      "3 accounts · github, gitlab · 2 people have this email",
+      "2 people have this email · 3 accounts · github +1",
     ],
     [
       "the people who have the email, not the person who has the accounts",
       [item({ kind: "contested", bound_to: CY.person_id, candidates: [ANN, BOB] })],
-      "github · 2 people have this email",
+      "2 people have this email · github",
     ],
-    ["a first sign-in", [item({ kind: "provisioned_at_login" })], "github · created at first sign-in"],
-    ["a roster record", [item({ kind: "minted_from_roster", email: null })], "github · roster record with no email"],
-    ["no email", [item({ kind: "no_evidence", email: null })], "github · no email"],
-    ["an email on another person", [item({ kind: "binding_conflict" })], "github · another person has this email"],
+    ["a first sign-in", [item({ kind: "provisioned_at_login" })], "created at first sign-in · github"],
+    ["a roster record", [item({ kind: "minted_from_roster", email: null })], "roster record with no email · github"],
+    ["no email", [item({ kind: "no_evidence", email: null })], "no email · github"],
+    ["an email on another person", [item({ kind: "binding_conflict" })], "another person has this email · github"],
   ])("describes %s on the second line", (_case, items, detail) => {
     expect(matchRow(rowOf(...items), undefined, t).detail).toBe(detail);
   });
