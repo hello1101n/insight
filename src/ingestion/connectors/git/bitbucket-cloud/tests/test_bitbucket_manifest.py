@@ -389,16 +389,21 @@ def test_a_superseded_proxy_snapshot_restarts_the_walk_instead_of_failing_it() -
 
 
 def test_an_origin_the_proxy_cannot_reach_fails_the_sync_instead_of_skipping_the_repository() -> None:
-    """A 502 means the proxy cannot reach the git origin at all. A retry rides
-    out a short outage; skipping the repository would end the sync green and
-    empty. A 422 stays the skip for one repository the proxy cannot refresh."""
+    """The proxy marks a 502 for an origin it cannot reach with an error code.
+    A retry rides out a short outage; skipping the repository would end the
+    sync green and empty. A bare 502 from a gateway keeps the generic message.
+    A 422 stays the skip for one repository the proxy cannot refresh."""
     manifest = yaml.safe_load((connector_dir(_CONNECTOR) / "connector.yaml").read_text())
     for retriever in _proxy_retrievers(manifest["streams"]):
         path = retriever["requester"]["path"]
         filters = retriever["requester"]["error_handler"]["response_filters"]
-        on_502 = [f for f in filters if 502 in f.get("http_codes", [])]
-        assert [f["action"] for f in on_502] == ["RETRY"], f"{path}: {on_502}"
-        assert "cannot reach the git origin" in on_502[0]["error_message"], path
+        named = [i for i, f in enumerate(filters) if "ORIGIN_UNREACHABLE" in f.get("predicate", "")]
+        bare = [i for i, f in enumerate(filters) if 502 in f.get("http_codes", [])]
+        assert len(named) == 1 and len(bare) == 1, f"{path}: {filters}"
+        assert named[0] < bare[0], f"{path}: the named 502 must be matched before the bare one"
+        assert [filters[i]["action"] for i in named + bare] == ["RETRY", "RETRY"], path
+        assert "cannot reach the git origin" in filters[named[0]]["error_message"], path
+        assert "cannot reach the git origin" not in filters[bare[0]]["error_message"], path
         on_422 = [f["action"] for f in filters if 422 in f.get("http_codes", [])]
         assert on_422 == ["IGNORE"], f"{path}: {on_422}"
 

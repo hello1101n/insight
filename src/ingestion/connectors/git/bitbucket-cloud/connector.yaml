@@ -186,10 +186,10 @@ definitions:
         http_codes: [409]
         action: RESET_PAGINATION
         error_message: Proxy snapshot changed mid-walk; restarting the walk from the last record already seen
-      # INVARIANT: never IGNORE. An origin the proxy cannot reach fails the
-      # sync once the retries run out; a skip would end the sync green and empty.
+      # INVARIANT: never IGNORE, and ahead of the 5xx filter: once the retries run
+      # out, an origin the proxy cannot reach fails the sync instead of ending it empty.
       - type: HttpResponseFilter
-        http_codes: [502]
+        predicate: "{{ response.get('error_code') == 'ORIGIN_UNREACHABLE' }}"
         action: RETRY
         error_message: >-
           The git-cli-proxy cannot reach the git origin. Possible causes: the
@@ -197,7 +197,7 @@ definitions:
           the proxy refuses the address (see cache.allowedRepoHosts). The proxy
           log names the cause.
       - type: HttpResponseFilter
-        http_codes: [500, 503, 504]
+        http_codes: [500, 502, 503, 504]
         action: RETRY
         error_message: Transient proxy error (the origin can reset a clone mid-transfer)
 

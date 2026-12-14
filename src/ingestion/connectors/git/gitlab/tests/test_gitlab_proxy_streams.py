@@ -243,20 +243,28 @@ def test_a_project_gone_at_origin_is_skipped_not_fatal(http_mocker: HttpMocker) 
     assert output.records == []
 
 
+_ORIGIN_UNREACHABLE = json.dumps({"status": 502, "error_code": "ORIGIN_UNREACHABLE"})
+
+
 @freezegun.freeze_time(_FROZEN)
-def test_an_origin_the_proxy_cannot_reach_fails_the_read_after_the_retries(
-    http_mocker: HttpMocker, no_backoff: None
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [(_ORIGIN_UNREACHABLE, "cannot reach the git origin"), ("", "Transient proxy error")],
+    ids=["the proxy names the origin", "a gateway answers bare"],
+)
+def test_a_502_fails_the_read_after_the_retries_and_names_the_origin_only_when_the_proxy_does(
+    http_mocker: HttpMocker, no_backoff: None, body: str, message: str
 ) -> None:
     config = GitlabConfigBuilder().build()
     http_mocker.get(HttpRequest(_PROJECTS_URL, query_params=ANY_QUERY_PARAMS), _projects_page())
     http_mocker.get(
-        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS), HttpResponse(body="", status_code=502)
+        HttpRequest(f"{PROXY_URL}/v1/commits", query_params=ANY_QUERY_PARAMS), HttpResponse(body=body, status_code=502)
     )
 
     output = read_stream(_CONNECTOR, "commits", config, expecting_exception=True)
 
-    assert output.errors, "an unreachable origin must fail the read, never skip the project"
-    assert "cannot reach the git origin" in output.errors[-1].trace.error.message
+    assert output.errors, "a 502 must fail the read, never skip the project"
+    assert message in output.errors[-1].trace.error.message
     assert len(_proxy_calls(http_mocker, "commits")) > 1, "a 502 is retried before it fails the read"
     assert output.records == []
 
