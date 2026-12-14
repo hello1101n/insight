@@ -24,7 +24,8 @@ export function IdentityDrawer({
         <SheetContent
           ref={panel}
           side="right"
-          className="content-start max-sm:w-full sm:max-w-xl"
+          // WORKAROUND: Base UI draws no backdrop for a dialog nested in the drawer, so the drawer draws the modal scrim for it.
+          className="content-start max-sm:w-full sm:max-w-xl data-nested-dialog-open:after:fixed data-nested-dialog-open:after:inset-0 data-nested-dialog-open:after:z-10 data-nested-dialog-open:after:bg-(--overlay-modal)"
           // SAFETY: the first control of a drawer can be a decision, and the Enter that opened the drawer must not reach it.
           initialFocus={panel}
           finalFocus={finalFocus}
