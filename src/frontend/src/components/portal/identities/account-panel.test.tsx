@@ -165,6 +165,25 @@ describe("AccountPanel", () => {
   });
 
   it.each([
+    ["the account leaves its person", account({ address_holder: CAROL })],
+    ["the account moves to another person", account({ person: DAN, address_holder: CAROL })],
+  ])("closes the confirm for good when %s while it is open", async (_case, changed) => {
+    const subject = account({ person: BOB, address_holder: CAROL });
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    const panel = (shown: AccountMatch) => <AccountPanel account={shown} running={false} onDecide={onDecide} />;
+    const view = render(panel(subject));
+
+    await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    expect(screen.getByRole("dialog", { name: "Assign ann@example.com to Carol Chen?" })).toBeInTheDocument();
+
+    view.rerender(panel(changed));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    view.rerender(panel(subject));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ["Not a person", notAPerson, { kind: "not_a_person" }],
     ["Make a separate person", separate, { kind: "separate" }],
   ] as const)("decides %s in one click for an account with no person", async (_case, press, decision) => {

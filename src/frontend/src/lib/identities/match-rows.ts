@@ -57,6 +57,10 @@ export function holdsEvery(person: PersonSummary, accounts: readonly AttentionIt
   );
 }
 
+function holderId(account: DecidedAccount): string | null {
+  return account.bound_to ? normalizePersonId(account.bound_to) : null;
+}
+
 function leaves(holder: string, account: DecidedAccount, decision: Decision): boolean {
   switch (decision.kind) {
     case "keep":
@@ -79,7 +83,7 @@ export function moveOf(
   people: readonly PersonSummary[],
 ): Move | null {
   const holderOfEachMoved = accounts.flatMap((account) => {
-    const holder = account.bound_to ? normalizePersonId(account.bound_to) : null;
+    const holder = holderId(account);
     return holder && leaves(holder, account, decision) ? [holder] : [];
   });
   if (holderOfEachMoved.length === 0) return null;
@@ -87,6 +91,14 @@ export function moveOf(
   const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
   const from = [...new Set(holderOfEachMoved)].map((id) => known.get(id) ?? { person_id: id });
   return { from, count: holderOfEachMoved.length };
+}
+
+export function holdersChanged(
+  snapshot: readonly DecidedAccount[],
+  live: readonly DecidedAccount[],
+): boolean {
+  const now = new Map(live.map((account) => [accountKey(account), holderId(account)]));
+  return snapshot.some((account) => now.get(accountKey(account)) !== holderId(account));
 }
 
 function hasEmail(row: ReviewRow): boolean {

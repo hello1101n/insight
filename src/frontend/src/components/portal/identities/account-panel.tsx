@@ -13,16 +13,16 @@ import { PersonSuggestion } from "@/components/portal/identities/person-suggesti
 import { PersonLine } from "@/components/portal/person-cell";
 import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
-import type { Decision } from "@/lib/identities/decision";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
-import { type Move, moveOf } from "@/lib/identities/match-rows";
+import { holdersChanged, type Move, moveOf } from "@/lib/identities/match-rows";
 import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
-type Moving = Move & { decision: MoveDecision };
+type Moving = Move & { decision: MoveDecision; accounts: readonly DecidedAccount[] };
 
 interface Suggestion {
   person: PersonSummary;
@@ -66,14 +66,15 @@ export function AccountPanel({
   const decided = decidedAccount(account);
   const suggested = suggestions(account, picked);
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
+  if (moving && holdersChanged(moving.accounts, [decided])) setMoving(null);
 
-  const decide = async (decision: Decision) => {
-    const report = await onDecide([decided], decision);
+  const decide = async (decision: Decision, accounts: readonly DecidedAccount[] = [decided]) => {
+    const report = await onDecide(accounts, decision);
     if (report) setReport(report);
   };
   const ask = (decision: MoveDecision) => {
     const move = moveOf([decided], decision, known);
-    if (move) setMoving({ ...move, decision });
+    if (move) setMoving({ ...move, decision, accounts: [decided] });
     else void decide(decision);
   };
 
@@ -157,7 +158,7 @@ export function AccountPanel({
         <AccountHistory accountRef={account} known={known} />
       </section>
 
-      {holder && moving ? (
+      {moving ? (
         <MoveConfirm
           label={accountLabel(account)}
           decision={moving.decision}
@@ -166,7 +167,7 @@ export function AccountPanel({
           running={running}
           onConfirm={() => {
             setMoving(null);
-            void decide(moving.decision);
+            void decide(moving.decision, moving.accounts);
           }}
           onClose={() => setMoving(null)}
         />
