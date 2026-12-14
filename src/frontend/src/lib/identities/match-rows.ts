@@ -120,7 +120,8 @@ function placeholder(suggested: readonly SuggestedMatch[], holders: number, t: T
 
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
   if (!filled) {
-    return hasEmail(row)
+    const held = row.accounts.some((account) => account.bound_to);
+    return hasEmail(row) || held
       ? { kind: "choose_first" }
       : { kind: "not_a_person", decision: { kind: "not_a_person" } };
   }

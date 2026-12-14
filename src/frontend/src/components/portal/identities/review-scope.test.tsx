@@ -40,6 +40,7 @@ import {
   CY,
   DAN,
   EVE,
+  item,
   publish,
   resetWorkbench,
   workbench,
@@ -148,6 +149,29 @@ describe("the review table", () => {
     expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
     await userEvent.click(action("bo@example.com"));
     expect(workbench.bind).not.toHaveBeenCalled();
+  });
+
+  it("opens the picker of a row with no email whose account belongs to a person with no name", async () => {
+    const held = item({
+      kind: "minted_from_roster",
+      account_id: "ro-1",
+      email: null,
+      username: "roster-7",
+      bound_to: "01900000-0000-7000-8000-0000000000f0",
+    });
+    publish([held, BOT]);
+    render(<Workbench />);
+
+    expect(picker("roster-7")).toHaveTextContent("Choose a person");
+    await userEvent.click(action("roster-7"));
+
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /Search people/ })).toHaveFocus());
+    expect(workbench.exclude).not.toHaveBeenCalled();
+    expect(workbench.bind).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(rowOf("roster-7").getByRole("button", { name: "More actions for roster-7" }));
+    expect(await screen.findByRole("menuitem", { name: "Not a person" })).toBeInTheDocument();
   });
 
   it("finds any person by name in the row's picker", async () => {
