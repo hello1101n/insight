@@ -102,7 +102,7 @@ function AccountLine({
           <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-medium select-text">{label}</span>
             {isInactive(account) ? (
-              <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
+              <Badge variant="outline">{t("identities.review.inactive")}</Badge>
             ) : null}
           </span>
           {facts ? (

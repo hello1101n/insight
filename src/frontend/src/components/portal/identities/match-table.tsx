@@ -369,7 +369,7 @@ function MatchCells({
           <span className="flex h-5 max-w-full items-center gap-2">
             <span className="truncate font-medium hover:underline">{label}</span>
             {row.inactive ? (
-              <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
+              <Badge variant="outline">{t("identities.review.inactive")}</Badge>
             ) : null}
           </span>
           <span className="max-w-full truncate text-muted-foreground">{row.detail}</span>
