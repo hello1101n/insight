@@ -53,6 +53,11 @@ def _window_pattern(first: str, end_exclusive: str) -> re.Pattern[str]:
     return re.compile(f"(?<!\\d){part(start)} \u2013 {part(last)}")
 
 
+@pytest.mark.xfail(
+    strict=False,
+    reason="hello1101n/insight#442 — on a stand seeded by seed-stand.sh no person the dev lead "
+    "sees holds the Manager role, so the view shows no role tabs",
+)
 def test_the_list_opens_a_profile_and_the_records_dialog(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
@@ -86,6 +91,11 @@ def test_the_list_opens_a_profile_and_the_records_dialog(
     expect(page.get_by_text("Search records")).to_have_count(0)
 
 
+@pytest.mark.xfail(
+    strict=False,
+    reason="hello1101n/insight#442 — on a stand seeded by seed-stand.sh no person the dev lead "
+    "sees holds the Manager role, so the view shows no role tabs",
+)
 def test_an_additional_role_is_a_button_and_a_cleared_role_is_not_scored(
     session_for: Callable[[str], PersonaSession],
     browser_page_for: Callable[[str], Page],
