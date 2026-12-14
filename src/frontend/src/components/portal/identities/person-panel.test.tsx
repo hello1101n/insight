@@ -17,11 +17,14 @@ const hooks = vi.hoisted(() => ({
   excludeKeys: [] as string[],
   picked: undefined as unknown as AccountMatch,
   binding: { data: undefined as { person_id: string | null } | undefined },
+  found: [] as PersonSummary[],
 }));
 
 vi.mock("@/queries/identity-resolution", () => ({
+  MAX_SEARCH_CHARS: 200,
   usePersonAccounts: () => hooks.accounts,
   useAccountBinding: () => hooks.binding,
+  usePersonList: () => ({ data: { pages: [{ items: hooks.found }] }, isLoading: false }),
 }));
 vi.mock("@/components/portal/identities/admin-role-control", () => ({
   AdminRoleControl: ({ personId }: { personId: string }) => <span>admin control {personId}</span>,
@@ -45,10 +48,22 @@ vi.mock("@/components/portal/identities/account-picker", () => ({
   },
 }));
 vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
-    <button type="button" onClick={() => onPick(DAN)}>
-      Pick Dan Ito
-    </button>
+  PersonPicker: ({
+    suggested = [],
+    emptyHint,
+    onPick,
+  }: {
+    suggested?: readonly PersonSummary[];
+    emptyHint?: string;
+    onPick: (person: PersonSummary) => void;
+  }) => (
+    <>
+      <p>suggested: {suggested.map((person) => person.display_name).join(", ")}</p>
+      {emptyHint ? <p>{emptyHint}</p> : null}
+      <button type="button" onClick={() => onPick(DAN)}>
+        Pick Dan Ito
+      </button>
+    </>
   ),
 }));
 vi.mock("@/components/portal/identities/merge-dialog", () => ({
@@ -139,6 +154,7 @@ beforeEach(() => {
   hooks.excludeKeys = [];
   hooks.picked = ZOOM;
   hooks.binding.data = undefined;
+  hooks.found = [];
 });
 
 describe("PersonPanel", () => {
@@ -315,6 +331,34 @@ describe("PersonPanel", () => {
 
     await userEvent.click(within(merge).getByRole("button", { name: "Keep the second" }));
     expect(onMerged).toHaveBeenCalledWith(DAN);
+  });
+
+  it("suggests the other people who share the name or the email for a merge", async () => {
+    hooks.found = [
+      ANN,
+      { person_id: "01900000-0000-7000-8000-0000000000a1", display_name: "ann lee" },
+      { person_id: "01900000-0000-7000-8000-0000000000a2", display_name: "A. Lee", email: "ANN@example.com" },
+      { person_id: "01900000-0000-7000-8000-0000000000a3", display_name: "Ann Leeds" },
+    ];
+    renderPanel({ person: { ...ANN, email: "ann@example.com" } });
+
+    await userEvent.click(screen.getByRole("button", { name: "Merge with another person" }));
+
+    const pick = within(screen.getByRole("dialog", { name: "Merge Ann Lee with another person" }));
+    expect(pick.getByText("suggested: ann lee, A. Lee")).toBeInTheDocument();
+  });
+
+  it("says in the merge picker when no other person shares the name or the email", async () => {
+    hooks.found = [ANN];
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Merge with another person" }));
+
+    expect(
+      within(screen.getByRole("dialog", { name: "Merge Ann Lee with another person" })).getByText(
+        "No other person has this name or email. Search by name or email.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says when the person has no accounts", () => {

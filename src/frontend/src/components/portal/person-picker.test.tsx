@@ -206,6 +206,15 @@ describe("PersonPicker", () => {
     expect(screen.queryByText("Dan Ito")).not.toBeInTheDocument();
   });
 
+  it("shows the caller's hint where the suggestions go when there are none, until the admin types", async () => {
+    list.state.data = { pages: [page([CAROL])] };
+    render(<PersonPicker onPick={vi.fn()} emptyHint="Nobody to suggest." />);
+
+    expect(screen.getByText("Nobody to suggest.")).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("searchbox"), "car");
+    expect(screen.queryByText("Nobody to suggest.")).not.toBeInTheDocument();
+  });
+
   it("does not repeat persons the panel already shows", async () => {
     list.state.data = { pages: [page([BOB, CAROL])] };
     render(<PersonPicker onPick={vi.fn()} excludeIds={[BOB.person_id]} />);

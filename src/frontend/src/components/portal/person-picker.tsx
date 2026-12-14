@@ -24,6 +24,7 @@ export function PersonPicker({
   onlyIds,
   source = "identities",
   suggested = [],
+  emptyHint,
   fill = false,
 }: {
   onPick: (person: PersonSummary) => void;
@@ -31,6 +32,7 @@ export function PersonPicker({
   onlyIds?: ReadonlySet<string>;
   source?: PersonListSource;
   suggested?: readonly PersonSummary[];
+  emptyHint?: string;
   fill?: boolean;
 }) {
   const { t } = useTranslation();
@@ -85,6 +87,9 @@ export function PersonPicker({
         <p className="text-sm text-muted-foreground">
           {t("identities.picker.no_matches")}
         </p>
+      ) : null}
+      {suggesting && shown.length === 0 && emptyHint ? (
+        <p className="text-sm text-muted-foreground">{emptyHint}</p>
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
       {suggesting && shown.length > 0 ? (

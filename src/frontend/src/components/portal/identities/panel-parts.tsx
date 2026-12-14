@@ -73,12 +73,14 @@ export function PersonPickDialog({
   title,
   excludeIds,
   suggested,
+  emptyHint,
   onPick,
   onClose,
 }: {
   title: string;
   excludeIds?: string[];
   suggested?: readonly PersonSummary[];
+  emptyHint?: string;
   onPick: (person: PersonSummary) => void;
   onClose: () => void;
 }) {
@@ -89,7 +91,13 @@ export function PersonPickDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <PersonPicker excludeIds={excludeIds} suggested={suggested} onPick={onPick} fill />
+        <PersonPicker
+          excludeIds={excludeIds}
+          suggested={suggested}
+          emptyHint={emptyHint}
+          onPick={onPick}
+          fill
+        />
       </DialogContent>
     </Dialog>
   );

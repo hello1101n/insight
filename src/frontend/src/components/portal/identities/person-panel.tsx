@@ -24,7 +24,57 @@ import { normalizePersonId } from "@/lib/metrics/entity";
 import { accountLabel } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
-import { useAccountBinding, usePersonAccounts } from "@/queries/identity-resolution";
+import {
+  MAX_SEARCH_CHARS,
+  useAccountBinding,
+  usePersonAccounts,
+  usePersonList,
+} from "@/queries/identity-resolution";
+
+const same = (left: string | null | undefined, right: string) =>
+  right !== "" && left?.trim().toLowerCase() === right;
+
+function useLookalikes(person: PersonSummary): { people: PersonSummary[]; ready: boolean } {
+  const email = person.email?.trim().toLowerCase() ?? "";
+  const name = personName(person)?.toLowerCase() ?? "";
+  const byEmail = usePersonList(email.slice(0, MAX_SEARCH_CHARS), "match");
+  const byName = usePersonList(name.slice(0, MAX_SEARCH_CHARS), "match");
+
+  const self = normalizePersonId(person.person_id);
+  const found = [byEmail, byName].flatMap((list) => list.data?.pages[0]?.items ?? []);
+  const lookalikes = found.filter(
+    (other) =>
+      normalizePersonId(other.person_id) !== self &&
+      (same(other.email, email) || same(personName(other), name)),
+  );
+  const people = [...new Map(lookalikes.map((other) => [normalizePersonId(other.person_id), other])).values()];
+  return { people, ready: !byEmail.isLoading && !byName.isLoading };
+}
+
+function MergePick({
+  person,
+  title,
+  onPick,
+  onClose,
+}: {
+  person: PersonSummary;
+  title: string;
+  onPick: (other: PersonSummary) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const lookalikes = useLookalikes(person);
+  return (
+    <PersonPickDialog
+      title={title}
+      excludeIds={[person.person_id]}
+      suggested={lookalikes.people}
+      emptyHint={lookalikes.ready ? t("identities.person.merge_no_lookalikes") : undefined}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
 
 type Step =
   | { kind: "idle" }
@@ -176,9 +226,9 @@ export function PersonPanel({
         />
       ) : null}
       {step.kind === "merge_pick" ? (
-        <PersonPickDialog
+        <MergePick
+          person={person}
           title={t("identities.person.merge_title", { name })}
-          excludeIds={[person.person_id]}
           onPick={(other) => setStep({ kind: "merge", other })}
           onClose={close}
         />

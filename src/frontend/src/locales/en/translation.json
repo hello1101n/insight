@@ -522,6 +522,7 @@
       "separate_confirm": "Make a separate person",
       "merge": "Merge with another person",
       "merge_title": "Merge {{name}} with another person",
+      "merge_no_lookalikes": "No other person has this name or email. Search by name or email.",
       "account_actions": "Actions for {{label}}"
     },
     "history": {
