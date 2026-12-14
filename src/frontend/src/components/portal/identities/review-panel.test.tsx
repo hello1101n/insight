@@ -25,8 +25,8 @@ vi.mock("@/queries/identity-resolution", () => ({
   },
 }));
 
-vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
+vi.mock("@/components/portal/identities/someone-else-picker", () => ({
+  SomeoneElsePicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
     <button type="button" onClick={() => onPick(DAN)}>
       Pick Dan Ito
     </button>
@@ -201,7 +201,7 @@ describe("ReviewPanel", () => {
   it("marks ticked accounts that belong to nobody as not a person without a dialog", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
 
     expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "not_a_person" });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -215,7 +215,7 @@ describe("ReviewPanel", () => {
     ];
     const onDecide = renderPanel(rowOf(held));
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person: 3 accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark 3 accounts as not a person" }));
     const confirm = within(screen.getByRole("alertdialog", { name: "Mark ann@example.com as not a person?" }));
     expect(
       confirm.getByText(
@@ -237,7 +237,7 @@ describe("ReviewPanel", () => {
     ];
     renderPanel(rowOf(held));
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person: 3 accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark 3 accounts as not a person" }));
 
     expect(
       within(screen.getByRole("alertdialog")).getByText(/3 accounts belong to Bob Park and 2 unnamed people now\.$/),
@@ -255,7 +255,7 @@ describe("ReviewPanel", () => {
         <ReviewPanel row={rowOf(shown)} running={false} onDecide={onDecide} />
       );
       const view = render(panel(held));
-      await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+      await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
       expect(screen.getByRole("alertdialog")).toHaveTextContent("2 accounts belong to Bob Park and Carol Chen now.");
       return { onDecide, show: (shown: AttentionItem[]) => view.rerender(panel(shown)) };
     };
@@ -281,10 +281,10 @@ describe("ReviewPanel", () => {
 
   it.each([
     ["a held Enter", async () => {
-      screen.getByRole("button", { name: "Not a person: 2 accounts" }).focus();
+      screen.getByRole("button", { name: "Mark 2 accounts as not a person" }).focus();
       await userEvent.keyboard("{Enter>3/}");
     }],
-    ["a double click", () => userEvent.dblClick(screen.getByRole("button", { name: "Not a person: 2 accounts" }))],
+    ["a double click", () => userEvent.dblClick(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }))],
   ])("decides once on %s", async (_case, press) => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
@@ -295,10 +295,10 @@ describe("ReviewPanel", () => {
 
   it("offers a merge only when two or more people are suggested", async () => {
     renderPanel(rowOf([item({ candidates: [BOB] })]));
-    expect(screen.queryByRole("button", { name: "Same person: merge" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Merge the suggested people" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
-    await userEvent.click(screen.getByRole("button", { name: "Same person: merge" }));
+    await userEvent.click(screen.getByRole("button", { name: "Merge the suggested people" }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("merge Dan Ito, Bob Park");
   });
@@ -320,7 +320,7 @@ describe("ReviewPanel", () => {
     const onDecide = vi.fn().mockResolvedValue({ outcome, failure: "1 account was refused." });
     renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent(/refused/i);
   });
@@ -332,7 +332,7 @@ describe("ReviewPanel", () => {
     });
     renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
   });

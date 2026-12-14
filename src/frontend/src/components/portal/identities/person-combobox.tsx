@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { rowPickerProps } from "@/components/portal/identities/row-action";
 import { PersonMarks } from "@/components/portal/person-cell";
 import {
   Avatar,
@@ -20,7 +19,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { useAutoLoadOnScroll } from "@/hooks/use-auto-load-on-scroll";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { type MatchRow, samePerson } from "@/lib/identities/match-rows";
+import { samePerson, type SuggestedMatch } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { searchListState } from "@/lib/identities/search-list";
 import { getInitials } from "@/lib/insight/get-initials";
@@ -78,16 +77,26 @@ function pickerEmptyKey(state: { failed: boolean; noMatches: boolean; loading: b
   return null;
 }
 
-export function RowPersonPicker({
-  row,
+export function PersonCombobox({
+  suggested: suggestions,
+  value,
+  exclude = [],
+  label,
+  placeholder,
   open,
   onOpenChange,
   onPick,
+  triggerProps,
 }: {
-  row: MatchRow;
+  suggested: readonly SuggestedMatch[];
+  value: PersonSummary | null;
+  exclude?: readonly PersonSummary[];
+  label: string;
+  placeholder: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
+  triggerProps?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
@@ -96,18 +105,19 @@ export function RowPersonPicker({
   const asked = listsAnyone(term, "match");
   const list = usePersonList(term, "match");
 
-  const suggested = row.suggested.map(({ person }) => person);
+  const suggested = suggestions.map(({ person }) => person);
+  const known = [...suggested, ...exclude];
   const found = asked
     ? (list.data?.pages ?? [])
         .flatMap((page) => page.items)
-        .filter((person) => !suggested.some((each) => samePerson(each, person)))
+        .filter((person) => !known.some((each) => samePerson(each, person)))
     : [];
   const groups: PersonGroup[] = [
     { value: "suggested" as const, items: suggested },
     { value: "found" as const, items: found },
   ].filter((group) => group.items.length > 0);
   const hasEmail = new Set(
-    row.suggested.flatMap(({ person, hasEmail }) =>
+    suggestions.flatMap(({ person, hasEmail }) =>
       hasEmail ? [normalizePersonId(person.person_id)] : [],
     ),
   );
@@ -131,7 +141,7 @@ export function RowPersonPicker({
   return (
     <Combobox<PersonSummary>
       items={groups}
-      value={row.filled}
+      value={value}
       filter={null}
       itemToStringLabel={(person) => personName(person) ?? t("identities.person.unnamed")}
       isItemEqualToValue={samePerson}
@@ -145,10 +155,10 @@ export function RowPersonPicker({
       <ComboboxTrigger
         variant="select"
         className="w-full"
-        aria-label={t("identities.table.person_for", { label: row.label })}
-        {...rowPickerProps(row.key)}
+        aria-label={label}
+        {...triggerProps}
       >
-        {row.filled ? <PersonInline person={row.filled} titleOnWide /> : row.placeholder}
+        {value ? <PersonInline person={value} titleOnWide /> : placeholder}
       </ComboboxTrigger>
       <ComboboxContent className="min-w-80 md:min-w-96">
         <ComboboxInput

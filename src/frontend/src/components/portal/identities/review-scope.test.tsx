@@ -19,10 +19,10 @@ vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => "wide" }
 vi.mock("@/queries/identity-resolution", async (importOriginal) =>
   (await import("@/test/identity-workbench")).identityQueriesMock(importOriginal),
 );
-vi.mock("@/components/portal/person-picker", async () => {
+vi.mock("@/components/portal/identities/someone-else-picker", async () => {
   const { EVE } = await import("@/test/identity-workbench");
   return {
-    PersonPicker: ({ onPick }: { onPick: (person: typeof EVE) => void }) => (
+    SomeoneElsePicker: ({ onPick }: { onPick: (person: typeof EVE) => void }) => (
       <button type="button" onClick={() => onPick(EVE)}>
         Pick Eve Park
       </button>
@@ -305,7 +305,7 @@ describe("the review table", () => {
     expect(menu.getAllByRole("menuitem").map((each) => each.textContent)).toEqual([
       "Open details",
       "Not a person",
-      "Same person: merge",
+      "Merge the suggested people",
       "Make a separate personCreates a new person for this account.",
     ]);
     const separator = menu.getByRole("separator");
@@ -321,7 +321,7 @@ describe("the review table", () => {
     await userEvent.click(rowOf(label).getByRole("button", { name: `More actions for ${label}` }));
     await screen.findByRole("menuitem", { name: "Open details" });
 
-    expect(Boolean(screen.queryByRole("menuitem", { name: "Same person: merge" }))).toBe(offered);
+    expect(Boolean(screen.queryByRole("menuitem", { name: "Merge the suggested people" }))).toBe(offered);
   });
 });
 

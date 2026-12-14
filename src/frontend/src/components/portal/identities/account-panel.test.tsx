@@ -24,15 +24,19 @@ vi.mock("@/queries/identity-resolution", () => ({
   },
 }));
 
-vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({
-    excludeIds,
+vi.mock("@/components/portal/identities/someone-else-picker", () => ({
+  SomeoneElsePicker: ({
+    exclude,
     onPick,
   }: {
-    excludeIds: string[];
+    exclude: readonly PersonSummary[];
     onPick: (person: PersonSummary) => void;
   }) => (
-    <button type="button" data-exclude={excludeIds.join(",")} onClick={() => onPick(DAN)}>
+    <button
+      type="button"
+      data-exclude={exclude.map((person) => person.person_id).join(",")}
+      onClick={() => onPick(DAN)}
+    >
       Pick Dan Ito
     </button>
   ),

@@ -11,7 +11,7 @@ import {
   SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { ReviewAccounts } from "@/components/portal/identities/review-accounts";
-import { PersonPicker } from "@/components/portal/person-picker";
+import { SomeoneElsePicker } from "@/components/portal/identities/someone-else-picker";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
@@ -99,13 +99,25 @@ export function ReviewPanel({
               />
             ))}
           </ItemGroup>
+          {people.length >= 2 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              disabled={running}
+              onClick={() => setMerging(true)}
+            >
+              {t("identities.review.merge")}
+            </Button>
+          ) : null}
         </section>
       ) : null}
 
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.review.someone_else")}</SectionLabel>
-        <PersonPicker
-          excludeIds={people.map(({ person }) => person.person_id)}
+        <SomeoneElsePicker
+          exclude={people.map(({ person }) => person)}
           onPick={(person) =>
             setPicked((current) => [
               person,
@@ -115,33 +127,25 @@ export function ReviewPanel({
         />
       </section>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!idle}
-          {...singlePress(() => ask({ kind: "not_a_person" }))}
-        >
-          {t("identities.review.not_a_person", { count: checked.length })}
-        </Button>
-        {people.length >= 2 ? (
+      <section className="flex flex-col gap-2">
+        <SectionLabel>{t("identities.review.other_decisions")}</SectionLabel>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={running}
-            onClick={() => setMerging(true)}
+            disabled={!idle}
+            {...singlePress(() => ask({ kind: "not_a_person" }))}
           >
-            {t("identities.review.merge")}
+            {t("identities.review.not_a_person", { count: checked.length })}
           </Button>
-        ) : null}
-        <SeparateButton
-          account={checked.length === 1 ? checked[0] : undefined}
-          disabled={!idle}
-          onSeparate={() => ask({ kind: "separate" })}
-        />
-      </div>
+          <SeparateButton
+            account={checked.length === 1 ? checked[0] : undefined}
+            disabled={!idle}
+            onSeparate={() => ask({ kind: "separate" })}
+          />
+        </div>
+      </section>
 
       <ReviewAccounts
         accounts={row.accounts}

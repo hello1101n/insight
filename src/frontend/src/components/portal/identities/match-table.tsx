@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
-import { rowActionProps } from "@/components/portal/identities/row-action";
+import { PersonCombobox } from "@/components/portal/identities/person-combobox";
+import { rowActionProps, rowPickerProps } from "@/components/portal/identities/row-action";
 import { RowMenu } from "@/components/portal/identities/row-menu";
-import { RowPersonPicker } from "@/components/portal/identities/row-person-picker";
 import {
   Badge,
   Button,
@@ -331,11 +331,15 @@ function MatchCells({
         </button>
       </TableCell>
       <TableCell role="cell" className={CELL.person}>
-        <RowPersonPicker
-          row={row}
+        <PersonCombobox
+          suggested={row.suggested}
+          value={row.filled}
+          label={t("identities.table.person_for", { label })}
+          placeholder={row.placeholder}
           open={picking}
           onOpenChange={setPicking}
           onPick={(person) => onPick(row, person)}
+          triggerProps={rowPickerProps(row.key)}
         />
       </TableCell>
       <TableCell role="cell" className={CELL.action}>

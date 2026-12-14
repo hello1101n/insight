@@ -10,8 +10,8 @@ import {
   SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
+import { SomeoneElsePicker } from "@/components/portal/identities/someone-else-picker";
 import { PersonLine } from "@/components/portal/person-cell";
-import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
@@ -20,6 +20,7 @@ import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
+import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
 type Moving = Move & { decision: MoveDecision; accounts: readonly DecidedAccount[] };
@@ -66,6 +67,7 @@ export function AccountPanel({
   const decided = decidedAccount(account);
   const suggested = suggestions(account, picked);
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
+  const separateOffered = useSeparateOffered(decided);
   if (moving && holdersChanged(moving.accounts, [decided])) setMoving(null);
 
   const decide = async (decision: Decision, accounts: readonly DecidedAccount[] = [decided]) => {
@@ -123,8 +125,8 @@ export function AccountPanel({
 
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.review.someone_else")}</SectionLabel>
-        <PersonPicker
-          excludeIds={known.map((person) => person.person_id)}
+        <SomeoneElsePicker
+          exclude={known}
           onPick={(person) =>
             setPicked((current) => [
               person,
@@ -134,24 +136,29 @@ export function AccountPanel({
         />
       </section>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {account.excluded ? null : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={running}
-            {...singlePress(() => ask({ kind: "not_a_person" }))}
-          >
-            {t("identities.review.not_a_person", { count: 1 })}
-          </Button>
-        )}
-        <SeparateButton
-          account={decided}
-          disabled={running}
-          onSeparate={() => ask({ kind: "separate" })}
-        />
-      </div>
+      {account.excluded && !separateOffered ? null : (
+        <section className="flex flex-col gap-2">
+          <SectionLabel>{t("identities.review.other_decisions")}</SectionLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            {account.excluded ? null : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={running}
+                {...singlePress(() => ask({ kind: "not_a_person" }))}
+              >
+                {t("identities.review.not_a_person", { count: 1 })}
+              </Button>
+            )}
+            <SeparateButton
+              account={decided}
+              disabled={running}
+              onSeparate={() => ask({ kind: "separate" })}
+            />
+          </div>
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.review.history")}</SectionLabel>
