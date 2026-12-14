@@ -22,10 +22,10 @@ import {
 } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
 import {
+  askFirst,
   holdersChanged,
   type MatchRow,
   type Move,
-  moveOf,
   type RowAction,
 } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
@@ -285,7 +285,7 @@ function MatchCells({
   if (moving && holdersChanged(moving.row.accounts, row.accounts)) setMoving(null);
 
   const ask = (decision: MoveDecision) => {
-    const move = moveOf(row.accounts, decision, row.suggested.map(({ person }) => person));
+    const move = askFirst(row.accounts, decision, row.suggested.map(({ person }) => person));
     if (move) setMoving({ ...move, row, decision });
     else onDecide(row, decision);
   };
@@ -302,9 +302,11 @@ function MatchCells({
           count: pressed.count,
         });
         return;
+      case "not_a_person":
+        ask({ kind: "not_a_person" });
+        return;
       case "confirm":
       case "assign":
-      case "not_a_person":
         onDecide(row, pressed.decision);
     }
   };

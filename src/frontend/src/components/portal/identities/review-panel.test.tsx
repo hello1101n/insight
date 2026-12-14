@@ -85,6 +85,8 @@ function renderPanel(row: ReviewRow, over: Partial<Parameters<typeof ReviewPanel
 
 const suggestions = () =>
   within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("listitem");
+const confirmWith = (name: string) =>
+  userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
 
 const TWO_ACCOUNTS = [
   item({ account_id: "dev-1" }),
@@ -125,6 +127,8 @@ describe("ReviewPanel", () => {
 
     expect(screen.getAllByRole("button", { name: "Assign" })).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+    expect(screen.getByRole("alertdialog", { name: "Mark ann@example.com (gitlab) as not a person?" })).toBeInTheDocument();
+    await confirmWith("Mark as not a person");
     expect(onDecide).toHaveBeenCalledWith([TWO_ACCOUNTS[1]], { kind: "not_a_person" });
   });
 
@@ -198,13 +202,18 @@ describe("ReviewPanel", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("marks ticked accounts that belong to nobody as not a person without a dialog", async () => {
+  it("asks before it marks ticked accounts that belong to nobody as not a person", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
     await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
+    const confirm = within(
+      screen.getByRole("alertdialog", { name: "Mark the 2 accounts of ann@example.com as not a person?" }),
+    );
+    expect(confirm.getByText("These accounts stay out of the metrics of every person.")).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
 
+    await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
     expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "not_a_person" });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("asks before Not a person takes the ticked accounts from their people, naming each of them", async () => {
@@ -283,10 +292,10 @@ describe("ReviewPanel", () => {
 
   it.each([
     ["a held Enter", async () => {
-      screen.getByRole("button", { name: "Mark 2 accounts as not a person" }).focus();
+      within(suggestions()[1]!).getByRole("button", { name: "Assign 2 accounts" }).focus();
       await userEvent.keyboard("{Enter>3/}");
     }],
-    ["a double click", () => userEvent.dblClick(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }))],
+    ["a double click", () => userEvent.dblClick(within(suggestions()[1]!).getByRole("button", { name: "Assign 2 accounts" }))],
   ])("decides once on %s", async (_case, press) => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
@@ -323,6 +332,7 @@ describe("ReviewPanel", () => {
     renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
+    await confirmWith("Mark as not a person");
 
     expect(await screen.findByRole("status")).toHaveTextContent(/refused/i);
   });
@@ -335,6 +345,7 @@ describe("ReviewPanel", () => {
     renderPanel(rowOf(TWO_ACCOUNTS), { onDecide });
 
     await userEvent.click(screen.getByRole("button", { name: "Mark 2 accounts as not a person" }));
+    await confirmWith("Mark as not a person");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
   });
@@ -345,12 +356,16 @@ describe("ReviewPanel", () => {
       await userEvent.click(screen.getByRole("button", { name: "Make a separate person" }));
     };
 
-    it("moves one account with no person to a new person in one click", async () => {
+    it("asks before it moves one account with no person to a new person, saying it creates one", async () => {
       const account = item({});
       const onDecide = renderPanel(rowOf([account]));
 
       await separate();
+      const confirm = within(screen.getByRole("alertdialog", { name: "Make ann@example.com (github) a separate person?" }));
+      expect(confirm.getByText("Insight creates a new person for this account.")).toBeInTheDocument();
+      expect(onDecide).not.toHaveBeenCalled();
 
+      await userEvent.click(confirm.getByRole("button", { name: "Make a separate person" }));
       expect(onDecide).toHaveBeenCalledWith([account], { kind: "separate" });
     });
 

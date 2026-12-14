@@ -96,6 +96,19 @@ export function moveOf(
   return { from, count: holderOfEachMoved.length };
 }
 
+const NOBODY_LOSES: Move = { from: [], count: 0 };
+
+// SAFETY: Not a person and a new person have no undo, so both ask first even when no person loses an account.
+export function askFirst(
+  accounts: readonly DecidedAccount[],
+  decision: Decision,
+  people: readonly PersonSummary[],
+): Move | null {
+  const move = moveOf(accounts, decision, people);
+  if (move) return move;
+  return decision.kind === "not_a_person" || decision.kind === "separate" ? NOBODY_LOSES : null;
+}
+
 export function holdersChanged(
   snapshot: readonly DecidedAccount[],
   live: readonly DecidedAccount[],

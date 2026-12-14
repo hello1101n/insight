@@ -15,7 +15,7 @@ import { SomeoneElsePicker } from "@/components/portal/identities/someone-else-p
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
-import { holdersChanged, holdsEvery, type Move, moveOf } from "@/lib/identities/match-rows";
+import { askFirst, holdersChanged, holdsEvery, type Move } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
@@ -53,7 +53,7 @@ export function ReviewPanel({
     if (report) setReport(report);
   };
   const ask = (decision: MoveDecision) => {
-    const move = moveOf(checked, decision, row.people.map((each) => each.person));
+    const move = askFirst(checked, decision, row.people.map((each) => each.person));
     if (move) setMoving({ ...move, decision, accounts: checked });
     else void decide(decision);
   };

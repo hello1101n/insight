@@ -271,6 +271,7 @@ describe("the review table", () => {
     render(<Workbench />);
 
     await userEvent.click(action("bot-1"));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Mark as not a person" }));
     await waitFor(() => expect(action("cy@example.com")).toHaveFocus());
 
     await userEvent.click(action("cy@example.com"));
@@ -301,6 +302,21 @@ describe("the review table", () => {
     expect(search).toHaveFocus();
   });
 
+  it("asks before it marks a row as not a person from its menu, even when nobody holds its accounts", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
+    const confirm = within(
+      screen.getByRole("alertdialog", { name: "Mark the 2 accounts of ann@example.com as not a person?" }),
+    );
+    expect(confirm.getByText("These accounts stay out of the metrics of every person.")).toBeInTheDocument();
+    expect(workbench.exclude).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
+    expect(workbench.exclude).toHaveBeenCalledTimes(2);
+  });
+
   it("asks for a person on a roster record with no email and keeps Not a person in its menu", async () => {
     publish([item({ kind: "no_evidence", source: "hr", account_id: "hr-9", email: null, display_name: "Nadia Orlov" })]);
     render(<Workbench />);
@@ -310,13 +326,16 @@ describe("the review table", () => {
     expect(await screen.findByRole("menuitem", { name: "Not a person" })).toBeInTheDocument();
   });
 
-  it("marks a row as not a person from its menu", async () => {
+  it("asks before the Not a person button of a row decides, and decides nothing on cancel", async () => {
     render(<Workbench />);
 
-    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
+    await userEvent.click(action("bot-1"));
+    const confirm = within(screen.getByRole("alertdialog", { name: "Mark bot-1 (github) as not a person?" }));
+    expect(confirm.getByText("This account stays out of the metrics of every person.")).toBeInTheDocument();
+    await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));
 
-    expect(workbench.exclude).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(workbench.exclude).not.toHaveBeenCalled();
   });
 
   it("asks before Not a person in a row's menu takes the account from its person", async () => {

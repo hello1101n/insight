@@ -15,7 +15,7 @@ import { PersonLine } from "@/components/portal/person-cell";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
-import { holdersChanged, type Move, moveOf } from "@/lib/identities/match-rows";
+import { askFirst, holdersChanged, type Move } from "@/lib/identities/match-rows";
 import { accountLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
@@ -75,7 +75,7 @@ export function AccountPanel({
     if (report) setReport(report);
   };
   const ask = (decision: MoveDecision) => {
-    const move = moveOf([decided], decision, known);
+    const move = askFirst([decided], decision, known);
     if (move) setMoving({ ...move, decision, accounts: [decided] });
     else void decide(decision);
   };

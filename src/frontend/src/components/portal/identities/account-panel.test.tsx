@@ -181,17 +181,23 @@ describe("AccountPanel", () => {
   });
 
   it.each([
-    ["Not a person", notAPerson, { kind: "not_a_person" }],
-    ["Make a separate person", separate, { kind: "separate" }],
-  ] as const)("decides %s in one click for an account with no person", async (_case, press, decision) => {
-    const subject = account();
-    const onDecide = renderPanel(subject);
+    ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", separate, "Make ann@example.com (github) a separate person?", "Insight creates a new person for this account.", "Make a separate person", { kind: "separate" }],
+  ] as const)(
+    "asks before %s for an account with no person, naming the result",
+    async (_case, press, title, result, confirmLabel, decision) => {
+      const subject = account();
+      const onDecide = renderPanel(subject);
 
-    await press();
+      await press();
+      const confirm = within(screen.getByRole("alertdialog", { name: title }));
+      expect(confirm.getByText(result)).toBeInTheDocument();
+      expect(onDecide).not.toHaveBeenCalled();
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
-  });
+      await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
+      expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
+    },
+  );
 
   it.each([
     ["Not a person", notAPerson, "Mark ann@example.com (github) as not a person?", "This account stays out of the metrics of every person.", "Mark as not a person", { kind: "not_a_person" }],
@@ -241,6 +247,7 @@ describe("AccountPanel", () => {
     render(<AccountPanel account={account()} running={false} onDecide={onDecide} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+    await userEvent.click(screen.getByRole("button", { name: "Mark as not a person" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The account is locked.");
   });
