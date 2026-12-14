@@ -50,7 +50,7 @@ export function accountMatchRow(
     label,
     subject: t("identities.confirm.single_account", { label, source: account.source }),
     detail: sourceLabel(account),
-    inactive: false,
+    mark: current?.provisional && !account.bound_by_operator ? t("identities.person.provisional") : null,
     accounts: [decided],
     suggested: suggestions(account),
     filled,

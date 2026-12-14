@@ -403,12 +403,10 @@ function MatchCells({
           className="flex min-w-0 flex-col items-start rounded-sm text-left select-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={() => onOpen(row)}
         >
-          {/* INVARIANT: the first line is as tall as a badge, so a row with the inactive badge keeps the height of the others. */}
+          {/* INVARIANT: the first line is as tall as a badge, so a row with a badge keeps the height of the others. */}
           <span className="flex h-5 max-w-full items-center gap-2">
             <span className="truncate font-medium hover:underline">{label}</span>
-            {row.inactive ? (
-              <Badge variant="outline">{t("identities.review.inactive")}</Badge>
-            ) : null}
+            {row.mark ? <Badge variant="outline">{row.mark}</Badge> : null}
           </span>
           <span className="max-w-full truncate text-muted-foreground">{row.detail}</span>
         </button>

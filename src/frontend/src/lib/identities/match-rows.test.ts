@@ -239,7 +239,7 @@ describe("matchRow", () => {
     ["Active", false],
     ["Inactive", true],
   ])("marks a row with an account of status %j as inactive: %s", (status, inactive) => {
-    expect(matchRow(rowOf(item({ status })), undefined, t).inactive).toBe(inactive);
+    expect(matchRow(rowOf(item({ status })), undefined, t).mark).toBe(inactive ? "inactive" : null);
   });
 });
 

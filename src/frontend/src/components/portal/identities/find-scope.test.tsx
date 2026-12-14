@@ -505,6 +505,19 @@ describe("FindScope", () => {
     expect(rowOf("ann@example.com").queryByRole("button", { name: "Assign ann@example.com" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["an unconfirmed person Insight assigned", true, { provisional: true }, false],
+    ["an unconfirmed person an admin assigned", false, { provisional: true }, true],
+    ["a confirmed person Insight assigned", false, {}, false],
+  ])("marks an account held by %s as unconfirmed: %s", (_case, marked, over, byAdmin) => {
+    const holder = person("Jo Doe", over);
+    store.accounts = listing([{ items: [match({ account_id: "jo", email: "jo@example.com", person: holder, bound_by_operator: byAdmin })] }]);
+    renderScope();
+
+    expect(rowOf("jo@example.com").queryByText("unconfirmed") !== null).toBe(marked);
+    expect(rowOf("jo@example.com").queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
+  });
+
   it("names each row's picker by its account and source", () => {
     renderScope();
 

@@ -35,7 +35,7 @@ export interface MatchRow {
   label: string;
   subject: string;
   detail: string;
-  inactive: boolean;
+  mark: string | null;
   accounts: readonly DecidedAccount[];
   suggested: SuggestedMatch[];
   filled: PersonSummary | null;
@@ -211,7 +211,7 @@ export function matchRow(
     label: row.label,
     subject: row.label,
     detail: rowDetail(row, holders.size, t),
-    inactive: row.accounts.some(isInactive),
+    mark: row.accounts.some(isInactive) ? t("identities.review.inactive") : null,
     accounts: row.accounts,
     suggested,
     filled,
