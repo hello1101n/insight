@@ -70,12 +70,9 @@ pub(crate) fn register_routes(
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let mut router = router;
 
-    // Connector health: the operator's view of what the mover reports about
-    // every connector's syncs. Admin-gated inside the handler, like every other
-    // instance-wide read here.
     router = OperationBuilder::get("/v1/connector-health")
         .operation_id("analytics_api.connector_health.summary")
-        .summary("Recorded sync state of every connector")
+        .summary("Recorded sync state of every connector of the caller's tenant")
         .authenticated()
         .no_license_required()
         .json_response_with_schema::<connector_health_domain::ConnectorHealthResponse>(
@@ -94,17 +91,10 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .no_license_required()
         .path_param("connector", "Connector name, as the descriptors spell it")
         .query_param_typed(
-            "tenant_id",
-            false,
-            "Tenant of one installation of the connector. Required alongside \
-             source_id; omit both to span every installation",
-            "string",
-        )
-        .query_param_typed(
             "source_id",
             false,
-            "Source id of one installation, as its Secret annotates it. \
-             Required alongside tenant_id",
+            "Source id of one installation in the caller's tenant, as its Secret \
+             annotates it. Omit it to span every installation in the tenant",
             "string",
         )
         .json_response_with_schema::<connector_health_domain::SyncHistoryResponse>(
