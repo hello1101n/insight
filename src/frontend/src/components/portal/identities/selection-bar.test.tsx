@@ -14,10 +14,19 @@ import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import { SelectionBar } from "./selection-bar";
 
 vi.mock("@/components/portal/person-picker", () => ({
-  PersonPicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
-    <button type="button" onClick={() => onPick(CAROL)}>
-      Pick Carol Chen
-    </button>
+  PersonPicker: ({
+    suggested = [],
+    onPick,
+  }: {
+    suggested?: readonly PersonSummary[];
+    onPick: (person: PersonSummary) => void;
+  }) => (
+    <>
+      <p>suggested: {suggested.map((person) => person.display_name).join(", ")}</p>
+      <button type="button" onClick={() => onPick(CAROL)}>
+        Pick Carol Chen
+      </button>
+    </>
   ),
 }));
 
@@ -152,6 +161,14 @@ describe("SelectionBar", () => {
 
     expect(onDecide).toHaveBeenCalledWith(ITEMS, { kind: "assign", person: CAROL });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("offers each person suggested for the selected rows once before the admin searches", async () => {
+    renderBar({ rows: rows(new Map(), [...DANS_ANN, { ...EVES_BOT, candidates: [EVE, DAN] }]) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
+
+    expect(screen.getByRole("dialog")).toHaveTextContent("suggested: Dan Ito, Eve Park");
   });
 
   it("names the people who lose accounts when each row goes to the person it shows", async () => {

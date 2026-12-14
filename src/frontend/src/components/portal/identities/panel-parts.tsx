@@ -72,21 +72,24 @@ export function SeparateLabel() {
 export function PersonPickDialog({
   title,
   excludeIds,
+  suggested,
   onPick,
   onClose,
 }: {
   title: string;
   excludeIds?: string[];
+  suggested?: readonly PersonSummary[];
   onPick: (person: PersonSummary) => void;
   onClose: () => void;
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-lg">
+      {/* INVARIANT: the dialog is as tall as a full result list, so results never resize or move it. */}
+      <DialogContent className="flex h-[29rem] max-h-[85vh] flex-col content-start sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <PersonPicker excludeIds={excludeIds} onPick={onPick} />
+        <PersonPicker excludeIds={excludeIds} suggested={suggested} onPick={onPick} fill />
       </DialogContent>
     </Dialog>
   );

@@ -89,6 +89,19 @@ describe("PersonPicker", () => {
     expect(result.querySelectorAll("[tabindex], button, a, input")).toHaveLength(0);
   });
 
+  it("lists the suggested people until the admin types, then only the search results", async () => {
+    list.state.data = { pages: [page([CAROL])] };
+    render(<PersonPicker onPick={vi.fn()} suggested={[BOB]} />);
+
+    expect(screen.getByRole("list", { name: "Suggested people" })).toHaveTextContent("Bob Park");
+
+    await userEvent.type(screen.getByRole("searchbox"), "car");
+
+    expect(screen.getByRole("list")).toHaveTextContent("Carol Chen");
+    expect(screen.queryByText("Bob Park")).not.toBeInTheDocument();
+    expect(screen.queryByText("Suggested people")).not.toBeInTheDocument();
+  });
+
   it("stops at the length the service accepts", () => {
     render(<PersonPicker onPick={vi.fn()} />);
 

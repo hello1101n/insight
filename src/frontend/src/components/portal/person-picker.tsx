@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -23,13 +23,18 @@ export function PersonPicker({
   excludeIds = [],
   onlyIds,
   source = "identities",
+  suggested = [],
+  fill = false,
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
   onlyIds?: ReadonlySet<string>;
   source?: PersonListSource;
+  suggested?: readonly PersonSummary[];
+  fill?: boolean;
 }) {
   const { t } = useTranslation();
+  const suggestedLabel = useId();
   const [query, setQuery] = useState("");
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
 
@@ -49,6 +54,10 @@ export function PersonPicker({
     : [];
   const { loading, answersPreviousTerm, unreadPage, noMatches } =
     searchListState(list, { query, debounced, asked, shown: results.length });
+  const suggesting = !asked && query.trim() === "";
+  const shown = suggesting
+    ? suggested.filter((p) => !excluded.has(p.person_id))
+    : results;
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
@@ -58,7 +67,7 @@ export function PersonPicker({
   });
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className={cn("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
       <div className="w-full shrink-0">
         <Input
           type="search"
@@ -83,16 +92,25 @@ export function PersonPicker({
         </p>
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
-      {results.length > 0 || unreadPage ? (
-        <div ref={scroller} className="max-h-64 overflow-y-auto">
+      {suggesting && shown.length > 0 ? (
+        <p id={suggestedLabel} className="text-xs text-muted-foreground">
+          {t("identities.review.suggested")}
+        </p>
+      ) : null}
+      {shown.length > 0 || unreadPage ? (
+        <div
+          ref={scroller}
+          className={cn("overflow-y-auto", fill ? "min-h-0 flex-1" : "max-h-64")}
+        >
           <ul
+            aria-labelledby={suggesting ? suggestedLabel : undefined}
             aria-busy={answersPreviousTerm}
             className={cn(
               "flex flex-col gap-1",
               answersPreviousTerm && "opacity-60"
             )}
           >
-            {results.map((person) => (
+            {shown.map((person) => (
               <li key={person.person_id}>
                 <Item
                   size="sm"

@@ -18,6 +18,7 @@ import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { bulkConfirm, bulkMove, type MatchRow, type Move } from "@/lib/identities/match-rows";
 import { personName, personNames } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
+import { normalizePersonId } from "@/lib/metrics/entity";
 
 type Step =
   | { kind: "closed" }
@@ -25,6 +26,15 @@ type Step =
   | { kind: "pick" }
   | { kind: "assign"; person: PersonSummary }
   | { kind: "not_a_person" };
+
+function suggestedPeople(rows: readonly MatchRow[]): PersonSummary[] {
+  const byId = new Map(
+    rows.flatMap((row) =>
+      row.suggested.map(({ person }) => [normalizePersonId(person.person_id), person] as const),
+    ),
+  );
+  return [...byId.values()];
+}
 
 export function SelectionBar({
   rows,
@@ -173,6 +183,7 @@ export function SelectionBar({
       {step.kind === "pick" ? (
         <PersonPickDialog
           title={t("identities.selection.pick_title", { count })}
+          suggested={suggestedPeople(rows)}
           onPick={(person) => setStep({ kind: "assign", person })}
           onClose={close}
         />
