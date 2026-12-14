@@ -230,7 +230,7 @@ function Workspace({
         {opened ? (
           <SheetContent
             side="right"
-            className="max-sm:w-full sm:max-w-xl"
+            className="content-start max-sm:w-full sm:max-w-xl"
             finalFocus={drawerFinalFocus}
           >
             <SheetHeader>
@@ -240,7 +240,6 @@ function Workspace({
               key={opened.key}
               row={opened}
               running={decision.running}
-              showTitle={false}
               onDecide={async (accounts, choice) => {
                 const report = await decideRow(opened, accounts, choice);
                 if (report?.failure === null) drawer.close();

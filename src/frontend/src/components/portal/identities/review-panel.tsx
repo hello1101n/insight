@@ -24,12 +24,10 @@ import type { DecideAccounts } from "@/lib/identities/use-decide";
 export function ReviewPanel({
   row,
   running,
-  showTitle = true,
   onDecide,
 }: {
   row: ReviewRow;
   running: boolean;
-  showTitle?: boolean;
   onDecide: DecideAccounts;
 }) {
   const { t } = useTranslation();
@@ -65,16 +63,11 @@ export function ReviewPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        {showTitle ? (
-          <h2 className="truncate text-base font-semibold select-text">{row.label}</h2>
-        ) : null}
-        {row.reason === "other" ? null : (
-          <p className="text-sm text-muted-foreground">
-            {t(`identities.reasons.${row.reason}.sentence`)}
-          </p>
-        )}
-      </header>
+      {row.reason === "other" ? null : (
+        <p className="text-sm text-muted-foreground">
+          {t(`identities.reasons.${row.reason}.sentence`)}
+        </p>
+      )}
 
       <DecisionReport report={report} />
       {checked.length === 0 ? (

@@ -97,10 +97,9 @@ beforeEach(() => {
 });
 
 describe("ReviewPanel", () => {
-  it("names the row and says why it needs review", () => {
+  it("says why the row needs review", () => {
     renderPanel(rowOf(TWO_ACCOUNTS));
 
-    expect(screen.getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
     expect(
       screen.getByText("Two or more people have this email. Choose whose accounts these are."),
     ).toBeInTheDocument();
