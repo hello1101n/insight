@@ -132,6 +132,13 @@ describe("ReviewPanel", () => {
     expect(onDecide).toHaveBeenCalledWith([TWO_ACCOUNTS[1]], { kind: "not_a_person" });
   });
 
+  it("offers no tick to leave out the only account, so no decision counts 0 accounts", () => {
+    renderPanel(rowOf([item({})]));
+
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Assign" })).toHaveLength(2);
+  });
+
   it("offers no decision once every account is unticked", async () => {
     renderPanel(rowOf(TWO_ACCOUNTS));
 

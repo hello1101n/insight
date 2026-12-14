@@ -14,6 +14,7 @@ import {
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import { isInactive, sourceLabel } from "@/lib/identities/review-rows";
+import { cn } from "@/lib/utils";
 
 export function ReviewAccounts({
   accounts,
@@ -42,6 +43,7 @@ export function ReviewAccounts({
               key={key}
               account={account}
               people={people}
+              tickable={accounts.length > 1}
               checked={!unchecked.has(key)}
               onToggle={() => onToggle(key)}
             />
@@ -59,11 +61,13 @@ function plain(value: string): string {
 function AccountLine({
   account,
   people,
+  tickable,
   checked,
   onToggle,
 }: {
   account: AttentionItem;
   people: readonly PersonSummary[];
+  tickable: boolean;
   checked: boolean;
   onToggle: () => void;
 }) {
@@ -87,12 +91,14 @@ function AccountLine({
     <li className="rounded-md border">
       <Collapsible>
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-2 py-1">
-          <Checkbox
-            className="row-start-1"
-            checked={checked}
-            onCheckedChange={onToggle}
-            aria-label={t("identities.review.include", { label })}
-          />
+          {tickable ? (
+            <Checkbox
+              className="row-start-1"
+              checked={checked}
+              onCheckedChange={onToggle}
+              aria-label={t("identities.review.include", { label })}
+            />
+          ) : null}
           <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-medium select-text">{label}</span>
             {isInactive(account) ? (
@@ -119,8 +125,8 @@ function AccountLine({
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent>
-          {/* INVARIANT: the start padding puts the history under the account label, past the checkbox. */}
-          <div className="ps-8 pe-2 pb-2">
+          {/* INVARIANT: the start padding puts the history under the account label: the padding, the first column and its gap. */}
+          <div className={cn("pe-2 pb-2", tickable ? "ps-8" : "ps-4")}>
             <AccountHistory accountRef={account} known={people} />
           </div>
         </CollapsibleContent>
