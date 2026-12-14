@@ -3,10 +3,8 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonMarks } from "@/components/portal/person-cell";
+import { PersonInline } from "@/components/portal/person-cell";
 import {
-  Avatar,
-  AvatarFallback,
   Badge,
   Combobox,
   ComboboxContent,
@@ -25,7 +23,6 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { samePerson, type SuggestedMatch } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { searchListState } from "@/lib/identities/search-list";
-import { getInitials } from "@/lib/insight/get-initials";
 import { cn } from "@/lib/utils";
 import {
   listsAnyone,
@@ -45,40 +42,6 @@ const GROUP_LABEL = {
   suggested: "identities.review.suggested",
   found: null,
 } as const satisfies Record<PersonGroup["value"], string | null>;
-
-function PersonInline({
-  person,
-  details = false,
-  mark,
-}: {
-  person: PersonSummary;
-  details?: boolean;
-  mark?: React.ReactNode;
-}) {
-  const { t } = useTranslation();
-  const name = personName(person);
-  const title = details ? person.job_title?.trim() : undefined;
-
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      {mark ?? (
-        <Avatar size="sm" aria-hidden>
-          <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
-        </Avatar>
-      )}
-      {/* INVARIANT: the name gives way last, after the title and the marks. */}
-      <span className={details ? "max-w-full shrink-0 truncate" : "min-w-0 truncate"}>
-        {name ?? t("identities.person.unnamed")}
-      </span>
-      {title ? <span className="shrink-999 truncate text-muted-foreground">{title}</span> : null}
-      {details ? (
-        <span className="flex min-w-0 shrink overflow-hidden">
-          <PersonMarks person={person} insideButton />
-        </span>
-      ) : null}
-    </span>
-  );
-}
 
 function Placeholder({ text, short }: { text: string; short?: string }) {
   const box = useRef<HTMLSpanElement>(null);

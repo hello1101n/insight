@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -58,7 +59,7 @@ function AccountTable({ label, head, accounts }: { label: string; head: string; 
     <Table label={label} density="compact" containerClassName="max-h-60 rounded-md border">
       <TableHeader>
         <TableRow>
-          <TableHead>{t("identities.table.account")}</TableHead>
+          <TableHead className="w-full">{t("identities.table.account")}</TableHead>
           <TableHead>{head}</TableHead>
         </TableRow>
       </TableHeader>
@@ -66,7 +67,7 @@ function AccountTable({ label, head, accounts }: { label: string; head: string; 
         {accounts.map(({ key, account, person }) => (
           <TableRow key={key}>
             <TableCell className="max-w-0 truncate">{account}</TableCell>
-            <TableCell className="max-w-0 truncate">{person}</TableCell>
+            <TableCell className="truncate">{person}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -158,8 +159,21 @@ export function SelectionBar({
       aria-label={t("identities.selection.count", { count: rows.length })}
       className="flex flex-wrap items-center gap-2"
     >
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        icon={<X />}
+        aria-label={t("identities.selection.clear")}
+        disabled={running}
+        onClick={onClear}
+      />
+      {/* INVARIANT: a phone shows the count alone, so the bar fits one line; the region label still names it in full. */}
       <span className={cn(TEXT_NAME, "tabular-nums")}>
-        {t("identities.selection.count", { count: rows.length })}
+        <span className="max-md:hidden">{t("identities.selection.count", { count: rows.length })}</span>
+        <span className="md:hidden" aria-hidden>
+          {rows.length}
+        </span>
       </span>
       {each.rows > 0 ? (
         <Button
@@ -191,9 +205,6 @@ export function SelectionBar({
         onClick={() => setStep({ kind: "not_a_person", opened: accounts })}
       >
         {t("identities.selection.not_a_person")}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" disabled={running} onClick={onClear}>
-        {t("identities.selection.clear")}
       </Button>
 
       {step.kind === "confirm_each"

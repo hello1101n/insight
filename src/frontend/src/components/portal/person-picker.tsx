@@ -3,7 +3,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonFace } from "@/components/portal/person-cell";
+import { PersonFace, PersonInline } from "@/components/portal/person-cell";
 import { searchListState } from "@/lib/identities/search-list";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { Input, Item, Spinner } from "@gears-frontx/ui-kit";
@@ -26,6 +26,7 @@ export function PersonPicker({
   suggested = [],
   emptyHint,
   fill = false,
+  compact = false,
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
@@ -34,6 +35,7 @@ export function PersonPicker({
   suggested?: readonly PersonSummary[];
   emptyHint?: string;
   fill?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const suggestedLabel = useId();
@@ -113,10 +115,15 @@ export function PersonPicker({
             {shown.map((person) => (
               <li key={person.person_id}>
                 <Item
-                  size="sm"
+                  size={compact ? "xs" : "sm"}
+                  className={cn(compact && "text-xs")}
                   render={<button type="button" onClick={() => onPick(person)} />}
                 >
-                  <PersonFace person={person} insideButton />
+                  {compact ? (
+                    <PersonInline person={person} details />
+                  ) : (
+                    <PersonFace person={person} insideButton />
+                  )}
                 </Item>
               </li>
             ))}

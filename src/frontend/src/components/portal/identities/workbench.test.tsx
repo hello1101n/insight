@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 import { QUEUE_FIRST_PAGE } from "@/api/identity-client";
+import type { PortalSearch } from "@/lib/portal/portal-search";
 
 vi.mock("@tanstack/react-router", async () => {
   const { portalRouterMock } = await import("@/test/portal-router");
@@ -153,6 +154,31 @@ describe("Workbench", () => {
       expect(screen.getByRole("searchbox")).toHaveValue("");
       expect(screen.getByRole("searchbox")).toHaveFocus();
       expect(labels()).toEqual(["cy@example.com"]);
+    });
+
+    it.each<[string, Partial<PortalSearch>, string, string, string]>([
+      ["the search alone", {}, "zzz", "No account to review matches the search.", "Clear search"],
+      ["the search and the reason", { kind: "confirm" }, "zzz", "No account to review matches the search and the reason.", "Clear search"],
+      ["the reason alone", { kind: "confirm" }, "", "No account to review has this reason.", "Show all reasons"],
+    ])("names only %s when nothing matches", async (_case, search, typed, description, action) => {
+      portalRouter.set(search);
+      publish([ANN_GH, BO]);
+      render(<Workbench />);
+      if (typed) await userEvent.type(screen.getByRole("searchbox"), typed);
+
+      expect(screen.getByText(description)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: action })).toBeInTheDocument();
+    });
+
+    it("offers to clear the sources, not to say nothing waits, when the chosen sources have no row", async () => {
+      portalRouter.set({ src: "gitlab" });
+      publish([]);
+      render(<Workbench />);
+
+      expect(screen.queryByText("Nothing to review")).not.toBeInTheDocument();
+      expect(screen.getByText("No account from the chosen sources needs review.")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+      expect(portalRouter.search.src).toBeUndefined();
     });
 
     it("offers every reason when the chosen reason has no rows left", async () => {

@@ -151,6 +151,7 @@ export function AccountPanel({
           </div>
           <Button
             type="button"
+            size="sm"
             disabled={running || !staged}
             aria-label={staged ? t("identities.account.assign_pick", { name: personDisplayName(staged) }) : undefined}
             {...singlePress(() => staged && ask({ kind: "assign", person: staged }))}

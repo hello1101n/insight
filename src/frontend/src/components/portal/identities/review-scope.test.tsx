@@ -666,7 +666,7 @@ describe("the row drawer", () => {
     portalRouter.set({ acct: accountKey(CY) });
     render(<Workbench />);
 
-    await userEvent.click(within(drawer()).getByRole("button", { name: "Keep with Dan Ito" }));
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Confirm Dan Ito" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(workbench.bind).toHaveBeenCalledOnce();

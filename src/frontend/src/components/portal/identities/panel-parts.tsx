@@ -75,9 +75,9 @@ export function PersonPickDialog({
   const { t } = useTranslation();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      {/* INVARIANT: the dialog is as tall as a full result list, so results never resize or move it. */}
-      <DialogContent className="flex h-[29rem] max-h-[85vh] flex-col content-start sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[min(29rem,85vh)] flex-col content-start sm:max-w-lg">
+        {/* WORKAROUND: the kit header leaves no room for the close button, so a long title wraps before it. */}
+        <DialogHeader className="pe-14">
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <PersonPicker
@@ -86,6 +86,7 @@ export function PersonPickDialog({
           emptyHint={emptyHint ?? t("identities.picker.hint")}
           onPick={onPick}
           fill
+          compact
         />
       </DialogContent>
     </Dialog>

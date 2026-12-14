@@ -40,6 +40,7 @@ type FocusAfter = ({ kind: "row"; key: string; index: number } | { kind: "first"
 
 export interface ClearFilter {
   label: string;
+  description: string;
   run: () => void;
 }
 
@@ -244,8 +245,10 @@ function Workspace({
       ) : null}
       <p className="shrink-0 text-sm text-muted-foreground">{summary}</p>
 
-      {rows.length === 0 && !queue.loadMore ? <NothingToReview /> : null}
-      {rows.length > 0 && matchRows.length === 0 ? <NoMatches clear={clear} /> : null}
+      {rows.length === 0 && !queue.loadMore && sources.length === 0 ? <NothingToReview /> : null}
+      {(rows.length > 0 || (sources.length > 0 && !queue.loadMore)) && matchRows.length === 0 ? (
+        <NoMatches clear={clear} />
+      ) : null}
       {matchRows.length > 0 ? (
         <MatchTable
           label={t("identities.table.label")}
@@ -336,7 +339,7 @@ function NoMatches({ clear }: { clear: ClearFilter }) {
           <SearchX />
         </EmptyMedia>
         <EmptyTitle>{t("identities.review.no_matches_title")}</EmptyTitle>
-        <EmptyDescription>{t("identities.review.no_matches")}</EmptyDescription>
+        <EmptyDescription>{clear.description}</EmptyDescription>
       </EmptyHeader>
       <EmptyActions>
         <Button type="button" variant="outline" size="sm" onClick={clear.run}>

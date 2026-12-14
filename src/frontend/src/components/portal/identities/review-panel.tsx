@@ -68,7 +68,7 @@ export function ReviewPanel({
       return t("identities.review.assign", { count: checked.length });
     }
     const name = personName(person) ?? t("identities.person.unnamed");
-    return t("identities.review.keep_with", { name });
+    return t("identities.review.confirm_person", { name });
   };
 
   return (

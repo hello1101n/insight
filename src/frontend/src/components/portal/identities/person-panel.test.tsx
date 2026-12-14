@@ -253,11 +253,11 @@ describe("PersonPanel", () => {
     expect(screen.queryByRole("menuitem", { name: /make a separate person/i })).not.toBeInTheDocument();
   });
 
-  it("assigns an account to someone else after a person search and a confirm", async () => {
+  it("assigns an account, named with its source, to someone else after a person search and a confirm", async () => {
     const { onDecide } = renderPanel();
 
     await act("github · ann-gh", /assign to someone else/i);
-    const pick = screen.getByRole("dialog", { name: "Assign ann@example.com to someone else" });
+    const pick = screen.getByRole("dialog", { name: "Assign ann@example.com (github) to someone else" });
     await userEvent.click(within(pick).getByRole("button", { name: "Pick Dan Ito" }));
     const confirm = screen.getByRole("alertdialog", { name: "Assign ann@example.com (github) to Dan Ito?" });
     expect(confirm).toHaveTextContent("Ann Lee holds this account today. It moves to Dan Ito.");

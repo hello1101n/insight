@@ -241,7 +241,12 @@ export function PersonPanel({
 
       {step.kind === "reassign" ? (
         <PersonPickDialog
-          title={t("identities.person.reassign_title", { label: accountLabel(step.account) })}
+          title={t("identities.person.reassign_title", {
+            account: t("identities.confirm.single_account", {
+              label: accountLabel(step.account),
+              source: step.account.source,
+            }),
+          })}
           excludeIds={[person.person_id]}
           onPick={(other) =>
             setStep({

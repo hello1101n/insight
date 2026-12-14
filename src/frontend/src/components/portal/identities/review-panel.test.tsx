@@ -152,11 +152,11 @@ describe("ReviewPanel", () => {
     }
   });
 
-  it("offers to keep the accounts with the person who already has every one", () => {
+  it("offers to confirm the person who already has every account, by the verb of the row", () => {
     const held = TWO_ACCOUNTS.map((account) => ({ ...account, bound_to: BOB.person_id }));
     renderPanel(rowOf(held));
 
-    expect(screen.getByRole("button", { name: "Keep with Bob Park" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm Bob Park" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assign 2 accounts" })).toBeInTheDocument();
   });
 

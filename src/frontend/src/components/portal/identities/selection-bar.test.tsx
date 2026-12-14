@@ -116,7 +116,7 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm 2" }));
     const confirm = screen.getByRole("alertdialog", { name: "Confirm 3 accounts?" });
     expect(within(confirm).getByText(EACH_ROW)).toBeInTheDocument();
-    expect(confirm).not.toHaveTextContent("stays to review");
+    expect(confirm).not.toHaveTextContent("stays in To review");
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
@@ -154,7 +154,7 @@ describe("SelectionBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm 1 of 2" }));
     expect(screen.getByRole("alertdialog", { name: "Confirm 1 account?" })).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "1 selected row has no person. It stays to review.",
+      "1 selected row has no person. It stays in To review.",
     );
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
 
@@ -331,7 +331,7 @@ describe("SelectionBar", () => {
   it("clears the selection", async () => {
     const { onClear } = renderBar();
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
 
     expect(onClear).toHaveBeenCalledOnce();
   });
@@ -339,7 +339,7 @@ describe("SelectionBar", () => {
   it("locks every action while a decision runs", () => {
     renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), running: true });
 
-    for (const name of ["Confirm 1 of 2", "Assign to…", "Not a person", "Clear"]) {
+    for (const name of ["Confirm 1 of 2", "Assign to…", "Not a person", "Clear selection"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
   });

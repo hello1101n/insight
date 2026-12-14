@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { FindScope } from "@/components/portal/identities/find-scope";
 import { KindChips } from "@/components/portal/identities/kind-chips";
-import { ReviewScope } from "@/components/portal/identities/review-scope";
+import { type ClearFilter, ReviewScope } from "@/components/portal/identities/review-scope";
 import { SourceFilter } from "@/components/portal/source-filter";
 import {
   Badge,
@@ -67,12 +67,24 @@ export function Workbench({ scope }: { scope?: string }) {
     setSearch({ find: undefined }, { replace: true });
     searchField.current?.focus();
   };
-  const clearFilter = query
-    ? { label: t("identities.clear_search"), run: clearSearch }
-    : {
-        label: t("identities.review.all_reasons"),
-        run: () => setSearch({ kind: undefined }, { replace: true }),
-      };
+  const clearFilter: ClearFilter =
+    rows.length === 0
+      ? {
+          label: t("identities.review.clear_sources"),
+          description: t("identities.review.no_matches_sources"),
+          run: () => setSearch({ src: undefined }),
+        }
+      : query
+        ? {
+            label: t("identities.clear_search"),
+            description: t(kind === "all" ? "identities.review.no_matches_search" : "identities.review.no_matches"),
+            run: clearSearch,
+          }
+        : {
+            label: t("identities.review.all_reasons"),
+            description: t("identities.review.no_matches_reason"),
+            run: () => setSearch({ kind: undefined }, { replace: true }),
+          };
 
   const openScope = (next: string) => {
     const search = (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src });

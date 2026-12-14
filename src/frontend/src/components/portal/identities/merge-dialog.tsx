@@ -4,8 +4,16 @@ import { useTranslation } from "react-i18next";
 import type { PersonSummary } from "@/api/identity-client";
 import { DecisionConfirm } from "@/components/portal/identities/decision-confirm";
 import { SectionLabel } from "@/components/portal/identities/panel-parts";
-import { PersonLine } from "@/components/portal/person-cell";
-import { Button, Checkbox, Label, RadioGroup, RadioGroupItem } from "@gears-frontx/ui-kit";
+import { PersonFace } from "@/components/portal/person-cell";
+import {
+  Button,
+  Checkbox,
+  Item,
+  ItemMedia,
+  Label,
+  RadioGroup,
+  RadioGroupItem,
+} from "@gears-frontx/ui-kit";
 import { personName } from "@/lib/identities/person-display";
 import { useCorrectionSequence } from "@/lib/identities/use-correction-sequence";
 import { useMergePersons, usePersonAccountsMany } from "@/queries/identity-resolution";
@@ -89,10 +97,12 @@ export function MergeDialog({
           aria-label={t("identities.merge.keep")}
         >
           {people.map((person) => (
-            <Label key={person.person_id} className="flex items-center gap-2">
-              <RadioGroupItem value={person.person_id} disabled={sequence.running} />
-              <PersonLine person={person} />
-            </Label>
+            <Item key={person.person_id} size="xs" render={<Label />}>
+              <ItemMedia>
+                <RadioGroupItem value={person.person_id} disabled={sequence.running} />
+              </ItemMedia>
+              <PersonFace person={person} />
+            </Item>
           ))}
         </RadioGroup>
 
@@ -100,14 +110,16 @@ export function MergeDialog({
           <>
             <SectionLabel>{t("identities.merge.merged")}</SectionLabel>
             {others.map((person) => (
-              <Label key={person.person_id} className="flex items-center gap-2">
-                <Checkbox
-                  checked={!left.has(person.person_id)}
-                  disabled={sequence.running}
-                  onCheckedChange={() => toggle(person.person_id)}
-                />
-                <PersonLine person={person} />
-              </Label>
+              <Item key={person.person_id} size="xs" render={<Label />}>
+                <ItemMedia>
+                  <Checkbox
+                    checked={!left.has(person.person_id)}
+                    disabled={sequence.running}
+                    onCheckedChange={() => toggle(person.person_id)}
+                  />
+                </ItemMedia>
+                <PersonFace person={person} />
+              </Item>
             ))}
           </>
         ) : null}
