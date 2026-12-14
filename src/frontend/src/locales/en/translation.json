@@ -680,6 +680,41 @@
       "none_checked": "Select at least one account to decide.",
       "pick_row": "Select a row to review it."
     },
+    "table": {
+      "label": "Accounts to review",
+      "account": "Account",
+      "person": "Person",
+      "action": "Action",
+      "more_column": "More",
+      "select_all": "Select every row shown",
+      "person_for": "Person for {{label}}",
+      "choose_person": "Choose a person",
+      "either": "{{first}} or {{second}}",
+      "either_more": "{{first}} or {{second}} +{{count}}",
+      "choose_first": "Choose a person first",
+      "confirm": "Confirm",
+      "assign": "Assign",
+      "not_a_person": "Not a person",
+      "more": "More actions for {{label}}",
+      "open_details": "Open details",
+      "reasons": {
+        "shared_email_one": "{{count}} person has this email",
+        "shared_email_other": "{{count}} people have this email",
+        "email_on_another_person": "another person has this email",
+        "first_sign_in": "created at first sign-in",
+        "roster_no_email": "roster record with no email",
+        "unknown_email": "nobody has this email",
+        "no_email": "no email",
+        "other": "needs review"
+      }
+    },
+    "kinds": {
+      "label": "Filter by reason",
+      "all": "All",
+      "email_conflict": "Email conflict",
+      "confirm": "Confirm",
+      "no_match": "No match"
+    },
     "selection": {
       "count_one": "1 selected",
       "count_other": "{{count}} selected",

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import type { PersonSummary } from "@/api/identity-client";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
 import {
@@ -14,20 +14,12 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
+import { holdsEvery } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
-import { normalizePersonId } from "@/lib/metrics/entity";
-
-function holdsEvery(person: PersonSummary, accounts: readonly AttentionItem[]): boolean {
-  const id = normalizePersonId(person.person_id);
-  return (
-    accounts.length > 0 &&
-    accounts.every((account) => account.bound_to && normalizePersonId(account.bound_to) === id)
-  );
-}
 
 export function ReviewPanel({
   row,

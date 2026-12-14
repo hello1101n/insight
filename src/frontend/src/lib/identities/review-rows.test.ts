@@ -4,12 +4,15 @@ import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 
 import {
   accountLabel,
+  inReviewKind,
   isInactive,
   matchesReviewSearch,
+  parseReviewKind,
+  reviewKindCounts,
   reviewRows,
-  reviewSections,
   rowHoldingAccount,
   selectionAfterDecision,
+  type ReviewKind,
   type ReviewReason,
 } from "./review-rows";
 
@@ -160,8 +163,8 @@ describe("reviewRows", () => {
   });
 });
 
-describe("reviewSections", () => {
-  it("orders sections by priority, drops empty ones and keeps row order inside", () => {
+describe("the order of rows", () => {
+  it("keeps the server's order inside a reason", () => {
     const rows = reviewRows([
       item({ kind: "no_evidence", account_id: "ci-1", username: "ci-1" }),
       item({ kind: "contested", account_id: "a1", email: "a@example.com" }),
@@ -169,16 +172,10 @@ describe("reviewSections", () => {
       item({ kind: "unknown_kind", account_id: "z", email: "z@example.com" }),
     ]);
 
-    expect(
-      reviewSections(rows).map((section) => [section.reason, section.rows.map((r) => r.label)]),
-    ).toEqual([
-      ["shared_email", ["a@example.com"]],
-      ["no_email", ["ci-1", "ci-2"]],
-      ["other", ["z@example.com"]],
-    ]);
+    expect(rows.map((row) => row.label)).toEqual(["a@example.com", "ci-1", "ci-2", "z@example.com"]);
   });
 
-  it("puts the sections in the order an admin works them, whatever order the server sent", () => {
+  it("puts the rows in the order an admin works them, whatever order the server sent", () => {
     const kinds = [
       "something_new",
       "no_evidence",
@@ -190,7 +187,7 @@ describe("reviewSections", () => {
     ];
     const rows = reviewRows(kinds.map((kind) => item({ kind, account_id: kind })));
 
-    expect(reviewSections(rows).map((section) => section.reason)).toEqual([
+    expect(rows.map((row) => row.reason)).toEqual([
       "shared_email",
       "email_on_another_person",
       "first_sign_in",
@@ -199,6 +196,48 @@ describe("reviewSections", () => {
       "no_email",
       "other",
     ]);
+  });
+});
+
+describe("review kinds", () => {
+  const rows = reviewRows(
+    [
+      "contested",
+      "binding_conflict",
+      "provisioned_at_login",
+      "minted_from_roster",
+      "no_source_id",
+      "no_evidence",
+      "something_new",
+    ].map((kind) => item({ kind, account_id: kind })),
+  );
+  const shown = (kind: ReviewKind) =>
+    rows.filter((row) => inReviewKind(row, kind)).map((row) => row.reason);
+
+  it.each<[ReviewKind, ReviewReason[]]>([
+    ["email_conflict", ["shared_email", "email_on_another_person"]],
+    ["confirm", ["first_sign_in", "roster_no_email"]],
+    ["no_match", ["unknown_email", "no_email"]],
+  ])("shows under %s only the rows of its reasons", (kind, reasons) => {
+    expect(shown(kind)).toEqual(reasons);
+  });
+
+  it("shows every row under all, a reason this screen does not know included", () => {
+    expect(shown("all")).toHaveLength(7);
+  });
+
+  it("counts the rows of each kind", () => {
+    expect(reviewKindCounts(rows)).toEqual({ all: 7, email_conflict: 2, confirm: 2, no_match: 2 });
+  });
+
+  it.each([
+    ["confirm", "confirm"],
+    ["no_match", "no_match"],
+    [undefined, "all"],
+    ["bound", "all"],
+    ["constructor", "all"],
+  ])("reads the kind %j from a link as %s", (value, kind) => {
+    expect(parseReviewKind(value)).toBe(kind);
   });
 });
 

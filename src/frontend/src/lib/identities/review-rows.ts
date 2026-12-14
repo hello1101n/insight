@@ -22,6 +22,20 @@ const REVIEW_REASONS_BY_PRIORITY: readonly ReviewReason[] = [
   "other",
 ];
 
+export const REVIEW_KINDS = ["all", "email_conflict", "confirm", "no_match"] as const;
+
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+
+const KIND_OF_REASON: Readonly<Record<ReviewReason, Exclude<ReviewKind, "all"> | null>> = {
+  shared_email: "email_conflict",
+  email_on_another_person: "email_conflict",
+  first_sign_in: "confirm",
+  roster_no_email: "confirm",
+  unknown_email: "no_match",
+  no_email: "no_match",
+  other: null,
+};
+
 const REASON_OF_KIND: ReadonlyMap<string, ReviewReason> = new Map([
   ["contested", "shared_email"],
   ["binding_conflict", "email_on_another_person"],
@@ -135,13 +149,35 @@ export function reviewRows(items: readonly AttentionItem[]): ReviewRow[] {
     else grouped.set(key, [item]);
   }
 
-  return [...grouped].map(([key, accounts]) => ({
+  const rows = [...grouped].map(([key, accounts]) => ({
     key,
     label: accountLabel(accounts[0]),
     reason: rowReason(accounts),
     accounts,
     people: suggestedPeople(accounts),
   }));
+  return rows.toSorted(
+    (left, right) =>
+      REVIEW_REASONS_BY_PRIORITY.indexOf(left.reason) -
+      REVIEW_REASONS_BY_PRIORITY.indexOf(right.reason),
+  );
+}
+
+export function parseReviewKind(value: string | undefined): ReviewKind {
+  return REVIEW_KINDS.find((kind) => kind === value) ?? "all";
+}
+
+export function inReviewKind(row: ReviewRow, kind: ReviewKind): boolean {
+  return kind === "all" || KIND_OF_REASON[row.reason] === kind;
+}
+
+export function reviewKindCounts(rows: readonly ReviewRow[]): Record<ReviewKind, number> {
+  const counts = { all: rows.length, email_conflict: 0, confirm: 0, no_match: 0 };
+  for (const row of rows) {
+    const kind = KIND_OF_REASON[row.reason];
+    if (kind) counts[kind] += 1;
+  }
+  return counts;
 }
 
 export function reviewSections(rows: readonly ReviewRow[]): ReviewSection[] {

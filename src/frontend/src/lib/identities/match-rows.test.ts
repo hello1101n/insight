@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+
+import i18n from "@/i18n";
+import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { accountKey } from "@/lib/identities/account-key";
+import { correctionCalls } from "@/lib/identities/decision";
+import { reviewRows } from "@/lib/identities/review-rows";
+
+import { bulkConfirm, matchRow, type RowAction } from "./match-rows";
+
+const t = i18n.t.bind(i18n);
+const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
+const ANN: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000a1", display_name: "Ann Lee" };
+const BOB: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000b2", display_name: "Bob Park" };
+const CY: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000c3", display_name: "Cy Ott" };
+const NAMELESS: PersonSummary = { person_id: "01900000-0000-7000-8000-0000000000d4" };
+
+function item(over: Partial<AttentionItem>): AttentionItem {
+  return {
+    kind: "no_source_id",
+    source: "github",
+    source_id: SOURCE_ID,
+    account_id: "a1",
+    email: "x@example.com",
+    username: null,
+    candidates: [],
+    ...over,
+  };
+}
+
+function rowOf(...items: AttentionItem[]) {
+  const [row] = reviewRows(items);
+  if (!row) throw new Error("the fixture makes one row");
+  return row;
+}
+
+function actionName(action: RowAction): string {
+  if (action.kind === "assign" && action.decision.kind === "assign") {
+    return `assign ${action.decision.person.display_name ?? "?"}`;
+  }
+  return action.kind;
+}
+
+describe("matchRow", () => {
+  it.each<[string, AttentionItem[], string]>([
+    ["one account by its source and reason", [item({})], "github · nobody has this email"],
+    [
+      "several accounts by count, distinct sources and reason",
+      [
+        item({ kind: "contested", candidates: [ANN, BOB] }),
+        item({ kind: "contested", account_id: "a2", source: "gitlab", candidates: [ANN] }),
+        item({ kind: "contested", account_id: "a3", candidates: [BOB] }),
+      ],
+      "3 accounts · github, gitlab · 2 people have this email",
+    ],
+    [
+      "the people who have the email, not the person who has the accounts",
+      [item({ kind: "contested", bound_to: CY.person_id, candidates: [ANN, BOB] })],
+      "github · 2 people have this email",
+    ],
+    ["a first sign-in", [item({ kind: "provisioned_at_login" })], "github · created at first sign-in"],
+    ["a roster record", [item({ kind: "minted_from_roster", email: null })], "github · roster record with no email"],
+    ["no email", [item({ kind: "no_evidence", email: null })], "github · no email"],
+    ["an email on another person", [item({ kind: "binding_conflict" })], "github · another person has this email"],
+  ])("describes %s on the second line", (_case, items, detail) => {
+    expect(matchRow(rowOf(...items), undefined, t).detail).toBe(detail);
+  });
+
+  it.each<[string, AttentionItem[], PersonSummary | undefined, string | null, string]>([
+    [
+      "fills the one suggested person and confirms when they have every account",
+      [item({ kind: "provisioned_at_login", bound_to: ANN.person_id, candidates: [ANN] })],
+      undefined,
+      "Ann Lee",
+      "confirm",
+    ],
+    [
+      "fills the one suggested person and assigns when they have no account",
+      [item({ candidates: [ANN] })],
+      undefined,
+      "Ann Lee",
+      "assign Ann Lee",
+    ],
+    [
+      "assigns when the person has only some of the accounts",
+      [
+        item({ bound_to: ANN.person_id, candidates: [ANN] }),
+        item({ account_id: "a2", bound_to: null }),
+      ],
+      undefined,
+      "Ann Lee",
+      "assign Ann Lee",
+    ],
+    [
+      "leaves the person empty when two people are suggested",
+      [item({ kind: "contested", candidates: [ANN, BOB] })],
+      undefined,
+      null,
+      "choose_first",
+    ],
+    [
+      "confirms a pick of the person who has every account",
+      [item({ kind: "binding_conflict", bound_to: BOB.person_id, candidates: [ANN] })],
+      BOB,
+      "Bob Park",
+      "confirm",
+    ],
+    [
+      "assigns a pick from outside the suggestions",
+      [item({ kind: "contested", candidates: [ANN, BOB] })],
+      CY,
+      "Cy Ott",
+      "assign Cy Ott",
+    ],
+    [
+      "asks for a person when nobody is suggested and the row has an email",
+      [item({})],
+      undefined,
+      null,
+      "choose_first",
+    ],
+    [
+      "offers not a person when nobody is suggested and the row has no email",
+      [item({ kind: "no_evidence", email: null, username: "ci-bot" })],
+      undefined,
+      null,
+      "not_a_person",
+    ],
+    [
+      "assigns a pick on a row with no email",
+      [item({ kind: "no_evidence", email: null, username: "ci-bot" })],
+      ANN,
+      "Ann Lee",
+      "assign Ann Lee",
+    ],
+  ])("%s", (_case, items, pick, filled, action) => {
+    const row = matchRow(rowOf(...items), pick, t);
+
+    expect(row.filled?.display_name ?? null).toBe(filled);
+    expect(actionName(row.action)).toBe(action);
+  });
+
+  it("keeps the accounts with their person on confirm", () => {
+    const row = matchRow(
+      rowOf(item({ kind: "provisioned_at_login", bound_to: ANN.person_id, candidates: [ANN] })),
+      undefined,
+      t,
+    );
+
+    expect(row.action).toEqual({ kind: "confirm", decision: { kind: "keep" } });
+  });
+
+  it.each<[string, PersonSummary[], string]>([
+    ["asks for a person when nobody is suggested", [], "Choose a person"],
+    ["names two suggested people", [ANN, BOB], "Ann Lee or Bob Park"],
+    ["counts the people past two", [ANN, BOB, CY], "Ann Lee or Bob Park +1"],
+    ["names a person with no name as unnamed", [NAMELESS, BOB], "Unnamed person or Bob Park"],
+  ])("%s in the empty picker", (_case, candidates, placeholder) => {
+    const row = matchRow(rowOf(item({ kind: "contested", candidates })), undefined, t);
+
+    expect(row.placeholder).toBe(placeholder);
+  });
+
+  it("notes the suggested people who have the email, not the person who only has the accounts", () => {
+    const row = matchRow(
+      rowOf(item({ kind: "binding_conflict", bound_to: BOB.person_id, candidates: [ANN] })),
+      undefined,
+      t,
+    );
+
+    expect(row.suggested.map(({ person, hasEmail }) => [person.person_id, hasEmail])).toEqual([
+      [BOB.person_id, false],
+      [ANN.person_id, true],
+    ]);
+  });
+
+  it("notes nobody as having the email on a row with no email", () => {
+    const row = matchRow(
+      rowOf(item({ kind: "minted_from_roster", email: null, bound_to: ANN.person_id, candidates: [ANN] })),
+      undefined,
+      t,
+    );
+
+    expect(row.suggested.map(({ hasEmail }) => hasEmail)).toEqual([false]);
+  });
+
+  it.each([
+    [null, false],
+    ["Active", false],
+    ["Inactive", true],
+  ])("marks a row with an account of status %j as inactive: %s", (status, inactive) => {
+    expect(matchRow(rowOf(item({ status })), undefined, t).inactive).toBe(inactive);
+  });
+});
+
+describe("bulkConfirm", () => {
+  it("assigns each account of a filled row to that row's person and leaves out empty rows", () => {
+    const rows = reviewRows([
+      item({ account_id: "a1", email: "a@example.com", candidates: [ANN] }),
+      item({ account_id: "a2", email: "a@example.com" }),
+      item({ account_id: "b1", email: "b@example.com", kind: "contested", candidates: [ANN, BOB] }),
+      item({ account_id: "c1", email: "c@example.com", kind: "contested", candidates: [ANN, BOB] }),
+    ]);
+    const picks = new Map([["email:c@example.com", CY]]);
+    const shown = rows.map((row) => matchRow(row, picks.get(row.key), t));
+
+    const bulk = bulkConfirm(shown);
+
+    expect(bulk.rows).toBe(2);
+    expect(bulk.accounts.map(accountKey)).not.toContain(accountKey(item({ account_id: "b1" })));
+    expect(correctionCalls(bulk.accounts, bulk.decision)).toEqual([
+      {
+        verb: "bind",
+        bindings: [
+          { account: { source: "github", source_id: SOURCE_ID, id: "c1" }, person_id: CY.person_id },
+          { account: { source: "github", source_id: SOURCE_ID, id: "a1" }, person_id: ANN.person_id },
+          { account: { source: "github", source_id: SOURCE_ID, id: "a2" }, person_id: ANN.person_id },
+        ],
+      },
+    ]);
+  });
+});
