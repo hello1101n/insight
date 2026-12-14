@@ -86,7 +86,10 @@ name: bitbucket-cloud
 # catalog.
 # 7.13.1: the manifest no longer sends `X-Tenant-Id` or `X-Source-Id`. The
 #   git-cli-proxy takes the tenant and the source from `git_proxy_token`. PATCH per ADR-0015: reconcile republishes the manifest.
-version: "7.13.1"
+# 7.13.2: a 502 from the git-cli-proxy, which cannot reach the git origin,
+#   is retried and then fails the sync instead of ending it green and empty.
+#   PATCH per ADR-0015: reconcile republishes the manifest.
+version: "7.13.2"
 # Every four hours, off the hours other connectors use: replication pods sharing
 # a slot with other connector syncs can be starved of workers, which surfaces as
 # startup and activity timeouts rather than as a connector error.

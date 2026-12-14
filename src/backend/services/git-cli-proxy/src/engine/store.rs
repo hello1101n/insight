@@ -24,6 +24,8 @@ pub(crate) const COLD_RETRY_AFTER: Duration = Duration::from_secs(30);
 const MEASURE_WAIT: Duration = Duration::from_secs(15);
 const REPROOF_ATTEMPTS: usize = 2;
 const BARE_REFSPEC: &str = "+refs/heads/*:refs/heads/*";
+const PARTIAL_CLONE_CONFIG: [&str; 2] =
+    ["remote.origin.promisor", "remote.origin.partialclonefilter"];
 const DRIFT_CHECK_INTERVAL: Duration = Duration::from_mins(1);
 const PURGE_ESCALATION_AFTER: u32 = 3;
 const PURGE_FAILURES_BEFORE_EVICTION: u32 = 2;
@@ -702,9 +704,14 @@ impl RepoStore {
             Err(GitError::RefNameConflict(conflict)) => {
                 tracing::warn!(dir = %key.dir_name(), %conflict, "pruning before refetching a renamed branch");
                 // The prune moves refs, so the parked document stops being
-                // true: a failure from here leaves the entry to re-clone.
+                // true: a failure after it ran leaves the entry to re-clone.
                 let retried = match self.prune_heads(git_dir, creds).await {
                     Ok(()) => self.fetch_refs(git_dir, creds).await,
+                    // INVARIANT: a prune that cannot reach the origin moves no ref.
+                    Err(unreachable @ GitError::OriginUnreachable(_)) => {
+                        unpark_meta(entry_dir);
+                        Err(unreachable)
+                    }
                     Err(e) => Err(e),
                 };
                 if let Err(e) = retried {
@@ -783,6 +790,39 @@ impl RepoStore {
         Ok(generation)
     }
 
+    async fn partial_clone_config(&self, git_dir: &Path) -> Vec<(&'static str, String)> {
+        let mut values = Vec::new();
+        for key_name in PARTIAL_CLONE_CONFIG {
+            if let Ok(output) = self
+                .runner
+                .run(Some(git_dir), &["config", "--get", key_name], None)
+                .await
+            {
+                let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                values.push((key_name, value));
+            }
+        }
+        values
+    }
+
+    async fn restore_partial_clone_config(
+        &self,
+        git_dir: &Path,
+        values: &[(&'static str, String)],
+    ) -> bool {
+        for (key_name, value) in values {
+            let restored = self
+                .runner
+                .run(Some(git_dir), &["config", key_name, value], None)
+                .await;
+            if let Err(e) = restored {
+                tracing::warn!(error = %e, key = key_name, "restore of the partial-clone config failed; the entry re-clones at the next refresh");
+                return false;
+            }
+        }
+        true
+    }
+
     async fn fetch_refs(&self, git_dir: &Path, creds: &GitCredentials) -> Result<(), GitError> {
         self.runner
             .run_capped(
@@ -835,17 +875,19 @@ impl RepoStore {
         // this one has not finished consuming.
         let (_permit, _reserved) = self.admit_within(&entry_dir, None).await?;
 
+        let partial_config = self.partial_clone_config(&git_dir).await;
         park_meta(&entry_dir);
 
         // Both must go BEFORE the refetch, or it re-applies the blob filter.
-        for key_name in ["remote.origin.promisor", "remote.origin.partialclonefilter"] {
+        for key_name in PARTIAL_CLONE_CONFIG {
             let _ = self
                 .runner
                 .run(Some(&git_dir), &["config", "--unset-all", key_name], None)
                 .await;
         }
 
-        self.runner
+        let refetched = self
+            .runner
             .run_capped(
                 Some(&git_dir),
                 &["fetch", "--refetch", "--prune", "origin", BARE_REFSPEC],
@@ -853,7 +895,19 @@ impl RepoStore {
                 &git_dir,
                 self.max_repo_bytes,
             )
-            .await?;
+            .await;
+        // INVARIANT: a refetch that cannot reach the origin moves nothing, so
+        // the restored config makes the parked document true again.
+        if let Err(unreachable @ GitError::OriginUnreachable(_)) = refetched {
+            if self
+                .restore_partial_clone_config(&git_dir, &partial_config)
+                .await
+            {
+                unpark_meta(&entry_dir);
+            }
+            return Err(unreachable);
+        }
+        refetched?;
 
         remove_promisor_markers(&git_dir);
 

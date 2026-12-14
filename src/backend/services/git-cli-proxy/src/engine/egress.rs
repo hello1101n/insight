@@ -107,6 +107,7 @@ async fn relay<R: Resolve>(
     let dial_deadline = Instant::now() + DIAL_TIMEOUT;
     let resolving = resolve(&destination.host, resolver);
     let Ok(Ok(answer)) = tokio::time::timeout_at(dial_deadline, resolving).await else {
+        tracing::warn!(host = %destination.host, "the name of a git origin did not resolve");
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     let Some(addresses) = judge(&destination.host, answer, allowed) else {
@@ -120,6 +121,8 @@ async fn relay<R: Resolve>(
         .map(|address| SocketAddr::new(address, destination.port))
         .collect();
     let Some(origin) = dial(&targets, dial_deadline, TcpStream::connect).await else {
+        tracing::warn!(host = %destination.host, port = destination.port,
+            "no address of a git origin accepted a connection");
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     reply(&mut client, SUCCEEDED).await?;

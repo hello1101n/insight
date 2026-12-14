@@ -532,6 +532,11 @@ fn classify_failure(output: &Output) -> GitError {
     }
     let tail = stderr[cut..].trim().to_owned();
 
+    // INVARIANT: after every origin answer, so a 401 or a 404 never reads as unreachable.
+    if names_unreachable_origin(&lower) {
+        return GitError::OriginUnreachable(tail);
+    }
+
     // `refs/heads/feature` blocks `refs/heads/feature/x` (and the reverse):
     // a local repository state a prune clears, not an origin failure.
     if lower.contains("exists; cannot create") {
@@ -547,6 +552,29 @@ fn names_missing_repository(lower: &str) -> bool {
         let line = line.trim();
         line.starts_with("fatal: repository '") && line.ends_with("' not found")
     })
+}
+
+// INVARIANT: only the line for a request git could not make counts. The same
+// error after the origin answered is `RPC failed` and stays unexplained.
+fn names_unreachable_origin(lower: &str) -> bool {
+    let unreachable = [
+        "complete socks5 connection to",
+        "could not resolve host",
+        "failed to connect to",
+        "connection reset by peer",
+        "empty reply from server",
+        "ssl certificate problem",
+        "ssl: certificate subject name",
+        "ssl routines",
+        "gnutls_handshake() failed",
+        "gnutls, handshake failed",
+        "server certificate verification failed",
+        "server verification failed",
+    ];
+    lower
+        .lines()
+        .filter_map(|line| line.split_once("unable to access '")?.1.split_once("': "))
+        .any(|(_, reason)| unreachable.iter().any(|marker| reason.contains(marker)))
 }
 
 fn process_group_of(child: &tokio::process::Child) -> Option<Pid> {

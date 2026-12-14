@@ -29,6 +29,9 @@ pub enum ApiError {
 
 const REPO_TOO_LARGE: StatusCode = StatusCode::PAYLOAD_TOO_LARGE;
 
+// INVARIANT: the connectors retry a 502 and then fail the sync; a 404 or a 422 skips the repository.
+const ORIGIN_UNREACHABLE: StatusCode = StatusCode::BAD_GATEWAY;
+
 /// The connectors skip this repository on `422` and read the rest, where a
 /// `500` would be retried until the whole sync failed.
 const REPO_UNREFRESHABLE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
@@ -125,6 +128,8 @@ impl ApiError {
                 Some(REPO_TOO_LARGE)
             }
             Self::Store(StoreError::Unrefreshable) => Some(REPO_UNREFRESHABLE),
+            Self::Store(StoreError::OriginUnreachable(_))
+            | Self::Git(GitError::OriginUnreachable(_)) => Some(ORIGIN_UNREACHABLE),
             Self::BadRequest(_)
             | Self::Store(_)
             | Self::Git(_)
@@ -220,6 +225,8 @@ impl ApiError {
                     format!("repository exceeds the per-repository cap of {cap_bytes} bytes"),
                 )
                 .create(),
+            Self::Store(StoreError::OriginUnreachable(stderr))
+            | Self::Git(GitError::OriginUnreachable(stderr)) => origin_unreachable(&stderr),
             // The failing git output is logged where the refreshes fail and
             // never reaches the wire.
             Self::Store(StoreError::Unrefreshable) => RepositoryError::failed_precondition()
@@ -231,10 +238,7 @@ impl ApiError {
                 .create(),
 
             Self::Store(
-                internal @ (StoreError::Git(_)
-                | StoreError::Io(_)
-                | StoreError::OriginUnreachable(_)
-                | StoreError::PromisorRefused),
+                internal @ (StoreError::Git(_) | StoreError::Io(_) | StoreError::PromisorRefused),
             ) => internal_error(&internal),
             Self::Git(internal) => internal_error(&internal),
             Self::Internal(internal) => internal_error(&internal),
@@ -253,6 +257,16 @@ pub fn handler_timed_out() -> Response {
 fn internal_error(error: &dyn std::fmt::Display) -> CanonicalError {
     tracing::error!(error = %error, "request failed");
     CanonicalError::internal(error.to_string()).create()
+}
+
+fn origin_unreachable(stderr: &str) -> CanonicalError {
+    tracing::warn!(
+        stderr,
+        "git cannot reach the origin; the request answers 502"
+    );
+    CanonicalError::service_unavailable()
+        .with_detail("the proxy cannot reach the git origin")
+        .create()
 }
 
 fn bad_request_field(error: &BadRequest) -> String {
