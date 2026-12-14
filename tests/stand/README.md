@@ -47,6 +47,10 @@ suite runs the code you changed. `up --pinned` pulls the published images at
 each chart's `appVersion` instead; that is CI's mode, and the fast path when
 nothing under `src/backend/` or `src/frontend/` differs from main.
 
+`up` turns on the MCP endpoints, as the CI stand does. The scoring tests
+read the MCP discovery path, so they fail on a stand without MCP. Set
+`MCP_ENABLED=false` on `up` only to raise a stand without MCP.
+
 `test-stand test` requires [`uv`](https://docs.astral.sh/uv/) on the host
 and runs `uv run --project tests --frozen pytest tests/stand <args>`. Run
 pytest directly the same way if you prefer:
@@ -207,7 +211,7 @@ smoke tests skip with a reason naming the missing fixtures.
   },
   "capabilities": {
     "idp": "keycloak", "ingestion": false,
-    "custom_catalogue": false,
+    "v3_core": false, "custom_catalogue": false,
     "files_sharing": false,
     "portal_dashboards": false, "portal_metrics": false,
     "portal_widgets": false, "portal_datasets": false
@@ -215,6 +219,13 @@ smoke tests skip with a reason naming the missing fixtures.
   "seed_revision": "", "data_window": "", "anchor_date": "", "seeded": []
 }
 ```
+
+`v3_core` states that the stand runs insight-v3-core. A test that needs only
+the service carries `requires_v3_core`, and the gateway coverage reads the same
+capability. A test that also reads the seeded boards carries
+`requires_v3_core` and `requires_custom_catalogue`, as `api/v3/test_seeded_catalogue.py` and
+`ui/test_frontx_dashboards.py` do. The catalogue capabilities below require
+`v3_core`, and the reader refuses a manifest that breaks this rule.
 
 Any `portal_*` definition capability implies `custom_catalogue` and promises an
 existing definition readable by the test's persona. The seed writes the custom
