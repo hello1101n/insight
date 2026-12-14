@@ -21,7 +21,7 @@ export function PersonSuggestion({
   return (
     <Item variant="outline" size="sm">
       <PersonFace person={person} note={note} />
-      <ItemActions>
+      <ItemActions className="max-sm:basis-full max-sm:justify-end">
         <Button
           type="button"
           size="sm"
