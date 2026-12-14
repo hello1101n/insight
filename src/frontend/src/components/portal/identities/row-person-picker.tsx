@@ -67,13 +67,16 @@ function PersonInline({
 
 export function RowPersonPicker({
   row,
+  open,
+  onOpenChange,
   onPick,
 }: {
   row: MatchRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onPick: (person: PersonSummary) => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const debounced = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
   const term = open ? debounced : "";
@@ -128,7 +131,8 @@ export function RowPersonPicker({
         if (person) onPick(person);
       }}
       onInputValueChange={setTyped}
-      onOpenChange={setOpen}
+      open={open}
+      onOpenChange={onOpenChange}
     >
       <ComboboxTrigger
         variant="select"

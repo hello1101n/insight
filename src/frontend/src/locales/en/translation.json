@@ -676,7 +676,6 @@
       "choose_person": "Choose a person",
       "either": "{{first}} or {{second}}",
       "either_more": "{{first}} or {{second}} +{{count}}",
-      "choose_first": "Choose a person first",
       "confirm": "Confirm",
       "assign": "Assign",
       "not_a_person": "Not a person",

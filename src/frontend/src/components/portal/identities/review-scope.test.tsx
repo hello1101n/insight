@@ -73,8 +73,6 @@ describe("the review table", () => {
 
     expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
     expect(action("bo@example.com")).toHaveTextContent("Assign");
-    expect(action("bo@example.com")).toHaveAttribute("aria-disabled", "true");
-    expect(action("bo@example.com")).toHaveAccessibleDescription("Choose a person first");
 
     expect(picker("cy@example.com")).toHaveTextContent("Dan Ito");
     expect(action("cy@example.com")).toHaveTextContent("Confirm");
@@ -105,6 +103,19 @@ describe("the review table", () => {
     expect(workbench.bind).toHaveBeenCalledWith({
       bindings: [{ account: expect.objectContaining({ id: "bo" }), person_id: DAN.person_id }],
     });
+  });
+
+  it("opens the row's picker from the assign button while the row has no person", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(action("bo@example.com"));
+
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /Search people/ })).toHaveFocus());
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "CCCarol ChenEngineerHas this email",
+      "DIDan ItoHas this email",
+    ]);
+    expect(workbench.bind).not.toHaveBeenCalled();
   });
 
   it("finds any person by name in the row's picker", async () => {

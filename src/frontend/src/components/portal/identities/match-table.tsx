@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -143,7 +143,7 @@ function MatchCells({
   onCheck: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const reasonId = useId();
+  const [picking, setPicking] = useState(false);
   const { key, label } = row.review;
   const { action } = row;
 
@@ -174,29 +174,29 @@ function MatchCells({
         </Item>
       </TableCell>
       <TableCell className={CELL.person}>
-        <RowPersonPicker row={row} onPick={(person) => onPick(key, person)} />
+        <RowPersonPicker
+          row={row}
+          open={picking}
+          onOpenChange={setPicking}
+          onPick={(person) => onPick(key, person)}
+        />
       </TableCell>
       <TableCell className={CELL.action}>
         <Button
           type="button"
           size="sm"
-          variant={action.kind === "not_a_person" ? "secondary" : "default"}
-          disabled={running || action.kind === "choose_first"}
+          variant="secondary"
+          disabled={running}
           focusableWhenDisabled
           loading={deciding === key}
-          aria-describedby={action.kind === "choose_first" ? reasonId : undefined}
           {...rowActionProps(key)}
           {...singlePress(() => {
-            if (action.kind !== "choose_first") onDecide(row, action.decision);
+            if (action.kind === "choose_first") setPicking(true);
+            else onDecide(row, action.decision);
           })}
         >
           {t(ACTION_LABEL[action.kind])}
         </Button>
-        {action.kind === "choose_first" ? (
-          <span id={reasonId} className="sr-only">
-            {t("identities.table.choose_first")}
-          </span>
-        ) : null}
       </TableCell>
       <TableCell className={CELL.more}>
         <RowMenu
