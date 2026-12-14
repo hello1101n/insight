@@ -60,17 +60,14 @@ violation type `tenant_unresolved`). `src/api/gate.rs::require_caller`
 applies this check to the user endpoints. The internal endpoints that
 read tenant data apply the same check.
 
-The config field `tenant_default_id` names the one tenant of the
-install. It is not a request fallback. These readers use it:
+The config field `tenant_default_id` is not a request fallback. Only
+the persons-seed runner (`src/seed_runner.rs`) reads it. The runner
+writes seed rows under this tenant.
 
-1. The persons-seed runner (`src/seed_runner.rs`). It writes seed rows
-   under this tenant.
-2. The migrate-time first-admin bootstrap
-   (`src/infra/db/bootstrap.rs`). It writes the first `admin`
-   assignment under this tenant.
-3. `POST /internal/persons/provision`. The service principal sends a
-   `tenant_id` in the request body. The service refuses the request
-   when this value is not the install tenant.
+`POST /internal/persons/provision` takes its tenant from the token.
+The service principal sends a `tenant_id` in the request body. The
+service refuses the request when this value is not the tenant of the
+token, or when the token has no tenant (#4466).
 
 ### Consequences
 
@@ -81,9 +78,12 @@ install. It is not a request fallback. These readers use it:
 - The chart sets `tenant_default_id` only from
   `authenticator.oidc.defaultTenantId`. The request path and the seed
   path then agree on the tenant.
-- A second tenant on one install needs changes to the seed runner, the
-  bootstrap and the provision endpoint. Each one must take its tenant
-  from the caller or from the run, not from the config.
+- Sign-in provisions a person in the tenant of the token. An account
+  bound in one tenant does not block its sign-in in another tenant.
+- A second tenant on one install still needs a change to the seed
+  runner. It must take its tenant from the run, not from the config.
+  The `seed-admins` subcommand takes the tenant of each admin from its
+  input file (#4384).
 
 ### Confirmation
 
@@ -91,6 +91,9 @@ install. It is not a request fallback. These readers use it:
   SecurityContext with `tenant_unresolved`.
 - `src/api/http_live_tests.rs`: a caller of tenant A does not see
   persons of tenant B.
+- `src/infra/db/login_provision_live_tests.rs`: sign-in provisions in
+  the tenant of the token. A token of tenant A does not provision in
+  tenant B.
 - A search of `src/` finds no reader of a tenant request header.
 
 ## Pros and Cons of the Options

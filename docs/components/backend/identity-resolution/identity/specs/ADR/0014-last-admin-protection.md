@@ -223,6 +223,12 @@ this code), recovery is the same as initial provisioning: set
 and restart. The idempotent `INSERT … WHERE NOT EXISTS` in the
 first-admin bootstrap will mint the row on the next pod start.
 
+Update 2026-12-09 (#4384): the migrate-time first-admin bootstrap and
+`bootstrap_admin_person_id` are removed. To recover, add an account
+that never held `admin` to `tenants[].admins` and run `helm upgrade`.
+The hook Job `<release>-identity-resolution-seed-admins` grants it the
+`admin` role. The Job does not grant `admin` again to a person who held it.
+
 ## Traceability
 
 - Endpoint: `src/backend/services/identity-resolution/src/api/person_roles.rs`

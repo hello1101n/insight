@@ -9,6 +9,7 @@ Run: pytest charts/insight/tests
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -135,12 +136,82 @@ def test_each_token_names_the_provider_that_wrote_its_upstream_id(chart_dependen
         assert claim["config"]["id.token.claim"] == "true", realm["realm"]
 
 
-def test_the_login_page_lists_every_provider_and_redirects_to_none(chart_dependencies: None) -> None:
+def _flow(realm: dict, alias: str) -> list[str]:
+    (flow,) = [f for f in realm["authenticationFlows"] if f["alias"] == alias]
+    return [e["authenticator"] for e in flow["authenticationExecutions"]]
+
+
+def test_the_browser_flow_has_no_password_form(chart_dependencies: None) -> None:
     for realm in _realms().values():
+        assert realm["loginTheme"] == "insight", realm["realm"]
+        assert realm["browserFlow"] == "insight-tenant-browser", realm["realm"]
+        assert _flow(realm, realm["browserFlow"]) == [
+            "auth-cookie",
+            "identity-provider-redirector",
+            "auth-username-password-form",
+        ], realm["realm"]
         assert all(idp["hideOnLogin"] is False for idp in realm["identityProviders"]), realm["realm"]
-        assert realm["browserFlow"] == "browser", realm["realm"]
-        assert "authenticationFlows" not in realm, realm["realm"]
-        assert "authenticatorConfig" not in realm, realm["realm"]
+
+
+def test_a_tenant_with_one_provider_redirects_to_it_and_with_more_to_none(chart_dependencies: None) -> None:
+    realms = _realms()
+
+    assert realms["tenant-a"]["authenticatorConfig"] == [
+        {"alias": "insight-tenant-default-idp", "config": {"defaultProvider": "upstream"}}
+    ]
+    assert "authenticatorConfig" not in realms["tenant-b"]
+    for realm in realms.values():
+        (flow,) = [f for f in realm["authenticationFlows"] if f["alias"] == realm["browserFlow"]]
+        configs = [e.get("authenticatorConfig") for e in flow["authenticationExecutions"]]
+        expected = ["insight-tenant-default-idp"] if "authenticatorConfig" in realm else []
+        assert [c for c in configs if c] == expected, realm["realm"]
+
+
+def test_first_sign_in_links_an_account_by_e_mail_only_for_a_trusted_provider(chart_dependencies: None) -> None:
+    realm = yaml.safe_load(
+        _render(REALMS, "--values", str(TWO_TENANTS), "--set", "tenants[1].identityProviders[3].trustEmail=true")[
+            "data"
+        ]["tenant-b.yaml"]
+    )
+
+    flows = {idp["alias"]: idp["firstBrokerLoginFlowAlias"] for idp in realm["identityProviders"]}
+    assert flows == {
+        "upstream": "insight-tenant-first-broker-login",
+        "partner": "insight-tenant-first-broker-login-link",
+        "outsider": "insight-tenant-first-broker-login",
+        "github": "insight-tenant-first-broker-login-link",
+    }
+    assert _flow(realm, "insight-tenant-first-broker-login") == ["idp-create-user-if-unique"]
+    assert _flow(realm, "insight-tenant-first-broker-login-link") == ["idp-create-user-if-unique", "idp-auto-link"]
+
+
+def test_the_client_allows_offline_access_that_ends_with_the_session(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        client = next(c for c in realm["clients"] if c["clientId"] == "insight-authenticator")
+        assert client["optionalClientScopes"] == ["offline_access"], realm["realm"]
+        assert realm["offlineSessionMaxLifespanEnabled"] is True, realm["realm"]
+        assert realm["offlineSessionMaxLifespan"] == 28800, realm["realm"]
+
+
+def test_a_user_without_a_name_gets_no_profile_form(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        (component,) = realm["components"]["org.keycloak.userprofile.UserProfileProvider"]
+        profile = json.loads(component["config"]["kc.user.profile.config"][0])
+        required = {a["name"] for a in profile["attributes"] if a.get("required")}
+        assert required == {"email"}, realm["realm"]
+        assert {a["name"] for a in profile["attributes"]} == {"username", "email", "firstName", "lastName"}
+        assert profile["unmanagedAttributePolicy"] == "ADMIN_EDIT", realm["realm"]
+        email = next(a for a in profile["attributes"] if a["name"] == "email")
+        assert email["permissions"]["edit"] == ["admin"], realm["realm"]
+        actions = {a["alias"]: a["enabled"] for a in realm["requiredActions"]}
+        assert actions == {"VERIFY_PROFILE": False, "UPDATE_PASSWORD": False}, realm["realm"]
+
+
+def test_each_realm_links_by_e_mail_only_and_has_no_password_lockout(chart_dependencies: None) -> None:
+    for realm in _realms().values():
+        assert realm["sslRequired"] == "external", realm["realm"]
+        assert realm["registrationEmailAsUsername"] is True, realm["realm"]
+        assert realm["bruteForceProtected"] is False, realm["realm"]
 
 
 def test_each_tenant_names_its_own_authenticator_client_secret(chart_dependencies: None) -> None:
@@ -154,7 +225,8 @@ def test_each_tenant_names_its_own_authenticator_client_secret(chart_dependencie
 
 def test_a_provider_links_no_account_by_e_mail_unless_asked(chart_dependencies: None) -> None:
     for realm in _realms().values():
-        assert all(idp["trustEmail"] is False for idp in realm["identityProviders"]), realm["realm"]
+        trusted = [idp["alias"] for idp in realm["identityProviders"] if idp["trustEmail"] is not False]
+        assert trusted == (["partner"] if realm["realm"] == "tenant-b" else []), realm["realm"]
 
     realm = _render(REALMS, "--values", str(TWO_TENANTS), "--set", "tenants[0].identityProviders[0].trustEmail=true")[
         "data"
@@ -167,8 +239,24 @@ def test_the_job_applies_the_tenant_realms_without_the_install_pin(chart_depende
 
     assert "INSIGHT_TENANT_ID" not in _env(job)
     assert _env(job)["IMPORT_FILES_LOCATIONS"] == "/config/*.yaml,/tenant-realms/*.yaml"
+    assert _env(job)["IMPORT_MANAGED_COMPONENT"] == "no-delete"
+    assert _env(job)["IMPORT_MANAGED_SUB_COMPONENT"] == "no-delete"
     mounts = {m["name"]: m["mountPath"] for m in _container(job)["volumeMounts"]}
     assert mounts == {"realms": "/config", "tenant-realms": "/tenant-realms"}
+
+
+def test_the_job_keeps_a_component_policy_the_install_sets(chart_dependencies: None) -> None:
+    job = _render(
+        JOB,
+        "--values", str(TWO_TENANTS),
+        "--set", "keycloakConfig.extraEnv[0].name=IMPORT_MANAGED_COMPONENT",
+        "--set", "keycloakConfig.extraEnv[0].value=full",
+    )  # fmt: skip
+
+    names = [e["name"] for e in _container(job)["env"]]
+    assert names.count("IMPORT_MANAGED_COMPONENT") == 1
+    assert _env(job)["IMPORT_MANAGED_COMPONENT"] == "full"
+    assert _env(job)["IMPORT_MANAGED_SUB_COMPONENT"] == "no-delete"
 
 
 def test_tenant_realms_alone_need_no_env_realm_configmap(chart_dependencies: None) -> None:
@@ -209,6 +297,7 @@ TENANT_B = "tenants[1]"
             "config.clientSecret must be a $(env:VAR)",
         ),
         (f"{TENANT_A}.identityProviders[0].sourceType=", "identityProviders[0].sourceType must be a non-empty name"),
+        (f"{TENANT_A}.identityProviders[0].trustEmail=null", "trustEmail must be true or false"),
         (
             f"{TENANT_A}.admins[0].idp=partner",
             'admins[0].idp "partner" is not an identity provider alias of realm "tenant-a"',

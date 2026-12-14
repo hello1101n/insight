@@ -15,13 +15,17 @@ import {
 } from "@gears-frontx/ui-kit";
 
 import { CustomApiError, isDenied } from "@/api/custom-client";
+import type { MetricDefinition } from "@/api/metric-definitions-client";
+import type { MetricEvidenceSelection } from "@/api/metric-drilldown-client";
 import type { ScoreDetail, ScoreList, ScoreMetric, ScorePillar, ScoreRow } from "@/api/scoring-client";
-import { ScoringRecordsDialog, type ScoringRecordsTarget } from "@/components/portal/scoring-records";
+import type { DateRange } from "@/api/period-to-date-range";
+import { useMetricEvidenceOptional } from "@/components/metric-evidence-context";
+import { PersonalRecordsDialog, type PersonalRecordsTarget } from "@/components/portal/personal-records-dialog";
 import { useScoreDetail, useScoreList } from "@/queries/scoring";
 import { useMetricDefinition } from "@/queries/metric-definitions";
 import { usePersonalMetricDefinitions } from "@/queries/metrics-view";
 import { formatRange } from "@/lib/date-range-label";
-import { personalKey } from "@/lib/portal/personal-metrics";
+import { personalKey, type PersonalMetricDefinition } from "@/lib/portal/personal-metrics";
 import { roleChoices } from "@/lib/portal/score-role-choices";
 import { TEXT_BODY, TEXT_EYEBROW, TEXT_NAME } from "@/lib/type-scale";
 import { cn } from "@/lib/utils";
@@ -237,7 +241,7 @@ export function ScoreDetailView({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [records, setRecords] = useState<ScoringRecordsTarget | null>(null);
+  const [records, setRecords] = useState<PersonalRecordsTarget | null>(null);
 
   function toggle(id: string) {
     setOpen((current) => {
@@ -261,6 +265,7 @@ export function ScoreDetailView({
   if (error || !detail) return <Status labelKey="scoring.load_failed" />;
 
   const subject = detail.person;
+  const scoreWindow: DateRange = { from: detail.from, to: dayBefore(detail.to) };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
@@ -359,8 +364,8 @@ export function ScoreDetailView({
                           metric={metric}
                           personId={subject.person_id}
                           personName={subject.name}
-                          roleId={detail.role?.id}
-                          onOpen={setRecords}
+                          range={scoreWindow}
+                          onOpenPersonal={setRecords}
                         />{" "}
                         <span className="text-muted-foreground">·</span>{" "}
                         <span className="tabular-nums text-muted-foreground">
@@ -392,7 +397,7 @@ export function ScoreDetailView({
 
       <RoleButtons detail={detail} onOpenRole={onOpenRole} />
       {subject.scored ? <Calculation detail={detail} /> : null}
-      <ScoringRecordsDialog target={records} onClose={() => setRecords(null)} />
+      <PersonalRecordsDialog target={records} range={scoreWindow} onClose={() => setRecords(null)} />
     </div>
   );
 }
@@ -401,38 +406,74 @@ function MetricValue({
   metric,
   personId,
   personName,
-  roleId,
-  onOpen,
+  range,
+  onOpenPersonal,
 }: {
   metric: ScoreMetric;
   personId: string;
   personName: string;
-  roleId?: string;
-  onOpen: (target: ScoringRecordsTarget) => void;
+  range: DateRange;
+  onOpenPersonal: (target: PersonalRecordsTarget) => void;
 }) {
   const { t } = useTranslation();
+  const evidence = useMetricEvidenceOptional();
+  const source = useSourceDefinition(metric);
   const missing = metric.raw == null;
   const text = missing ? "0" : formatValue(metric.raw, metric.unit);
   const className = cn("tabular-nums", missing && "rounded bg-amber-100 px-1", versusMedian(metric));
+  const open = missing ? null : openRecords();
+
+  function openRecords(): (() => void) | null {
+    if (source?.kind === "personal") {
+      return () => onOpenPersonal({ metric: source.definition, personId, personName, value: text });
+    }
+    if (source?.kind !== "builtin" || !source.definition.drilldown || !evidence) return null;
+
+    const { metric_key: metricKey, label } = source.definition;
+    const selection: MetricEvidenceSelection = {
+      metric_key: metricKey,
+      entity: { type: "person", id: personId },
+      period: range,
+      filters: [],
+      display_dimensions: [],
+    };
+
+    return () =>
+      evidence.openEvidenceTargets([{ selection, label }], {
+        activeMetricKey: metricKey,
+        title: [label, personName, text, formatRange(range.from, range.to)].join(" · "),
+      });
+  }
+
+  if (!open) return <span className={className}>{text}</span>;
 
   return (
     <button
       type="button"
       aria-label={t("scoring.open_records", { label: metric.label })}
       className={cn(className, "cursor-pointer hover:text-primary hover:underline")}
-      onClick={() =>
-        onOpen({
-          personId,
-          personName,
-          metricId: metric.metric_id,
-          label: metric.label,
-          roleId,
-        })
-      }
+      onClick={open}
     >
       {text}
     </button>
   );
+}
+
+type SourceDefinition =
+  | { kind: "builtin"; definition: MetricDefinition }
+  | { kind: "personal"; definition: PersonalMetricDefinition };
+
+function useSourceDefinition(metric: ScoreMetric): SourceDefinition | null {
+  const source = metric.source ?? null;
+  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
+  const personal = usePersonalMetricDefinitions();
+
+  if (source?.kind === "personal") {
+    const definition = personal.data?.find((item) => item.metric_key === personalKey(source.metric_id));
+    return definition ? { kind: "personal", definition } : null;
+  }
+
+  return builtin ? { kind: "builtin", definition: builtin } : null;
 }
 
 function titleRole(detail: ScoreDetail): string | null {
@@ -682,13 +723,7 @@ function InfoTip({ title, body }: { title: string; body: string }) {
 
 function MetricInfo({ metric }: { metric: ScoreMetric }) {
   const { t } = useTranslation();
-  const source = metric.source ?? null;
-  const builtin = useMetricDefinition(source?.kind === "builtin" ? source.metric_key : null);
-  const personal = usePersonalMetricDefinitions();
-  const definition =
-    source?.kind === "personal"
-      ? (personal.data?.find((item) => item.metric_key === personalKey(source.metric_id)) ?? null)
-      : builtin;
+  const definition = useSourceDefinition(metric)?.definition;
   const description = definition?.description?.trim();
   const explanation = definition?.explanation?.trim();
   if (!description && !explanation) return null;

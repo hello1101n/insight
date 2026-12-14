@@ -331,7 +331,7 @@ tenants:                             # one Keycloak realm for each tenant (top l
           clientId: "$(env:UPSTREAM_IDP_CLIENT_ID)"
           clientSecret: "$(env:UPSTREAM_IDP_CLIENT_SECRET)"
           defaultScope: "openid email profile"
-    admins:                          # the first admins of the tenant. Not active yet: the chart checks the list, and no component reads it
+    admins:                          # the admins of the tenant. A hook Job grants them `admin` on each install and upgrade
       - idp: "<IDP_ALIAS>"           # a provider alias of this tenant
         externalId: "<ADMIN_IDP_SUBJECT>"  # the value of the idpSubClaim of that provider for the person
 

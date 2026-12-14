@@ -1424,8 +1424,6 @@
     "score_pillars_help": "What the score is made of. Open a pillar to compare its metrics with the median of the {{scored}} scored people you can see.",
     "not_scored": "Not scored",
     "not_scored_why": "No main role, or this role has no formula.",
-    "records_more": "More records",
-    "records_more_failed": "More records could not be loaded.",
     "empty": "No score yet. An administrator saves a config and recalculates.",
     "cannot_see": "You cannot see this person's score.",
     "all_scores": "All profiles",
@@ -1444,17 +1442,8 @@
     "role_button_main": "{{name}} · {{score}} · {{band}} · Main",
     "open_role_profile": "Open the {{name}} role profile",
     "main_role": "Main role",
-    "records_count_one": "{{count}} record",
-    "records_count_other": "{{count}} records",
-    "records_count_loaded_one": "{{count, number}}+ record",
-    "records_count_loaded_other": "{{count, number}}+ records",
     "no_previous_score": "No previous score",
     "role_empty": "Nobody is scored in this role.",
-    "role_not_found": "This role was not found.",
-    "records_search": "Search records",
-    "records_empty": "No records",
-    "records_ref": "Ref",
-    "records_title": "Title",
-    "records_date": "Date"
+    "role_not_found": "This role was not found."
   }
 }

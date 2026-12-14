@@ -3,19 +3,18 @@ from __future__ import annotations
 import copy
 
 import pytest
-from insight_stand import ApiClient, Manifest, PersonaSession, v3_path
+from insight_stand import ApiClient, PersonaSession, v3_path
 
 from .scoring_admin import mcp_consent, scoring_admin
 
 pytestmark = [
     pytest.mark.requires_custom_catalogue,
-    pytest.mark.requires_seed("admin_operator", "dev_lead", "other_tenant_lead"),
+    pytest.mark.requires_seed("admin_operator", "dev_lead"),
 ]
 
 SCORING = v3_path("/v1/scoring")
 CONFIG = v3_path("/v1/scoring/config")
 RUNS = v3_path("/v1/scoring/runs")
-RECORDS = v3_path("/v1/scoring/records")
 
 
 def _slow(session: PersonaSession) -> ApiClient:
@@ -34,34 +33,6 @@ def _scored_person(body: dict) -> dict:
     ]
     assert scored, body["people"]
     return scored[0]
-
-
-def _records_with_a_second_page(session: PersonaSession, listing: dict) -> tuple[dict, dict]:
-    read = 0
-
-    for person in listing["people"]:
-        if not person.get("scored"):
-            continue
-
-        detail = session.client.get(SCORING, params={"person": person["person_id"]})
-        assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
-
-        for pillar in detail.json()["person"]["pillars"]:
-            for metric in pillar["metrics"]:
-                target = {"person": person["person_id"], "metric": metric["metric_id"]}
-                records = session.client.get(RECORDS, params={**target, "limit": "1"})
-                assert records.status_code < 500, (
-                    f"status={records.status_code} {records.text[:400]}"
-                )
-                if records.status_code != 200:
-                    continue
-
-                read += 1
-                page = records.json()
-                if page["next_cursor"] is not None:
-                    return target, page
-
-    pytest.fail(f"no metric of a scored person has two records; {read} record lists read")
 
 
 def _publish(admin: PersonaSession) -> None:
@@ -176,7 +147,7 @@ def test_a_run_refuses_a_window(admin_operator_session: PersonaSession) -> None:
 
 
 @pytest.mark.reliability
-def test_a_published_run_lists_roles_and_pages_records(
+def test_a_published_run_lists_roles_and_a_main_role(
     admin_operator_session: PersonaSession,
     lead_session: PersonaSession,
 ) -> None:
@@ -200,74 +171,3 @@ def test_a_published_run_lists_roles_and_pages_records(
     assert detail.status_code == 200, f"status={detail.status_code} {detail.text[:400]}"
     viewed = detail.json()
     assert viewed["main_role"]["name"] == "IC"
-    metric = viewed["person"]["pillars"][0]["metrics"][0]["metric_id"]
-
-    records = lead_session.client.get(
-        RECORDS,
-        params={"person": person["person_id"], "metric": metric, "limit": "5"},
-    )
-    assert records.status_code == 200, f"status={records.status_code} {records.text[:400]}"
-    page = records.json()
-    assert set(page) == {"records", "next_cursor"}, page
-    assert len(page["records"]) <= 5, page
-    for row in page["records"]:
-        assert set(row) == {"ref", "title", "date"}
-    dates = [row["date"] for row in page["records"]]
-    assert dates == sorted(dates, reverse=True), dates
-
-    broken = lead_session.client.get(
-        RECORDS,
-        params={"person": person["person_id"], "metric": metric, "cursor": "not-a-cursor"},
-    )
-    assert broken.status_code == 400, f"status={broken.status_code} {broken.text[:400]}"
-
-
-@pytest.mark.reliability
-def test_the_records_page_by_cursor_and_refuse_a_cursor_of_another_search(
-    admin_operator_session: PersonaSession,
-    lead_session: PersonaSession,
-) -> None:
-    _publish(admin_operator_session)
-    listing = lead_session.client.get(SCORING)
-    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:400]}"
-
-    target, first = _records_with_a_second_page(lead_session, listing.json())
-
-    assert len(first["records"]) == 1, first
-    following = lead_session.client.get(
-        RECORDS,
-        params={**target, "limit": "1", "cursor": first["next_cursor"]},
-    )
-    assert following.status_code == 200, f"status={following.status_code} {following.text[:400]}"
-    second = following.json()
-    assert len(second["records"]) == 1, second
-    assert second["records"] != first["records"]
-    assert second["records"][0]["date"] <= first["records"][0]["date"]
-
-    other_search = lead_session.client.get(
-        RECORDS,
-        params={**target, "q": "example", "limit": "1", "cursor": first["next_cursor"]},
-    )
-    assert other_search.status_code == 400, other_search.text[:400]
-
-
-@pytest.mark.security
-def test_another_tenant_cannot_read_the_records(
-    admin_operator_session: PersonaSession,
-    lead_session: PersonaSession,
-    other_tenant_session: PersonaSession,
-    stand_manifest: Manifest,
-) -> None:
-    _publish(admin_operator_session)
-    listing = lead_session.client.get(SCORING)
-    assert listing.status_code == 200, f"status={listing.status_code} {listing.text[:300]}"
-    person = _scored_person(listing.json())["person_id"]
-    detail = lead_session.client.get(SCORING, params={"person": person})
-    metric = detail.json()["person"]["pillars"][0]["metrics"][0]["metric_id"]
-
-    hidden = other_tenant_session.client.get(
-        RECORDS,
-        params={"person": person, "metric": metric},
-    )
-    assert hidden.status_code == 403, f"status={hidden.status_code} {hidden.text[:300]}"
-    assert stand_manifest.fixture("other_tenant_lead").uuid != person
