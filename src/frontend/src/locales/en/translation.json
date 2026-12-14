@@ -614,6 +614,7 @@
       "confirm": "Merge",
       "done_one": "1 account moved to {{name}}",
       "done_other": "{{count}} accounts moved to {{name}}",
+      "named": "{{name}} ({{detail}})",
       "none_chosen": "Select at least one person to merge.",
       "preview_loading": "Counting the accounts that move…",
       "preview_failed": "The accounts that move were not counted.",

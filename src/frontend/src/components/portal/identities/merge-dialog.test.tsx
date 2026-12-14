@@ -145,6 +145,16 @@ describe("MergeDialog", () => {
     expect(within(dialog).getByText(/gitlab · a2@example\.com/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["the job title", { job_title: "Designer" }, { job_title: "Engineer" }, "Bob Park (Designer)"],
+    ["the email when the job titles match", { job_title: "Engineer" }, { job_title: "Engineer" }, "Bob Park (bob.park@example.com)"],
+  ])("tells the kept person from a namesake by %s", (_case, kept, other, name) => {
+    const twin = { ...CAROL, display_name: "Bob Park", ...other };
+    render(<MergeDialog people={[{ ...BOB, ...kept }, twin]} onClose={vi.fn()} />);
+
+    expect(screen.getByText(`1 account moves to ${name}:`)).toBeInTheDocument();
+  });
+
   it("names the first five accounts and says how many more there are", () => {
     hooks.moving.accounts = Array.from({ length: 7 }, (_, i) => account(`a${i}`));
     render(

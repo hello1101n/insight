@@ -12,6 +12,16 @@ import { useMergePersons, usePersonAccountsMany } from "@/queries/identity-resol
 
 const PREVIEW_ROWS = 5;
 
+function detailBesides(person: PersonSummary, people: readonly PersonSummary[]): string | null {
+  const name = personName(person);
+  const namesakes = people.filter((other) => other !== person && personName(other) === name);
+  if (namesakes.length === 0) return null;
+  const sharedBy = (detail: string) =>
+    namesakes.some((other) => other.job_title?.trim() === detail || other.email?.trim() === detail);
+  const details = [person.job_title?.trim(), person.email?.trim()].filter((detail) => detail !== undefined);
+  return details.find((detail) => detail !== "" && !sharedBy(detail)) ?? null;
+}
+
 export function MergeDialog({
   people,
   onClose,
@@ -31,7 +41,9 @@ export function MergeDialog({
   const others = people.filter((person) => person !== kept);
   const taking = others.filter((person) => !left.has(person.person_id));
   const moving = usePersonAccountsMany(taking.map((person) => person.person_id));
-  const keptName = (kept && personName(kept)) ?? t("identities.person.unnamed");
+  const plainName = (kept && personName(kept)) ?? t("identities.person.unnamed");
+  const detail = kept ? detailBesides(kept, people) : null;
+  const keptName = detail ? t("identities.merge.named", { name: plainName, detail }) : plainName;
 
   const toggle = (personId: string) =>
     setLeft((current) => {
