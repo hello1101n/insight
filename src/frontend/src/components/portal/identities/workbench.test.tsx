@@ -69,6 +69,16 @@ describe("Workbench", () => {
     ).toBeInTheDocument();
   });
 
+  it("lists every picked source, so the count on Sources counts only sources the admin can untick", async () => {
+    portalRouter.set({ src: "github,jira" });
+    render(<Workbench />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Sources · 2: github, jira" }));
+
+    const ticked = screen.getAllByRole("checkbox", { checked: true }).map((box) => box.closest("label")?.textContent);
+    expect(ticked).toEqual(["github", "jira"]);
+  });
+
   it("marks a count the server cut short", () => {
     publish([ANN_GH, BO], { items_truncated: true });
     render(<Workbench />);
