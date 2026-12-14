@@ -94,13 +94,15 @@ impl Surfaces<'_> {
                 continue;
             };
             let reading = self.drawn_reading(&named, &stored.body).await?;
-            let detail = self.detail_of(&stored.body).await?;
-            // SAFETY: a member learns only that the detail metric reads a window, never the name of its clock column.
-            let detail_windowed = match &detail {
-                Some(body) => self.clock_of(DefinitionKind::Metric, body).await.is_some(),
-                None => false,
+            let detailed = !kinds::widget::detail_metrics(&stored.body).is_empty();
+            let drilled = self
+                .metric_bodies(&kinds::widget::drilled_metrics(&stored.body))
+                .await?;
+            let detail_windowed = match &drilled {
+                Some(bodies) if detailed => self.all_windowed(bodies).await,
+                _ => false,
             };
-            let records = self.has_records(&stored.body).await?;
+            let records = drilled.is_some_and(|bodies| !bodies.iter().any(Metric::combines));
             let (percents, units, currencies, grain) = reading
                 .compiled
                 .map(|compiled| {
@@ -158,15 +160,16 @@ impl Surfaces<'_> {
             .map_err(CustomError::Store)?
             .ok_or_else(missing)?;
         let named = match reading {
-            Reading::Drawn => kinds::widget::drawn_metric(&stored),
-            Reading::Drilled => kinds::widget::drilled_metric(&stored),
+            Reading::Drawn => kinds::widget::drawn_metric(&stored).map(str::to_owned),
+            Reading::Drilled => kinds::widget::drilled_metrics(&stored).into_iter().next(),
         };
 
         let metric = named
+            .as_deref()
             .and_then(|named| DefinitionId::parse(named).ok())
             .ok_or_else(|| CustomError::NotFound {
                 kind: DefinitionKind::Metric,
-                id: named.unwrap_or_default().to_owned(),
+                id: named.unwrap_or_default(),
             })?;
 
         let rows = if kinds::widget::draws_trends(&stored) {
@@ -192,33 +195,38 @@ impl Surfaces<'_> {
             .ok_or_else(|| not_found(DefinitionKind::Dashboard, dashboard))
     }
 
-    async fn detail_of(&self, widget: &Value) -> Result<Option<Value>, CustomError> {
-        let Some(detail) =
-            kinds::widget::detail_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
-        else {
+    async fn metric_bodies(&self, names: &[String]) -> Result<Option<Vec<Value>>, CustomError> {
+        if names.is_empty() {
             return Ok(None);
-        };
+        }
 
-        self.definitions
-            .get(DefinitionKind::Metric, &detail)
-            .await
-            .map_err(CustomError::Store)
+        let mut bodies = Vec::with_capacity(names.len());
+        for named in names {
+            let Ok(metric) = DefinitionId::parse(named) else {
+                return Ok(None);
+            };
+            let body = self
+                .definitions
+                .get(DefinitionKind::Metric, &metric)
+                .await
+                .map_err(CustomError::Store)?;
+            let Some(body) = body else {
+                return Ok(None);
+            };
+            bodies.push(body);
+        }
+
+        Ok(Some(bodies))
     }
 
-    // INVARIANT: the drilldown reads the metric that drilled_metric names, and a missing or composite metric has no records.
-    async fn has_records(&self, widget: &Value) -> Result<bool, CustomError> {
-        let Some(metric) =
-            kinds::widget::drilled_metric(widget).and_then(|named| DefinitionId::parse(named).ok())
-        else {
-            return Ok(false);
-        };
-        let body = self
-            .definitions
-            .get(DefinitionKind::Metric, &metric)
-            .await
-            .map_err(CustomError::Store)?;
+    async fn all_windowed(&self, bodies: &[Value]) -> bool {
+        for body in bodies {
+            if self.clock_of(DefinitionKind::Metric, body).await.is_none() {
+                return false;
+            }
+        }
 
-        Ok(body.is_some_and(|body| !Metric::combines(&body)))
+        true
     }
 
     async fn drawn_reading(

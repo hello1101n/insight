@@ -473,6 +473,28 @@ impl MetricQuery {
         kinds
     }
 
+    pub(crate) fn column_shapes(
+        &self,
+        declaration: Option<&Declaration>,
+        clocked: bool,
+    ) -> Vec<ColumnShape> {
+        self.column_kinds(declaration, clocked)
+            .into_iter()
+            .map(|(name, kind)| {
+                let field = self.fields.iter().find(|field| field.as_name == name);
+
+                ColumnShape {
+                    kind,
+                    percent: field.is_some_and(|field| field.percent),
+                    exact: field.is_some_and(|field| field.exact),
+                    unit: field.and_then(|field| field.unit),
+                    currency: self.currency_of(&name).cloned(),
+                    name,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn output<'a>(
         &'a self,
         as_name: &str,
@@ -545,6 +567,16 @@ fn read_kind(field: &Field, declaration: Option<&Declaration>) -> ColumnKind {
             FieldType::String => ColumnKind::Text,
         },
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ColumnShape {
+    pub(crate) name: String,
+    kind: ColumnKind,
+    percent: bool,
+    exact: bool,
+    unit: Option<Unit>,
+    currency: Option<Currency>,
 }
 
 #[derive(Debug, Clone, Copy)]
