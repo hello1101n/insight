@@ -35,7 +35,8 @@ function rowOf(...items: AttentionItem[]) {
   return row;
 }
 
-function actionName(action: RowAction): string {
+function actionName(action: RowAction | null): string | null {
+  if (!action) return null;
   if (action.kind === "assign" && action.decision.kind === "assign") {
     return `assign ${action.decision.person.display_name ?? "?"}`;
   }

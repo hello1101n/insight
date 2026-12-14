@@ -11,10 +11,6 @@ import {
 } from "@/lib/identities/match-rows";
 import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 
-export interface AccountMatchRow extends MatchRow {
-  account: AccountMatch;
-}
-
 export function decidedAccount(account: AccountMatch): DecidedAccount {
   return { ...account, bound_to: account.person?.person_id ?? null };
 }
@@ -40,7 +36,7 @@ export function accountMatchRow(
   account: AccountMatch,
   pick: PersonSummary | undefined,
   t: TFunction,
-): AccountMatchRow {
+): MatchRow {
   const current = account.person ?? null;
   const offered = !current && !account.excluded ? (account.address_holder ?? null) : null;
   const filled = pick ?? current ?? offered;
@@ -49,7 +45,6 @@ export function accountMatchRow(
   return {
     key: accountKey(account),
     label: accountLabel(account),
-    account,
     detail: sourceLabel(account),
     inactive: false,
     accounts: [decided],

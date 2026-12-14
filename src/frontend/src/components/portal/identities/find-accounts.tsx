@@ -2,24 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
-import { MatchTable, type PressedAction } from "@/components/portal/identities/match-table";
-import { MoveConfirm } from "@/components/portal/identities/move-confirm";
+import { MatchTable } from "@/components/portal/identities/match-table";
 import { SectionLabel } from "@/components/portal/identities/panel-parts";
 import { rowActionOf, rowPickerOf } from "@/components/portal/identities/row-action";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
-import { type AccountMatchRow, accountMatchRow } from "@/lib/identities/find-rows";
+import { accountMatchRow } from "@/lib/identities/find-rows";
+import type { MatchRow } from "@/lib/identities/match-rows";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
 type Picks = ReadonlyMap<string, PersonSummary>;
-
-interface Moving {
-  row: AccountMatchRow;
-  from: PersonSummary;
-  to: PersonSummary;
-}
 
 interface AccountsList {
   isPending: boolean;
@@ -48,14 +42,13 @@ export function FindAccounts({
   running: boolean;
   decide: DecideAccounts;
   searchRef: React.RefObject<HTMLInputElement | null>;
-  onOpen: (account: AccountMatch) => void;
+  onOpen: (key: string) => void;
 }) {
   const { t } = useTranslation();
   const area = useRef<HTMLElement>(null);
   const focusAfter = useRef<string | null>(null);
   const [picks, setPicks] = useState<Picks>(new Map());
   const [deciding, setDeciding] = useState<string | null>(null);
-  const [moving, setMoving] = useState<Moving | null>(null);
 
   const rows = accounts.map((account) => accountMatchRow(account, picks.get(accountKey(account)), t));
   const keys = new Set(rows.map((row) => row.key));
@@ -72,7 +65,7 @@ export function FindAccounts({
     (rowPickerOf(area.current, key) ?? searchRef.current)?.focus();
   });
 
-  const decideRow = async (row: AccountMatchRow, decision: Decision) => {
+  const decideRow = async (row: MatchRow, decision: Decision) => {
     if (running) return;
     focusAfter.current = row.key;
     setDeciding(row.key);
@@ -87,10 +80,6 @@ export function FindAccounts({
       next.delete(row.key);
       return next;
     });
-  };
-  const press = (row: AccountMatchRow, action: PressedAction) => {
-    if (action.kind === "move") setMoving({ row, from: action.from, to: action.to });
-    else void decideRow(row, action.decision);
   };
 
   if (list.isError) {
@@ -126,27 +115,12 @@ export function FindAccounts({
           load: () => void list.fetchNextPage(),
         }}
         onPick={(key, person) => setPicks((current) => new Map(current).set(key, person))}
-        onAction={press}
         onDecide={(row, decision) => void decideRow(row, decision)}
-        onOpen={(row) => onOpen(row.account)}
+        onOpen={(row) => onOpen(row.key)}
       />
       <p aria-live="polite" className="shrink-0 text-sm text-muted-foreground">
         {list.isFetchingNextPage ? t("identities.accounts.loading_more") : null}
       </p>
-
-      {moving ? (
-        <MoveConfirm
-          label={moving.row.label}
-          from={moving.from}
-          to={moving.to}
-          running={running}
-          onConfirm={() => {
-            setMoving(null);
-            void decideRow(moving.row, { kind: "assign", person: moving.to });
-          }}
-          onClose={() => setMoving(null)}
-        />
-      ) : null}
     </section>
   );
 }

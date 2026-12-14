@@ -36,11 +36,6 @@ export interface MatchRow {
   offers: RowOffers;
 }
 
-export interface ReviewMatchRow extends MatchRow {
-  review: ReviewRow;
-  action: RowAction;
-}
-
 export function samePerson(left: PersonSummary, right: PersonSummary): boolean {
   return normalizePersonId(left.person_id) === normalizePersonId(right.person_id);
 }
@@ -109,7 +104,7 @@ export function matchRow(
   row: ReviewRow,
   pick: PersonSummary | undefined,
   t: TFunction,
-): ReviewMatchRow {
+): MatchRow {
   const holders = emailHolderIds(row);
   const suggested = row.people.map(({ person }) => ({
     person,
@@ -122,7 +117,6 @@ export function matchRow(
   return {
     key: row.key,
     label: row.label,
-    review: row,
     detail: rowDetail(row, holders.size, t),
     inactive: row.accounts.some(isInactive),
     accounts: row.accounts,

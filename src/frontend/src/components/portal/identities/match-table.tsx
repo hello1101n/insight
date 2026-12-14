@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
+import { MoveConfirm } from "@/components/portal/identities/move-confirm";
 import { rowActionProps } from "@/components/portal/identities/row-action";
 import { RowMenu } from "@/components/portal/identities/row-menu";
 import { RowPersonPicker } from "@/components/portal/identities/row-person-picker";
@@ -51,7 +52,7 @@ const ACTION_LABEL = {
   not_a_person: "identities.table.not_a_person",
 } as const satisfies Record<RowAction["kind"], string>;
 
-export type PressedAction = Exclude<RowAction, { kind: "choose_first" }>;
+type MoveAction = Extract<RowAction, { kind: "move" }>;
 
 interface Ticks {
   checked: ReadonlySet<string>;
@@ -64,31 +65,30 @@ interface NextPage {
   load: () => void;
 }
 
-interface RowHandlers<R extends MatchRow> {
+interface RowHandlers {
   running: boolean;
   deciding: string | null;
   onPick: (key: string, person: PersonSummary) => void;
-  onAction: (row: R, action: PressedAction) => void;
-  onDecide: (row: R, decision: Decision) => void;
-  onOpen: (row: R) => void;
+  onDecide: (row: MatchRow, decision: Decision) => void;
+  onOpen: (row: MatchRow) => void;
 }
 
-export interface MatchTableProps<R extends MatchRow> extends RowHandlers<R> {
+interface MatchTableProps extends RowHandlers {
   label: string;
-  rows: readonly R[];
+  rows: readonly MatchRow[];
   ticks?: Ticks;
   selected?: string | null;
   next?: NextPage;
 }
 
-export function MatchTable<R extends MatchRow>({
+export function MatchTable({
   label,
   rows,
   ticks,
   selected = null,
   next,
   ...handlers
-}: MatchTableProps<R>) {
+}: MatchTableProps) {
   const { t } = useTranslation();
   const stacked = useShellLayout() === "phone";
   // WORKAROUND: the virtualizer reads its scroll element on render, and a ref never re-renders.
@@ -176,19 +176,34 @@ export function MatchTable<R extends MatchRow>({
   );
 }
 
-function MatchCells<R extends MatchRow>({
+function MatchCells({
   row,
   accountCell,
   running,
   deciding,
   onPick,
-  onAction,
   onDecide,
   onOpen,
-}: RowHandlers<R> & { row: R; accountCell: string }) {
+}: RowHandlers & { row: MatchRow; accountCell: string }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
+  const [moving, setMoving] = useState<{ row: MatchRow; move: MoveAction } | null>(null);
   const { key, label, action } = row;
+
+  const press = (pressed: RowAction) => {
+    switch (pressed.kind) {
+      case "choose_first":
+        setPicking(true);
+        return;
+      case "move":
+        setMoving({ row, move: pressed });
+        return;
+      case "confirm":
+      case "assign":
+      case "not_a_person":
+        onDecide(row, pressed.decision);
+    }
+  };
 
   return (
     <>
@@ -227,13 +242,23 @@ function MatchCells<R extends MatchRow>({
             focusableWhenDisabled
             loading={deciding === key}
             {...rowActionProps(key)}
-            {...singlePress(() => {
-              if (action.kind === "choose_first") setPicking(true);
-              else onAction(row, action);
-            })}
+            {...singlePress(() => press(action))}
           >
             {t(ACTION_LABEL[action.kind])}
           </Button>
+        ) : null}
+        {moving ? (
+          <MoveConfirm
+            label={moving.row.label}
+            from={moving.move.from}
+            to={moving.move.to}
+            running={running}
+            onConfirm={() => {
+              setMoving(null);
+              onDecide(moving.row, { kind: "assign", person: moving.move.to });
+            }}
+            onClose={() => setMoving(null)}
+          />
         ) : null}
       </TableCell>
       <TableCell className={CELL.more}>

@@ -150,14 +150,10 @@ function Workspace({
     replacementAt(after.index)?.focus();
   });
 
-  const decideRow = async (
-    row: ReviewRow,
-    accounts: readonly DecidedAccount[],
-    choice: Decision,
-  ) => {
+  const decideRow = async (key: string, accounts: readonly DecidedAccount[], choice: Decision) => {
     if (decision.running) return null;
-    focusAfter.current = { kind: "row", key: row.key, index: shown.indexOf(row) };
-    setDeciding(row.key);
+    focusAfter.current = { kind: "row", key, index: shown.findIndex((row) => row.key === key) };
+    setDeciding(key);
     const report = await decision.decide(accounts, choice);
     setDeciding(null);
     if (report?.failure !== null) focusAfter.current = null;
@@ -218,11 +214,8 @@ function Workspace({
           running={decision.running}
           deciding={deciding}
           onPick={onPick}
-          onAction={(row, action) => {
-            if (action.kind !== "move") void decideRow(row.review, row.accounts, action.decision);
-          }}
-          onDecide={(row, choice) => void decideRow(row.review, row.accounts, choice)}
-          onOpen={(row) => drawer.open(row.review)}
+          onDecide={(row, choice) => void decideRow(row.key, row.accounts, choice)}
+          onOpen={(row) => drawer.open(row.accounts)}
         />
       ) : null}
       {queue.loadMore ? (
@@ -257,7 +250,7 @@ function Workspace({
                     row={opened}
                     running={decision.running}
                     onDecide={async (accounts, choice) => {
-                      const report = await decideRow(opened, accounts, choice);
+                      const report = await decideRow(opened.key, accounts, choice);
                       if (report?.failure === null) drawer.close();
                       return report;
                     }}

@@ -63,8 +63,8 @@ export function FindScope({
 
   const openPerson = (person: PersonSummary) =>
     setSearch({ person: normalizePersonId(person.person_id), acct: undefined }, { replace: true });
-  const openAccount = (account: AccountMatch) =>
-    setSearch({ acct: accountKey(account), person: undefined }, { replace: true });
+  const openAccount = (key: string) =>
+    setSearch({ acct: key, person: undefined }, { replace: true });
   const close = () => setSearch({ person: undefined, acct: undefined }, { replace: true });
 
   const unresolved = (kind: keyof typeof UNRESOLVED, linked: Linked<unknown>, title: string) =>

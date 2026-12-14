@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { accountKey } from "@/lib/identities/account-key";
+import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type ReviewRow, rowHoldingAccount } from "@/lib/identities/review-rows";
 import {
   type IdentitiesSearch,
@@ -11,7 +11,7 @@ import {
 
 export interface RowDrawer {
   row: ReviewRow | null;
-  open: (row: ReviewRow) => void;
+  open: (accounts: readonly AccountRef[]) => void;
   close: () => void;
 }
 
@@ -47,8 +47,8 @@ export function useRowDrawer(
 
   return {
     row,
-    open: (next) => {
-      const [first] = next.accounts;
+    open: (accounts) => {
+      const [first] = accounts;
       if (first) setSearch({ acct: accountKey(first) }, { replace: true });
     },
     close: () => setSearch({ acct: undefined }, { replace: true }),
