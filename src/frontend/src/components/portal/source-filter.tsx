@@ -40,6 +40,7 @@ export function SourceFilter({
   );
   const active = picked.length > 0;
   const label = t("identities.sources.title");
+  const shown = active ? t("identities.sources.title_picked", { count: picked.length }) : label;
 
   const toggle = (source: string) => {
     onChange(
@@ -58,9 +59,9 @@ export function SourceFilter({
             variant={active ? "secondary" : "outline"}
             size="sm"
             icon={<ListFilter />}
-            aria-label={active ? `${label}: ${picked.join(", ")}` : undefined}
+            aria-label={active ? `${shown}: ${picked.join(", ")}` : undefined}
           >
-            {active ? t("identities.sources.title_picked", { count: picked.length }) : label}
+            {shown}
           </Button>
         }
       />

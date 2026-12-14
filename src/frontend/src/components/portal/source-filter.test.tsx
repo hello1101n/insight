@@ -34,11 +34,11 @@ describe("SourceFilter", () => {
     expect(screen.getByRole("button", { name: /sources/i })).toHaveTextContent(new RegExp(`^${text}$`));
   });
 
-  it("names the picked sources for assistive tech when a filter is active", () => {
+  it("names the picked sources after the visible text for assistive tech when a filter is active", () => {
     setup(["github", "gitlab"]);
 
     expect(
-      screen.getByRole("button", { name: "Sources: github, gitlab" })
+      screen.getByRole("button", { name: "Sources · 2: github, gitlab" })
     ).toBeVisible();
   });
 
