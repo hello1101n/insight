@@ -84,6 +84,11 @@ const decided = (subject: AccountMatch) => [
 
 const suggestions = () =>
   within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("listitem");
+const notAPerson = () => userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+const separate = async () => {
+  await userEvent.click(screen.getByRole("button", { name: "More" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+};
 
 beforeEach(() => {
   hooks.owned = 2;
@@ -159,29 +164,43 @@ describe("AccountPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("marks the account as not a person in one click", async () => {
-    const subject = account({ person: BOB });
+  it.each([
+    ["Not a person", notAPerson, { kind: "not_a_person" }],
+    ["Make a separate person", separate, { kind: "separate" }],
+  ] as const)("decides %s in one click for an account with no person", async (_case, press, decision) => {
+    const subject = account();
     const onDecide = renderPanel(subject);
 
-    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+    await press();
 
-    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "not_a_person" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
   });
+
+  it.each([
+    ["Not a person", notAPerson, "Mark ann@example.com as not a person?", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", separate, "Make ann@example.com a separate person?", "Make a separate person", { kind: "separate" }],
+  ] as const)(
+    "asks before %s takes the account from its person, naming that person",
+    async (_case, press, title, confirmLabel, decision) => {
+      const subject = account({ person: BOB });
+      const onDecide = renderPanel(subject);
+
+      await press();
+      const confirm = within(screen.getByRole("dialog", { name: title }));
+      expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+      expect(onDecide).not.toHaveBeenCalled();
+
+      await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
+      expect(onDecide).toHaveBeenCalledWith(decided(subject), decision);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
 
   it("offers no Not a person for an account that is already not a person", () => {
     renderPanel(account({ excluded: true }));
 
     expect(screen.queryByRole("button", { name: "Not a person" })).not.toBeInTheDocument();
-  });
-
-  it("makes a separate person from the More menu", async () => {
-    const subject = account({ person: BOB });
-    const onDecide = renderPanel(subject);
-
-    await userEvent.click(screen.getByRole("button", { name: "More" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
-
-    expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "separate" });
   });
 
   it("offers no separate person for the only account of its person", () => {

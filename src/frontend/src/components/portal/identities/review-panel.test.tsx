@@ -198,12 +198,30 @@ describe("ReviewPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("marks the ticked accounts as not a person without a dialog", async () => {
+  it("marks ticked accounts that belong to nobody as not a person without a dialog", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
     await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
 
     expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "not_a_person" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("asks before Not a person takes the ticked accounts from their people, naming each of them", async () => {
+    const held = [
+      item({ account_id: "dev-1", bound_to: BOB.person_id }),
+      item({ account_id: "ann-k", source: "gitlab", bound_to: CAROL.person_id }),
+      item({ account_id: "ann-x", source: "gitlab" }),
+    ];
+    const onDecide = renderPanel(rowOf(held));
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person: 3 accounts" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Mark ann@example.com as not a person?" }));
+    expect(confirm.getByText("2 accounts belong to Bob Park and Carol Chen now.")).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
+    expect(onDecide).toHaveBeenCalledWith(held, { kind: "not_a_person" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -267,17 +285,30 @@ describe("ReviewPanel", () => {
 
   describe("Make a separate person", () => {
     const held = item({ bound_to: BOB.person_id });
-
-    it.each([
-      ["one account that shares its person with other accounts", held],
-      ["one account with no person", item({})],
-    ])("moves %s to a new person", async (_case, account) => {
-      const onDecide = renderPanel(rowOf([account]));
-
+    const separate = async () => {
       await userEvent.click(screen.getByRole("button", { name: "More" }));
       await userEvent.click(await screen.findByRole("menuitem", { name: /make a separate person/i }));
+    };
+
+    it("moves one account with no person to a new person in one click", async () => {
+      const account = item({});
+      const onDecide = renderPanel(rowOf([account]));
+
+      await separate();
 
       expect(onDecide).toHaveBeenCalledWith([account], { kind: "separate" });
+    });
+
+    it("asks before it takes an account from its person, naming that person", async () => {
+      const onDecide = renderPanel(rowOf([held]));
+
+      await separate();
+      const confirm = within(screen.getByRole("dialog", { name: "Make ann@example.com a separate person?" }));
+      expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+      expect(onDecide).not.toHaveBeenCalled();
+
+      await userEvent.click(confirm.getByRole("button", { name: "Make a separate person" }));
+      expect(onDecide).toHaveBeenCalledWith([held], { kind: "separate" });
     });
 
     it.each([

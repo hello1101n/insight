@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
+import type { MoveDecision } from "@/components/portal/identities/move-confirm";
 import { SeparateLabel } from "@/components/portal/identities/panel-parts";
 import {
   Button,
@@ -11,7 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
-import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import type { DecidedAccount } from "@/lib/identities/decision";
 import type { MatchRow } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
@@ -43,7 +44,7 @@ export function RowMenu({
 }: {
   row: MatchRow;
   running: boolean;
-  onDecide: (decision: Decision) => void;
+  onDecide: (decision: MoveDecision) => void;
   onOpen: () => void;
 }) {
   const { t } = useTranslation();

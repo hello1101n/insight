@@ -280,6 +280,20 @@ describe("the review table", () => {
     expect(workbench.exclude).toHaveBeenCalledTimes(2);
   });
 
+  it("asks before Not a person in a row's menu takes the account from its person", async () => {
+    render(<Workbench />);
+
+    await userEvent.click(rowOf("cy@example.com").getByRole("button", { name: "More actions for cy@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Mark cy@example.com as not a person?" }));
+    expect(confirm.getByText("This account belongs to Dan Ito now.")).toBeInTheDocument();
+    expect(workbench.exclude).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
+    expect(workbench.exclude).toHaveBeenCalledOnce();
+    expect(workbench.exclude).toHaveBeenCalledWith(expect.objectContaining({ account: expect.objectContaining({ id: "cy" }) }));
+  });
+
   it.each([
     ["two suggested people", "bo@example.com", true],
     ["one suggested person", "ann@example.com", false],

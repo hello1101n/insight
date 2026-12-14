@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { MoveConfirm } from "@/components/portal/identities/move-confirm";
+import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import { rowActionProps } from "@/components/portal/identities/row-action";
 import { RowMenu } from "@/components/portal/identities/row-menu";
 import { RowPersonPicker } from "@/components/portal/identities/row-person-picker";
@@ -23,7 +23,7 @@ import {
   TableRow,
 } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
-import type { MatchRow, RowAction } from "@/lib/identities/match-rows";
+import { type MatchRow, type Move, moveOf, type RowAction } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
@@ -52,7 +52,7 @@ const ACTION_LABEL = {
   not_a_person: { text: "identities.table.not_a_person", name: "identities.table.not_a_person_row" },
 } as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
 
-type MoveAction = Extract<RowAction, { kind: "move" }>;
+type Moving = Move & { row: MatchRow; decision: MoveDecision };
 
 interface Ticks {
   isChecked: (row: MatchRow) => boolean;
@@ -184,16 +184,26 @@ function MatchCells({
 }: RowHandlers & { row: MatchRow }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
-  const [moving, setMoving] = useState<{ row: MatchRow; move: MoveAction } | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
   const { key, label, action } = row;
 
+  const ask = (decision: MoveDecision) => {
+    const move = moveOf(row.accounts, decision, row.suggested.map(({ person }) => person));
+    if (move) setMoving({ ...move, row, decision });
+    else onDecide(row, decision);
+  };
   const press = (pressed: RowAction) => {
     switch (pressed.kind) {
       case "choose_first":
         setPicking(true);
         return;
       case "move":
-        setMoving({ row, move: pressed });
+        setMoving({
+          row,
+          decision: { kind: "assign", person: pressed.to },
+          from: pressed.from,
+          count: pressed.count,
+        });
         return;
       case "confirm":
       case "assign":
@@ -248,13 +258,13 @@ function MatchCells({
         {moving ? (
           <MoveConfirm
             label={moving.row.label}
-            from={moving.move.from}
-            to={moving.move.to}
-            count={moving.move.count}
+            decision={moving.decision}
+            from={moving.from}
+            count={moving.count}
             running={running}
             onConfirm={() => {
               setMoving(null);
-              onDecide(moving.row, { kind: "assign", person: moving.move.to });
+              onDecide(moving.row, moving.decision);
             }}
             onClose={() => setMoving(null)}
           />
@@ -264,7 +274,7 @@ function MatchCells({
         <RowMenu
           row={row}
           running={running}
-          onDecide={(decision) => onDecide(row, decision)}
+          onDecide={ask}
           onOpen={() => onOpen(row)}
         />
       </TableCell>

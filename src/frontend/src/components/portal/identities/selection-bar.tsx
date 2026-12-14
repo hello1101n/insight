@@ -167,7 +167,10 @@ export function SelectionBar({
       {step.kind === "not_a_person"
         ? confirm({
             title: t("identities.selection.not_a_person_title", { count }),
-            description: t("identities.selection.not_a_person_description"),
+            description: withMove(
+              t("identities.selection.not_a_person_description"),
+              bulkMove(rows, { kind: "not_a_person" }),
+            ),
             confirmLabel: t("identities.selection.not_a_person_confirm"),
             destructive: true,
             accounts,

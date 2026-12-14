@@ -505,6 +505,10 @@
       "move_description_one": "This account belongs to {{name}} now.",
       "move_description_other": "{{count}} accounts belong to {{name}} now.",
       "move_confirm": "Assign",
+      "not_a_person_title": "Mark {{label}} as not a person?",
+      "not_a_person_confirm": "Mark as not a person",
+      "separate_title": "Make {{label}} a separate person?",
+      "separate_confirm": "Make a separate person",
       "merge": "Merge with another person",
       "merge_title": "Merge {{name}} with another person",
       "account_actions": "Actions for {{label}}"

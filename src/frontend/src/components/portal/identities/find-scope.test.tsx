@@ -34,6 +34,7 @@ const store = vi.hoisted(() => ({
   asked: [] as Array<{ list: string; q: string; intent: string; scope: string }>,
   decide: vi.fn(),
   shownRows: Number.POSITIVE_INFINITY,
+  owned: 0,
 }));
 
 vi.mock("@tanstack/react-router", async () => {
@@ -64,7 +65,9 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
     store.asked.push({ list: "accounts", q, intent, scope: sources.join(",") });
     return intent === "browse" ? store.accounts : (store.accountLookups.get(q) ?? pending());
   },
-  usePersonAccounts: () => ({ data: undefined }),
+  usePersonAccounts: (personId: string | null) => ({
+    data: personId ? { person_id: personId, accounts: Array.from({ length: store.owned }) } : undefined,
+  }),
 }));
 vi.mock("@/components/portal/identities/account-panel", () => ({
   AccountPanel: ({ account, onDecide }: { account: AccountMatch; onDecide: DecideAccounts }) => (
@@ -199,6 +202,7 @@ beforeEach(() => {
   portalRouter.reset("/manage/identities/find");
   store.asked = [];
   store.shownRows = Number.POSITIVE_INFINITY;
+  store.owned = 0;
   store.roster = listing([{ items: [ANN, BOB] }]);
   store.personLookups = new Map();
   store.accounts = listing([{ items: [ANN_GH, BOT, CY] }]);
@@ -489,6 +493,29 @@ describe("FindScope", () => {
     await waitFor(() => expect(picker("dee@example.com")).toHaveFocus());
     expect(rowOf("dee@example.com").queryByRole("button", { name: "Assign dee@example.com" })).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["Not a person", "Mark ann@example.com as not a person?", "Mark as not a person", { kind: "not_a_person" }],
+    ["Make a separate person", "Make ann@example.com a separate person?", "Make a separate person", { kind: "separate" }],
+  ] as const)(
+    "asks before %s in a row's menu takes the account from its person, naming that person",
+    async (item, title, confirmLabel, decision) => {
+      store.owned = 2;
+      renderScope();
+
+      await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
+      const confirm = within(screen.getByRole("dialog", { name: title }));
+      expect(confirm.getByText("This account belongs to Bob Park now.")).toBeInTheDocument();
+      expect(store.decide).not.toHaveBeenCalled();
+
+      await userEvent.click(confirm.getByRole("button", { name: confirmLabel }));
+      expect(store.decide).toHaveBeenCalledWith(
+        [expect.objectContaining({ account_id: "ann-gh", bound_to: BOB.person_id })],
+        decision,
+      );
+    },
+  );
 
   it("leaves Not a person out of the menu of an account that is not a person", async () => {
     renderScope();

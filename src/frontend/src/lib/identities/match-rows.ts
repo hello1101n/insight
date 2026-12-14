@@ -17,8 +17,6 @@ export interface Move {
   count: number;
 }
 
-type Assignment = Extract<Decision, { kind: "assign" | "assign_each" }>;
-
 export type RowAction =
   | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
   | ({ kind: "move"; to: PersonSummary } & Move)
@@ -59,16 +57,30 @@ export function holdsEvery(person: PersonSummary, accounts: readonly AttentionIt
   );
 }
 
+function leaves(holder: string, account: DecidedAccount, decision: Decision): boolean {
+  switch (decision.kind) {
+    case "keep":
+      return false;
+    case "not_a_person":
+    case "separate":
+      return true;
+    case "assign":
+      return holder !== normalizePersonId(decision.person.person_id);
+    case "assign_each": {
+      const to = decision.people.get(accountKey(account));
+      return to !== undefined && holder !== normalizePersonId(to.person_id);
+    }
+  }
+}
+
 export function moveOf(
   accounts: readonly DecidedAccount[],
-  decision: Assignment,
+  decision: Decision,
   people: readonly PersonSummary[],
 ): Move | null {
   const holderOfEachMoved = accounts.flatMap((account) => {
-    const to = decision.kind === "assign" ? decision.person : decision.people.get(accountKey(account));
-    if (!account.bound_to || !to) return [];
-    const holder = normalizePersonId(account.bound_to);
-    return holder === normalizePersonId(to.person_id) ? [] : [holder];
+    const holder = account.bound_to ? normalizePersonId(account.bound_to) : null;
+    return holder && leaves(holder, account, decision) ? [holder] : [];
   });
   if (holderOfEachMoved.length === 0) return null;
 
@@ -165,7 +177,7 @@ export function matchRow(
   };
 }
 
-export function bulkMove(rows: readonly MatchRow[], decision: Assignment): Move | null {
+export function bulkMove(rows: readonly MatchRow[], decision: Decision): Move | null {
   const accounts = rows.flatMap((row) => row.accounts);
   const people = rows.flatMap((row) => row.suggested.map(({ person }) => person));
   return moveOf(accounts, decision, people);

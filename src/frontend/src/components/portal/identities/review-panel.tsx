@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
-import { MoveConfirm } from "@/components/portal/identities/move-confirm";
+import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
 import {
   DecisionReport,
@@ -22,7 +22,7 @@ import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
-type Moving = Move & { to: PersonSummary; accounts: readonly AttentionItem[] };
+type Moving = Move & { decision: MoveDecision; accounts: readonly AttentionItem[] };
 
 export function ReviewPanel({
   row,
@@ -51,10 +51,10 @@ export function ReviewPanel({
     const report = await onDecide(accounts, decision);
     if (report) setReport(report);
   };
-  const assign = (person: PersonSummary) => {
-    const move = moveOf(checked, { kind: "assign", person }, row.people.map((each) => each.person));
-    if (move) setMoving({ ...move, to: person, accounts: checked });
-    else void decide({ kind: "assign", person });
+  const ask = (decision: MoveDecision) => {
+    const move = moveOf(checked, decision, row.people.map((each) => each.person));
+    if (move) setMoving({ ...move, decision, accounts: checked });
+    else void decide(decision);
   };
   const toggle = (key: string) =>
     setUnchecked((current) => {
@@ -94,7 +94,7 @@ export function ReviewPanel({
                 action={actionFor(person)}
                 primary={people.length === 1}
                 disabled={!idle}
-                onDecide={() => assign(person)}
+                onDecide={() => ask({ kind: "assign", person })}
               />
             ))}
           </ItemGroup>
@@ -120,7 +120,7 @@ export function ReviewPanel({
           variant="outline"
           size="sm"
           disabled={!idle}
-          {...singlePress(() => void decide({ kind: "not_a_person" }))}
+          {...singlePress(() => ask({ kind: "not_a_person" }))}
         >
           {t("identities.review.not_a_person", { count: checked.length })}
         </Button>
@@ -138,7 +138,7 @@ export function ReviewPanel({
         <SeparateMenu
           account={checked.length === 1 ? checked[0] : undefined}
           disabled={!idle}
-          onSeparate={() => void decide({ kind: "separate" })}
+          onSeparate={() => ask({ kind: "separate" })}
         />
       </div>
 
@@ -160,13 +160,13 @@ export function ReviewPanel({
       {moving ? (
         <MoveConfirm
           label={row.label}
+          decision={moving.decision}
           from={moving.from}
-          to={moving.to}
           count={moving.count}
           running={running}
           onConfirm={() => {
             setMoving(null);
-            void decide({ kind: "assign", person: moving.to }, moving.accounts);
+            void decide(moving.decision, moving.accounts);
           }}
           onClose={() => setMoving(null)}
         />

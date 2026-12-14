@@ -200,6 +200,24 @@ describe("SelectionBar", () => {
     expect(onDecide).toHaveBeenCalledWith(ITEMS, { kind: "not_a_person" });
   });
 
+  it("names the people who lose accounts when the selected accounts are marked as not a person", async () => {
+    const held = [...DANS_ANN, EVES_BOT];
+    const onDecide = vi.fn().mockResolvedValue(CLEAN);
+    renderBar({ rows: rows(new Map(), held), onDecide });
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Mark 3 accounts as not a person?" }));
+    expect(
+      confirm.getByText(
+        "These accounts stay out of the metrics of every person. 3 accounts belong to Dan Ito and Eve Park now.",
+      ),
+    ).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Mark as not a person" }));
+
+    expect(onDecide).toHaveBeenCalledWith(held, { kind: "not_a_person" });
+  });
+
   it("keeps the dialog open with the reason when the decision stops", async () => {
     const onDecide = vi.fn().mockResolvedValue({
       outcome: { applied: 0, already_decided: 0, items: [] },

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
 import { AccountHistory } from "@/components/portal/identities/account-history";
-import { MoveConfirm } from "@/components/portal/identities/move-confirm";
+import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import {
   DecisionReport,
   SectionLabel,
@@ -15,12 +15,14 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
-import { samePerson } from "@/lib/identities/match-rows";
+import { type Move, moveOf } from "@/lib/identities/match-rows";
 import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
+
+type Moving = Move & { decision: MoveDecision };
 
 interface Suggestion {
   person: PersonSummary;
@@ -58,7 +60,7 @@ export function AccountPanel({
   const { t } = useTranslation();
   const [picked, setPicked] = useState<PersonSummary[]>([]);
   const [report, setReport] = useState<SequenceReport | null>(null);
-  const [moving, setMoving] = useState<PersonSummary | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
 
   const holder = account.person ?? null;
   const decided = decidedAccount(account);
@@ -69,9 +71,10 @@ export function AccountPanel({
     const report = await onDecide([decided], decision);
     if (report) setReport(report);
   };
-  const assign = (person: PersonSummary) => {
-    if (holder && !samePerson(holder, person)) setMoving(person);
-    else void decide({ kind: "assign", person });
+  const ask = (decision: MoveDecision) => {
+    const move = moveOf([decided], decision, known);
+    if (move) setMoving({ ...move, decision });
+    else void decide(decision);
   };
 
   return (
@@ -110,7 +113,7 @@ export function AccountPanel({
                 action={t("identities.review.assign", { count: 1 })}
                 primary={suggested.length === 1}
                 disabled={running}
-                onDecide={() => assign(person)}
+                onDecide={() => ask({ kind: "assign", person })}
               />
             ))}
           </ItemGroup>
@@ -137,7 +140,7 @@ export function AccountPanel({
             variant="outline"
             size="sm"
             disabled={running}
-            {...singlePress(() => void decide({ kind: "not_a_person" }))}
+            {...singlePress(() => ask({ kind: "not_a_person" }))}
           >
             {t("identities.review.not_a_person", { count: 1 })}
           </Button>
@@ -145,7 +148,7 @@ export function AccountPanel({
         <SeparateMenu
           account={decided}
           disabled={running}
-          onSeparate={() => void decide({ kind: "separate" })}
+          onSeparate={() => ask({ kind: "separate" })}
         />
       </div>
 
@@ -157,13 +160,13 @@ export function AccountPanel({
       {holder && moving ? (
         <MoveConfirm
           label={accountLabel(account)}
-          from={[holder]}
-          to={moving}
-          count={1}
+          decision={moving.decision}
+          from={moving.from}
+          count={moving.count}
           running={running}
           onConfirm={() => {
             setMoving(null);
-            void decide({ kind: "assign", person: moving });
+            void decide(moving.decision);
           }}
           onClose={() => setMoving(null)}
         />
