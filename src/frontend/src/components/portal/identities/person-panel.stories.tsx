@@ -57,7 +57,6 @@ const meta: Meta<typeof PersonPanel> = {
       email: "ann@example.com",
     },
     running: false,
-    showTitle: true,
     onDecide: async () => ({
       outcome: { applied: 1, already_decided: 0, items: [] },
       failure: null,

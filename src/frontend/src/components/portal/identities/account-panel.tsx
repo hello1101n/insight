@@ -12,8 +12,9 @@ import { PersonSuggestion } from "@/components/portal/identities/person-suggesti
 import { PersonLine } from "@/components/portal/person-cell";
 import { PersonPicker } from "@/components/portal/person-picker";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
-import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
+import type { Decision } from "@/lib/identities/decision";
+import { decidedAccount } from "@/lib/identities/find-rows";
+import { sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -46,12 +47,10 @@ function suggestions(
 export function AccountPanel({
   account,
   running,
-  showTitle,
   onDecide,
 }: {
   account: AccountMatch;
   running: boolean;
-  showTitle: boolean;
   onDecide: DecideAccounts;
 }) {
   const { t } = useTranslation();
@@ -59,7 +58,7 @@ export function AccountPanel({
   const [report, setReport] = useState<SequenceReport | null>(null);
 
   const holder = account.person ?? null;
-  const decided: DecidedAccount = { ...account, bound_to: holder?.person_id ?? null };
+  const decided = decidedAccount(account);
   const suggested = suggestions(account, picked);
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
 
@@ -70,16 +69,9 @@ export function AccountPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        {showTitle ? (
-          <h2 className="truncate text-base font-semibold select-text">
-            {accountLabel(account)}
-          </h2>
-        ) : null}
-        <p className="truncate font-mono text-xs text-muted-foreground select-text">
-          {sourceLabel(account)}
-        </p>
-      </header>
+      <p className="truncate font-mono text-xs text-muted-foreground select-text">
+        {sourceLabel(account)}
+      </p>
 
       <DecisionReport report={report} />
 

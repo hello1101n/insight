@@ -5,6 +5,7 @@ import type { AccountMatch, PersonAccountEntry, PersonSummary } from "@/api/iden
 import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
+import { MoveConfirm } from "@/components/portal/identities/move-confirm";
 import {
   DecisionReport,
   PersonPickDialog,
@@ -13,7 +14,6 @@ import {
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
 import { PersonMarks } from "@/components/portal/person-cell";
 import { PersonId } from "@/components/portal/person-id";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
@@ -36,13 +36,11 @@ type Step =
 export function PersonPanel({
   person,
   running,
-  showTitle,
   onDecide,
   onMerged,
 }: {
   person: PersonSummary;
   running: boolean;
-  showTitle: boolean;
   onDecide: DecideAccounts;
   onMerged: (kept: PersonSummary) => void;
 }) {
@@ -72,21 +70,13 @@ export function PersonPanel({
     }
     void decide([chosen], { kind: "assign", person });
   };
-  const nameOf = (other: PersonSummary) => personName(other) ?? t("identities.person.unnamed");
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          {showTitle ? (
-            <h2 className="truncate text-base font-semibold select-text">{name}</h2>
-          ) : null}
-          <PersonMarks person={person} />
-        </div>
-        <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
-          <PersonId id={person.person_id} />
-          <AdminRoleControl key={person.person_id} personId={person.person_id} />
-        </div>
+      <header className="flex flex-wrap items-center gap-1 text-muted-foreground">
+        <PersonMarks person={person} />
+        <PersonId id={person.person_id} />
+        <AdminRoleControl key={person.person_id} personId={person.person_id} />
       </header>
 
       <DecisionReport report={report} />
@@ -146,17 +136,13 @@ export function PersonPanel({
         />
       ) : null}
       {step.kind === "move" ? (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => !open && close()}
-          title={t("identities.person.move_title", {
-            label: accountLabel(step.account),
-            name: nameOf(step.to),
-          })}
-          description={t("identities.person.move_description", { name: nameOf(step.from) })}
-          confirmLabel={t("identities.person.move_confirm")}
-          isPending={running}
+        <MoveConfirm
+          label={accountLabel(step.account)}
+          from={step.from}
+          to={step.to}
+          running={running}
           onConfirm={() => void decide([step.account], { kind: "assign", person: step.to })}
+          onClose={close}
         />
       ) : null}
       {step.kind === "merge_pick" ? (

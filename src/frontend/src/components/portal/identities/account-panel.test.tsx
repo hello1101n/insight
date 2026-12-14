@@ -74,7 +74,7 @@ const CLEAN: SequenceReport = {
 
 function renderPanel(subject: AccountMatch) {
   const onDecide = vi.fn().mockResolvedValue(CLEAN);
-  render(<AccountPanel account={subject} running={false} showTitle onDecide={onDecide} />);
+  render(<AccountPanel account={subject} running={false} onDecide={onDecide} />);
   return onDecide;
 }
 
@@ -91,10 +91,9 @@ beforeEach(() => {
 });
 
 describe("AccountPanel", () => {
-  it("names the account by its email, source and id", () => {
+  it("names the source and the id of the account", () => {
     renderPanel(account());
 
-    expect(screen.getByRole("heading", { name: "ann@example.com" })).toBeInTheDocument();
     expect(screen.getByText("github · dev-1")).toBeInTheDocument();
   });
 
@@ -189,7 +188,7 @@ describe("AccountPanel", () => {
       outcome: { applied: 0, already_decided: 0, items: [] },
       failure: "The account is locked.",
     });
-    render(<AccountPanel account={account()} running={false} showTitle onDecide={onDecide} />);
+    render(<AccountPanel account={account()} running={false} onDecide={onDecide} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
 
@@ -201,7 +200,6 @@ describe("AccountPanel", () => {
       <AccountPanel
         account={account({ address_holder: CAROL })}
         running
-        showTitle
         onDecide={vi.fn()}
       />,
     );

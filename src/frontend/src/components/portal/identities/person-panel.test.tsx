@@ -114,7 +114,6 @@ function renderPanel(over: Partial<Parameters<typeof PersonPanel>[0]> = {}) {
   const props = {
     person: ANN,
     running: false,
-    showTitle: true,
     onDecide: vi.fn().mockResolvedValue(CLEAN),
     onMerged: vi.fn(),
     ...over,
@@ -140,10 +139,9 @@ beforeEach(() => {
 });
 
 describe("PersonPanel", () => {
-  it("names the person with their marks, their id and the admin role control", () => {
+  it("shows the marks, the id and the admin role control of the person", () => {
     renderPanel();
 
-    expect(screen.getByRole("heading", { name: "Ann Lee" })).toBeInTheDocument();
     expect(screen.getByText("terminated")).toBeInTheDocument();
     expect(screen.getByText(`admin control ${ANN.person_id}`)).toBeInTheDocument();
     expect(screen.getAllByText(ANN.person_id)).toHaveLength(1);

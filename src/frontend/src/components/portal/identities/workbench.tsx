@@ -124,7 +124,9 @@ export function Workbench({ scope }: { scope?: string }) {
           searchRef={searchField}
         />
       ) : null}
-      {active === "find" ? <FindScope query={query} sources={sources} /> : null}
+      {active === "find" ? (
+        <FindScope query={query} sources={sources} searchRef={searchField} />
+      ) : null}
     </div>
   );
 }
