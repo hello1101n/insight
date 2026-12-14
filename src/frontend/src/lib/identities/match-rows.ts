@@ -158,6 +158,13 @@ function rowDetail(row: ReviewRow, holders: number, t: TFunction): string {
   return `${reason} · ${accounts}`;
 }
 
+function heldBy(row: ReviewRow, shown: PersonSummary | null, t: TFunction): string | null {
+  const holders = row.people.flatMap(({ person, holds }) => (holds ? [person] : []));
+  if (holders.length === 0 || (shown && holders.every((holder) => samePerson(holder, shown)))) return null;
+  const name = personNames(holders, t, row.people.map(({ person }) => person));
+  return t("identities.table.held_by", { name });
+}
+
 function placeholder(
   suggested: readonly SuggestedMatch[],
   t: TFunction,
@@ -210,7 +217,7 @@ export function matchRow(
     key: row.key,
     label: row.label,
     subject: row.label,
-    detail: rowDetail(row, holders.size, t),
+    detail: [heldBy(row, named, t), rowDetail(row, holders.size, t)].filter(Boolean).join(" · "),
     mark: row.accounts.some(isInactive) ? t("identities.review.inactive") : null,
     accounts: row.accounts,
     suggested,

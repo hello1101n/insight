@@ -62,7 +62,22 @@ describe("matchRow", () => {
     [
       "the people who have the email, not the person who has the accounts",
       [item({ kind: "contested", bound_to: CY.person_id, candidates: [ANN, BOB] })],
-      "2 people have this email · github",
+      "held by an unnamed person · 2 people have this email · github",
+    ],
+    [
+      "the person who holds the accounts when the picker leaves them out",
+      [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [ANN, BOB] })],
+      "held by Ann Lee · another person has this email · github",
+    ],
+    [
+      "the job title of a holder who shares a name with another suggested person",
+      [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [{ ...ANN, job_title: "Designer" }, ANN_TWIN] })],
+      "held by Ann Lee (Designer) · another person has this email · github",
+    ],
+    [
+      "no holder when the picker already shows the holder",
+      [item({ kind: "provisioned_at_login", bound_to: ANN.person_id, candidates: [ANN] })],
+      "created at first sign-in · github",
     ],
     ["a first sign-in", [item({ kind: "provisioned_at_login" })], "created at first sign-in · github"],
     ["a roster record", [item({ kind: "minted_from_roster", email: null })], "roster record with no email · github"],
@@ -107,6 +122,13 @@ describe("matchRow", () => {
     [
       "leaves the person empty when two people are suggested",
       [item({ kind: "contested", candidates: [ANN, BOB] })],
+      undefined,
+      null,
+      "choose_first",
+    ],
+    [
+      "leaves the person empty when it names the holder beside another suggested person",
+      [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [ANN, BOB] })],
       undefined,
       null,
       "choose_first",
