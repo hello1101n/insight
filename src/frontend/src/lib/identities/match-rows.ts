@@ -12,9 +12,14 @@ export interface SuggestedMatch {
   hasEmail: boolean;
 }
 
+export interface Move {
+  from: readonly PersonSummary[];
+  count: number;
+}
+
 export type RowAction =
   | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
-  | { kind: "move"; from: readonly PersonSummary[]; to: PersonSummary; count: number }
+  | ({ kind: "move"; to: PersonSummary } & Move)
   | { kind: "choose_first" };
 
 export interface RowOffers {
@@ -50,6 +55,24 @@ export function holdsEvery(person: PersonSummary, accounts: readonly AttentionIt
     accounts.length > 0 &&
     accounts.every((account) => account.bound_to && normalizePersonId(account.bound_to) === id)
   );
+}
+
+export function moveOf(
+  accounts: readonly DecidedAccount[],
+  decision: Extract<Decision, { kind: "assign" | "assign_each" }>,
+  people: readonly PersonSummary[],
+): Move | null {
+  const holderOfEachMoved = accounts.flatMap((account) => {
+    const to = decision.kind === "assign" ? decision.person : decision.people.get(accountKey(account));
+    if (!account.bound_to || !to) return [];
+    const holder = normalizePersonId(account.bound_to);
+    return holder === normalizePersonId(to.person_id) ? [] : [holder];
+  });
+  if (holderOfEachMoved.length === 0) return null;
+
+  const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
+  const from = [...new Set(holderOfEachMoved)].map((id) => known.get(id) ?? { person_id: id });
+  return { from, count: holderOfEachMoved.length };
 }
 
 function hasEmail(row: ReviewRow): boolean {
@@ -101,20 +124,9 @@ function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
   }
   if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep" } };
 
-  const to = normalizePersonId(filled.person_id);
-  const holderOfEachMoved = row.accounts.flatMap(({ bound_to }) => {
-    const holder = bound_to ? normalizePersonId(bound_to) : to;
-    return holder === to ? [] : [holder];
-  });
-  if (holderOfEachMoved.length === 0) {
-    return { kind: "assign", decision: { kind: "assign", person: filled } };
-  }
-
-  const losing = new Set(holderOfEachMoved);
-  const from = row.people.flatMap(({ person }) =>
-    losing.has(normalizePersonId(person.person_id)) ? [person] : [],
-  );
-  return { kind: "move", from, to: filled, count: holderOfEachMoved.length };
+  const decision = { kind: "assign", person: filled } as const;
+  const move = moveOf(row.accounts, decision, row.people.map(({ person }) => person));
+  return move ? { kind: "move", ...move, to: filled } : { kind: "assign", decision };
 }
 
 export function matchRow(

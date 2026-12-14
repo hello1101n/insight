@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PersonSummary } from "@/api/identity-client";
+import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
+import { MoveConfirm } from "@/components/portal/identities/move-confirm";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
 import {
   DecisionReport,
@@ -14,12 +15,14 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
-import { holdsEvery } from "@/lib/identities/match-rows";
+import { holdsEvery, type Move, moveOf } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
+
+type Moving = Move & { to: PersonSummary; accounts: readonly AttentionItem[] };
 
 export function ReviewPanel({
   row,
@@ -35,6 +38,7 @@ export function ReviewPanel({
   const [picked, setPicked] = useState<PersonSummary[]>([]);
   const [report, setReport] = useState<SequenceReport | null>(null);
   const [merging, setMerging] = useState(false);
+  const [moving, setMoving] = useState<Moving | null>(null);
 
   const checked = row.accounts.filter((account) => !unchecked.has(accountKey(account)));
   const people: SuggestedPerson[] = [
@@ -43,9 +47,14 @@ export function ReviewPanel({
   ];
   const idle = !running && checked.length > 0;
 
-  const decide = async (decision: Decision) => {
-    const report = await onDecide(checked, decision);
+  const decide = async (decision: Decision, accounts: readonly AttentionItem[] = checked) => {
+    const report = await onDecide(accounts, decision);
     if (report) setReport(report);
+  };
+  const assign = (person: PersonSummary) => {
+    const move = moveOf(checked, { kind: "assign", person }, row.people.map((each) => each.person));
+    if (move) setMoving({ ...move, to: person, accounts: checked });
+    else void decide({ kind: "assign", person });
   };
   const toggle = (key: string) =>
     setUnchecked((current) => {
@@ -85,7 +94,7 @@ export function ReviewPanel({
                 action={actionFor(person)}
                 primary={people.length === 1}
                 disabled={!idle}
-                onDecide={() => void decide({ kind: "assign", person })}
+                onDecide={() => assign(person)}
               />
             ))}
           </ItemGroup>
@@ -145,6 +154,21 @@ export function ReviewPanel({
         <MergeDialog
           people={people.map(({ person }) => person)}
           onClose={() => setMerging(false)}
+        />
+      ) : null}
+
+      {moving ? (
+        <MoveConfirm
+          label={row.label}
+          from={moving.from}
+          to={moving.to}
+          count={moving.count}
+          running={running}
+          onConfirm={() => {
+            setMoving(null);
+            void decide({ kind: "assign", person: moving.to }, moving.accounts);
+          }}
+          onClose={() => setMoving(null)}
         />
       ) : null}
     </div>

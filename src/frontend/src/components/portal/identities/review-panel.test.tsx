@@ -163,6 +163,41 @@ describe("ReviewPanel", () => {
     expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "assign", person: DAN });
   });
 
+  it.each<[string, () => Promise<void>, PersonSummary, string]>([
+    [
+      "a suggested person",
+      () => userEvent.click(within(suggestions()[1]!).getByRole("button", { name: "Assign 2 accounts" })),
+      CAROL,
+      "This account belongs to Bob Park now.",
+    ],
+    [
+      "a person found under Someone else",
+      async () => {
+        await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+        await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign 2 accounts" }));
+      },
+      DAN,
+      "2 accounts belong to Bob Park and Carol Chen now.",
+    ],
+  ])("asks before %s takes accounts from their people, naming each of them", async (_case, assign, to, description) => {
+    const held = [
+      item({ account_id: "dev-1", bound_to: BOB.person_id }),
+      item({ account_id: "ann-k", source: "gitlab", bound_to: CAROL.person_id }),
+    ];
+    const onDecide = renderPanel(rowOf(held));
+
+    await assign();
+    const confirm = within(
+      screen.getByRole("dialog", { name: `Assign ann@example.com to ${to.display_name}?` }),
+    );
+    expect(confirm.getByText(description)).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
+    expect(onDecide).toHaveBeenCalledWith(held, { kind: "assign", person: to });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("marks the ticked accounts as not a person without a dialog", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
 
