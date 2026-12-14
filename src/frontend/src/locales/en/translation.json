@@ -774,6 +774,7 @@
     "account": {
       "holder": "Assigned to",
       "assign_to": "Assign to",
+      "assign_pick": "Assign {{name}}",
       "by_admin": "assigned by an admin",
       "automatic": "assigned by Insight",
       "excluded": "This account is marked as not a person.",

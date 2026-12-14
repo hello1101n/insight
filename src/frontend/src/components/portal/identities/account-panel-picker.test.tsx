@@ -50,11 +50,21 @@ describe("the account drawer's person search", () => {
     expect(await screen.findByText("Type a name or email")).toBeInTheDocument();
   });
 
-  it("hides the holder and the suggested people, and a pick only adds a suggestion", async () => {
+  it.each([
+    ["Someone else", ACCOUNT],
+    ["Assign to", { ...ACCOUNT, person: null }],
+  ])("names the picker %s, as its heading says", (label, subject) => {
+    render(<AccountPanel account={subject} running={false} onDecide={vi.fn()} />);
+
+    expect(screen.getByRole("combobox", { name: label })).toBeInTheDocument();
+  });
+
+  it("hides the holder and the suggested people, and keeps a pick in the picker until Escape undoes it", async () => {
     const onDecide = vi.fn();
     render(<AccountPanel account={ACCOUNT} running={false} onDecide={onDecide} />);
+    const picker = screen.getByRole("combobox", { name: "Someone else" });
 
-    await userEvent.click(screen.getByRole("combobox", { name: "Someone else" }));
+    await userEvent.click(picker);
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "a");
 
     const options = await screen.findAllByRole("option");
@@ -62,8 +72,13 @@ describe("the account drawer's person search", () => {
 
     await userEvent.click(options[0]!);
 
-    const suggested = within(screen.getByRole("list", { name: "Suggested people" }));
-    expect(suggested.getByText("Dan Ito")).toBeInTheDocument();
+    expect(picker).toHaveTextContent("Dan Ito");
+    expect(picker).toHaveAccessibleDescription("Not saved. Press Escape to undo the change.");
+    expect(within(screen.getByRole("list", { name: "Suggested people" })).queryByText("Dan Ito")).not.toBeInTheDocument();
+    picker.focus();
+    await userEvent.keyboard("{Escape}");
+
+    expect(picker).toHaveTextContent("Choose a person");
     expect(onDecide).not.toHaveBeenCalled();
   });
 });

@@ -117,6 +117,7 @@ export function ReviewPanel({
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.review.someone_else")}</SectionLabel>
         <SomeoneElsePicker
+          label={t("identities.review.someone_else")}
           exclude={people.map(({ person }) => person)}
           onPick={(person) =>
             setPicked((current) => [

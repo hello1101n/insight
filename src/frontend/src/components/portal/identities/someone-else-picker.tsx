@@ -5,11 +5,17 @@ import type { PersonSummary } from "@/api/identity-client";
 import { PersonCombobox } from "@/components/portal/identities/person-combobox";
 
 export function SomeoneElsePicker({
+  label,
   exclude,
+  value = null,
   onPick,
+  onRevert,
 }: {
+  label: string;
   exclude: readonly PersonSummary[];
+  value?: PersonSummary | null;
   onPick: (person: PersonSummary) => void;
+  onRevert?: () => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -17,13 +23,14 @@ export function SomeoneElsePicker({
   return (
     <PersonCombobox
       suggested={[]}
-      value={null}
+      value={value}
       exclude={exclude}
-      label={t("identities.review.someone_else")}
+      label={label}
       placeholder={t("identities.table.choose_person")}
       open={open}
       onOpenChange={setOpen}
       onPick={onPick}
+      onRevert={onRevert}
     />
   );
 }

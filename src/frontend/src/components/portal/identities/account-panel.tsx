@@ -16,6 +16,7 @@ import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
 import { askFirst, holdersChanged, type Move } from "@/lib/identities/match-rows";
+import { personDisplayName } from "@/lib/identities/person-display";
 import { accountLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
@@ -30,24 +31,13 @@ interface Suggestion {
   hasEmail: boolean;
 }
 
-function suggestions(
-  account: AccountMatch,
-  picked: readonly PersonSummary[],
-): Suggestion[] {
+function suggestions(account: AccountMatch): Suggestion[] {
   const holder = account.person ? normalizePersonId(account.person.person_id) : null;
   const byEmail = account.address_holder;
-  const all = [
-    ...picked.map((person) => ({ person, hasEmail: false })),
-    ...(byEmail ? [{ person: byEmail, hasEmail: true }] : []),
-  ];
-  const seen = new Set<string>();
-  return all.filter(({ person }) => {
-    const id = normalizePersonId(person.person_id);
-    if (id === holder || seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
+  if (!byEmail || normalizePersonId(byEmail.person_id) === holder) return [];
+  return [{ person: byEmail, hasEmail: true }];
 }
+
 
 export function AccountPanel({
   account,
@@ -59,13 +49,13 @@ export function AccountPanel({
   onDecide: DecideAccounts;
 }) {
   const { t } = useTranslation();
-  const [picked, setPicked] = useState<PersonSummary[]>([]);
+  const [staged, setStaged] = useState<PersonSummary | null>(null);
   const [report, setReport] = useState<SequenceReport | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
 
   const holder = account.person ?? null;
   const decided = decidedAccount(account);
-  const suggested = suggestions(account, picked);
+  const suggested = suggestions(account);
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
   const separateOffered = useSeparateOffered(decided);
   if (moving && holdersChanged(moving.accounts, [decided])) setMoving(null);
@@ -73,7 +63,9 @@ export function AccountPanel({
   const decide = async (decision: Decision, accounts: readonly DecidedAccount[] = [decided]) => {
     const report = await onDecide(accounts, decision);
     if (report) setReport(report);
+    if (report?.failure === null) setStaged(null);
   };
+  const pickLabel = t(holder ? "identities.review.someone_else" : "identities.account.assign_to");
   const ask = (decision: MoveDecision) => {
     const move = askFirst([decided], decision, known);
     if (move) setMoving({ ...move, decision, accounts: [decided] });
@@ -120,16 +112,26 @@ export function AccountPanel({
       ) : null}
 
       <section className="flex flex-col gap-2">
-        <SectionLabel>{t(holder ? "identities.review.someone_else" : "identities.account.assign_to")}</SectionLabel>
-        <SomeoneElsePicker
-          exclude={known}
-          onPick={(person) =>
-            setPicked((current) => [
-              person,
-              ...current.filter((other) => other.person_id !== person.person_id),
-            ])
-          }
-        />
+        <SectionLabel>{pickLabel}</SectionLabel>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SomeoneElsePicker
+              label={pickLabel}
+              exclude={known}
+              value={staged}
+              onPick={setStaged}
+              onRevert={staged ? () => setStaged(null) : undefined}
+            />
+          </div>
+          <Button
+            type="button"
+            disabled={running || !staged}
+            aria-label={staged ? t("identities.account.assign_pick", { name: personDisplayName(staged) }) : undefined}
+            {...singlePress(() => staged && ask({ kind: "assign", person: staged }))}
+          >
+            {t("identities.table.assign")}
+          </Button>
+        </div>
       </section>
 
       {account.excluded && !separateOffered ? null : (

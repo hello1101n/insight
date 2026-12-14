@@ -27,18 +27,30 @@ vi.mock("@/queries/identity-resolution", () => ({
 vi.mock("@/components/portal/identities/someone-else-picker", () => ({
   SomeoneElsePicker: ({
     exclude,
+    value,
     onPick,
+    onRevert,
   }: {
     exclude: readonly PersonSummary[];
+    value?: PersonSummary | null;
     onPick: (person: PersonSummary) => void;
+    onRevert?: () => void;
   }) => (
-    <button
-      type="button"
-      data-exclude={exclude.map((person) => person.person_id).join(",")}
-      onClick={() => onPick(DAN)}
-    >
-      Pick Dan Ito
-    </button>
+    <>
+      <button
+        type="button"
+        data-exclude={exclude.map((person) => person.person_id).join(",")}
+        onClick={() => onPick(DAN)}
+      >
+        Pick Dan Ito
+      </button>
+      <p>staged: {value?.display_name ?? "nobody"}</p>
+      {onRevert ? (
+        <button type="button" onClick={onRevert}>
+          Undo the pick
+        </button>
+      ) : null}
+    </>
   ),
 }));
 
@@ -140,21 +152,31 @@ describe("AccountPanel", () => {
     expect(screen.queryByText(label === "Assign to" ? "Someone else" : "Assign to")).not.toBeInTheDocument();
   });
 
-  it("adds a person found under Someone else as a suggestion, and keeps known people out of the search", async () => {
+  it("keeps a person picked under Someone else in the picker, and assigns them only on its Assign", async () => {
     const subject = account({ person: BOB, address_holder: CAROL });
     const onDecide = renderPanel(subject);
     const picker = screen.getByRole("button", { name: "Pick Dan Ito" });
     expect(picker.dataset.exclude).toBe([BOB.person_id, CAROL.person_id].join(","));
+    expect(within(screen.getByText("Someone else").parentElement!).getByRole("button", { name: "Assign" })).toBeDisabled();
 
     await userEvent.click(picker);
 
-    expect(suggestions().map((card) => card.textContent)).toEqual([
-      "DIDan ItoAssign",
-      "CCCarol ChenHas this emailAssign",
-    ]);
-    await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign" }));
+    expect(screen.getByText("staged: Dan Ito")).toBeInTheDocument();
+    expect(suggestions().map((card) => card.textContent)).toEqual(["CCCarol ChenHas this emailAssign"]);
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Assign Dan Ito" }));
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Assign" }));
     expect(onDecide).toHaveBeenCalledWith(decided(subject), { kind: "assign", person: DAN });
+  });
+
+  it("drops the pick when the admin undoes it", async () => {
+    renderPanel(account());
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+    await userEvent.click(screen.getByRole("button", { name: "Undo the pick" }));
+
+    expect(screen.getByText("staged: nobody")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
   });
 
   it("asks before it takes the account from its person, naming that person", async () => {
@@ -272,7 +294,7 @@ describe("AccountPanel", () => {
     );
 
     for (const name of ["Assign", "Not a person"]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
+      expect(within(screen.getByText("Other decisions").parentElement!).queryByRole("button", { name }) ?? within(suggestions()[0]!).getByRole("button", { name })).toBeDisabled();
     }
   });
 });
