@@ -40,21 +40,73 @@ pub(crate) struct PersonalSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RecordColumnEntry", into = "RecordColumnEntry")]
 pub(crate) struct RecordColumn {
-    /// The key of the column in the records dialog: letters, digits or underscore.
     pub(crate) key: String,
+    pub(crate) source: RecordSource,
+    pub(crate) r#type: FieldType,
+    pub(crate) label: FieldLabel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecordSource {
+    Column(String),
+    Field(String),
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RecordColumnEntry {
+    /// The key of the column in the records dialog: letters, digits or underscore.
+    key: String,
     /// The table column to show, when the metric reads a table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) column: Option<String>,
+    column: Option<String>,
     /// The dataset field to show, when the metric reads a dataset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) field: Option<String>,
+    field: Option<String>,
     /// How the value is read: `string`, `int` or `float`.
-    pub(crate) r#type: FieldType,
+    r#type: FieldType,
     /// The title of the column in the records dialog.
     #[schemars(with = "String")]
-    pub(crate) label: FieldLabel,
+    label: FieldLabel,
+}
+
+impl TryFrom<RecordColumnEntry> for RecordColumn {
+    type Error = SettingsError;
+
+    fn try_from(entry: RecordColumnEntry) -> Result<Self, Self::Error> {
+        let source = match (entry.column, entry.field) {
+            (Some(column), None) => RecordSource::Column(column),
+            (None, Some(field)) => RecordSource::Field(field),
+            (None, None) => return Err(SettingsError::NoRecordSource(entry.key)),
+            (Some(_), Some(_)) => return Err(SettingsError::TwoRecordSources(entry.key)),
+        };
+
+        Ok(Self {
+            key: entry.key,
+            source,
+            r#type: entry.r#type,
+            label: entry.label,
+        })
+    }
+}
+
+impl From<RecordColumn> for RecordColumnEntry {
+    fn from(record: RecordColumn) -> Self {
+        let (column, field) = match record.source {
+            RecordSource::Column(column) => (Some(column), None),
+            RecordSource::Field(field) => (None, Some(field)),
+        };
+
+        Self {
+            key: record.key,
+            column,
+            field,
+            r#type: record.r#type,
+            label: record.label,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -136,13 +188,23 @@ pub(crate) enum SettingsError {
     )]
     RecordTime,
     #[error(
-        "`record_columns[{0}]` names no table `column`, or names a `field` too: \
-         this metric reads a table, so each record column names one `column`"
+        "record column `{0}` names no `column` and no `field`: give one `column` \
+         of the metric's table or one `field` of its dataset"
+    )]
+    NoRecordSource(String),
+    #[error(
+        "record column `{0}` names a `column` and a `field`: give only the `column` \
+         of the metric's table or only the `field` of its dataset"
+    )]
+    TwoRecordSources(String),
+    #[error(
+        "`record_columns[{0}]` names a dataset `field`, but this metric reads a table: \
+         name a `column` of that table"
     )]
     RecordColumnSource(usize),
     #[error(
-        "`record_columns[{0}]` names no dataset `field`, or names a `column` too: \
-         this metric reads a dataset, so each record column names one `field`"
+        "`record_columns[{0}]` names a table `column`, but this metric reads a dataset: \
+         name a `field` of that dataset"
     )]
     RecordFieldSource(usize),
     #[error("`{0}` is not a field of the dataset this metric reads")]
@@ -272,27 +334,23 @@ impl RecordColumn {
         over_a_dataset: bool,
         declaration: Option<&Declaration>,
     ) -> Result<(), SettingsError> {
-        match (
-            over_a_dataset,
-            self.column.as_deref(),
-            self.field.as_deref(),
-        ) {
-            (false, Some(column), None) => {
+        match (over_a_dataset, &self.source) {
+            (false, RecordSource::Column(column)) => {
                 if !is_identifier(column) {
-                    return Err(SettingsError::RecordName(column.to_owned()));
+                    return Err(SettingsError::RecordName(column.clone()));
                 }
 
                 Ok(())
             }
-            (true, None, Some(field)) => {
+            (true, RecordSource::Field(field)) => {
                 if declaration.is_some_and(|declaration| declaration.field(field).is_none()) {
-                    return Err(SettingsError::UnknownRecordField(field.to_owned()));
+                    return Err(SettingsError::UnknownRecordField(field.clone()));
                 }
 
                 Ok(())
             }
-            (false, ..) => Err(SettingsError::RecordColumnSource(at)),
-            (true, ..) => Err(SettingsError::RecordFieldSource(at)),
+            (false, RecordSource::Field(_)) => Err(SettingsError::RecordColumnSource(at)),
+            (true, RecordSource::Column(_)) => Err(SettingsError::RecordFieldSource(at)),
         }
     }
 

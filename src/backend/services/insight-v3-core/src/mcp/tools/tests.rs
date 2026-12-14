@@ -441,6 +441,14 @@ fn make_metric_personal_tells_a_client_how_to_name_the_record_columns() {
         json!("string"),
         "{schema}"
     );
+    for source in ["column", "field"] {
+        assert_eq!(
+            record["properties"][source]["type"],
+            json!(["string", "null"]),
+            "{schema}"
+        );
+    }
+    assert_eq!(record["additionalProperties"], json!(false), "{schema}");
 }
 
 #[test]

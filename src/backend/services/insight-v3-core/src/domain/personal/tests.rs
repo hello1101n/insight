@@ -391,12 +391,21 @@ fn settings_read_format_and_direction_in_snake_case() {
     );
 }
 
-fn with_record_columns(person: &str, value: &str, columns: serde_json::Value) -> PersonalSettings {
+fn read_record_columns(
+    person: &str,
+    value: &str,
+    columns: serde_json::Value,
+) -> Result<PersonalSettings, serde_json::Error> {
     let mut written = serde_json::to_value(settings(person, value))
         .unwrap_or_else(|error| panic!("settings write: {error}"));
     written["record_columns"] = columns;
 
-    serde_json::from_value(written).unwrap_or_else(|error| panic!("settings read: {error}"))
+    serde_json::from_value(written)
+}
+
+fn with_record_columns(person: &str, value: &str, columns: serde_json::Value) -> PersonalSettings {
+    read_record_columns(person, value, columns)
+        .unwrap_or_else(|error| panic!("settings read: {error}"))
 }
 
 fn reviewed_issues() -> MetricQuery {
@@ -459,7 +468,7 @@ fn settings_read_record_columns_in_their_order() {
     let listed = read.listed_columns().unwrap_or_default();
     let keys: Vec<&str> = listed.iter().map(|column| column.key.as_str()).collect();
     assert_eq!(keys, ["title", "kind"]);
-    assert_eq!(listed[0].column.as_deref(), Some("summary"));
+    assert_eq!(listed[0].source, RecordSource::Column("summary".to_owned()));
     assert_eq!(listed[1].label.as_str(), "Type");
 
     let written =
@@ -481,18 +490,55 @@ fn record_columns_of_a_table_metric_read_columns_of_its_table() {
         read(json!({ "key": "title", "column": "summary", "type": "string", "label": "Title" })),
         Ok(Calculation::Count)
     );
-    for refused in [
-        json!({ "key": "title", "type": "string", "label": "Title" }),
-        json!({ "key": "title", "field": "summary", "type": "string", "label": "Title" }),
-        json!({ "key": "title", "column": "summary", "field": "summary", "type": "string",
-                "label": "Title" }),
-    ] {
-        assert_eq!(
-            read(refused.clone()),
-            Err(SettingsError::RecordColumnSource(0)),
-            "should refuse: {refused}"
-        );
-    }
+    assert_eq!(
+        read(json!({ "key": "title", "field": "summary", "type": "string", "label": "Title" })),
+        Err(SettingsError::RecordColumnSource(0))
+    );
+}
+
+#[test]
+fn a_record_column_names_one_column_or_one_field() {
+    let read = |entry: serde_json::Value| {
+        read_record_columns("assignee", "resolved", json!([entry]))
+            .map(|read| read.record_columns)
+            .map_err(|error| error.to_string())
+    };
+
+    assert_eq!(
+        read(json!({ "key": "repo", "field": "repository", "type": "string", "label": "Repo" }))
+            .ok()
+            .flatten()
+            .map(|listed| listed[0].source.clone()),
+        Some(RecordSource::Field("repository".to_owned()))
+    );
+    let refusal = |entry: serde_json::Value| match read(entry.clone()) {
+        Ok(read) => panic!("should refuse {entry}: {read:?}"),
+        Err(refusal) => refusal,
+    };
+    let neither = refusal(json!({ "key": "title", "type": "string", "label": "Title" }));
+    assert!(
+        neither.contains(
+            "record column `title` names no `column` and no `field`: give one `column` \
+             of the metric's table or one `field` of its dataset"
+        ),
+        "{neither}"
+    );
+    let both = refusal(
+        json!({ "key": "title", "column": "summary", "field": "summary",
+                               "type": "string", "label": "Title" }),
+    );
+    assert!(
+        both.contains(
+            "record column `title` names a `column` and a `field`: give only the `column` \
+             of the metric's table or only the `field` of its dataset"
+        ),
+        "{both}"
+    );
+    let unknown = refusal(
+        json!({ "key": "title", "column": "summary", "colour": "red",
+                                  "type": "string", "label": "Title" }),
+    );
+    assert!(unknown.contains("colour"), "{unknown}");
 }
 
 #[test]

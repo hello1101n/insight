@@ -12,7 +12,7 @@ use super::money::{Money, whole_units};
 use super::over::Over;
 use super::people::PersonHandle;
 use crate::domain::kinds::dataset::declaration::FieldType as DeclaredType;
-use crate::domain::personal::RecordColumn;
+use crate::domain::personal::{RecordColumn, RecordSource};
 
 pub(super) const MAX_IDENTIFIER_CHARS: usize = 128;
 
@@ -112,10 +112,15 @@ fn zero_fill() -> bool {
 
 impl From<&RecordColumn> for Field {
     fn from(record: &RecordColumn) -> Self {
+        let (column, declared) = match &record.source {
+            RecordSource::Column(column) => (Some(column.clone()), None),
+            RecordSource::Field(field) => (None, Some(field.clone())),
+        };
+
         Self {
-            declared: record.field.clone(),
+            declared,
             json: None,
-            column: record.column.clone(),
+            column,
             r#type: record.r#type,
             agg: None,
             as_name: record.key.clone(),
