@@ -29,7 +29,7 @@ export function SelectionBar({
   onDecide: DecideAccounts;
   onClear: () => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -39,7 +39,7 @@ export function SelectionBar({
   const unnamed = t("identities.person.unnamed");
   const withMove = (description: string, move: Move | null) => {
     if (!move) return description;
-    const name = personNames(move.from, unnamed, i18n.language);
+    const name = personNames(move.from, t);
     return `${description} ${t("identities.selection.move", { count: move.count, name })}`;
   };
 

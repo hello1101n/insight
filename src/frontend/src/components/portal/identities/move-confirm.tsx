@@ -50,8 +50,8 @@ export function MoveConfirm({
   onConfirm: () => void;
   onClose: () => void;
 }) {
-  const { t, i18n } = useTranslation();
-  const holders = personNames(from, t("identities.person.unnamed"), i18n.language);
+  const { t } = useTranslation();
+  const holders = personNames(from, t);
 
   return (
     <ConfirmDialog

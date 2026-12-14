@@ -225,6 +225,21 @@ describe("ReviewPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("counts the people with no name once in the confirm", async () => {
+    const held = [
+      item({ account_id: "dev-1", candidates: [BOB], bound_to: BOB.person_id }),
+      item({ account_id: "ann-k", source: "gitlab", candidates: [BOB], bound_to: "01900000-0000-7000-8000-0000000000e1" }),
+      item({ account_id: "ann-x", source: "gitlab", candidates: [BOB], bound_to: "01900000-0000-7000-8000-0000000000e2" }),
+    ];
+    renderPanel(rowOf(held));
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a person: 3 accounts" }));
+
+    expect(
+      within(screen.getByRole("dialog")).getByText("3 accounts belong to Bob Park and 2 unnamed people now."),
+    ).toBeInTheDocument();
+  });
+
   describe("a confirm whose accounts change person while it is open", () => {
     const held = [
       item({ account_id: "dev-1", bound_to: BOB.person_id }),

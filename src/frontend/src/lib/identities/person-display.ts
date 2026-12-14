@@ -1,3 +1,9 @@
+import type { TFunction } from "i18next";
+
+import { LOCALE } from "@/config/constants";
+
+const NAME_LIST = new Intl.ListFormat(LOCALE, { type: "conjunction" });
+
 export interface PersonNaming {
   display_name?: string | null;
   username?: string | null;
@@ -13,13 +19,11 @@ export function personName(person: PersonNaming): string | null {
   );
 }
 
-export function personNames(
-  people: readonly PersonNaming[],
-  unnamed: string,
-  locale: string,
-): string {
-  const names = people.map((person) => personName(person) ?? unnamed);
-  return new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
+export function personNames(people: readonly PersonNaming[], t: TFunction): string {
+  const named = people.map(personName).filter((name) => name !== null);
+  const unnamed = people.length - named.length;
+  if (unnamed === 0) return NAME_LIST.format(named);
+  return NAME_LIST.format([...named, t("identities.person.unnamed_people", { count: unnamed })]);
 }
 
 export function personDisplayName(
