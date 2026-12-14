@@ -90,7 +90,7 @@ function Placeholder({ text, short }: { text: string; short?: string }) {
   }
   // INVARIANT: the full text stays in the flow, unseen, so the box can tell when it fits again.
   return (
-    <span ref={box} className="relative block truncate">
+    <span ref={box} className="relative block overflow-hidden whitespace-nowrap">
       <span aria-hidden className="invisible">
         {text}
       </span>
