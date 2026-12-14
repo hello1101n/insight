@@ -455,6 +455,22 @@ describe("ticked rows", () => {
     );
   });
 
+  it("leaves the focus in the search after a partial bulk confirm, so a typed Enter decides nothing", async () => {
+    publish([CY, ANN_GH, ANN_GL, BOT]);
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select cy@example.com" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select bot-1" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 1 of 2" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(screen.getByRole("region", { name: "1 selected" })).toBeInTheDocument());
+
+    const search = screen.getByRole("searchbox");
+    await userEvent.type(search, "ann{Enter}");
+
+    expect(search).toHaveFocus();
+    expect(workbench.bind).toHaveBeenCalledOnce();
+  });
+
   it("marks every ticked account as not a person and clears the bar", async () => {
     render(<Workbench />);
 
