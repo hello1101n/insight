@@ -14,6 +14,19 @@ export type Decision =
   | { kind: "not_a_person" }
   | { kind: "separate" };
 
+export function peopleOf(decision: Decision): PersonSummary[] {
+  switch (decision.kind) {
+    case "assign":
+      return [decision.person];
+    case "assign_each":
+      return [...decision.people.values()];
+    case "keep":
+    case "not_a_person":
+    case "separate":
+      return [];
+  }
+}
+
 export interface DecidedAccount extends AccountRef {
   bound_to?: string | null;
 }

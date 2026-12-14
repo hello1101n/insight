@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
-import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/decision";
 import { personName, personNames } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
@@ -111,7 +111,7 @@ export function moveOf(
 
   const known = new Map(people.map((person) => [normalizePersonId(person.person_id), person]));
   const from = [...new Set(holderOfEachMoved)].map((id) => known.get(id) ?? { person_id: id });
-  return { from, count: holderOfEachMoved.length, among: people };
+  return { from, count: holderOfEachMoved.length, among: [...people, ...peopleOf(decision)] };
 }
 
 const NOBODY_LOSES: Move = { from: [], count: 0, among: [] };

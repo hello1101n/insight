@@ -270,6 +270,25 @@ describe("PersonPanel", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("names the person of the drawer by job title when the account goes to a person of the same name", async () => {
+    const twin = { ...ANN, display_name: "Dan Ito", job_title: "Designer" };
+    renderPanel({ person: twin });
+
+    await act("github · ann-gh", /assign to someone else/i);
+    await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Dan Ito (Designer) holds this account today. It moves to Dan Ito.");
+  });
+
+  it("names the holder from the search result when the binding history has no name for it", async () => {
+    hooks.readBinding.mockResolvedValue({ person_id: BOB.person_id, history: [{ person_id: BOB.person_id }] });
+    renderPanel();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pick the zoom account" }));
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Bob Park holds this account today. It moves to Ann Lee.");
+  });
+
   it.each([
     ["the next account's actions", [GH, GL], [GL], () => screen.getByRole("button", { name: "Actions for gitlab · ann-gl" })],
     ["the account search when no account is left", [GH], [], () => screen.getByRole("textbox", { name: "Account search" })],

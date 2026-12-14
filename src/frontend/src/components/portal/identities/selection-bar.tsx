@@ -16,7 +16,7 @@ import {
   TableRow,
 } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/decision";
 import {
   bulkConfirm,
   bulkMove,
@@ -26,7 +26,7 @@ import {
   type MatchRow,
   type Move,
 } from "@/lib/identities/match-rows";
-import { personName } from "@/lib/identities/person-display";
+import { distinctName } from "@/lib/identities/person-display";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { TEXT_NAME } from "@/lib/type-scale";
@@ -94,8 +94,9 @@ export function SelectionBar({
   const accounts = rows.flatMap((row) => row.accounts);
   const count = accounts.length;
   const each = bulkConfirm(rows);
-  const unnamed = t("identities.person.unnamed");
   const people = peopleById(rows);
+  const among = [...people.values(), ...peopleOf(each.decision), ...(step.kind === "assign" ? [step.person] : [])];
+  const named = (person: PersonSummary) => distinctName(person, among) ?? t("identities.person.unnamed");
   const withMove = (description: string, move: Move | null, accounts: number) =>
     [description, heldToday(move, accounts, t)].filter(Boolean).join(" ");
   const listed = (person: (account: DecidedAccount, filled: PersonSummary | null) => string | null) =>
@@ -111,8 +112,7 @@ export function SelectionBar({
     listed((account) => {
       const holder = holderId(account);
       if (!holder) return t("identities.selection.nobody");
-      const person = people.get(holder);
-      return (person && personName(person)) ?? unnamed;
+      return named(people.get(holder) ?? { person_id: holder });
     });
 
   const close = () => {
@@ -224,7 +224,7 @@ export function SelectionBar({
                 <AccountTable
                   label={t("identities.selection.confirm_list")}
                   head={t("identities.table.person")}
-                  accounts={listed((_account, filled) => (filled ? (personName(filled) ?? unnamed) : null))}
+                  accounts={listed((_account, filled) => (filled ? named(filled) : null))}
                 />
                 {each.rows < rows.length ? (
                   <p className="text-sm text-muted-foreground">
@@ -249,7 +249,7 @@ export function SelectionBar({
         ? confirm({
             title: t("identities.selection.assign_title", {
               count,
-              name: personName(step.person) ?? unnamed,
+              name: named(step.person),
             }),
             description: withMove(
               t("identities.selection.assign_description"),

@@ -6,7 +6,7 @@ import { accountKey } from "@/lib/identities/account-key";
 import { correctionCalls } from "@/lib/identities/decision";
 import { reviewRows } from "@/lib/identities/review-rows";
 
-import { bulkConfirm, matchRow, type RowAction } from "./match-rows";
+import { bulkConfirm, heldToday, matchRow, moveOf, type RowAction } from "./match-rows";
 
 const t = i18n.t.bind(i18n);
 const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
@@ -262,6 +262,15 @@ describe("matchRow", () => {
     ["Inactive", true],
   ])("marks a row with an account of status %j as inactive: %s", (status, inactive) => {
     expect(matchRow(rowOf(item({ status })), undefined, t).mark).toBe(inactive ? "inactive" : null);
+  });
+});
+
+describe("moveOf", () => {
+  it("tells the holder apart from a person of the same name that the accounts move to", () => {
+    const holder = { ...ANN, job_title: "Designer" };
+    const move = moveOf([item({ bound_to: ANN.person_id })], { kind: "assign", person: ANN_TWIN }, [holder]);
+
+    expect(heldToday(move, 1, t)).toBe("Ann Lee (Designer) holds this account today.");
   });
 });
 

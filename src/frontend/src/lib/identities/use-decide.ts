@@ -7,6 +7,7 @@ import {
   type CorrectionCall,
   type DecidedAccount,
   type Decision,
+  peopleOf,
 } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import {
@@ -26,19 +27,6 @@ export type DecideAccounts = (
   accounts: readonly DecidedAccount[],
   decision: Decision,
 ) => Promise<SequenceReport | null>;
-
-function peopleOf(decision: Decision): PersonSummary[] {
-  switch (decision.kind) {
-    case "assign":
-      return [decision.person];
-    case "assign_each":
-      return [...decision.people.values()];
-    case "keep":
-    case "not_a_person":
-    case "separate":
-      return [];
-  }
-}
 
 function onlyOne(ids: readonly (string | null | undefined)[]): string | null {
   const distinct = new Set(ids.map((id) => (id ? normalizePersonId(id) : null)));

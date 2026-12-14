@@ -19,7 +19,8 @@ import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
-import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/decision";
+import { samePerson } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { normalizePersonId } from "@/lib/metrics/entity";
 import { accountLabel } from "@/lib/identities/review-rows";
@@ -165,7 +166,8 @@ export function PersonPanel({
     const chosen = { ...account, bound_to: holder };
     if (holder && normalizePersonId(holder) !== normalizePersonId(person.person_id)) {
       const entry = live.history.find((each) => normalizePersonId(each.person_id) === normalizePersonId(holder));
-      const from = entry?.person ?? { person_id: holder };
+      const searched = account.person && samePerson(account.person, { person_id: holder }) ? account.person : null;
+      const from = entry?.person ?? searched ?? { person_id: holder };
       setStep({ kind: "move", account: chosen, from, decision: { kind: "assign", person } });
       return;
     }
@@ -266,7 +268,7 @@ export function PersonPanel({
           decision={step.decision}
           from={[step.from]}
           count={1}
-          among={[step.from, person]}
+          among={[step.from, person, ...peopleOf(step.decision)]}
           running={running}
           onConfirm={() => {
             const leaving = accountKey(step.account);

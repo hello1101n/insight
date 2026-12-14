@@ -298,6 +298,18 @@ describe("SelectionBar", () => {
     ]);
   });
 
+  it("names the holder by job title when the admin assigns to a person of the same name", async () => {
+    const twin = { person_id: "01900000-0000-7000-8000-0000000000c9", display_name: "Carol Chen", job_title: "Designer" };
+    renderBar({ rows: rows(new Map(), [{ ...BOT, bound_to: twin.person_id, candidates: [twin] }]) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Assign to…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Pick Carol Chen" }));
+
+    const confirm = within(screen.getByRole("alertdialog"));
+    expect(confirm.getByText(/Carol Chen \(Designer\) holds this account today\./)).toBeInTheDocument();
+    expect(confirm.getAllByRole("row").map((row) => row.textContent)).toContain("bot-1 (github)Carol Chen (Designer)");
+  });
+
   it.each(["Confirm 1", "Not a person", "Assign to…"])("closes the %s confirm when a holder changes before the admin confirms", async (opener) => {
     const onDecide = vi.fn().mockResolvedValue(CLEAN);
     const picks = new Map([[BOT_ROW?.key ?? "", DAN]]);
