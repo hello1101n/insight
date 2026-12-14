@@ -508,7 +508,7 @@
       "no_accounts": "This person has no accounts.",
       "accounts_failed": "The accounts of this person did not load.",
       "add_account": "Add an account",
-      "find_account": "Search accounts by email, name, id or source",
+      "find_account": "Search accounts by email, name or source",
       "reassign": "Assign to someone else",
       "reassign_title": "Assign {{label}} to someone else",
       "move_title": "Assign {{label}} to {{name}}?",

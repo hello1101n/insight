@@ -33,17 +33,22 @@ vi.mock("@/components/portal/identities/account-picker", () => ({
   AccountPicker: ({
     excludeKeys,
     disabled,
+    placeholder,
     onPick,
   }: {
     excludeKeys: string[];
     disabled: boolean;
+    placeholder: string;
     onPick: (account: AccountMatch) => void;
   }) => {
     hooks.excludeKeys = excludeKeys;
     return (
-      <button type="button" disabled={disabled} onClick={() => onPick(hooks.picked)}>
-        Pick the zoom account
-      </button>
+      <>
+        <p>{placeholder}</p>
+        <button type="button" disabled={disabled} onClick={() => onPick(hooks.picked)}>
+          Pick the zoom account
+        </button>
+      </>
     );
   },
 }));
@@ -359,6 +364,12 @@ describe("PersonPanel", () => {
         "No other person has this name or email. Search by name or email.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("asks for an email, a name or a source in the account search, never an id", () => {
+    renderPanel();
+
+    expect(screen.getByText("Search accounts by email, name or source")).toBeInTheDocument();
   });
 
   it("says when the person has no accounts", () => {
