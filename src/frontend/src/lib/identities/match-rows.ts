@@ -159,14 +159,13 @@ function emailHolderIds(row: ReviewRow): Set<string> {
   );
 }
 
-function rowDetail(row: ReviewRow, holders: number, t: TFunction): string {
+function rowDetail(row: ReviewRow, holders: number, held: string | null, t: TFunction): string {
   const reason = t(`identities.table.reasons.${row.reason}`, { count: holders });
   const [first, ...rest] = [...new Set(row.accounts.map((account) => account.source))];
-  if (row.accounts.length === 1) return `${reason} · ${first}`;
-
   const sources = rest.length > 0 ? `${first} +${rest.length}` : first;
-  const accounts = t("identities.review.row_accounts", { count: row.accounts.length, sources });
-  return `${reason} · ${accounts}`;
+  const accounts =
+    row.accounts.length === 1 ? first : t("identities.review.row_accounts", { count: row.accounts.length, sources });
+  return [reason, held, accounts].filter(Boolean).join(" · ");
 }
 
 function heldBy(row: ReviewRow, shown: PersonSummary | null, t: TFunction): string | null {
@@ -228,7 +227,7 @@ export function matchRow(
     key: row.key,
     label: row.label,
     subject: row.label,
-    detail: [heldBy(row, named, t), rowDetail(row, holders.size, t)].filter(Boolean).join(" · "),
+    detail: rowDetail(row, holders.size, heldBy(row, named, t), t),
     mark: row.accounts.some(isInactive) ? t("identities.review.inactive") : null,
     accounts: row.accounts,
     suggested,

@@ -62,17 +62,17 @@ describe("matchRow", () => {
     [
       "the people who have the email, not the person who has the accounts",
       [item({ kind: "contested", bound_to: CY.person_id, candidates: [ANN, BOB] })],
-      "held by an unnamed person · 2 people have this email · github",
+      "2 people have this email · held by an unnamed person · github",
     ],
     [
       "the person who holds the accounts when the picker leaves them out",
       [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [ANN, BOB] })],
-      "held by Ann Lee · another person has this email · github",
+      "another person has this email · held by Ann Lee · github",
     ],
     [
       "the job title of a holder who shares a name with another suggested person",
       [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [{ ...ANN, job_title: "Designer" }, ANN_TWIN] })],
-      "held by Ann Lee (Designer) · another person has this email · github",
+      "another person has this email · held by Ann Lee (Designer) · github",
     ],
     [
       "no holder when the picker already shows the holder",
@@ -83,7 +83,7 @@ describe("matchRow", () => {
     ["a roster record", [item({ kind: "minted_from_roster", email: null })], "roster record with no email · github"],
     ["no email", [item({ kind: "no_evidence", email: null })], "no email · github"],
     ["an email on another person", [item({ kind: "binding_conflict" })], "another person has this email · github"],
-  ])("describes %s on the second line", (_case, items, detail) => {
+  ])("describes %s on the second line, reason first so a cut never hides it", (_case, items, detail) => {
     expect(matchRow(rowOf(...items), undefined, t).detail).toBe(detail);
   });
 
