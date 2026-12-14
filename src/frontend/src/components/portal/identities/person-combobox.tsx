@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { PersonInline } from "@/components/portal/person-cell";
+import { PersonFace, PersonInline } from "@/components/portal/person-cell";
 import {
   Badge,
   Combobox,
@@ -171,6 +171,7 @@ export function PersonCombobox({
       aria-label={t("identities.picker.placeholder")}
       placeholder={t("identities.picker.placeholder")}
       maxLength={MAX_SEARCH_CHARS}
+      className="max-md:text-base"
     />
   );
   const options = (
@@ -186,8 +187,9 @@ export function PersonCombobox({
               {index > 0 ? <ComboboxSeparator /> : null}
               {label ? <ComboboxLabel>{t(label, { count: accounts })}</ComboboxLabel> : null}
               {group.items.map((person) => (
-                <ComboboxItem key={person.person_id} value={person}>
-                  <PersonInline person={person} details />
+                // WORKAROUND: the kit recolours a highlighted option but not its muted detail line, which then fails contrast.
+                <ComboboxItem key={person.person_id} value={person} className="[&[data-highlighted]_p]:text-inherit">
+                  <PersonFace person={person} />
                 </ComboboxItem>
               ))}
             </ComboboxGroup>
@@ -250,7 +252,8 @@ function PickerTrigger({
   const { t } = useTranslation();
   const stagedNote = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const unsaved = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
+  const note = onRevert ? t("identities.table.staged") : offered ? t("identities.table.offered") : null;
+  const mark = onRevert ? t("identities.table.not_saved") : offered ? t("identities.table.suggested") : null;
 
   return (
     // INVARIANT: the wrapper stays while a pick comes and goes, so the trigger keeps its focus.
@@ -259,9 +262,9 @@ function PickerTrigger({
         ref={trigger}
         variant="select"
         // WORKAROUND: the undo button takes the corner of the chevron, as the kit's clear button does in a combobox input.
-        className={cn("w-full", unsaved && "border-primary", onRevert && "[&>svg]:invisible")}
+        className={cn("w-full", onRevert && "border-primary [&>svg]:invisible")}
         aria-label={label}
-        aria-describedby={unsaved ? stagedNote : undefined}
+        aria-describedby={note ? stagedNote : undefined}
         onKeyDown={(event) => {
           if (!onRevert || open || event.key !== "Escape") return;
           event.preventDefault();
@@ -271,23 +274,20 @@ function PickerTrigger({
         {...triggerProps}
       >
         {value ? (
-          <PersonInline
-            person={value}
-            mark={unsaved ? <Badge variant="outline">{t("identities.table.not_saved")}</Badge> : undefined}
-          />
+          <PersonInline person={value} mark={mark ? <Badge variant="outline">{mark}</Badge> : undefined} />
         ) : (
           <Placeholder text={placeholder} short={shortPlaceholder} />
         )}
-        {unsaved ? (
+        {note ? (
           <span id={stagedNote} hidden>
-            {unsaved}
+            {note}
           </span>
         ) : null}
       </ComboboxTrigger>
       {onRevert ? (
         <InputGroupButton
           icon={<X />}
-          aria-label={t("identities.table.staged")}
+          aria-label={t("identities.table.undo_pick")}
           className="absolute end-1 top-1/2 -translate-y-1/2"
           onClick={() => {
             onRevert();

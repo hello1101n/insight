@@ -590,10 +590,11 @@ describe("FindScope", () => {
     );
   });
 
-  it("marks the person who has the email as not saved, and Escape on a later pick puts that unsaved person back", async () => {
+  it("marks the person who has the email as suggested, not as unsaved work, and Escape on a later pick puts the suggestion back", async () => {
     store.accounts = listing([{ items: [DEE] }]);
     renderScope();
-    expect(picker("dee@example.com")).toHaveAccessibleDescription("Not saved. Insight suggests this person by email.");
+    expect(picker("dee@example.com")).toHaveAccessibleDescription("Insight suggests this person by email.");
+    expect(picker("dee@example.com")).toHaveTextContent(/^SuggestedAnn Lee/);
 
     await userEvent.click(picker("dee@example.com"));
     await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
@@ -602,8 +603,8 @@ describe("FindScope", () => {
     picker("dee@example.com").focus();
     await userEvent.keyboard("{Escape}");
 
-    expect(picker("dee@example.com")).toHaveTextContent("Ann Lee");
-    expect(picker("dee@example.com")).toHaveAccessibleDescription("Not saved. Insight suggests this person by email.");
+    expect(picker("dee@example.com")).toHaveTextContent(/^SuggestedAnn Lee/);
+    expect(picker("dee@example.com")).toHaveAccessibleDescription("Insight suggests this person by email.");
   });
 
   it("puts the focus on the row's picker once its button goes away", async () => {

@@ -111,18 +111,9 @@ export function PersonMarks({
   );
 }
 
-export function PersonInline({
-  person,
-  details = false,
-  mark,
-}: {
-  person: PersonSummary;
-  details?: boolean;
-  mark?: React.ReactNode;
-}) {
+export function PersonInline({ person, mark }: { person: PersonSummary; mark?: React.ReactNode }) {
   const { t } = useTranslation();
   const name = personName(person);
-  const title = details ? person.job_title?.trim() : undefined;
 
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -131,16 +122,7 @@ export function PersonInline({
           <AvatarFallback>{name ? getInitials(name) : "?"}</AvatarFallback>
         </Avatar>
       )}
-      {/* INVARIANT: the name gives way last, after the title and the marks. */}
-      <span className={details ? "max-w-full shrink-0 truncate" : "min-w-0 truncate"}>
-        {name ?? t("identities.person.unnamed")}
-      </span>
-      {title ? <span className="shrink-999 truncate text-muted-foreground">{title}</span> : null}
-      {details ? (
-        <span className="flex min-w-0 shrink overflow-hidden">
-          <PersonMarks person={person} insideButton />
-        </span>
-      ) : null}
+      <span className="min-w-0 truncate">{name ?? t("identities.person.unnamed")}</span>
     </span>
   );
 }

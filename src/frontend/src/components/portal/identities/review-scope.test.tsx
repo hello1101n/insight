@@ -132,7 +132,7 @@ describe("the review table", () => {
 
   it("shows a picked person as not saved, with an undo button that drops the pick and keeps the focus on the picker", async () => {
     render(<Workbench />);
-    const undo = { name: "Not saved. Press Escape to undo the change." };
+    const undo = { name: "Undo pick" };
     expect(rowOf("bo@example.com").queryByText("Not saved")).not.toBeInTheDocument();
     expect(rowOf("bo@example.com").queryByRole("button", undo)).not.toBeInTheDocument();
 
@@ -161,6 +161,20 @@ describe("the review table", () => {
     await userEvent.click(rowOf("cc@example.com").getByRole("button", { name: "More actions for cc@example.com" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Not a person" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Carol Chen (Contractor) holds this account today.");
+  });
+
+  it("tells two namesakes with one job title apart in the picker by their email", async () => {
+    const carol = { ...CAROL, job_title: "Engineer", email: "carol.chen@example.com" };
+    const twin = { ...carol, person_id: "01900000-0000-7000-8000-0000000000c1", email: "c.chen@example.com" };
+    publish([item({ kind: "contested", account_id: "cc", email: "cc@example.com", candidates: [carol, twin] })]);
+    render(<Workbench />);
+
+    await userEvent.click(picker("cc@example.com"));
+
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "CCCarol ChenEngineer · carol.chen@example.com",
+      "CCCarol ChenEngineer · c.chen@example.com",
+    ]);
   });
 
   it("fills the row with a picked person and decides nothing until the action", async () => {
