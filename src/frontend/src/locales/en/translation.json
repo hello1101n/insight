@@ -615,8 +615,10 @@
       "search_placeholder": "Search people and accounts",
       "more_people": "Show more people",
       "none": "No people or accounts to show yet.",
-      "no_matches": "No people or accounts match."
+      "no_matches_title": "No people or accounts match",
+      "no_matches": "Change the search or the sources."
     },
+    "clear_search": "Clear search",
     "search": "Search accounts by email, name or source",
     "search_placeholder": "Search accounts",
     "summary": {
@@ -656,7 +658,9 @@
       "truncated": "The server read only part of the accounts. These counts do not cover all accounts.",
       "empty_title": "Nothing to review",
       "empty_description": "Every account has a person or is marked as not a person. New accounts to review appear here.",
-      "no_matches": "No row matches the search or filter.",
+      "no_matches_title": "No accounts match",
+      "no_matches": "No account to review matches the search and the reason.",
+      "all_reasons": "Show all reasons",
       "load_more": "Show more",
       "loading_more": "Loading…",
       "suggested": "Suggested people",
@@ -682,6 +686,7 @@
       "person": "Person",
       "action": "Action",
       "more_column": "More",
+      "loading": "Loading the accounts…",
       "select_all": "Select every row shown",
       "person_for": "Person for {{label}}",
       "choose_person": "Choose a person",

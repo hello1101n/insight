@@ -151,7 +151,22 @@ describe("Workbench", () => {
       await userEvent.type(screen.getByRole("searchbox"), "bo@");
 
       expect(chip(/^To confirm/)).toHaveTextContent("To confirm0");
-      expect(screen.getByText("No row matches the search or filter.")).toBeInTheDocument();
+      expect(screen.getByText("No accounts match")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+      expect(screen.getByRole("searchbox")).toHaveFocus();
+      expect(labels()).toEqual(["cy@example.com"]);
+    });
+
+    it("offers every reason when the chosen reason has no rows left", async () => {
+      portalRouter.set({ kind: "confirm" });
+      publish([ANN_GH, BO]);
+      render(<Workbench />);
+
+      expect(screen.getByText("No accounts match")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Show all reasons" }));
+      expect(portalRouter.search.kind).toBeUndefined();
     });
 
     it("counts only the rows the search leaves", async () => {

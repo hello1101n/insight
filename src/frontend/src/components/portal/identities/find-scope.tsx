@@ -1,3 +1,4 @@
+import { SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
@@ -6,6 +7,15 @@ import { FindAccounts } from "@/components/portal/identities/find-accounts";
 import { FindPeople } from "@/components/portal/identities/find-people";
 import { type DrawerContent, IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
+import {
+  Button,
+  Empty,
+  EmptyActions,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@gears-frontx/ui-kit";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
 import { personName } from "@/lib/identities/person-display";
@@ -37,10 +47,12 @@ export function FindScope({
   query,
   sources,
   searchRef,
+  onClearSearch,
 }: {
   query: string;
   sources: readonly string[];
   searchRef: React.RefObject<HTMLInputElement | null>;
+  onClearSearch: () => void;
 }) {
   const { t } = useTranslation();
   const link = usePortalSearch();
@@ -123,11 +135,11 @@ export function FindScope({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {nothing ? (
-        <p className="p-4 text-sm text-muted-foreground">
-          {t(debounced.trim() ? "identities.find.no_matches" : "identities.find.none")}
-        </p>
-      ) : (
+      {nothing && debounced.trim() ? <NoMatches onClear={onClearSearch} /> : null}
+      {nothing && !debounced.trim() ? (
+        <p className="text-sm text-muted-foreground">{t("identities.find.none")}</p>
+      ) : null}
+      {nothing ? null : (
         <>
           <FindPeople
             people={people}
@@ -151,5 +163,25 @@ export function FindScope({
 
       <IdentityDrawer content={drawer} onClose={close} />
     </div>
+  );
+}
+
+function NoMatches({ onClear }: { onClear: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Empty className="mx-auto">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SearchX />
+        </EmptyMedia>
+        <EmptyTitle>{t("identities.find.no_matches_title")}</EmptyTitle>
+        <EmptyDescription>{t("identities.find.no_matches")}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyActions>
+        <Button type="button" variant="outline" size="sm" onClick={onClear}>
+          {t("identities.clear_search")}
+        </Button>
+      </EmptyActions>
+    </Empty>
   );
 }

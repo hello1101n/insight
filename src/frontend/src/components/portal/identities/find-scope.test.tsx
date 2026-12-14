@@ -174,21 +174,24 @@ const rowOf = (label: string) => {
 const picker = (label: string) => screen.getByRole("combobox", { name: `Person for ${label}` });
 const drawer = () => within(screen.getByRole("dialog"));
 
+const clearedSearch = vi.fn();
+
 function renderScope(query = "", sources: readonly string[] = []) {
   const searchRef = createRef<HTMLInputElement>();
-  const view = render(
+  const scope = (nextQuery: string, nextSources: readonly string[]) => (
     <>
       <input ref={searchRef} aria-label="Search" />
-      <FindScope query={query} sources={sources} searchRef={searchRef} />
-    </>,
+      <FindScope
+        query={nextQuery}
+        sources={nextSources}
+        searchRef={searchRef}
+        onClearSearch={clearedSearch}
+      />
+    </>
   );
+  const view = render(scope(query, sources));
   const rerender = (nextQuery = query, nextSources = sources) =>
-    view.rerender(
-      <>
-        <input ref={searchRef} aria-label="Search" />
-        <FindScope query={nextQuery} sources={nextSources} searchRef={searchRef} />
-      </>,
-    );
+    view.rerender(scope(nextQuery, nextSources));
   return { rerender };
 }
 
@@ -273,16 +276,26 @@ describe("FindScope", () => {
     expect(screen.queryByRole("region", { name: "Accounts" })).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["", "No people or accounts to show yet."],
-    ["zzz", "No people or accounts match."],
-  ])("says once that nothing matches the search %j", (query, message) => {
+  it("says once that there is nothing to show yet", () => {
     store.roster = listing([{ items: [] }]);
     store.accounts = listing([{ items: [] }]);
-    renderScope(query);
+    renderScope();
 
-    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("No people or accounts to show yet.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+  });
+
+  it("says once that nothing matches the search and offers to clear it", async () => {
+    clearedSearch.mockReset();
+    store.roster = listing([{ items: [] }]);
+    store.accounts = listing([{ items: [] }]);
+    renderScope("zzz");
+
+    expect(screen.getByText("No people or accounts match")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(clearedSearch).toHaveBeenCalledOnce();
   });
 
   it("opens one person or one account at a time in the drawer and closes it from the link", async () => {

@@ -1,10 +1,10 @@
-import { PartyPopper, TriangleAlert } from "lucide-react";
+import { PartyPopper, SearchX, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
 import { IdentityDrawer } from "@/components/portal/identities/identity-drawer";
-import { MatchTable } from "@/components/portal/identities/match-table";
+import { MatchTable, MatchTableLoading } from "@/components/portal/identities/match-table";
 import {
   firstRowAction,
   rowActionAt,
@@ -12,17 +12,18 @@ import {
 } from "@/components/portal/identities/row-action";
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
-import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import {
   Alert,
   AlertDescription,
   Button,
   Empty,
+  EmptyActions,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
+  Skeleton,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { accountSetKey, matchRow, type MatchRow } from "@/lib/identities/match-rows";
@@ -35,12 +36,18 @@ type Picks = ReadonlyMap<string, PersonSummary>;
 
 type FocusAfter = { kind: "row"; key: string; index: number } | { kind: "first" };
 
+export interface ClearFilter {
+  label: string;
+  run: () => void;
+}
+
 interface ScopeProps {
   queue: ReviewQueue;
   rows: readonly ReviewRow[];
   shown: readonly ReviewRow[];
   sources: readonly string[];
   view: string;
+  clear: ClearFilter;
   searchRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -94,7 +101,17 @@ export function ReviewScope(props: ScopeProps) {
       </div>
     );
   }
-  return <CenteredSpinner className="min-h-[60vh]" />;
+  return <Loading />;
+}
+
+function Loading() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <Skeleton className="h-5 w-80 max-w-full shrink-0" />
+      <MatchTableLoading label={t("identities.table.label")} ticks />
+    </div>
+  );
 }
 
 function Workspace({
@@ -104,6 +121,7 @@ function Workspace({
   shown,
   sources,
   view,
+  clear,
   searchRef,
   drawer,
   picks,
@@ -222,9 +240,7 @@ function Workspace({
       <p className="shrink-0 text-sm text-muted-foreground">{summary}</p>
 
       {rows.length === 0 && !queue.loadMore ? <NothingToReview /> : null}
-      {rows.length > 0 && matchRows.length === 0 ? (
-        <p className="p-4 text-sm text-muted-foreground">{t("identities.review.no_matches")}</p>
-      ) : null}
+      {rows.length > 0 && matchRows.length === 0 ? <NoMatches clear={clear} /> : null}
       {matchRows.length > 0 ? (
         <MatchTable
           label={t("identities.table.label")}
@@ -297,6 +313,26 @@ function NothingToReview() {
         <EmptyTitle>{t("identities.review.empty_title")}</EmptyTitle>
         <EmptyDescription>{t("identities.review.empty_description")}</EmptyDescription>
       </EmptyHeader>
+    </Empty>
+  );
+}
+
+function NoMatches({ clear }: { clear: ClearFilter }) {
+  const { t } = useTranslation();
+  return (
+    <Empty className="mx-auto">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SearchX />
+        </EmptyMedia>
+        <EmptyTitle>{t("identities.review.no_matches_title")}</EmptyTitle>
+        <EmptyDescription>{t("identities.review.no_matches")}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyActions>
+        <Button type="button" variant="outline" size="sm" onClick={clear.run}>
+          {clear.label}
+        </Button>
+      </EmptyActions>
     </Empty>
   );
 }

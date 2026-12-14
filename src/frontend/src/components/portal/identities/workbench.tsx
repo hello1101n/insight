@@ -62,6 +62,18 @@ export function Workbench({ scope }: { scope?: string }) {
   );
   const shown = useMemo(() => searched.filter((row) => inReviewKind(row, kind)), [searched, kind]);
 
+  const clearSearch = () => {
+    setQuery("");
+    setSearch({ find: undefined }, { replace: true });
+    searchField.current?.focus();
+  };
+  const clearFilter = query
+    ? { label: t("identities.clear_search"), run: clearSearch }
+    : {
+        label: t("identities.review.all_reasons"),
+        run: () => setSearch({ kind: undefined }, { replace: true }),
+      };
+
   const openScope = (next: string) => {
     const search = (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src });
     void navigate(
@@ -136,11 +148,17 @@ export function Workbench({ scope }: { scope?: string }) {
           shown={shown}
           sources={sources}
           view={`${query}\n${sources.join(",")}\n${kind}`}
+          clear={clearFilter}
           searchRef={searchField}
         />
       ) : null}
       {active === "find" ? (
-        <FindScope query={query} sources={sources} searchRef={searchField} />
+        <FindScope
+          query={query}
+          sources={sources}
+          searchRef={searchField}
+          onClearSearch={clearSearch}
+        />
       ) : null}
     </div>
   );

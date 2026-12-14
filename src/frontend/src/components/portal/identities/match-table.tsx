@@ -11,6 +11,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  Skeleton,
   Table,
   TableBody,
   TableCell,
@@ -32,6 +33,7 @@ import { useShellLayout } from "@/lib/portal/use-shell-layout";
 const ROW_PX = 53;
 const STACKED_ROW_PX = 93;
 const LOAD_AHEAD_ROWS = 10;
+const LOADING_ROWS = 6;
 
 // INVARIANT: the row stacks below the container width that gives the account at least 240px beside the fixed columns.
 const NARROW_ROW = {
@@ -136,32 +138,18 @@ export function MatchTable({
       containerClassName={`@container min-h-0 overflow-auto rounded-md border ${className}`}
       className="grid min-w-full"
     >
-      <TableHeader role="rowgroup" className="sticky top-0 z-10 grid bg-background">
-        <TableRow role="row" aria-rowindex={1} className="flex w-full">
-          {ticks ? (
-            <TableHead role="columnheader" className={CELL.check}>
-              <Checkbox
-                checked={ticked > 0 && ticked === rows.length}
-                indeterminate={ticked > 0 && ticked < rows.length}
-                onCheckedChange={(on) => ticks.onCheck(rows, on)}
-                aria-label={t("identities.table.select_all")}
-              />
-            </TableHead>
-          ) : null}
-          <TableHead role="columnheader" className={CELL.account}>
-            {t("identities.table.account")}
-          </TableHead>
-          <TableHead role="columnheader" className={`${CELL.person} @max-3xl:hidden`}>
-            {t("identities.table.person")}
-          </TableHead>
-          <TableHead role="columnheader" className={`${CELL.action} @max-3xl:hidden`}>
-            <span className="sr-only">{t("identities.table.action")}</span>
-          </TableHead>
-          <TableHead role="columnheader" className={`${CELL.more} @max-3xl:hidden`}>
-            <span className="sr-only">{t("identities.table.more_column")}</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
+      <MatchHeader
+        check={
+          ticks ? (
+            <Checkbox
+              checked={ticked > 0 && ticked === rows.length}
+              indeterminate={ticked > 0 && ticked < rows.length}
+              onCheckedChange={(on) => ticks.onCheck(rows, on)}
+              aria-label={t("identities.table.select_all")}
+            />
+          ) : null
+        }
+      />
       <TableBody role="rowgroup" className="relative grid" style={{ height: virtualizer.getTotalSize() }}>
         {items.map((item) => {
           const row = rows[item.index];
@@ -193,6 +181,78 @@ export function MatchTable({
         })}
       </TableBody>
     </Table>
+  );
+}
+
+function MatchHeader({ check }: { check: React.ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <TableHeader role="rowgroup" className="sticky top-0 z-10 grid bg-background">
+      <TableRow role="row" aria-rowindex={1} className="flex w-full">
+        {check ? (
+          <TableHead role="columnheader" className={CELL.check}>
+            {check}
+          </TableHead>
+        ) : null}
+        <TableHead role="columnheader" className={CELL.account}>
+          {t("identities.table.account")}
+        </TableHead>
+        <TableHead role="columnheader" className={`${CELL.person} @max-3xl:hidden`}>
+          {t("identities.table.person")}
+        </TableHead>
+        <TableHead role="columnheader" className={`${CELL.action} @max-3xl:hidden`}>
+          <span className="sr-only">{t("identities.table.action")}</span>
+        </TableHead>
+        <TableHead role="columnheader" className={`${CELL.more} @max-3xl:hidden`}>
+          <span className="sr-only">{t("identities.table.more_column")}</span>
+        </TableHead>
+      </TableRow>
+    </TableHeader>
+  );
+}
+
+export function MatchTableLoading({ label, ticks = false }: { label: string; ticks?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <div role="status" className="flex min-h-0 flex-col">
+      <span className="sr-only">{t("identities.table.loading")}</span>
+      <Table
+        label={label}
+        aria-hidden
+        density="compact"
+        containerClassName="@container min-h-0 overflow-hidden rounded-md border"
+        className="grid min-w-full"
+      >
+        <MatchHeader check={ticks ? <Checkbox disabled aria-label={t("identities.table.select_all")} /> : null} />
+        <TableBody className="grid">
+          {Array.from({ length: LOADING_ROWS }, (_, index) => (
+            <TableRow
+              key={index}
+              className={`grid w-full ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
+            >
+              {ticks ? (
+                <TableCell className={CELL.check}>
+                  <Skeleton className="size-4" />
+                </TableCell>
+              ) : null}
+              <TableCell className={CELL.account}>
+                <span className="flex flex-col gap-1 py-1">
+                  <Skeleton className="h-3 w-40" />
+                  <Skeleton className="h-3 w-56 max-w-full" />
+                </span>
+              </TableCell>
+              <TableCell className={CELL.person}>
+                <Skeleton className="h-8 w-full" />
+              </TableCell>
+              <TableCell className={CELL.action}>
+                <Skeleton className="h-8 w-20" />
+              </TableCell>
+              <TableCell className={CELL.more} />
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
