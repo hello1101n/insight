@@ -8,6 +8,9 @@ local TYPE_UNAUTHENTICATED =
 local TYPE_SERVICE_UNAVAILABLE =
     "gts://gts.cf.core.errors.err.v1~cf.core.err.service_unavailable.v1~"
 
+local TYPE_PERMISSION_DENIED =
+    "gts://gts.cf.core.errors.err.v1~cf.core.err.permission_denied.v1~"
+
 local TYPE_RESOURCE_EXHAUSTED =
     "gts://gts.cf.core.errors.err.v1~cf.core.err.resource_exhausted.v1~"
 
@@ -76,6 +79,18 @@ function _M.api_token_unauthorized()
         "Unauthenticated",
         "The personal API token is not valid.",
         { reason = "invalid_api_token" }
+    )
+end
+
+function _M.api_token_missing_scope(scope)
+    ngx.header["WWW-Authenticate"] = 'Bearer error="insufficient_scope", scope="' .. scope .. '"'
+    ngx.header["Cache-Control"] = "no-store"
+    return problem(
+        403,
+        TYPE_PERMISSION_DENIED,
+        "Forbidden",
+        "The personal API token does not hold the scope this route needs.",
+        { reason = "insufficient_scope", scope = scope }
     )
 end
 

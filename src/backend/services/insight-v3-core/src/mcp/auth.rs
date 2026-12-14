@@ -45,6 +45,15 @@ pub(crate) struct McpAccessClaims {
 #[derive(Debug, Clone)]
 pub(crate) struct McpAdministrator(pub(crate) String);
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct McpDataWrite;
+
+impl McpAccessClaims {
+    pub(crate) fn may_write_data(&self) -> bool {
+        crate::domain::data_write::may_write_data(&self.sub_type, &self.scope)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum AuthFailure {
     Unauthorized,
@@ -253,6 +262,9 @@ pub(crate) async fn authenticate(
 
     match result {
         Ok(claims) => {
+            if claims.may_write_data() {
+                request.extensions_mut().insert(McpDataWrite);
+            }
             request
                 .extensions_mut()
                 .insert(McpAdministrator(claims.sub));

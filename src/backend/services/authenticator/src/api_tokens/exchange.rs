@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::api::has_admin_role;
+use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
 use crate::api::handlers::{X_GATEWAY_JWT, build_response, cache_control_for};
 use crate::audit::{AuditAction, AuditEmitter, AuditEvent, AuditOutcome};
@@ -29,12 +30,43 @@ pub(crate) enum Audience {
     Mcp(&'static McpResource),
 }
 
-impl Audience {
-    pub(crate) fn parse(resource: Option<&str>, mcp_origin: &str) -> Option<Self> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) audience: Audience,
+    pub(crate) scope: TokenScope,
+}
+
+impl Asked {
+    pub(crate) fn parse(
+        resource: Option<&str>,
+        scope: Option<&str>,
+        mcp_origin: &str,
+    ) -> Option<Self> {
+        let scope = scope.map(TokenScope::parse);
         match resource {
-            None => Some(Self::Gateway),
-            Some(path) => personal_token_resource(mcp_origin, path).map(Self::Mcp),
+            None => {
+                let scope = scope.unwrap_or(Some(TokenScope::SqlRead))?;
+                gateway_scope(scope).then_some(Self {
+                    audience: Audience::Gateway,
+                    scope,
+                })
+            }
+            Some(path) => {
+                let resource = personal_token_resource(mcp_origin, path)?;
+                let scope = scope.unwrap_or(Some(TokenScope::V3Mcp))?;
+                (scope == TokenScope::V3Mcp).then_some(Self {
+                    audience: Audience::Mcp(resource),
+                    scope,
+                })
+            }
         }
+    }
+}
+
+fn gateway_scope(scope: TokenScope) -> bool {
+    match scope {
+        TokenScope::SqlRead | TokenScope::V3Api | TokenScope::V3DataWrite => true,
+        TokenScope::V3Mcp => false,
     }
 }
 
@@ -49,9 +81,25 @@ pub(crate) struct ExchangeEnv<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub(crate) enum Rejected {
     Unauthenticated,
     Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    Unauthenticated,
+    MissingScope,
+    Unavailable,
+}
+
+impl From<Rejected> for Refusal {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Unauthenticated => Self::Unauthenticated,
+            Rejected::Unavailable => Self::Unavailable,
+        }
+    }
 }
 
 struct Exchanged {
@@ -62,10 +110,10 @@ struct Exchanged {
 pub(crate) async fn respond(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
-    audience: Audience,
+    asked: Asked,
     now: DateTime<Utc>,
 ) -> Response {
-    match exchange(env, authorization, audience, now).await {
+    match exchange(env, authorization, asked, now).await {
         Ok(exchanged) => build_response(
             StatusCode::OK,
             vec![
@@ -82,6 +130,7 @@ pub(crate) async fn respond(
             Body::empty(),
         ),
         Err(Refusal::Unauthenticated) => refusal(StatusCode::UNAUTHORIZED),
+        Err(Refusal::MissingScope) => refusal(StatusCode::FORBIDDEN),
         Err(Refusal::Unavailable) => refusal(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
@@ -97,19 +146,27 @@ fn refusal(status: StatusCode) -> Response {
 async fn exchange(
     env: &ExchangeEnv<'_>,
     authorization: Option<&str>,
-    audience: Audience,
+    asked: Asked,
     now: DateTime<Utc>,
 ) -> Result<Exchanged, Refusal> {
     let holder = authenticate(env.db, env.slots, env.resolver, authorization, now).await?;
+    if !holder.scopes.holds(asked.scope) {
+        tracing::info!(
+            token_id = %holder.token_id,
+            scope = asked.scope.as_str(),
+            "API token exchange refused: the token does not hold the scope the route needs"
+        );
+        return Err(Refusal::MissingScope);
+    }
 
-    let claims = claims_for(env.cfg, &holder, audience, seconds(now))?;
+    let claims = claims_for(env.cfg, &holder, asked.audience, seconds(now))?;
     let exp = claims.exp;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
         Refusal::Unavailable
     })?;
 
-    match audience {
+    match asked.audience {
         Audience::Gateway => {
             tracing::debug!(person_id = %holder.person_id, "personal API token exchanged");
         }
@@ -163,7 +220,7 @@ fn claims_for(
             sid: holder.token_id.to_string(),
             iss: cfg.gateway_issuer.clone(),
             aud: cfg.jwt_audience.clone(),
-            scope: None,
+            scope: Some(holder.scopes.to_column()),
             iat,
             exp: (iat + cfg.jwt_ttl_seconds).min(expires_at),
             jti: Uuid::now_v7().to_string(),
@@ -181,13 +238,14 @@ fn claims_for(
     let person_id = holder.person_id.to_string();
     let sid = holder.token_id.to_string();
     let url = resource.url(origin);
+    let scope = mcp_scope(resource, holder);
     let access = McpAccess {
         person_id: &person_id,
         tenant_id: holder.tenant_id,
         sub_type: SUB_TYPE,
         sid: &sid,
         resource: &url,
-        scope: resource.scope,
+        scope: &scope,
     };
     mcp_access_claims(
         &access,
@@ -199,17 +257,24 @@ fn claims_for(
     .ok_or(Refusal::Unauthenticated)
 }
 
+fn mcp_scope(resource: &McpResource, holder: &TokenHolder) -> String {
+    if holder.scopes.holds(TokenScope::V3DataWrite) {
+        return format!("{} {}", resource.scope, TokenScope::V3DataWrite.as_str());
+    }
+    resource.scope.to_owned()
+}
+
 pub(crate) async fn authenticate(
     db: &DatabaseConnection,
     slots: &Semaphore,
     resolver: &dyn PersonResolver,
     authorization: Option<&str>,
     now: DateTime<Utc>,
-) -> Result<TokenHolder, Refusal> {
+) -> Result<TokenHolder, Rejected> {
     let token = authorization
         .and_then(bearer_token)
-        .ok_or(Refusal::Unauthenticated)?;
-    let key_id = presented_key_id(token).ok_or(Refusal::Unauthenticated)?;
+        .ok_or(Rejected::Unauthenticated)?;
+    let key_id = presented_key_id(token).ok_or(Rejected::Unauthenticated)?;
 
     let deadline = tokio::time::Instant::now() + LOOKUP_TIMEOUT;
     let Ok(Ok(_slot)) = tokio::time::timeout_at(deadline, slots.acquire()).await else {
@@ -217,28 +282,28 @@ pub(crate) async fn authenticate(
             timeout_ms = LOOKUP_TIMEOUT.as_millis(),
             "API token exchange refused: no lookup slot freed in time"
         );
-        return Err(Refusal::Unavailable);
+        return Err(Rejected::Unavailable);
     };
 
     let stored = match tokio::time::timeout_at(deadline, store::holder(db, key_id, now)).await {
         Ok(Ok(Some(stored))) => stored,
-        Ok(Ok(None)) => return Err(Refusal::Unauthenticated),
+        Ok(Ok(None)) => return Err(Rejected::Unauthenticated),
         Ok(Err(error)) => {
             tracing::warn!(%error, "API token exchange refused: MariaDB lookup failed");
-            return Err(Refusal::Unavailable);
+            return Err(Rejected::Unavailable);
         }
         Err(_) => {
             tracing::warn!(
                 timeout_ms = LOOKUP_TIMEOUT.as_millis(),
                 "API token exchange refused: MariaDB lookup passed its time bound"
             );
-            return Err(Refusal::Unavailable);
+            return Err(Rejected::Unavailable);
         }
     };
 
     if !secret_matches(token, key_id, &stored.hash, deadline).await? {
         tracing::warn!(%key_id, "API token exchange refused: the secret does not match the stored hash");
-        return Err(Refusal::Unauthenticated);
+        return Err(Rejected::Unauthenticated);
     }
     let holder = stored.holder;
 
@@ -251,7 +316,7 @@ async fn secret_matches(
     key_id: Uuid,
     stored: &[u8],
     deadline: tokio::time::Instant,
-) -> Result<bool, Refusal> {
+) -> Result<bool, Rejected> {
     let presented = SecretString::from(token.to_owned());
     let derive =
         tokio::task::spawn_blocking(move || TokenHash::derive(key_id, presented.expose_secret()));
@@ -259,14 +324,14 @@ async fn secret_matches(
         Ok(Ok(hash)) => Ok(hash.matches(stored)),
         Ok(Err(error)) => {
             tracing::error!(%error, "API token exchange refused: the hash task stopped");
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
         Err(_) => {
             tracing::warn!(
                 timeout_ms = LOOKUP_TIMEOUT.as_millis(),
                 "API token exchange refused: the hash passed its time bound"
             );
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
     }
 }
@@ -275,7 +340,7 @@ async fn require_admin_owner(
     resolver: &dyn PersonResolver,
     holder: &TokenHolder,
     deadline: tokio::time::Instant,
-) -> Result<(), Refusal> {
+) -> Result<(), Rejected> {
     let owner = Owner {
         tenant_id: holder.tenant_id,
         person_id: holder.person_id,
@@ -289,18 +354,18 @@ async fn require_admin_owner(
                 person_id = %holder.person_id,
                 "API token exchange refused: the owner has no admin role in the tenant"
             );
-            Err(Refusal::Unauthenticated)
+            Err(Rejected::Unauthenticated)
         }
         Ok(Err(error)) => {
             tracing::warn!(%error, "API token exchange refused: the admin role check failed");
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
         Err(_) => {
             tracing::warn!(
                 timeout_ms = LOOKUP_TIMEOUT.as_millis(),
                 "API token exchange refused: the admin role check passed its time bound"
             );
-            Err(Refusal::Unavailable)
+            Err(Rejected::Unavailable)
         }
     }
 }

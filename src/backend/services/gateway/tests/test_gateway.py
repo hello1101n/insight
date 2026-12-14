@@ -5,6 +5,8 @@ import json
 import re
 import time
 
+import pytest
+
 from conftest import API_TOKEN_STUB, AUTHENTICATOR, AUTHZ_CACHE_MAX_AGE, GW
 
 ROUTES = ["/api/analytics", "/api/identity", "/api/authenticator/v1"]
@@ -236,8 +238,18 @@ def _resources_asked(client, token):
     return json.loads(body)["resources"].get(token, [])
 
 
-def _v3(client, token, path="/api/v3/v1/dashboards"):
-    return client.request(f"{GW}{path}", headers={"Authorization": f"Bearer {token}"})
+def _scopes_asked(client, token):
+    _, _, body = client.request(f"{API_TOKEN_STUB}/calls")
+    return json.loads(body)["scopes"].get(token, [])
+
+
+def _v3(client, token, path="/api/v3/v1/dashboards", method="GET"):
+    return client.request(
+        f"{GW}{path}",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method=method,
+        data={} if method != "GET" else None,
+    )
 
 
 def _mcp_v3(client, authorization):
@@ -305,6 +317,54 @@ def test_one_token_gets_a_separate_exchange_for_each_resource(client):
     assert _v3(client, token)[0] == 200
     assert _mcp_v3(client, f"Bearer {token}")[0] == 200
     assert sorted(_resources_asked(client, token)) == ["", "/mcp/v3"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "scope"),
+    [
+        ("GET", "/api/v3/v1/dashboards", "v3:api"),
+        ("PUT", "/api/v3/v1/dashboards/d-1", "v3:api"),
+        ("POST", "/api/v3/v1/metrics/m-1/run", "v3:api"),
+        ("GET", "/api/v3/v1/datasets/commits", "v3:api"),
+        ("GET", "/api/v3/v1/datasets/commits/records", "v3:api"),
+        ("PUT", "/api/v3/v1/datasets/commits", "v3:data-write"),
+        ("DELETE", "/api/v3/v1/datasets/commits", "v3:data-write"),
+        ("POST", "/api/v3/v1/raw-data", "v3:data-write"),
+        ("POST", "/api/v3/v1/raw-data-archive", "v3:api"),
+    ],
+)
+def test_each_v3_route_asks_for_the_scope_of_what_it_does(client, method, path, scope):
+    token = _token(abs(hash((method, path))) % 10**9 + 100, "known-scope")
+    status, _, _ = _v3(client, token, path, method)
+    assert status == 200, f"{method} {path}: got {status}"
+    assert _scopes_asked(client, token) == [scope], f"{method} {path}"
+
+
+def test_each_surface_asks_for_its_own_scope(client):
+    token = _token(30, "known-surfaces")
+    assert _sql(client, token)[0] == 200
+    assert _mcp_v3(client, f"Bearer {token}")[0] == 200
+    assert _scopes_asked(client, token) == ["sql:read", "v3:mcp"]
+
+
+def test_a_token_without_the_route_scope_is_403_and_asked_again(client):
+    token = _token(31, "sqlonly-v3")
+    assert _sql(client, token)[0] == 200
+    for attempt in (1, 2):
+        status, headers, body = _v3(client, token)
+        assert status == 403, f"got {status}"
+        assert headers["cache-control"] == "no-store"
+        assert 'error="insufficient_scope"' in headers["www-authenticate"]
+        problem = json.loads(body)
+        assert problem["context"] == {"reason": "insufficient_scope", "scope": "v3:api"}
+        assert _scopes_asked(client, token) == ["sql:read"] + ["v3:api"] * attempt
+
+
+def test_a_token_without_the_mcp_scope_is_403_on_the_v3_mcp_server(client):
+    token = _token(32, "sqlonly-mcp")
+    status, _, body = _mcp_v3(client, f"Bearer {token}")
+    assert status == 403, f"got {status}"
+    assert json.loads(body)["context"]["scope"] == "v3:mcp"
 
 
 def _assert_sql_api_unavailable(response):

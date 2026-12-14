@@ -181,13 +181,14 @@ local function api_token_unavailable(reason)
     return "unavailable"
 end
 
-local function exchange_api_token(token, resource)
+local function exchange_api_token(token, scope, resource)
     local key_id = string.match(token, "^iapi_v1_(%x+)%.")
     if not key_id then
         return nil, "unauthenticated"
     end
     local cache = ngx.shared[API_TOKEN_CACHE]
-    local key = "api_token:" .. (resource or "") .. ":" .. key_id .. ":" .. sha256_hex(token)
+    local key = "api_token:" .. scope .. ":" .. (resource or "") .. ":" .. key_id .. ":"
+        .. sha256_hex(token)
     local jwt = cache:get(key)
     if jwt then
         return jwt
@@ -209,7 +210,7 @@ local function exchange_api_token(token, resource)
     )
     local res, err = httpc:request_uri(cfg.api_token_authz_url, {
         method = "GET",
-        query = resource and { resource = resource } or nil,
+        query = { scope = scope, resource = resource },
         headers = { ["Authorization"] = "Bearer " .. token },
     })
     if not res then
@@ -217,6 +218,9 @@ local function exchange_api_token(token, resource)
     end
     if res.status == 401 then
         return nil, "unauthenticated"
+    end
+    if res.status == 403 then
+        return nil, "missing_scope"
     end
     if res.status ~= 200 then
         return nil, api_token_unavailable("authz status " .. tostring(res.status))
@@ -231,6 +235,34 @@ local function exchange_api_token(token, resource)
         cache:set(key, jwt, ttl)
     end
     return jwt
+end
+
+local SQL_API_SCOPE = "sql:read"
+local V3_API_SCOPE = "v3:api"
+local V3_DATA_WRITE_SCOPE = "v3:data-write"
+local V3_MCP_SCOPE = "v3:mcp"
+local READ_METHODS = { GET = true, HEAD = true, OPTIONS = true }
+local V3_API_PREFIX = "/api/v3"
+-- INVARIANT: these are every v3 path that writes data records or dataset declarations.
+local V3_DATA_WRITE_PREFIXES = { "/v1/raw-data", "/v1/datasets" }
+
+local function under(path, prefix)
+    return path == prefix or string.sub(path, 1, #prefix + 1) == prefix .. "/"
+end
+
+local function v3_api_scope(method, path)
+    if READ_METHODS[method] then
+        return V3_API_SCOPE
+    end
+    if under(path, V3_API_PREFIX) then
+        path = string.sub(path, #V3_API_PREFIX + 1)
+    end
+    for _, prefix in ipairs(V3_DATA_WRITE_PREFIXES) do
+        if under(path, prefix) then
+            return V3_DATA_WRITE_SCOPE
+        end
+    end
+    return V3_API_SCOPE
 end
 
 local function presented_api_token()
@@ -250,10 +282,13 @@ local function forward_exchanged(jwt)
     set_request_context()
 end
 
-local function refuse_api_token(failure, unauthenticated)
+local function refuse_api_token(failure, scope, unauthenticated)
     if failure == "unauthenticated" then
         ngx.header["Cache-Control"] = "no-store"
         return unauthenticated()
+    end
+    if failure == "missing_scope" then
+        return errors.api_token_missing_scope(scope)
     end
     if failure == "rate_limited" then
         return errors.too_many_requests()
@@ -267,9 +302,9 @@ function _M.api_token()
         return _M.pass_instance_token()
     end
 
-    local jwt, failure = exchange_api_token(token, nil)
+    local jwt, failure = exchange_api_token(token, SQL_API_SCOPE)
     if not jwt then
-        return refuse_api_token(failure, errors.sql_api_unauthorized)
+        return refuse_api_token(failure, SQL_API_SCOPE, errors.sql_api_unauthorized)
     end
     forward_exchanged(jwt)
 end
@@ -280,9 +315,10 @@ function _M.session_or_api_token()
         return _M.exchange()
     end
 
-    local jwt, failure = exchange_api_token(token, nil)
+    local scope = v3_api_scope(ngx.req.get_method(), ngx.var.uri)
+    local jwt, failure = exchange_api_token(token, scope)
     if not jwt then
-        return refuse_api_token(failure, errors.api_token_unauthorized)
+        return refuse_api_token(failure, scope, errors.api_token_unauthorized)
     end
     forward_exchanged(jwt)
 end
@@ -293,13 +329,13 @@ function _M.bearer_or_api_token(resource_metadata_url, scope, resource)
         return _M.pass_bearer(resource_metadata_url, scope)
     end
 
-    local jwt, failure = exchange_api_token(token, resource)
+    local jwt, failure = exchange_api_token(token, V3_MCP_SCOPE, resource)
     if not jwt then
         local metadata = resource_metadata_url
         if metadata == nil or metadata == "" then
             metadata = cfg.mcp_resource_metadata_url
         end
-        return refuse_api_token(failure, function()
+        return refuse_api_token(failure, V3_MCP_SCOPE, function()
             return errors.bearer_unauthorized(metadata, scope)
         end)
     end
