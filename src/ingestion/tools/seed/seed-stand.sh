@@ -261,7 +261,9 @@ CLICKHOUSE_CLUSTER_NAME="$(cm_value CLICKHOUSE_CLUSTER_NAME)"
 if [[ -z "$ANALYTICS_DB" ]]; then
   ANALYTICS_DB="$(cm_value MARIADB_DATABASE)"
 fi
-if [[ -z "$V3_DB" ]]; then
+# The ConfigMap names the database whether or not v3 core runs; only a release
+# that runs it has the database to write into.
+if [[ -z "$V3_DB" ]] && kube -n "$NAMESPACE" get deployment "${RELEASE}-v3-core" -o name >/dev/null 2>&1; then
   V3_DB="$(cm_value MARIADB_V3_DATABASE)"
 fi
 
