@@ -252,6 +252,16 @@ function Workspace({
           onPick={onPick}
           onDecide={(row, choice) => void decideRow(row.key, row.accounts, choice)}
           onOpen={(row) => drawer.open(row.accounts)}
+          footer={
+            checkedRows.length > 0 ? (
+              <SelectionBar
+                rows={checkedRows}
+                running={decision.running}
+                onDecide={decideMany}
+                onClear={() => setChecked(new Set())}
+              />
+            ) : null
+          }
         />
       ) : null}
       {queue.loadMore ? (
@@ -265,14 +275,6 @@ function Workspace({
         >
           {t(queue.loadingMore ? "identities.review.loading_more" : "identities.review.load_more")}
         </Button>
-      ) : null}
-      {checkedRows.length > 0 ? (
-        <SelectionBar
-          rows={checkedRows}
-          running={decision.running}
-          onDecide={decideMany}
-          onClear={() => setChecked(new Set())}
-        />
       ) : null}
 
       <IdentityDrawer

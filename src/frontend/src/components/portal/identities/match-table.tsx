@@ -15,6 +15,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -93,6 +94,7 @@ interface MatchTableProps extends RowHandlers {
   ticks?: Ticks;
   opened?: string | null;
   next?: NextPage;
+  footer?: React.ReactNode;
   className?: string;
 }
 
@@ -102,6 +104,7 @@ export function MatchTable({
   ticks,
   opened = null,
   next,
+  footer = null,
   className = "",
   ...handlers
 }: MatchTableProps) {
@@ -131,7 +134,7 @@ export function MatchTable({
       label={label}
       role="table"
       // INVARIANT: ARIA counts the header as row 1, so the data starts at 2.
-      aria-rowcount={rows.length + 1}
+      aria-rowcount={rows.length + (footer ? 2 : 1)}
       // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a row.
       density="compact"
       containerRef={setViewport}
@@ -180,6 +183,16 @@ export function MatchTable({
           );
         })}
       </TableBody>
+      {footer ? (
+        // INVARIANT: the footer sticks to the bottom of the scroll area and takes its own room, so no row hides under it.
+        <TableFooter role="rowgroup" className="sticky bottom-0 z-10 -mt-px grid border-t bg-background">
+          <TableRow role="row" aria-rowindex={rows.length + 2} className="flex w-full">
+            <TableCell role="cell" className="w-full">
+              {footer}
+            </TableCell>
+          </TableRow>
+        </TableFooter>
+      ) : null}
     </Table>
   );
 }

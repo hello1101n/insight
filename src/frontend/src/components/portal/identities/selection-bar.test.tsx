@@ -106,7 +106,8 @@ describe("SelectionBar", () => {
     const confirm = screen.getByRole("dialog");
     expect(confirm).toHaveTextContent("Assign 3 accounts to the people their rows show?");
     expect(within(confirm).getByText(`${EACH_ROW}.`)).toBeInTheDocument();
-    expect(confirm).toHaveTextContent("ann@example.com · Carol Chen");
+    expect(within(confirm).getByRole("row", { name: "ann@example.com Carol Chen" })).toBeInTheDocument();
+    expect(confirm).not.toHaveTextContent("stays to review");
     expect(onDecide).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
 
@@ -120,12 +121,15 @@ describe("SelectionBar", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("confirms only the selected rows that have a person", async () => {
+  it("confirms only the selected rows that have a person and says the others stay", async () => {
     const onDecide = vi.fn().mockResolvedValue(CLEAN);
     renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), onDecide });
 
-    await userEvent.click(screen.getByRole("button", { name: "Confirm 1" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 1 of 2" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Assign 1 account to the person its row shows?");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "1 selected row has no person. It stays to review.",
+    );
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" }));
 
     const [accounts, decision] = onDecide.mock.calls[0] as [AttentionItem[], Decision];
@@ -242,7 +246,7 @@ describe("SelectionBar", () => {
   it("locks every action while a decision runs", () => {
     renderBar({ rows: rows(new Map([[BOT_ROW?.key ?? "", DAN]])), running: true });
 
-    for (const name of ["Confirm 1", "Assign to…", "Not a person", "Clear"]) {
+    for (const name of ["Confirm 1 of 2", "Assign to…", "Not a person", "Clear"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
   });

@@ -5,7 +5,15 @@ import type { PersonSummary } from "@/api/identity-client";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PersonPickDialog } from "@/components/portal/identities/panel-parts";
 import { PersonLine } from "@/components/portal/person-cell";
-import { Button } from "@gears-frontx/ui-kit";
+import {
+  Button,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { bulkConfirm, bulkMove, type MatchRow, type Move } from "@/lib/identities/match-rows";
 import { personName, personNames } from "@/lib/identities/person-display";
@@ -81,9 +89,9 @@ export function SelectionBar({
     <div
       role="region"
       aria-label={t("identities.selection.count", { count: rows.length })}
-      className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3"
+      className="flex flex-wrap items-center gap-2"
     >
-      <span className="text-sm font-medium">
+      <span className="font-medium tabular-nums">
         {t("identities.selection.count", { count: rows.length })}
       </span>
       {each.rows > 0 ? (
@@ -93,7 +101,9 @@ export function SelectionBar({
           disabled={running}
           onClick={() => setStep({ kind: "confirm_each" })}
         >
-          {t("identities.selection.confirm", { count: each.rows })}
+          {each.rows < rows.length
+            ? t("identities.selection.confirm_some", { count: each.rows, total: rows.length })
+            : t("identities.selection.confirm", { count: each.rows })}
         </Button>
       ) : null}
       <Button
@@ -126,15 +136,37 @@ export function SelectionBar({
             accounts: each.accounts,
             decision: each.decision,
             children: (
-              <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto text-sm">
-                {rows.flatMap((row) =>
-                  row.filled ? (
-                    <li key={row.key} className="truncate">
-                      {row.label} · {personName(row.filled) ?? unnamed}
-                    </li>
-                  ) : [],
-                )}
-              </ul>
+              <>
+                <Table
+                  label={t("identities.selection.confirm_list")}
+                  density="compact"
+                  containerClassName="max-h-60 rounded-md border"
+                >
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("identities.table.account")}</TableHead>
+                      <TableHead>{t("identities.table.person")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.flatMap((row) =>
+                      row.filled ? (
+                        <TableRow key={row.key}>
+                          <TableCell className="max-w-0 truncate">{row.label}</TableCell>
+                          <TableCell className="max-w-0 truncate">
+                            {personName(row.filled) ?? unnamed}
+                          </TableCell>
+                        </TableRow>
+                      ) : [],
+                    )}
+                  </TableBody>
+                </Table>
+                {each.rows < rows.length ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t("identities.selection.confirm_skipped", { count: rows.length - each.rows })}
+                  </p>
+                ) : null}
+              </>
             ),
           })
         : null}
