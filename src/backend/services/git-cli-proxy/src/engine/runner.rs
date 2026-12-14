@@ -607,6 +607,7 @@ fn names_unreachable_origin(lower: &str) -> bool {
         "gnutls recv error",
         "the tls connection was non-properly terminated",
         "send failure: broken pipe",
+        "ssl_connect: ssl_error_syscall",
         "server certificate verification failed",
         "server verification failed",
     ];
@@ -995,6 +996,8 @@ mod tests {
             "fatal: unable to access 'https://git.example.com/a.git/': GnuTLS recv error (-54): Error in the pull function.",
             "fatal: unable to access 'https://git.example.com/a.git/': The TLS connection was non-properly terminated.",
             "fatal: unable to access 'https://git.example.com/a.git/': Send failure: Broken pipe",
+            "fatal: unable to access 'https://git.example.com/a.git/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to git.example.com:443",
+            "fatal: unable to access 'https://git.example.com/a.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to git.example.com:443",
             "fatal: unable to access 'https://git.example.com/a.git/': server certificate verification failed. CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none",
             "fatal: unable to access 'https://git.example.com/a.git/': server verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
         ];

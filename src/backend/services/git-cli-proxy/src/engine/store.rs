@@ -2562,6 +2562,47 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_promotion_that_cannot_read_its_partial_config_leaves_the_mirror_to_re_clone() {
+        let mut f = fixture("promote-unreadable-config");
+        let key = key(&f);
+        let guard = open_until_ready(&f, &key, refresh()).await;
+        let git_dir = guard.git_dir().to_path_buf();
+        drop(guard);
+
+        let wrapper = f.root.join("git-without-filter-read");
+        write_fake_git(
+            &wrapper,
+            "case \" $* \" in *\" config --get remote.origin.partialclonefilter \"*) exit 3;; esac\n\
+             exec git \"$@\"",
+        );
+        f.store = match RepoStore::open_cache(
+            &f.root.join("cache"),
+            2,
+            GitRunner::new().with_git_binary(wrapper),
+            Budget::UNBOUNDED,
+            UNCAPPED_REPO_BYTES,
+        ) {
+            Ok(store) => Arc::new(store),
+            Err(e) => panic!("store init: {e}"),
+        };
+        sh(
+            &git_dir,
+            &format!("git config remote.origin.url {}", closed_loopback_url()),
+        );
+        let promoted = f.store.promote_to_full_clone(&key, &creds()).await;
+        assert!(
+            matches!(promoted, Err(StoreError::OriginUnreachable(_))),
+            "the promotion must fail as unreachable: {promoted:?}"
+        );
+
+        assert_eq!(
+            incarnation_on_disk(&f, &key),
+            None,
+            "a mirror whose partial config could not be read must not be served again"
+        );
+    }
+
+    #[tokio::test]
     async fn a_promotion_that_parked_nothing_leaves_a_stale_parked_document_parked() {
         let f = fixture("promote-stale-parked");
         let key = key(&f);
@@ -2635,6 +2676,11 @@ pub(crate) mod tests {
             matches!(refreshed, Err(StoreError::OriginUnreachable(_))),
             "the refresh must fail as unreachable: {:?}",
             refreshed.err()
+        );
+        assert_eq!(
+            incarnation_on_disk(&f, &key).as_deref(),
+            Some(incarnation.as_str()),
+            "the failed prune must leave the mirror's document in place"
         );
         match f.store.open(&key, &creds(), refresh()).await {
             Ok(guard) => assert_eq!(
