@@ -19,7 +19,7 @@ kubeconfig:
 
 ```bash
 helm list -A                                   # against the inventory table below
-kubectl get sc                                 # cinder, must be the default
+kubectl get sc                                 # cinder, must be the default; cinder-ext4 beside it
 kubectl get clusterissuer                      # insight-selfsigned + insight-ca, both Ready
 kubectl -n mariadb get user insight -o jsonpath='{.spec.maxUserConnections}{"\n"}'   # 100
 kubectl -n insight get sa argo-workflow
@@ -35,7 +35,7 @@ See the [permissions in the credentials runbook](credentials-runbook.md#3-verify
 | Layer | What | Deployed by | This repo's relationship |
 |---|---|---|---|
 | **L-1** | Cluster: nodes, CNI, OpenStack Cinder CSI driver, public DNS record | the cloud platform | assumed; deploy scripts hard-fail without the CSI driver, Insight is gated on DNS |
-| **L0** | Edge + PKI: Envoy Gateway (`GatewayClass`/`Gateway`/`EnvoyProxy`), cert-manager + the two-step `ClusterIssuer` chain, the `cinder` StorageClass | the deployment repository | named in `values.yaml`; never created here |
+| **L0** | Edge + PKI: Envoy Gateway (`GatewayClass`/`Gateway`/`EnvoyProxy`), cert-manager + the two-step `ClusterIssuer` chain, the `cinder` and `cinder-ext4` StorageClasses | the deployment repository | named in `values.yaml`; never created here |
 | **L2** | Datastores under their operators (ClickHouse, MariaDB, Redis, Redpanda), plus Airbyte and Argo — each in its own namespace | the deployment repository | addressed by in-cluster Service DNS; never created here |
 | **L2** | Generate-once Secrets + the realm ConfigMap the release consumes by name | the deployment repository | referenced by name; `enabled: false` in `inventory.yaml` |
 | **L3** | **The umbrella release `insight` — every value in `values.yaml`** | **this directory** | **owned; changed by CI on every merge to `main`** |
@@ -79,6 +79,7 @@ floating (every deploy script passes `--version`).
 |---|---|---|---|---|
 | — | L-1 | CNI | `kube-system` | `cilium` 1.16.3 — its pod CIDR must fall inside the ClickHouse user's IP allow-list (§21) |
 | — | L-1 | Cinder CSI + `cinder` StorageClass | — | `WaitForFirstConsumer`, `allowVolumeExpansion`, **annotated cluster-default** (§22) |
+| — | L-1 | `cinder-ext4` StorageClass | — | same provisioner with `csi.storage.k8s.io/fstype: ext4`, `reclaimPolicy: Delete`; backs the git-cli-proxy cache. The driver's `fsGroupPolicy: ReadWriteOnceWithFSType` applies fsGroup only to a volume with an fsType, so on `cinder` the non-root proxy cannot write its cache |
 | 1 | L0 | Envoy Gateway | `envoy-gateway-system` | `gateway-helm` v1.8.3 — Gateway API CRDs, `GatewayClass/envoy`, `Gateway/insight`, the edge LB Service |
 | 2 | L0 | cert-manager | `cert-manager` | v1.21.1 — `ClusterIssuer/insight-ca` + the Gateway origin cert |
 | 3 | L2 | ClickHouse operator + CH/Keeper | `clickhouse-operator`, `clickhouse` | operator 0.27.1; the `insight` user; the **per-pod** Service (§2) |

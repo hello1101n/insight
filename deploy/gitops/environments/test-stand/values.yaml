@@ -262,6 +262,10 @@ global:
     publicUrl: "https://insight-test.cfabric.org"
   sqlApi:
     enabled: true
+  externalSources:
+    - id: 74feab6d-c93d-5859-60c5-892b64471c08
+      provider: github
+      webBaseUrl: https://git.example.com
   # Not set, and worth knowing why: `global.observability.otlp.endpoint` is left at
   # the chart's empty default, which means every service emits structured
   # JSON to stdout and exports no OTLP. There is no collector on this stand
@@ -419,7 +423,8 @@ analytics:
 gitCliProxy:
   deploy: true
   persistence:
-    # cinder applies fsGroup only to ReadWriteOnce; the non-root pod cannot write a ReadWriteOncePod volume.
+    # The CSI driver applies fsGroup only to a ReadWriteOnce volume with an fsType; without it the non-root pod cannot write.
+    storageClass: cinder-ext4
     accessMode: ReadWriteOnce
     size: 15Gi
   networkPolicy:
