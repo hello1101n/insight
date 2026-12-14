@@ -19,9 +19,12 @@ mkdir -p "$INSIGHT_STAND_ARTIFACT_DIR" "$GITHUB_WORKSPACE/test-results"
 
 secret_name="$(yq -r '.analytics.sqlApi.tokenSecret // "insight-sql-api-creds"' "$VALUES_FILE")"
 secret_key="$(yq -r '.analytics.sqlApi.tokenKey // "token"' "$VALUES_FILE")"
-token="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
-  --ignore-not-found -o json 2> >(python3 "$REDACT" >&2) \
-  | jq -r --arg key "$secret_key" '.data[$key] // empty' | base64 --decode)"
+if ! secret="$(kubectl get secret "$secret_name" -n "$STAND_NAMESPACE" \
+  --ignore-not-found -o json 2> >(python3 "$REDACT" >&2))"; then
+  echo "::error::could not read secret/$secret_name, so the SQL API tests have no token." >&2
+  exit 1
+fi
+token="$(jq -r --arg key "$secret_key" '.data[$key] // empty' <<<"${secret:-null}" | base64 --decode)"
 unset INSIGHT_SQL_API_TOKEN
 if [[ -n "$token" ]]; then
   if [[ "$token" == *$'\n'* || "$token" == *$'\r'* ]]; then

@@ -83,7 +83,8 @@ jobs:
       REQUESTED_CHART_VERSION: ${{ inputs.chart_version }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       # This repo is public. Cluster, seeder and pytest output goes through
-      # $REDACT on its way to the console — at the pipes below, not as a blanket
+      # $REDACT on its way to the console — at the pipes below and inside
+      # scripts/stand-suite-in-image.sh, not as a blanket
       # property of the job: a step that echoes something new has to add its
       # own. Raw copies stay in $RUNNER_TEMP.
       REDACT: .github/workflows/scripts/redact-stand-log.py
@@ -586,8 +587,12 @@ jobs:
         if: steps.stages.outputs.run_smoke == 'true' || steps.stages.outputs.run_suite == 'true'
         run: |
           set -euo pipefail
-          sql_api="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
-            -o json 2> >(python3 "$REDACT" >&2) | jq '.data.SQL_API_ENABLED == "true"')"
+          if ! platform="$(kubectl get configmap "$STAND_RELEASE-platform" -n "$STAND_NAMESPACE" \
+            -o json 2> >(python3 "$REDACT" >&2))"; then
+            echo "::error::could not read configmap/$STAND_RELEASE-platform, so the suite cannot tell whether the SQL API is on."
+            exit 1
+          fi
+          sql_api="$(jq '.data.SQL_API_ENABLED == "true"' <<<"$platform")"
           jq --argjson sql_api "$sql_api" '.capabilities.sql_api = $sql_api' \
             "$RUNNER_TEMP/stand-manifest.json" > "$RUNNER_TEMP/stand-suite-manifest.json"
 
