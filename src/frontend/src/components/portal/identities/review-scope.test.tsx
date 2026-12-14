@@ -75,7 +75,7 @@ describe("the review table", () => {
   it("pairs each account with a person and the one action that person allows", () => {
     render(<Workbench />);
 
-    expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
+    expect(picker("bo@example.com")).toHaveTextContent(/^Choose Carol Chen or Dan Ito$/);
     expect(action("bo@example.com")).toHaveTextContent("Assign");
 
     expect(picker("cy@example.com")).toHaveTextContent("Dan Ito");

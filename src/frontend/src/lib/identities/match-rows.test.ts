@@ -190,9 +190,9 @@ describe("matchRow", () => {
 
   it.each<[string, PersonSummary[], string]>([
     ["asks for a person when nobody is suggested", [], "Choose a person"],
-    ["names two suggested people", [ANN, BOB], "Ann Lee or Bob Park"],
-    ["counts the people past two", [ANN, BOB, CY], "Ann Lee or Bob Park +1"],
-    ["names a person with no name as unnamed", [NAMELESS, BOB], "Unnamed person or Bob Park"],
+    ["names two suggested people", [ANN, BOB], "Choose Ann Lee or Bob Park"],
+    ["counts the people past two", [ANN, BOB, CY], "Choose Ann Lee or Bob Park +1"],
+    ["names a person with no name as unnamed", [NAMELESS, BOB], "Choose Unnamed person or Bob Park"],
     ["asks for a person when two share a name", [ANN, ANN_TWIN], "Choose a person"],
     ["asks for a person when two of three share a name", [ANN, ANN_TWIN, BOB], "Choose a person"],
   ])("%s in the empty picker", (_case, candidates, placeholder) => {
