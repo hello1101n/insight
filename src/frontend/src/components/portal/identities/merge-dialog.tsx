@@ -42,11 +42,11 @@ export function MergeDialog({
   const { t } = useTranslation();
   const sequence = useCorrectionSequence();
   const merge = useMergePersons();
-  const [keptId, setKeptId] = useState(() => people[0]?.person_id ?? "");
+  const [keptId, setKeptId] = useState<string | null>(null);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
 
-  const kept = people.find((person) => person.person_id === keptId) ?? people[0];
-  const others = people.filter((person) => person !== kept);
+  const kept = people.find((person) => person.person_id === keptId);
+  const others = kept ? people.filter((person) => person !== kept) : [];
   const taking = others.filter((person) => !left.has(person.person_id));
   const moving = usePersonAccountsMany(taking.map((person) => person.person_id));
   const plainName = (kept && personName(kept)) ?? t("identities.person.unnamed");
@@ -85,7 +85,7 @@ export function MergeDialog({
       confirmLabel={t("identities.merge.confirm")}
       destructive
       running={sequence.running}
-      confirmDisabled={taking.length === 0 || !moving.ready || moving.accounts.length === 0}
+      confirmDisabled={!kept || taking.length === 0 || !moving.ready || moving.accounts.length === 0}
       error={sequence.failure}
       onConfirm={() => void confirm()}
     >
@@ -124,11 +124,11 @@ export function MergeDialog({
           </>
         ) : null}
 
-        <MergePreview
-          nobody={taking.length === 0}
-          moving={moving}
-          name={keptName}
-        />
+        {kept ? (
+          <MergePreview nobody={taking.length === 0} moving={moving} name={keptName} />
+        ) : (
+          <p className="text-sm text-muted-foreground">{t("identities.merge.choose_keep")}</p>
+        )}
       </div>
     </DecisionConfirm>
   );

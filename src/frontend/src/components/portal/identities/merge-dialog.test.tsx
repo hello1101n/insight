@@ -72,6 +72,7 @@ function applied(count: number): CorrectionResponse {
 }
 
 const confirm = () => screen.getByRole("button", { name: "Merge" });
+const keep = (name: RegExp) => userEvent.click(screen.getByRole("radio", { name }));
 const lastAsked = () => hooks.asked.at(-1) ?? [];
 
 beforeEach(() => {
@@ -86,14 +87,18 @@ beforeEach(() => {
 });
 
 describe("MergeDialog", () => {
-  it("keeps the first person by default and merges the others into them", async () => {
+  it("opens with nobody to keep and locks Merge until the admin chooses", async () => {
     const onClose = vi.fn();
     render(<MergeDialog people={[BOB, CAROL]} onClose={onClose} />);
 
-    expect(screen.getByRole("radio", { name: /bob park/i })).toBeChecked();
+    for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
+    expect(screen.getByText("Choose the person to keep.")).toBeInTheDocument();
+    expect(confirm()).toBeDisabled();
+    expect(lastAsked()).toEqual([]);
+
+    await keep(/bob park/i);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(lastAsked()).toEqual([CAROL.person_id]);
-
     await userEvent.click(confirm());
 
     expect(hooks.merge.mutateAsync).toHaveBeenCalledWith({
@@ -133,11 +138,12 @@ describe("MergeDialog", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent(/cannot undo a merge/i);
   });
 
-  it("shows how many accounts move, and names them", () => {
+  it("shows how many accounts move, and names them", async () => {
     hooks.moving.accounts = [account("a1"), account("a2", "gitlab")];
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     const dialog = screen.getByRole("alertdialog");
     expect(within(dialog).getByText("2 accounts move to Bob Park:")).toBeInTheDocument();
@@ -148,18 +154,20 @@ describe("MergeDialog", () => {
   it.each([
     ["the job title", { job_title: "Designer" }, { job_title: "Engineer" }, "Bob Park (Designer)"],
     ["the email when the job titles match", { job_title: "Engineer" }, { job_title: "Engineer" }, "Bob Park (bob.park@example.com)"],
-  ])("tells the kept person from a namesake by %s", (_case, kept, other, name) => {
+  ])("tells the kept person from a namesake by %s", async (_case, kept, other, name) => {
     const twin = { ...CAROL, display_name: "Bob Park", ...other };
     render(<MergeDialog people={[{ ...BOB, ...kept }, twin]} onClose={vi.fn()} />);
+    await userEvent.click(screen.getAllByRole("radio")[0]!);
 
     expect(screen.getByText(`1 account moves to ${name}:`)).toBeInTheDocument();
   });
 
-  it("names the first five accounts and says how many more there are", () => {
+  it("names the first five accounts and says how many more there are", async () => {
     hooks.moving.accounts = Array.from({ length: 7 }, (_, i) => account(`a${i}`));
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     expect(screen.getByText("7 accounts move to Bob Park:")).toBeInTheDocument();
     expect(screen.getByText(/github · a4@example\.com/)).toBeInTheDocument();
@@ -167,21 +175,23 @@ describe("MergeDialog", () => {
     expect(screen.getByText(/and 2 more/i)).toBeInTheDocument();
   });
 
-  it("locks confirm until every read of what moves has landed", () => {
+  it("locks confirm until every read of what moves has landed", async () => {
     hooks.moving.ready = false;
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     expect(confirm()).toBeDisabled();
     expect(screen.getByText(/counting the accounts/i)).toBeInTheDocument();
   });
 
-  it("locks confirm when nothing would move at all", () => {
+  it("locks confirm when nothing would move at all", async () => {
     hooks.moving.accounts = [];
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     expect(confirm()).toBeDisabled();
     expect(screen.getByText("0 accounts move to Bob Park:")).toBeInTheDocument();
@@ -193,6 +203,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     expect(confirm()).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -204,6 +215,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={onClose} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(screen.getByRole("checkbox", { name: /dan ito/i }));
     expect(lastAsked()).toEqual([CAROL.person_id]);
@@ -221,6 +233,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(screen.getByRole("checkbox", { name: /carol chen/i }));
     await userEvent.click(screen.getByRole("checkbox", { name: /dan ito/i }));
@@ -234,6 +247,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={onClose} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 
@@ -272,6 +286,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN, EVE]} onClose={onClose} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 
@@ -300,6 +315,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 
@@ -318,6 +334,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 
@@ -350,6 +367,7 @@ describe("MergeDialog", () => {
     const view = render(
       <MergeDialog people={[BOB, CAROL, DAN]} onClose={vi.fn()} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
     view.unmount();
@@ -375,6 +393,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={onClose} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 
@@ -396,6 +415,7 @@ describe("MergeDialog", () => {
     render(
       <MergeDialog people={[BOB, CAROL]} onClose={onClose} />,
     );
+    await keep(/bob park/i);
 
     await userEvent.click(confirm());
 

@@ -621,6 +621,7 @@
       "title": "Merge these people into one?",
       "description": "One person gets every account of the others. You cannot undo a merge.",
       "keep": "Person to keep",
+      "choose_keep": "Choose the person to keep.",
       "merged": "People to merge into them",
       "confirm": "Merge",
       "done_one": "1 account moved to {{name}}",
