@@ -60,6 +60,7 @@ flowchart LR
     UI -->|/api/connectors| GW --> CS
     CS -->|is admin?| IR
     CS -->|create / patch / delete| sec
+    CS -->|reconcile run for one instance| RC
     CS -->|schedules, history| DB
     RC -->|get / list| sec
     RC -->|sources, connections| AB --> PG
@@ -69,9 +70,9 @@ flowchart LR
 | Component | Role in connector management |
 |---|---|
 | Portal | Catalog picker, instance form, edit and delete. Admin only |
-| connectors service | Owns the catalog API and the instance API. The only writer of connector Secrets |
+| connectors service | Owns the catalog API and the instance API. The only writer of connector Secrets. Starts a reconcile run for an instance after each write |
 | Connector Secret | The store of one instance: plain and secret fields, tenant label, `managed-by` label |
-| Reconcile | Reads connector Secrets, provisions Airbyte objects and sync jobs. Same Secret contract, but the tenant comes from each Secret (section 5.4) |
+| Reconcile | Reads connector Secrets, checks the connection, provisions Airbyte objects and sync jobs. Same Secret contract, but the tenant comes from each Secret (section 5.4). Runs every 15 minutes, and for one instance when the service asks |
 | Airbyte | Gets the merged config from reconcile and keeps a copy in its Postgres |
 
 ## 4. Catalog
@@ -88,7 +89,16 @@ The generator leaves out the fields that reconcile adds by itself: `insight_tena
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, when the connector borrows another connector's Secret (`secret.from_connector`), or when it has `settings.fields`.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`.
+
+A connector that borrows the Secret of another connector (`secret.from_connector`) is a **companion** of that connector. It has no catalog entry of its own:
+
+- The entry of the owner lists it in `companions[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
+- Every required field of a companion must be a field of its owner. The generator fails when it is not.
+- One instance of the owner gives one instance of each companion, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
+- The portal shows a companion as part of its owner instance, not as a row of its own. A delete of the owner instance removes the companion too.
+
+For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
 
 All connectors are offered on every install. `mock` is shown only when a dev flag is on.
 
@@ -149,7 +159,7 @@ So connector Secrets live in their own namespace, `<release>-connector-secrets`.
 | ServiceAccount | Secrets in `connector-secrets` | Secrets in the app namespace |
 |---|---|---|
 | connectors service | get, list, watch, create, update, patch, delete | none (only the Airbyte reader Secret, as today) |
-| reconcile | get, list, delete (only a Secret with the deleting mark, after its purge, section 7.3) | as today |
+| reconcile | get, list | as today |
 
 ### 5.4 Reconcile with many tenants
 
@@ -157,41 +167,37 @@ One namespace holds the connector Secrets of all tenants. Reconcile does not tak
 
 1. Lists all connector Secrets and groups them by the tenant label. It refuses a Secret with no tenant label. Exception: until step 4 of the migration (section 9), a legacy Secret in the app namespace takes the tenant from `INSIGHT_TENANT_ID`.
 2. Plans each tenant separately: desired instances of the tenant against the Airbyte sources whose `insight_tenant_id` is that tenant.
-3. Names each object with one rule (section 5.5).
+3. Names the sync CronWorkflow with the rule of section 5.5.
 4. Prunes only inside the tenant: it deletes a source, a connection or a CronWorkflow only when its tenant label or `insight_tenant_id` is that tenant. A delete by name checks the tenant label first.
 
 A failure in one tenant does not stop the other tenants. #4385 makes these changes.
 
 ### 5.5 Object names
 
-One rule names the Airbyte source, the Airbyte connection and the sync CronWorkflow of an instance:
+Only the sync CronWorkflow gets a new name. The Airbyte source and connection keep the names of today.
+
+- **Source and connection.** Their names hold the `source_id` and the full tenant (`connector-naming.sh:70`). Two tenants never get one name, so these names do not change. A rename would put the sync state of every install at risk for no gain.
+- **CronWorkflow.** Argo refuses a CronWorkflow name of more than 52 characters, and a tenant UUID has 36. So today the name holds only 8 characters of the tenant (`argo.sh:34`). Two tenants can get one name. Also, the prefix rule makes `jira-main` and `main` give one name.
+
+The new CronWorkflow name:
 
 - `key` = the first 10 hex characters of SHA-256 of `<tenant>/<connector>/<source_id>`.
-- Airbyte source: `<connector>-<key>`. Connection: `<connector>-<key>-conn`. CronWorkflow: `<connector>-<key>-sync`.
-- The full tenant, connector and `source_id` are in the source config (`insight_tenant_id`, `insight_source_id`, as today) and in the CronWorkflow labels. A label value can have 63 characters, so a tenant UUID fits.
-- Airbyte tags do not carry them: Airbyte limits a tag name to 30 characters (`reconcile.sh:1383`), and a tenant UUID has 36. The tags stay as today: `insight` and `cfg-hash:<12 hex>`.
-- A reader finds an instance by the source config or the labels, not by parsing the name.
+- CronWorkflow: `<connector>-<key>-sync`.
+- The full tenant, connector and `source_id` are in the CronWorkflow labels. A label value can have 63 characters, so a tenant UUID fits.
+- A reader finds the CronWorkflow of an instance by its labels, not by parsing the name.
 
-The longest connector name gives a CronWorkflow name far below the Argo limit of 52 characters. So the length of `source_id` does not change the name length. The prefix rule of today (`jira-main` and `main` give one name) goes away. Reconcile still checks that no two instances of a tenant get one name, and refuses the second one.
+The longest connector name gives a name far below the Argo limit. The length of `source_id` does not change the name length. Reconcile still checks that no two instances of a tenant get one name, and refuses the second one.
 
-Change from today's names:
+Kubernetes cannot rename an object. So reconcile adds today's CronWorkflow name shape to `_argo_superseded_names` (`argo.sh:124`). It then deletes the old CronWorkflow when it applies the new one. Without this, each instance has two sync jobs.
 
-- Today the source and connection names hold the `source_id` and the full tenant (`connector-naming.sh:70`). The CronWorkflow name holds the `source_id` label and 8 characters of the tenant (`argo.sh:34`).
-- Reconcile finds an existing source and connection by the new name, else by today's name. When it finds today's name, it renames the object in place. The object keeps its id and its sync state.
-- Reconcile adds today's CronWorkflow name shape to `_argo_superseded_names` (`argo.sh:124`). It then deletes the old CronWorkflow when it applies the new one. Without this, each instance has two sync jobs.
-
-Readers that build names today, and change to this rule:
+Readers that build the CronWorkflow name today, and change to this rule:
 
 | Reader | What it builds |
 |---|---|
-| `reconcile-connectors/lib/connector-naming.sh:70` | source and connection names |
 | `reconcile-connectors/lib/argo.sh:60` | CronWorkflow name |
-| `src/ingestion/run-sync.sh:81` | connection name for a manual run |
 | connectors `domain/connector_schedules/instance.rs:51` | CronWorkflow name |
-| connectors `domain/sync_actions.rs:178` | connection name |
-| connectors `domain/run_history/observer.rs:282` | name prefix to match a connection |
 
-The rule has two copies, Bash and Rust. One file of shared test vectors keeps them equal: `src/ingestion/reconcile-connectors/testdata/object-names.json`, with tenant, connector and `source_id` as input and the three names as output. A Bash test and a Rust test read the same file. A change to one copy fails the test of the other copy.
+The rule has two copies, Bash and Rust. One file of shared test vectors keeps them equal: `src/ingestion/reconcile-connectors/testdata/object-names.json`, with tenant, connector and `source_id` as input and the CronWorkflow name as output. A Bash test and a Rust test read the same file. A change to one copy fails the test of the other copy.
 
 ## 6. API
 
@@ -219,7 +225,7 @@ Rules:
 - On write the API checks a `network` field by its text only, as git-cli-proxy does (`engine/url.rs`): `https` for a URL, no IP literal in a private, loopback or link-local range, no host without a dot, no cluster-internal suffix. The API does no DNS lookup.
 - This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
-- An instance in Deleting answers 409 to `PATCH` and `DELETE` (section 7.2).
+- After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
 
 ## 7. Flows
 
@@ -237,36 +243,56 @@ sequenceDiagram
     A->>P: Add connector
     P->>C: GET /connector-catalog
     C-->>P: connectors and fields
-    A->>P: pick jira, fill in the form
+    A->>P: pick GitHub, fill in the form
     P->>C: POST /connectors
     C->>C: tenant from token, check admin, validate fields and URLs
     C->>K: create Secret (tenant in name and label)
+    C->>R: start a reconcile run for this instance
     C-->>P: 201, state Pending
-    Note over R: next tick, at most 15 min
-    R->>K: list Secrets
-    R->>AB: create source and connection
-    R->>R: create sync CronWorkflow
-    R-->>C: connector.configured event
-    P->>C: GET /connectors
-    C-->>P: state Configured
+    R->>K: read the Secret
+    R->>AB: check the connection
+    alt check fails
+        R-->>C: connector.check_failed event, with the reason
+        P->>C: GET /connectors
+        C-->>P: state Failing, with the reason
+    else check passes
+        R->>AB: create source and connection
+        R->>R: create sync CronWorkflow
+        R->>AB: start the first sync
+        R-->>C: connector.configured event
+        P->>C: GET /connectors
+        C-->>P: state Configured, first sync running
+    end
 ```
+
+What the admin sees:
+
+1. **Pick.** Manage → Connectors → Add connector opens the catalog, grouped by area. A connector with `ui_supported: false` is shown as "Ask your operator".
+2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (the `github-directory` companion, section 4).
+3. **Save.** The row of the new instance shows "Setting up" (state Pending).
+4. **Result.** After the run, the row shows one of:
+   - "Syncing", then "Configured", when the check passes. The first sync starts at once.
+   - "Check failed" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
+
+The run for one instance:
+
+- **Start.** After a write, the service submits a reconcile Workflow for the instance (tenant, connector and `source_id`). Reconcile can already work on one instance (`main.sh`: `--connector` and `--source-id`). The service already submits Workflows for the sync actions. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
+- **One run for each instance at a time.** The run and the scheduled tick both take the instance lock (`GET_LOCK` keyed by tenant, connector and `source_id`). Each holds it for the whole provisioning of the instance. Before reconcile deletes an object of an instance, it reads the Secret again under that lock. So a tick that listed the Secrets before the create does not delete the new source.
+- **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. A config whose hash changed is checked again.
+- **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
+- **Reason.** The reason is the message of the Airbyte check. The service removes every secret field value of the instance from the message before it stores or returns it.
+- **Reach.** The check opens the same connections as a sync of the instance. The egress NetworkPolicy of #4388 is the control for both. A hosted tenant does not add connectors before #4388 is done (section 6).
 
 ### 7.2 Change and delete
 
-- **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret. Reconcile sees a new config hash on its next tick and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data of this connector is deleted." The service does not delete the Secret. It keeps the Secret as a tombstone:
-  - it adds the label `insight.cyberfabric.com/deleting: "true"` and the annotation `deleting-since`;
-  - it removes the secret fields from the Secret data, so the credentials go at once. The plain fields stay.
+- **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
+- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A companion goes with its owner.
+- **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
+- **Stop without delete:** the admin pauses the instance. Pause exists today.
 
-  The tombstone is the record of the state Deleting. The service shows the instance as Deleting. While the tombstone exists, the service answers 409 to a `PATCH` or a `DELETE` of the instance and to a new instance with the same `source_id`. So no write puts credentials back into the tombstone. Then reconcile does the rest:
-  1. On its next tick it treats the tombstone as a removed instance: it deletes the source, the connection and the sync CronWorkflow.
-  2. It submits the purge Workflow of the instance (section 7.3). The Workflow name comes from the instance key, so a second submit finds the first one.
-  3. When the purge Workflow succeeds, reconcile deletes the tombstone. When it fails, the tombstone stays, and the next tick submits the purge again.
-- **Stop without delete:** to keep the data, the admin pauses the instance. Pause exists today.
+### 7.3 Delete the data of an instance (after version 1)
 
-### 7.3 Lifetime of the data of a deleted instance
-
-The data of an instance lives while the instance exists. A delete removes it:
+Version 1 keeps the data of a removed instance. A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
 
 `source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). So the purge always filters on the connector too.
 
@@ -286,19 +312,18 @@ The data of an instance lives while the instance exists. A delete removes it:
 ```mermaid
 stateDiagram-v2
     [*] --> Pending: POST
-    Pending --> Configured: reconcile provisioned it
-    Pending --> Failing: reconcile refused the config
+    Pending --> Configured: check passed, provisioned
+    Pending --> Failing: check or provisioning failed
     Configured --> Failing: sync or provisioning failed
     Failing --> Configured: next sync succeeded
     Configured --> Pending: PATCH
     Failing --> Pending: PATCH
-    Pending --> Deleting: DELETE
-    Configured --> Deleting: DELETE
-    Failing --> Deleting: DELETE
-    Deleting --> [*]: purge done
+    Pending --> [*]: DELETE
+    Configured --> [*]: DELETE
+    Failing --> [*]: DELETE
 ```
 
-Deleting comes from the tombstone Secret (section 7.2). The other states come from the connector-health data that reconcile and the sync runs write. The service does not store a state of its own.
+The states come from the connector-health data that reconcile and the sync runs write. The service does not store a state of its own. The portal shows Pending as "Setting up", and Configured with a running sync as "Syncing".
 
 ## 8. First tenant admin on a clean install
 
@@ -353,14 +378,16 @@ Today an operator creates `insight-<connector>-<source_id>` in the app namespace
 
 Do not delete a legacy Secret or its SealedSecret before step 2. The sealed-secrets controller makes the SealedSecret the owner of its Secret. A delete of the SealedSecret also deletes the Secret, and a reconcile that reads only the app namespace then deletes the source.
 
-The same connector, `source_id` and tenant give the same config hash. Reconcile renames the source, the connection and the CronWorkflow to the names of section 5.5 and keeps the sync state. Until step 4 the portal shows a legacy instance as read-only.
+The same connector, `source_id` and tenant give the same config hash. The source and the connection keep their names and their sync state. Reconcile replaces the CronWorkflow under its new name (section 5.5). Until step 4 the portal shows a legacy instance as read-only.
+
+`github-directory` changes to `secret.from_connector: github` (section 4) in step 1. Before that step, each `github-directory` instance needs a `github` instance with the same tenant, `source_id`, token and organizations. The migration checks this and stops when it does not hold. A changed `source_id` gives a new Airbyte source and new bronze rows.
 
 ## 10. Security
 
 | Threat | Control |
 |---|---|
 | Tenant A reads or changes tenant B's connectors | Tenant from the token only; tenant in the Secret name and label; 404 for another tenant's instance; two-tenant tests |
-| A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only |
+| A credential leaks through the API or the logs | Secret fields are write-only; logs carry keys only; the service removes secret field values from a check reason |
 | The connectors service reads platform secrets | Own namespace; no Secret access in the app namespace |
 | A tenant points a connector at an internal address (SSRF) | Egress NetworkPolicy for connector pods (#4388) is the control. The text check on write only gives an early error |
 | A non-admin manages connectors | Admin role checked on every route; the portal hides the actions |
@@ -369,11 +396,12 @@ Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airb
 
 ## 11. Not in version 1
 
-- Test connection before save. It needs #4388 first; without it the check is an SSRF probe.
-- Apply now. A new instance shows Pending until the next reconcile tick.
-- Settings fields (HubSpot property selection) and connectors that borrow another connector's Secret.
+- Test connection before save. After save, reconcile checks the connection (section 7.1).
+- Delete the data of a removed instance (#4453). It comes with tenant delete (#4390), which uses the same purge (section 7.3).
+- Settings fields (HubSpot property selection).
+- One connector for GitHub and GitHub directory (#4471). Version 1 keeps two connectors and shows them as one (section 4).
 - A credstore or per-tenant encryption keys.
-- Durable audit (#4393), a configurable instance limit for each tenant (#4391), tenant delete (#4390).
+- Durable audit (#4393), a configurable instance limit for each tenant (#4391).
 
 ## 12. Work items
 
@@ -381,7 +409,8 @@ Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airb
 |---|---|---|
 | 1 | #4386, #4438, #4385 | Tenant correctness in the connectors service and reconcile |
 | 2 | #4384, #4449 | Tenant list with the first admin; first admin signs in on a clean install |
-| 3 | #4447, #4448, #4450 | Catalog; own namespace; instance API |
+| 3 | #4447, #4448, #4450 | Catalog with companions; own namespace; instance API with the reconcile run and the connection check for one instance |
 | 4 | #4452 | Portal screens |
-| 5 | #4451, #4453 | Migration of operator-made Secrets; delete the data of a deleted instance |
+| 5 | #4451 | Migration of operator-made Secrets, with `github-directory` as a companion of `github` |
 | 6 | #4388 | Egress limits for connector pods |
+| After the epic | #4453, #4390, #4471 | Delete the data of a removed instance, with tenant delete; one connector for GitHub and GitHub directory |
