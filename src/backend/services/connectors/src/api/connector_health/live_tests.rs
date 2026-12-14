@@ -138,6 +138,30 @@ async fn seed_runs(db: &DatabaseConnection, stand: &str, connector: &str) -> R {
     Ok(())
 }
 
+async fn seed_schedule_request(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    connector: &str,
+    revision: u64,
+) -> R {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::MySql,
+        "INSERT INTO connector_schedules (insight_tenant_id, connector, source_id, crons, \
+         revision, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)",
+        vec![
+            tenant.into(),
+            connector.into(),
+            SOURCE.into(),
+            json!(["0 6 * * *"]).into(),
+            revision.into(),
+            Uuid::from_u128(1).into(),
+            chrono::Utc::now().into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
 fn run_of(tenant: Uuid, connector: &str) -> String {
     let marker = if tenant == TENANT { "a" } else { "b" };
     format!("{connector}-run-{marker}")
@@ -281,5 +305,50 @@ async fn an_admin_sees_the_ledger_and_runs_of_their_own_tenant_only() -> R {
         "a tenant in the query string should not open another tenant's runs"
     );
     assert_eq!(foreign["tenant_id"], own.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires INTEGRATION_TESTS_CLICKHOUSE_URL and INTEGRATION_TESTS_MARIADB_URL"]
+async fn each_tenant_gets_sync_actions_and_only_its_own_saved_schedule_requests() -> R {
+    let Some(live) = live_or_skip().await? else {
+        return Ok(());
+    };
+    let ch = live.ch();
+    let _guard = crate::test_support::SYNC_EVENTS_LOCK.lock().await;
+    apply_ledger_migration(&ch).await?;
+    let connector = crate::test_support::connector_name();
+    seed_ledger(&ch, &connector).await?;
+    let tenants = [(TENANT, 7_u64), (OTHER_TENANT, 9)];
+    for (tenant, revision) in tenants {
+        seed_schedule_request(&live.db, tenant, &connector, revision).await?;
+    }
+
+    for (tenant, saved_revision) in tenants {
+        let h = harness(&live, caller(tenant)?).await?;
+        let health = get(&h, "/v1/connector-health").await?;
+        let row = health["connectors"]
+            .as_array()
+            .ok_or("connectors must be an array")?
+            .iter()
+            .find(|row| row["connector"] == connector.as_str())
+            .ok_or("the summary must hold the caller's instance")?;
+        assert_eq!(
+            row["schedule_request"]["revision"], saved_revision,
+            "the saved schedule request shown to tenant {tenant}: {row}"
+        );
+        assert_eq!(
+            health["sync_actions_available"], true,
+            "sync actions offered to tenant {tenant}"
+        );
+    }
+
+    live.db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::MySql,
+            "DELETE FROM connector_schedules WHERE connector = ?",
+            [connector.into()],
+        ))
+        .await?;
     Ok(())
 }
