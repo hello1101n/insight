@@ -6,7 +6,8 @@ import i18n from "@/i18n";
 import { matchRow } from "@/lib/identities/match-rows";
 import { reviewRows } from "@/lib/identities/review-rows";
 
-vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => "phone" }));
+const shell = vi.hoisted(() => ({ layout: "phone" as "phone" | "wide" }));
+vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => shell.layout }));
 vi.mock("@/queries/identity-resolution", async (importOriginal) =>
   (await import("@/test/identity-workbench")).identityQueriesMock(importOriginal),
 );
@@ -109,5 +110,64 @@ describe("MatchTable on a phone", () => {
 
     view.rerender(onPhonePage());
     expect(page.style.scrollPaddingBottom).toBe("");
+  });
+});
+
+describe("MatchTable across the phone breakpoint", () => {
+  const scrolled = new Map<Element, number>();
+  const writes: { to: Element; top: number | undefined }[] = [];
+  const tableBox = () => screen.getByRole("table").parentElement!;
+
+  beforeEach(() => {
+    scrolled.clear();
+    writes.length = 0;
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+      configurable: true,
+      value(this: HTMLElement, options: ScrollToOptions) {
+        writes.push({ to: this, top: options.top });
+      },
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(PAGE_HEIGHT_PX);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(ROWS_TOP_PX + rows.length * STACKED_ROW_PX);
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+      return scrolled.get(this) ?? 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(STACKED_ROW_PX);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const page = this.ownerDocument.querySelector("[data-testid=page]");
+      return rect(this.tagName === "TBODY" ? ROWS_TOP_PX - (page ? (scrolled.get(page) ?? 0) : 0) : 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    shell.layout = "phone";
+  });
+
+  const movesOf = (scroller: Element) =>
+    writes.filter(({ to, top }) => to === scroller && top !== (scrolled.get(scroller) ?? 0));
+
+  it("leaves the page where it is when the table box was scrolled and the screen narrows", () => {
+    shell.layout = "wide";
+    const view = renderOnPhonePage();
+    scrolled.set(tableBox(), 30 * STACKED_ROW_PX);
+    fireEvent.scroll(tableBox());
+
+    shell.layout = "phone";
+    view.rerender(onPhonePage());
+
+    expect(movesOf(screen.getByTestId("page")), "the page keeps its own offset").toEqual([]);
+  });
+
+  it("leaves the table box where it is when the page was scrolled and the screen widens", () => {
+    const view = renderOnPhonePage();
+    const page = screen.getByTestId("page");
+    scrolled.set(page, ROWS_TOP_PX + 30 * STACKED_ROW_PX);
+    fireEvent.scroll(page);
+
+    shell.layout = "wide";
+    view.rerender(onPhonePage());
+
+    expect(movesOf(tableBox()), "the table box keeps its own offset").toEqual([]);
   });
 });

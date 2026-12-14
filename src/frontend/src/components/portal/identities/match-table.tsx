@@ -1,5 +1,5 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -159,6 +159,11 @@ export function MatchTable({
       scroller.style.scrollPaddingBottom = "";
     };
   }, [stacked, scroller, footerBox]);
+  const virtualizerRef = useRef<Virtualizer<HTMLElement, Element>>(null);
+  useLayoutEffect(() => {
+    // INVARIANT: runs before the virtualizer's effect, which writes its offset into a new scroller; with none, it reads the new scroller's offset.
+    if (virtualizerRef.current) virtualizerRef.current.scrollOffset = null;
+  }, [scroller]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     // INVARIANT: the virtualizer starts once its scroller is known, at that scroller's offset, so mounting never scrolls the page.
@@ -170,6 +175,9 @@ export function MatchTable({
     overscan: 10,
     getItemKey: (index) => rows[index]?.key ?? index,
   });
+  useLayoutEffect(() => {
+    virtualizerRef.current = virtualizer;
+  }, [virtualizer]);
   const items = virtualizer.getVirtualItems();
   const lastShown = items.at(-1)?.index ?? -1;
 
