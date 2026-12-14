@@ -382,8 +382,10 @@ describe("the review table", () => {
       "Merge the suggested people",
       "Make a separate personCreates a new person for this account.",
     ]);
+    const [openDetails, notAPerson] = menu.getAllByRole("menuitem");
     const separator = menu.getByRole("separator");
-    expect(menu.getByRole("menuitem", { name: "Open details" }).nextElementSibling).toBe(separator);
+    expect(openDetails!.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(separator.compareDocumentPosition(notAPerson!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it.each([
