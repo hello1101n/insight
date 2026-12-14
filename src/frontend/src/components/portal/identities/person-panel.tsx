@@ -195,7 +195,7 @@ export function PersonPanel({
           />
         ) : (
           <PersonAccounts
-            personId={person.person_id}
+            person={person}
             accounts={accounts}
             running={running}
             onDecide={(account, decision) =>
@@ -217,7 +217,12 @@ export function PersonPanel({
         />
       </section>
 
-      <AdminRoleControl key={person.person_id} personId={person.person_id} name={name} />
+      {/* SAFETY: the drawer cannot see a person of the same name, so the admin role names the job title too. */}
+      <AdminRoleControl
+        key={person.person_id}
+        personId={person.person_id}
+        name={person.job_title?.trim() ? t("identities.merge.named", { name, detail: person.job_title.trim() }) : name}
+      />
 
       <section className="flex flex-col items-start gap-2">
         <SectionLabel>{t("identities.review.other_decisions")}</SectionLabel>

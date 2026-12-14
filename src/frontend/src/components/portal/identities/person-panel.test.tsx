@@ -29,7 +29,9 @@ vi.mock("@/queries/identity-resolution", () => ({
   usePersonList: () => ({ data: { pages: [{ items: hooks.found }] }, isLoading: false }),
 }));
 vi.mock("@/components/portal/identities/admin-role-control", () => ({
-  AdminRoleControl: ({ personId }: { personId: string }) => <span>admin control {personId}</span>,
+  AdminRoleControl: ({ personId, name }: { personId: string; name: string }) => (
+    <span title={name}>admin control {personId}</span>
+  ),
 }));
 vi.mock("@/components/portal/identities/account-picker", () => ({
   AccountPicker: ({
@@ -209,8 +211,8 @@ describe("PersonPanel", () => {
 
     const lines = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(lines.map((line) => line.textContent)).toEqual([
-      "github · ann-ghann@example.com",
-      "gitlab · ann-glann@example.comassigned by an admin",
+      "github · ann-ghann@example.comHistory",
+      "gitlab · ann-glann@example.comassigned by an adminHistory",
     ]);
     expect(screen.getByText("Accounts · 2")).toBeInTheDocument();
   });
@@ -278,6 +280,37 @@ describe("PersonPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
 
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Dan Ito (Designer) holds this account today. It moves to Dan Ito.");
+  });
+
+  it("opens the history of an account from its line, as the review drawer does", async () => {
+    hooks.binding.data = {
+      person_id: ANN.person_id,
+      history: [
+        {
+          person_id: ANN.person_id,
+          person: ANN,
+          author_person_id: BOB.person_id,
+          author: BOB,
+          by_operator: true,
+          recorded_at: "2026-01-02T10:00:00Z",
+        },
+      ],
+    } as typeof hooks.binding.data;
+    renderPanel();
+    expect(screen.queryByText(/Bob Park/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole("button", { name: "History" })[0]!);
+
+    expect(screen.getByText(/Bob Park/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["by name and job title", { job_title: " Designer " }, "Ann Lee (Designer)"],
+    ["by name alone when the person has no job title", {}, "Ann Lee"],
+  ])("names the person of the admin role %s", (_case, over, shown) => {
+    renderPanel({ person: { ...ANN, ...over } });
+
+    expect(screen.getByText(`admin control ${ANN.person_id}`)).toHaveAttribute("title", shown);
   });
 
   it("names the holder from the search result when the binding history has no name for it", async () => {
