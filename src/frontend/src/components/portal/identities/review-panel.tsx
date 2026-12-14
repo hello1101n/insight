@@ -16,8 +16,8 @@ import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
 import { askFirst, holdersChanged, holdsEvery, type Move } from "@/lib/identities/match-rows";
-import { personName } from "@/lib/identities/person-display";
-import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
+import { personDisplayName, personName } from "@/lib/identities/person-display";
+import type { ReviewRow } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
@@ -35,25 +35,24 @@ export function ReviewPanel({
 }) {
   const { t } = useTranslation();
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
-  const [picked, setPicked] = useState<PersonSummary[]>([]);
+  const [staged, setStaged] = useState<PersonSummary | null>(null);
   const [report, setReport] = useState<SequenceReport | null>(null);
   const [merging, setMerging] = useState(false);
   const [moving, setMoving] = useState<Moving | null>(null);
 
   const checked = row.accounts.filter((account) => !unchecked.has(accountKey(account)));
-  const people: SuggestedPerson[] = [
-    ...picked.map((person) => ({ person, holds: false })),
-    ...row.people,
-  ];
+  const people = row.people.map(({ person }) => person);
+  const pickLabel = t(people.length > 0 ? "identities.review.someone_else" : "identities.account.assign_to");
   const idle = !running && checked.length > 0;
   if (moving && holdersChanged(moving.accounts, row.accounts)) setMoving(null);
 
   const decide = async (decision: Decision, accounts: readonly AttentionItem[] = checked) => {
     const report = await onDecide(accounts, decision);
     if (report) setReport(report);
+    if (report?.failure === null) setStaged(null);
   };
   const ask = (decision: MoveDecision) => {
-    const move = askFirst(checked, decision, row.people.map((each) => each.person));
+    const move = askFirst(checked, decision, people);
     if (move) setMoving({ ...move, decision, accounts: checked });
     else void decide(decision);
   };
@@ -88,7 +87,7 @@ export function ReviewPanel({
         <section className="flex flex-col gap-2">
           <SectionLabel>{t("identities.review.suggested")}</SectionLabel>
           <ItemGroup className="gap-2" aria-label={t("identities.review.suggested")}>
-            {people.map(({ person }) => (
+            {people.map((person) => (
               <PersonSuggestion
                 key={person.person_id}
                 person={person}
@@ -115,17 +114,27 @@ export function ReviewPanel({
       ) : null}
 
       <section className="flex flex-col gap-2">
-        <SectionLabel>{t("identities.review.someone_else")}</SectionLabel>
-        <SomeoneElsePicker
-          label={t("identities.review.someone_else")}
-          exclude={people.map(({ person }) => person)}
-          onPick={(person) =>
-            setPicked((current) => [
-              person,
-              ...current.filter((other) => other.person_id !== person.person_id),
-            ])
-          }
-        />
+        <SectionLabel>{pickLabel}</SectionLabel>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SomeoneElsePicker
+              label={pickLabel}
+              exclude={people}
+              value={staged}
+              onPick={setStaged}
+              onRevert={staged ? () => setStaged(null) : undefined}
+            />
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!idle || !staged}
+            aria-label={staged ? t("identities.account.assign_pick", { name: personDisplayName(staged) }) : undefined}
+            {...singlePress(() => staged && ask({ kind: "assign", person: staged }))}
+          >
+            {t("identities.table.assign")}
+          </Button>
+        </div>
       </section>
 
       <section className="flex flex-col gap-2">
@@ -151,14 +160,14 @@ export function ReviewPanel({
       <ReviewAccounts
         accounts={row.accounts}
         byEmail={row.key.startsWith("email:")}
-        people={people.map(({ person }) => person)}
+        people={people}
         unchecked={unchecked}
         onToggle={toggle}
       />
 
       {merging ? (
         <MergeDialog
-          people={people.map(({ person }) => person)}
+          people={people}
           onClose={() => setMerging(false)}
         />
       ) : null}

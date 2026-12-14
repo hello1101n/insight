@@ -26,10 +26,23 @@ vi.mock("@/queries/identity-resolution", () => ({
 }));
 
 vi.mock("@/components/portal/identities/someone-else-picker", () => ({
-  SomeoneElsePicker: ({ onPick }: { onPick: (person: PersonSummary) => void }) => (
-    <button type="button" onClick={() => onPick(DAN)}>
-      Pick Dan Ito
-    </button>
+  SomeoneElsePicker: ({
+    label,
+    value,
+    onPick,
+  }: {
+    label: string;
+    value: PersonSummary | null;
+    onPick: (person: PersonSummary) => void;
+  }) => (
+    <>
+      <p>
+        {label}: {value?.display_name ?? "nobody"}
+      </p>
+      <button type="button" onClick={() => onPick(DAN)}>
+        Pick Dan Ito
+      </button>
+    </>
   ),
 }));
 
@@ -125,7 +138,7 @@ describe("ReviewPanel", () => {
     expect(first).not.toBeChecked();
     expect(second).toBeChecked();
 
-    expect(screen.getAllByRole("button", { name: "Assign" })).toHaveLength(2);
+    expect(within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("button", { name: "Assign" })).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Not a person" }));
     expect(screen.getByRole("alertdialog", { name: "Mark ann@example.com (gitlab) as not a person?" })).toBeInTheDocument();
     await confirmWith("Mark as not a person");
@@ -136,7 +149,7 @@ describe("ReviewPanel", () => {
     renderPanel(rowOf([item({})]));
 
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Assign" })).toHaveLength(2);
+    expect(within(screen.getByRole("list", { name: "Suggested people" })).getAllByRole("button", { name: "Assign" })).toHaveLength(2);
   });
 
   it("offers no decision once every account is unticked", async () => {
@@ -180,18 +193,25 @@ describe("ReviewPanel", () => {
     expect(screen.getByRole("button", { name: "Assign 2 accounts" })).toBeInTheDocument();
   });
 
-  it("adds a person found under Someone else as the first suggestion", async () => {
+  it("keeps a person found under Someone else in its picker, and assigns to them only from the Assign beside it", async () => {
     const onDecide = renderPanel(rowOf(TWO_ACCOUNTS));
+    const shown = suggestions().map((each) => each.textContent);
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
 
     await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
 
-    expect(suggestions().map((each) => each.textContent)).toEqual([
-      "DIDan ItoAssign 2 accounts",
-      "BPBob ParkEngineerAssign 2 accounts",
-      "CCCarol ChenAssign 2 accounts",
-    ]);
-    await userEvent.click(screen.getAllByRole("button", { name: "Assign 2 accounts" })[0]!);
+    expect(screen.getByText("Someone else: Dan Ito")).toBeInTheDocument();
+    expect(suggestions().map((each) => each.textContent)).toEqual(shown);
+    expect(onDecide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Assign Dan Ito" }));
     expect(onDecide).toHaveBeenCalledWith(TWO_ACCOUNTS, { kind: "assign", person: DAN });
+    expect(screen.getByText("Someone else: nobody")).toBeInTheDocument();
+  });
+
+  it("names the picker Assign to when no person is suggested", () => {
+    renderPanel(rowOf([item({ kind: "no_source_id", candidates: [] })]));
+
+    expect(screen.getByText("Assign to: nobody")).toBeInTheDocument();
   });
 
   it.each<[string, () => Promise<void>, PersonSummary, string]>([
@@ -205,7 +225,7 @@ describe("ReviewPanel", () => {
       "a person found under Someone else",
       async () => {
         await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
-        await userEvent.click(within(suggestions()[0]!).getByRole("button", { name: "Assign 2 accounts" }));
+        await userEvent.click(screen.getByRole("button", { name: "Assign Dan Ito" }));
       },
       DAN,
       "Today 2 of these accounts belong to Bob Park and Carol Chen. They move to Dan Ito.",
@@ -331,14 +351,16 @@ describe("ReviewPanel", () => {
     expect(onDecide).toHaveBeenCalledOnce();
   });
 
-  it("offers a merge only when two or more people are suggested", async () => {
-    renderPanel(rowOf([item({ candidates: [BOB] })]));
-    expect(screen.queryByRole("button", { name: "Merge the suggested people" })).not.toBeInTheDocument();
-
+  it("offers a merge only when Insight suggests two or more people", async () => {
+    const view = render(<ReviewPanel row={rowOf([item({ candidates: [BOB] })])} running={false} onDecide={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: "Pick Dan Ito" }));
+    expect(screen.queryByRole("button", { name: "Merge the suggested people" })).not.toBeInTheDocument();
+    view.unmount();
+
+    renderPanel(rowOf(TWO_ACCOUNTS));
     await userEvent.click(screen.getByRole("button", { name: "Merge the suggested people" }));
 
-    expect(screen.getByRole("dialog")).toHaveTextContent("merge Dan Ito, Bob Park");
+    expect(screen.getByRole("dialog")).toHaveTextContent("merge Bob Park, Carol Chen");
   });
 
   it("locks every decision while one runs", () => {

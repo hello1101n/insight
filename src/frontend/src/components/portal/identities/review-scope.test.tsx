@@ -756,7 +756,8 @@ describe("the row drawer", () => {
     render(<Workbench />);
 
     await userEvent.click(within(drawer()).getByRole("checkbox", { name: "Include github · ann-gh in the decision" }));
-    await userEvent.click(within(drawer()).getByRole("button", { name: "Assign" }));
+    const suggested = within(drawer()).getByRole("list", { name: "Suggested people" });
+    await userEvent.click(within(suggested).getByRole("button", { name: "Assign" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(portalRouter.search.acct).toBeUndefined();
@@ -802,7 +803,7 @@ describe("the row drawer", () => {
     render(<Workbench />);
 
     await userEvent.click(within(drawer()).getByRole("button", { name: "Pick Eve Park" }));
-    await userEvent.click(within(drawer()).getByRole("button", { name: "Assign" }));
+    await userEvent.click(within(drawer()).getByRole("button", { name: "Assign Eve Park" }));
 
     expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
       bindings: [{ account: expect.objectContaining({ id: "bot-1" }), person_id: EVE.person_id }],
