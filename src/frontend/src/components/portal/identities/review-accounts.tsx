@@ -79,25 +79,26 @@ function AccountLine({
   return (
     <li className="rounded-md border">
       <Collapsible>
-        <div className="flex items-start gap-2 p-2">
-          <div className="flex min-w-0 flex-1 items-start gap-2">
-            <Checkbox
-              checked={checked}
-              onCheckedChange={onToggle}
-              aria-label={t("identities.review.include", { label })}
-            />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium select-text">{label}</span>
-              {facts ? (
-                <span className="truncate text-xs text-muted-foreground select-text">{facts}</span>
-              ) : null}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-2 py-1">
+          <Checkbox
+            className="row-start-1"
+            checked={checked}
+            onCheckedChange={onToggle}
+            aria-label={t("identities.review.include", { label })}
+          />
+          <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-medium select-text">{label}</span>
+            {isInactive(account) ? (
+              <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
+            ) : null}
+          </span>
+          {facts ? (
+            <span className="col-start-2 row-start-2 truncate pb-1 text-xs text-muted-foreground select-text">
+              {facts}
             </span>
-          </div>
-          {isInactive(account) ? (
-            <Badge variant="secondary">{t("identities.review.inactive")}</Badge>
           ) : null}
           <CollapsibleTrigger
-            className="w-auto shrink-0 text-xs"
+            className="col-start-3 row-start-1 w-auto text-xs"
             render={
               <Button
                 type="button"
