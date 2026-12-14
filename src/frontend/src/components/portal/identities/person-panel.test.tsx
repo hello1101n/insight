@@ -186,12 +186,12 @@ describe("PersonPanel", () => {
     expect(copy.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("lists each account with who set it", () => {
+  it("lists each account and marks only the ones an admin assigned", () => {
     renderPanel();
 
     const lines = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(lines.map((line) => line.textContent)).toEqual([
-      "github · ann-ghann@example.comassigned by Insight",
+      "github · ann-ghann@example.com",
       "gitlab · ann-glann@example.comassigned by an admin",
     ]);
     expect(screen.getByText("Accounts · 2")).toBeInTheDocument();

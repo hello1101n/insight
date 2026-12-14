@@ -78,9 +78,9 @@ function AccountLine({
           <span className="truncate text-xs text-muted-foreground select-text">{names}</span>
         ) : null}
       </span>
-      <Badge variant="outline">
-        {t(account.bound_by_operator ? "identities.account.by_admin" : "identities.account.automatic")}
-      </Badge>
+      {account.bound_by_operator ? (
+        <Badge variant="outline">{t("identities.account.by_admin")}</Badge>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
