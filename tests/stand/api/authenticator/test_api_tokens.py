@@ -584,6 +584,7 @@ def test_a_token_without_the_v3_api_scope_is_refused_on_the_v3_api(
 
 
 @pytest.mark.requires_seed("admin_operator")
+@pytest.mark.requires_sql_api
 @pytest.mark.security
 def test_a_token_without_the_sql_scope_is_refused_on_the_sql_api(
     admin_operator_session: PersonaSession, api_client: ApiClient, instance_token: str
