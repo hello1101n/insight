@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -51,6 +51,7 @@ export function SelectionBar({
   const { t } = useTranslation();
   const [step, setStep] = useState<Step>({ kind: "closed" });
   const [failure, setFailure] = useState<string | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
 
   const accounts = rows.flatMap((row) => row.accounts);
   const count = accounts.length;
@@ -76,10 +77,12 @@ export function SelectionBar({
     destructive?: boolean;
     accounts: readonly DecidedAccount[];
     decision: Decision;
+    keepsBar?: boolean;
     children?: React.ReactNode;
   }) => (
     <DecisionConfirm
       onClose={close}
+      finalFocus={props.keepsBar ? bar : undefined}
       title={props.title}
       description={props.description}
       confirmLabel={props.confirmLabel}
@@ -94,6 +97,7 @@ export function SelectionBar({
 
   return (
     <div
+      ref={bar}
       role="region"
       aria-label={t("identities.selection.count", { count: rows.length })}
       className="flex flex-wrap items-center gap-2"
@@ -146,6 +150,7 @@ export function SelectionBar({
             confirmLabel: t("identities.selection.confirm_confirm"),
             accounts: each.accounts,
             decision: each.decision,
+            keepsBar: each.rows < rows.length,
             children: (
               <>
                 <Table

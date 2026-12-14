@@ -443,6 +443,18 @@ describe("ticked rows", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "2 selected" })).toBeInTheDocument());
   });
 
+  it("puts the focus on the bar that stays after it confirms only some ticked rows", async () => {
+    render(<Workbench />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm 2 of 4" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "2 selected" })).toContainElement(document.activeElement as HTMLElement),
+    );
+  });
+
   it("marks every ticked account as not a person and clears the bar", async () => {
     render(<Workbench />);
 

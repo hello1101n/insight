@@ -11,6 +11,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  type AlertDialogContentProps,
   Button,
 } from "@gears-frontx/ui-kit";
 
@@ -23,6 +24,7 @@ export function DecisionConfirm({
   running,
   confirmDisabled = false,
   error = null,
+  finalFocus,
   onConfirm,
   onClose,
 }: {
@@ -34,6 +36,7 @@ export function DecisionConfirm({
   running: boolean;
   confirmDisabled?: boolean;
   error?: string | null;
+  finalFocus?: AlertDialogContentProps["finalFocus"];
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -46,7 +49,7 @@ export function DecisionConfirm({
   return (
     <AlertDialog open onOpenChange={(open) => !open && close()}>
       {/* SAFETY: a decision has no undo, so the dialog opens on Cancel and a stray Enter decides nothing. */}
-      <AlertDialogContent initialFocus={cancel}>
+      <AlertDialogContent initialFocus={cancel} finalFocus={finalFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle className="text-balance">{title}</AlertDialogTitle>
           {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
