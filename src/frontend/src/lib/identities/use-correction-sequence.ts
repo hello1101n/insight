@@ -17,6 +17,11 @@ export interface SequenceReport {
 
 type CorrectionThunk = () => Promise<CorrectionResponse>;
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export function useCorrectionSequence() {
   const { t } = useTranslation();
   const [running, setRunning] = useState(false);
@@ -34,6 +39,7 @@ export function useCorrectionSequence() {
   const run = async (
     calls: readonly CorrectionThunk[],
     successTitle: (outcome: CorrectionResponse) => string,
+    successAction?: (outcome: CorrectionResponse) => ToastAction | null,
   ): Promise<SequenceReport | null> => {
     if (busy.current) return null;
     busy.current = true;
@@ -66,12 +72,14 @@ export function useCorrectionSequence() {
             : undefined,
       });
     } else {
+      const action = outcome.applied > 0 ? successAction?.(outcome) : null;
       toast.add({
         type: "success",
         title:
           outcome.applied > 0
             ? successTitle(outcome)
             : t("identities.outcomes.toast_already"),
+        actionProps: action ? { children: action.label, onClick: action.onClick } : undefined,
       });
     }
     return { outcome, failure: reason };

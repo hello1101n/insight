@@ -596,6 +596,7 @@
       "not_a_person": "Not a person"
     },
     "decisions": {
+      "view_person": "View person",
       "assigned_one": "1 account assigned to {{name}}",
       "assigned_other": "{{count}} accounts assigned to {{name}}",
       "assigned_each_one": "1 account assigned to the person in its row",

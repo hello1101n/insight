@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import type { CorrectionResponse, PersonSummary } from "@/api/identity-client";
@@ -9,9 +10,12 @@ import {
 } from "@/lib/identities/decision";
 import { personName } from "@/lib/identities/person-display";
 import {
+  type ToastAction,
   useCorrectionSequence,
   type SequenceReport,
 } from "@/lib/identities/use-correction-sequence";
+import { normalizePersonId } from "@/lib/metrics/entity";
+import type { IdentitiesSearch } from "@/lib/portal/portal-search";
 import {
   useBindAccounts,
   useDetachAccount,
@@ -36,8 +40,33 @@ function peopleOf(decision: Decision): PersonSummary[] {
   }
 }
 
+function onlyOne(ids: readonly (string | null | undefined)[]): string | null {
+  const distinct = new Set(ids.map((id) => (id ? normalizePersonId(id) : null)));
+  const [only] = distinct;
+  return distinct.size === 1 && only ? only : null;
+}
+
+function personAfter(
+  accounts: readonly DecidedAccount[],
+  decision: Decision,
+  outcome: CorrectionResponse,
+): string | null {
+  switch (decision.kind) {
+    case "assign":
+    case "assign_each":
+      return onlyOne(peopleOf(decision).map((person) => person.person_id));
+    case "keep":
+      return onlyOne(accounts.map((account) => account.bound_to));
+    case "separate":
+      return outcome.new_person_id ?? null;
+    case "not_a_person":
+      return null;
+  }
+}
+
 export function useDecide() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const sequence = useCorrectionSequence();
   const bind = useBindAccounts();
   const exclude = useExcludeAccount();
@@ -72,11 +101,25 @@ export function useDecide() {
     }
   };
 
+  const viewPerson = (personId: string): ToastAction => ({
+    label: t("identities.decisions.view_person"),
+    onClick: () =>
+      void navigate({
+        to: "/manage/identities/$mode",
+        params: { mode: "find" },
+        search: (prev: IdentitiesSearch) => ({ find: prev.find, src: prev.src, person: personId }),
+      }),
+  });
+
   const decide: DecideAccounts = (accounts, decision) => {
     const people = peopleOf(decision);
     return sequence.run(
       correctionCalls(accounts, decision).map((call) => () => send(call, people)),
       (outcome) => doneTitle(decision, outcome.applied),
+      (outcome) => {
+        const personId = personAfter(accounts, decision, outcome);
+        return personId ? viewPerson(personId) : null;
+      },
     );
   };
 

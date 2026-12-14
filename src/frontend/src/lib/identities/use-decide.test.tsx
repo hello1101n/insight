@@ -16,7 +16,9 @@ const verbs = vi.hoisted(() => ({
   bind: { mutateAsync: vi.fn() },
   exclude: { mutateAsync: vi.fn() },
   detach: { mutateAsync: vi.fn() },
+  navigate: vi.fn(),
 }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => verbs.navigate }));
 vi.mock("@gears-frontx/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@gears-frontx/ui-kit")>()),
   toast: verbs.toast,
@@ -51,7 +53,12 @@ function answerFor(args: { account?: WireAccountRef; bindings?: { account: WireA
   return Promise.resolve(answer(ids));
 }
 
+type Followed = { actionProps?: { children: string; onClick: () => void } };
+const followUps = () =>
+  verbs.toast.add.mock.calls.map(([shown]) => (shown as Followed).actionProps?.children ?? null);
+
 beforeEach(() => {
+  verbs.navigate.mockClear();
   verbs.toast.add.mockClear();
   for (const verb of [verbs.bind, verbs.exclude, verbs.detach]) {
     verb.mutateAsync.mockReset();
@@ -193,6 +200,42 @@ describe("useDecide", () => {
     expect(toastsOf(verbs.toast.add, "success").map((t) => t.title)).toEqual([
       "1 account moved to a new person",
     ]);
+  });
+
+  it("offers to open the person in Find from the success toast, keeping the search", async () => {
+    const { result } = renderHook(() => useDecide());
+    await act(() => result.current.decide(ACCOUNTS, { kind: "assign", person: CAROL }));
+
+    const [[shown]] = verbs.toast.add.mock.calls as [[Followed]];
+    expect(shown.actionProps?.children).toBe("View person");
+    shown.actionProps?.onClick();
+
+    const [[target]] = verbs.navigate.mock.calls as [[{ params: unknown; search: (prev: object) => object }]];
+    expect(target.params).toEqual({ mode: "find" });
+    expect(target.search({ find: "carol", src: "github", acct: "github:s1:a1" })).toEqual({
+      find: "carol",
+      src: "github",
+      person: CAROL.person_id,
+    });
+  });
+
+  it("offers the new person after Make a separate person", async () => {
+    const created = "01900000-0000-7000-8000-0000000000f1";
+    verbs.detach.mutateAsync.mockResolvedValue({ ...answer(["a1"]), new_person_id: created });
+    const { result } = renderHook(() => useDecide());
+    await act(() => result.current.decide(ACCOUNTS.slice(0, 1), { kind: "separate" }));
+
+    (verbs.toast.add.mock.calls[0]?.[0] as Followed).actionProps?.onClick();
+
+    const [[target]] = verbs.navigate.mock.calls as [[{ search: (prev: object) => object }]];
+    expect(target.search({})).toMatchObject({ person: created });
+  });
+
+  it("offers no follow-up when no single person comes out of the decision", async () => {
+    const { result } = renderHook(() => useDecide());
+    await act(() => result.current.decide(ACCOUNTS.slice(0, 1), { kind: "not_a_person" }));
+
+    expect(followUps()).toEqual([null]);
   });
 
   it("starts no second decision while one runs", async () => {
