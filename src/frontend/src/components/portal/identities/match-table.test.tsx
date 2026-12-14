@@ -19,6 +19,7 @@ import { MatchTable } from "./match-table";
 const ROWS_TOP_PX = 2000;
 const PAGE_HEIGHT_PX = 812;
 const STACKED_ROW_PX = 93;
+const FOOTER_PX = 45;
 
 const rows = reviewRows(
   Array.from({ length: 60 }, (_, index) => item({ account_id: `acct-${index}`, email: `user${index}@example.com` })),
@@ -27,8 +28,8 @@ const rows = reviewRows(
 const scrollTo = vi.fn<(options: ScrollToOptions) => void>();
 let pageScroll = 0;
 
-function renderOnPhonePage() {
-  return render(
+function onPhonePage(footer: React.ReactNode = null) {
+  return (
     <div data-testid="page" style={{ overflowY: "auto" }}>
       <MatchTable
         label="Accounts"
@@ -38,9 +39,14 @@ function renderOnPhonePage() {
         onPick={vi.fn()}
         onDecide={vi.fn()}
         onOpen={vi.fn()}
+        footer={footer}
       />
-    </div>,
+    </div>
   );
+}
+
+function renderOnPhonePage() {
+  return render(onPhonePage());
 }
 
 const isPage = (element: Element) => element instanceof HTMLElement && element.dataset.testid === "page";
@@ -61,7 +67,8 @@ describe("MatchTable on a phone", () => {
       return isPage(this) ? pageScroll : 0;
     });
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return this.tagName === "TR" ? STACKED_ROW_PX : 0;
+      if (this.tagName === "TR") return STACKED_ROW_PX;
+      return this.querySelector("[data-testid=bar]") ? FOOTER_PX : 0;
     });
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       return rect(this.tagName === "TBODY" ? ROWS_TOP_PX - pageScroll : 0);
@@ -90,5 +97,17 @@ describe("MatchTable on a phone", () => {
     const shown = screen.getAllByRole("row").flatMap((row) => row.dataset.index ?? []);
     expect(shown, "row 30 is at the top of the page").toContain("30");
     expect(shown, "rows far above the page are not drawn").not.toContain("5");
+  });
+
+  it("keeps a control that takes the focus above the footer, while the footer shows", () => {
+    const view = render(onPhonePage());
+    const page = screen.getByTestId("page");
+    expect(page.style.scrollPaddingBottom).toBe("");
+
+    view.rerender(onPhonePage(<span data-testid="bar">2 selected</span>));
+    expect(page.style.scrollPaddingBottom).toBe(`${FOOTER_PX}px`);
+
+    view.rerender(onPhonePage());
+    expect(page.style.scrollPaddingBottom).toBe("");
   });
 });

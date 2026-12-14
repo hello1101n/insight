@@ -144,6 +144,21 @@ export function MatchTable({
     for (const child of scroller.children) observer.observe(child);
     return () => observer.disconnect();
   }, [stacked, viewport, scroller]);
+  const [footerBox, setFooterBox] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!stacked || !scroller || !footerBox) return;
+    // SAFETY: the sticky footer covers the bottom of the page, so a control that takes the focus scrolls to above it.
+    const pad = () => {
+      scroller.style.scrollPaddingBottom = `${footerBox.offsetHeight}px`;
+    };
+    pad();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pad);
+    observer?.observe(footerBox);
+    return () => {
+      observer?.disconnect();
+      scroller.style.scrollPaddingBottom = "";
+    };
+  }, [stacked, scroller, footerBox]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     // INVARIANT: the virtualizer starts once its scroller is known, at that scroller's offset, so mounting never scrolls the page.
@@ -225,7 +240,10 @@ export function MatchTable({
         </TableBody>
       </Table>
       {footer ? (
-        <div className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5 max-md:sticky max-md:bottom-0 max-md:z-10">
+        <div
+          ref={setFooterBox}
+          className="shrink-0 rounded-b-md border border-t-0 bg-background px-4 py-1.5 max-md:sticky max-md:bottom-0 max-md:z-10"
+        >
           {footer}
         </div>
       ) : null}
