@@ -190,6 +190,22 @@ describe("PersonPicker", () => {
     expect(screen.getByRole("list")).toHaveAttribute("aria-busy", "false");
   });
 
+  it("suggests only the people the caller allows and has not excluded, whatever the case of their id", () => {
+    const dan = { ...BOB, person_id: "01900000-0000-7000-8000-0000000000d0", display_name: "Dan Ito" };
+    render(
+      <PersonPicker
+        onPick={vi.fn()}
+        suggested={[BOB, CAROL, dan]}
+        onlyIds={new Set([BOB.person_id, CAROL.person_id])}
+        excludeIds={[CAROL.person_id.toUpperCase()]}
+      />,
+    );
+
+    expect(screen.getByRole("list", { name: "Suggested people" }).textContent).toContain("Bob Park");
+    expect(screen.queryByText("Carol Chen")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dan Ito")).not.toBeInTheDocument();
+  });
+
   it("does not repeat persons the panel already shows", async () => {
     list.state.data = { pages: [page([BOB, CAROL])] };
     render(<PersonPicker onPick={vi.fn()} excludeIds={[BOB.person_id]} />);

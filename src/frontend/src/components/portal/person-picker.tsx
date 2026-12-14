@@ -41,23 +41,18 @@ export function PersonPicker({
   const asked = listsAnyone(debounced, "match");
   const list = usePersonList(debounced, "match", source);
 
-  const excluded = new Set(excludeIds);
+  const excluded = new Set(excludeIds.map(normalizePersonId));
+  const offered = (p: PersonSummary) => {
+    const id = normalizePersonId(p.person_id);
+    return !excluded.has(id) && (onlyIds === undefined || onlyIds.has(id));
+  };
   const results = asked
-    ? (list.data?.pages ?? [])
-        .flatMap((page) => page.items)
-        .filter((p) => !excluded.has(p.person_id))
-        .filter(
-          (p) =>
-            onlyIds === undefined ||
-            onlyIds.has(normalizePersonId(p.person_id))
-        )
+    ? (list.data?.pages ?? []).flatMap((page) => page.items).filter(offered)
     : [];
   const { loading, answersPreviousTerm, unreadPage, noMatches } =
     searchListState(list, { query, debounced, asked, shown: results.length });
   const suggesting = !asked && query.trim() === "";
-  const shown = suggesting
-    ? suggested.filter((p) => !excluded.has(p.person_id))
-    : results;
+  const shown = suggesting ? suggested.filter(offered) : results;
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
