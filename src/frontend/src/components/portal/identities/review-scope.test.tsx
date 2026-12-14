@@ -301,6 +301,15 @@ describe("the review table", () => {
     expect(search).toHaveFocus();
   });
 
+  it("asks for a person on a roster record with no email and keeps Not a person in its menu", async () => {
+    publish([item({ kind: "no_evidence", source: "hr", account_id: "hr-9", email: null, display_name: "Nadia Orlov" })]);
+    render(<Workbench />);
+
+    expect(action("Nadia Orlov")).toHaveTextContent(/^Assign$/);
+    await userEvent.click(rowOf("Nadia Orlov").getByRole("button", { name: "More actions for Nadia Orlov" }));
+    expect(await screen.findByRole("menuitem", { name: "Not a person" })).toBeInTheDocument();
+  });
+
   it("marks a row as not a person from its menu", async () => {
     render(<Workbench />);
 

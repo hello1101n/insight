@@ -7,6 +7,9 @@ import { personName } from "@/lib/identities/person-display";
 import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
+// INVARIANT: a roster record describes an employee, so its row never offers Not a person as the one-press action.
+const ROSTER_SOURCES: ReadonlySet<string> = new Set(["hr"]);
+
 export interface SuggestedMatch {
   person: PersonSummary;
   hasEmail: boolean;
@@ -141,7 +144,8 @@ function placeholder(suggested: readonly SuggestedMatch[], t: TFunction): string
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
   if (!filled) {
     const held = row.accounts.some((account) => account.bound_to);
-    return hasEmail(row) || held
+    const roster = row.accounts.some((account) => ROSTER_SOURCES.has(account.source));
+    return hasEmail(row) || held || roster
       ? { kind: "choose_first" }
       : { kind: "not_a_person", decision: { kind: "not_a_person" } };
   }

@@ -158,6 +158,13 @@ describe("matchRow", () => {
       "not_a_person",
     ],
     [
+      "asks for a person on a roster record with no email, which describes an employee",
+      [item({ kind: "no_evidence", source: "hr", email: null, username: "nadia" })],
+      undefined,
+      null,
+      "choose_first",
+    ],
+    [
       "assigns a pick on a row with no email",
       [item({ kind: "no_evidence", email: null, username: "ci-bot" })],
       ANN,
