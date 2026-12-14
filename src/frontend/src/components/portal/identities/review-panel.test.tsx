@@ -225,6 +225,41 @@ describe("ReviewPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  describe("a confirm whose accounts change person while it is open", () => {
+    const held = [
+      item({ account_id: "dev-1", bound_to: BOB.person_id }),
+      item({ account_id: "ann-k", source: "gitlab", bound_to: CAROL.person_id }),
+    ];
+    const ask = async () => {
+      const onDecide = vi.fn().mockResolvedValue(CLEAN);
+      const panel = (shown: AttentionItem[]) => (
+        <ReviewPanel row={rowOf(shown)} running={false} onDecide={onDecide} />
+      );
+      const view = render(panel(held));
+      await userEvent.click(screen.getByRole("button", { name: "Not a person: 2 accounts" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("2 accounts belong to Bob Park and Carol Chen now.");
+      return { onDecide, show: (shown: AttentionItem[]) => view.rerender(panel(shown)) };
+    };
+
+    it("closes when a named account now belongs to someone else", async () => {
+      const { onDecide, show } = await ask();
+
+      show([{ ...held[0]!, bound_to: DAN.person_id }, held[1]!]);
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(onDecide).not.toHaveBeenCalled();
+    });
+
+    it("stays open for an account it did not name, and decides only the accounts it named", async () => {
+      const { onDecide, show } = await ask();
+
+      show([...held, item({ account_id: "ann-x", source: "gitlab", bound_to: DAN.person_id })]);
+      await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark as not a person" }));
+
+      expect(onDecide).toHaveBeenCalledWith(held, { kind: "not_a_person" });
+    });
+  });
+
   it.each([
     ["a held Enter", async () => {
       screen.getByRole("button", { name: "Not a person: 2 accounts" }).focus();

@@ -15,7 +15,7 @@ import { PersonPicker } from "@/components/portal/person-picker";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
-import { holdsEvery, type Move, moveOf } from "@/lib/identities/match-rows";
+import { holdersChanged, holdsEvery, type Move, moveOf } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow, SuggestedPerson } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
@@ -46,6 +46,7 @@ export function ReviewPanel({
     ...row.people,
   ];
   const idle = !running && checked.length > 0;
+  if (moving && holdersChanged(moving.accounts, row.accounts)) setMoving(null);
 
   const decide = async (decision: Decision, accounts: readonly AttentionItem[] = checked) => {
     const report = await onDecide(accounts, decision);

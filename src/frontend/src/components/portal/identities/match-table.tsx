@@ -23,7 +23,13 @@ import {
   TableRow,
 } from "@gears-frontx/ui-kit";
 import type { Decision } from "@/lib/identities/decision";
-import { type MatchRow, type Move, moveOf, type RowAction } from "@/lib/identities/match-rows";
+import {
+  holdersChanged,
+  type MatchRow,
+  type Move,
+  moveOf,
+  type RowAction,
+} from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
@@ -186,6 +192,7 @@ function MatchCells({
   const [picking, setPicking] = useState(false);
   const [moving, setMoving] = useState<Moving | null>(null);
   const { key, label, action } = row;
+  if (moving && holdersChanged(moving.row.accounts, row.accounts)) setMoving(null);
 
   const ask = (decision: MoveDecision) => {
     const move = moveOf(row.accounts, decision, row.suggested.map(({ person }) => person));

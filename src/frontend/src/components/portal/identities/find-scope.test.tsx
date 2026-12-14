@@ -465,6 +465,21 @@ describe("FindScope", () => {
     );
   });
 
+  it("closes the confirm when the account moves to someone else while it is open", async () => {
+    const view = renderScope();
+    await userEvent.click(picker("ann@example.com"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /^Search people/ }), "far");
+    await userEvent.click(await screen.findByRole("option", { name: /Far Away/ }));
+    await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "Assign ann@example.com" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("This account belongs to Bob Park now.");
+
+    store.accounts = listing([{ items: [{ ...ANN_GH, person: NEAR }, BOT, CY] }]);
+    view.rerender();
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(store.decide).not.toHaveBeenCalled();
+  });
+
   it("fills the person who has the email of an account with no person and assigns without a confirm", async () => {
     store.accounts = listing([{ items: [DEE] }]);
     renderScope();
