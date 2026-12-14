@@ -26,8 +26,8 @@ import type { MatchRow, RowAction } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
-const ROW_PX = 60;
-const STACKED_ROW_PX = 112;
+const ROW_PX = 72;
+const STACKED_ROW_PX = 120;
 
 const CELL = {
   check: "flex w-10 shrink-0 items-center",
@@ -74,6 +74,8 @@ export function MatchTable({ rows, checked, onCheck, ...rowProps }: MatchTablePr
   return (
     <Table
       label={t("identities.table.label")}
+      // INVARIANT: compact cells grow with their content, so `measureElement` reads the real height of a flex row.
+      density="compact"
       containerRef={setViewport}
       containerClassName="min-h-0 flex-1 overflow-auto rounded-md border"
       className="grid min-w-full"
@@ -156,7 +158,7 @@ function MatchCells({
       </TableCell>
       <TableCell className={CELL.account}>
         <Item
-          size="sm"
+          size="xs"
           className="min-w-0 flex-1"
           render={<button type="button" aria-haspopup="dialog" onClick={() => onOpen(row)} />}
         >
