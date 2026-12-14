@@ -369,6 +369,48 @@ describe("ApiTokensView", () => {
     expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
   });
 
+  it("copies the token from its field and keeps the dialog open", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    );
+
+    expect(await navigator.clipboard.readText()).toBe(SECRET);
+    expect(
+      await within(dialog).findByRole("button", { name: "Token copied" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("asks for a manual copy when the clipboard refuses the field copy", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
+      new Error("blocked")
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    );
+
+    expect(
+      await within(dialog).findByText(/copy it by hand/)
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    ).toBeInTheDocument();
+  });
+
   it("keeps the dialog open with the reason when creation is refused", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));

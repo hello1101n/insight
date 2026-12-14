@@ -760,6 +760,8 @@
       "once_title": "You see this token only once",
       "once_body": "Insight keeps only a hash of the token. If you lose the token, revoke it and create a new one.",
       "token": "New token",
+      "copy_token": "Copy token",
+      "token_copied": "Token copied",
       "try_sql": "Try the SQL API",
       "try_v3": "Try the v3 API",
       "try_mcp": "Connect an MCP client",

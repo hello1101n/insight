@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -15,13 +16,18 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
 } from "@gears-frontx/ui-kit";
 
 import type { CreatedApiToken } from "@/api/api-tokens-client";
 import { formatUtcClock } from "@/lib/format";
 
 type Example = { titleKey: string; code: string };
+
+const COPIED_SIGN_MS = 2000;
 
 function sqlExample(origin: string, token: string): string {
   return [
@@ -101,11 +107,29 @@ export function ApiTokenShown({
 }) {
   const { t } = useTranslation();
   const [copyFailed, setCopyFailed] = useState(false);
+  const [tokenCopied, setTokenCopied] = useState(false);
   const examples = examplesFor(
     created.scopes,
     window.location.origin,
     created.token
   );
+
+  useEffect(() => {
+    if (!tokenCopied) {
+      return undefined;
+    }
+    const timer = window.setTimeout(
+      () => setTokenCopied(false),
+      COPIED_SIGN_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [tokenCopied]);
+
+  const copyToken = async () => {
+    const ok = await copied(created.token);
+    setCopyFailed(!ok);
+    setTokenCopied(ok);
+  };
 
   const copyAndClose = async () => {
     if (await copied(created.token)) {
@@ -131,13 +155,27 @@ export function ApiTokenShown({
           <AlertTitle>{t("api_tokens.shown.once_title")}</AlertTitle>
           <AlertDescription>{t("api_tokens.shown.once_body")}</AlertDescription>
         </Alert>
-        <Input
-          readOnly
-          aria-label={t("api_tokens.shown.token")}
-          value={created.token}
-          className="font-mono text-xs"
-          onFocus={(event) => event.target.select()}
-        />
+        <InputGroup>
+          <InputGroupInput
+            readOnly
+            aria-label={t("api_tokens.shown.token")}
+            value={created.token}
+            className="font-mono text-xs"
+            onFocus={(event) => event.target.select()}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              variant="ghost"
+              aria-label={t(
+                tokenCopied
+                  ? "api_tokens.shown.token_copied"
+                  : "api_tokens.shown.copy_token"
+              )}
+              icon={tokenCopied ? <Check /> : <Copy />}
+              onClick={() => void copyToken()}
+            />
+          </InputGroupAddon>
+        </InputGroup>
         {copyFailed ? (
           <span role="alert" className="text-xs text-destructive">
             {t("api_tokens.shown.copy_failed")}
