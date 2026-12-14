@@ -28,7 +28,7 @@ function suggestions(account: AccountMatch): SuggestedMatch[] {
 function accountAction(current: PersonSummary | null, filled: PersonSummary | null): RowAction | null {
   if (!filled || (current && samePerson(current, filled))) return null;
   return current
-    ? { kind: "move", from: current, to: filled }
+    ? { kind: "move", from: [current], to: filled, count: 1 }
     : { kind: "assign", decision: { kind: "assign", person: filled } };
 }
 

@@ -14,7 +14,7 @@ export interface SuggestedMatch {
 
 export type RowAction =
   | { kind: "confirm" | "assign" | "not_a_person"; decision: Decision }
-  | { kind: "move"; from: PersonSummary; to: PersonSummary }
+  | { kind: "move"; from: readonly PersonSummary[]; to: PersonSummary; count: number }
   | { kind: "choose_first" };
 
 export interface RowOffers {
@@ -90,14 +90,27 @@ function placeholder(suggested: readonly SuggestedMatch[], holders: number, t: T
 }
 
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
-  if (filled) {
-    return holdsEvery(filled, row.accounts)
-      ? { kind: "confirm", decision: { kind: "keep" } }
-      : { kind: "assign", decision: { kind: "assign", person: filled } };
+  if (!filled) {
+    return hasEmail(row)
+      ? { kind: "choose_first" }
+      : { kind: "not_a_person", decision: { kind: "not_a_person" } };
   }
-  return hasEmail(row)
-    ? { kind: "choose_first" }
-    : { kind: "not_a_person", decision: { kind: "not_a_person" } };
+  if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep" } };
+
+  const to = normalizePersonId(filled.person_id);
+  const holderOfEachMoved = row.accounts.flatMap(({ bound_to }) => {
+    const holder = bound_to ? normalizePersonId(bound_to) : to;
+    return holder === to ? [] : [holder];
+  });
+  if (holderOfEachMoved.length === 0) {
+    return { kind: "assign", decision: { kind: "assign", person: filled } };
+  }
+
+  const losing = new Set(holderOfEachMoved);
+  const from = row.people.flatMap(({ person }) =>
+    losing.has(normalizePersonId(person.person_id)) ? [person] : [],
+  );
+  return { kind: "move", from, to: filled, count: holderOfEachMoved.length };
 }
 
 export function matchRow(

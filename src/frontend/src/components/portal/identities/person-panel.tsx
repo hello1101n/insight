@@ -138,8 +138,9 @@ export function PersonPanel({
       {step.kind === "move" ? (
         <MoveConfirm
           label={accountLabel(step.account)}
-          from={step.from}
+          from={[step.from]}
           to={step.to}
+          count={1}
           running={running}
           onConfirm={() => void decide([step.account], { kind: "assign", person: step.to })}
           onClose={close}

@@ -252,6 +252,7 @@ function MatchCells({
             label={moving.row.label}
             from={moving.move.from}
             to={moving.move.to}
+            count={moving.move.count}
             running={running}
             onConfirm={() => {
               setMoving(null);

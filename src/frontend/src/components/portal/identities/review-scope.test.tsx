@@ -130,6 +130,23 @@ describe("the review table", () => {
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
+  it("asks before a pick takes the accounts from the person who has them, naming that person", async () => {
+    render(<Workbench />);
+    await userEvent.click(picker("cy@example.com"));
+    await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+    await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
+
+    await userEvent.click(action("cy@example.com"));
+    const confirm = within(screen.getByRole("dialog", { name: "Assign cy@example.com to Eve Park?" }));
+    expect(confirm.getByText("This account belongs to Dan Ito now.")).toBeInTheDocument();
+    expect(workbench.bind).not.toHaveBeenCalled();
+
+    await userEvent.click(confirm.getByRole("button", { name: "Assign" }));
+    expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
+      bindings: [{ account: expect.objectContaining({ id: "cy" }), person_id: EVE.person_id }],
+    }));
+  });
+
   it("confirms the person who already holds the accounts", async () => {
     render(<Workbench />);
 

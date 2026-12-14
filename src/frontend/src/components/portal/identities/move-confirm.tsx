@@ -8,26 +8,29 @@ export function MoveConfirm({
   label,
   from,
   to,
+  count,
   running,
   onConfirm,
   onClose,
 }: {
   label: string;
-  from: PersonSummary;
+  from: readonly PersonSummary[];
   to: PersonSummary;
+  count: number;
   running: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const nameOf = (person: PersonSummary) => personName(person) ?? t("identities.person.unnamed");
+  const holders = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(from.map(nameOf));
 
   return (
     <ConfirmDialog
       open
       onOpenChange={(open) => !open && onClose()}
       title={t("identities.person.move_title", { label, name: nameOf(to) })}
-      description={t("identities.person.move_description", { name: nameOf(from) })}
+      description={t("identities.person.move_description", { count, name: holders })}
       confirmLabel={t("identities.person.move_confirm")}
       isPending={running}
       onConfirm={onConfirm}

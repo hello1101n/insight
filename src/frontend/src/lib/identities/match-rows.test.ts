@@ -37,6 +37,10 @@ function rowOf(...items: AttentionItem[]) {
 
 function actionName(action: RowAction | null): string | null {
   if (!action) return null;
+  if (action.kind === "move") {
+    const from = action.from.map((person) => person.display_name ?? "?").join(", ");
+    return `move ${action.count} from ${from} to ${action.to.display_name ?? "?"}`;
+  }
   if (action.kind === "assign" && action.decision.kind === "assign") {
     return `assign ${action.decision.person.display_name ?? "?"}`;
   }
@@ -106,6 +110,24 @@ describe("matchRow", () => {
       BOB,
       "Bob Park",
       "confirm",
+    ],
+    [
+      "asks to move the accounts a pick takes from the person who has them",
+      [item({ kind: "provisioned_at_login", bound_to: BOB.person_id, candidates: [BOB] })],
+      ANN,
+      "Ann Lee",
+      "move 1 from Bob Park to Ann Lee",
+    ],
+    [
+      "names every person a pick takes accounts from",
+      [
+        item({ bound_to: BOB.person_id, candidates: [BOB] }),
+        item({ account_id: "a2", bound_to: CY.person_id, candidates: [CY] }),
+        item({ account_id: "a3" }),
+      ],
+      ANN,
+      "Ann Lee",
+      "move 2 from Bob Park, Cy Ott to Ann Lee",
     ],
     [
       "assigns a pick from outside the suggestions",
