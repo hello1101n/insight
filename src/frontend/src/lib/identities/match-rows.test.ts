@@ -81,7 +81,7 @@ describe("matchRow", () => {
     expect(matchRow(rowOf(...items), undefined, t).detail).toBe(detail);
   });
 
-  it.each<[string, AttentionItem[], PersonSummary | undefined, string | null, string]>([
+  it.each<[string, AttentionItem[], PersonSummary | undefined, string | null, string | null]>([
     [
       "fills the one suggested person and confirms when they have every account",
       [item({ kind: "provisioned_at_login", bound_to: ANN.person_id, candidates: [ANN] })],
@@ -111,21 +111,21 @@ describe("matchRow", () => {
       [item({ kind: "provisioned_at_login", bound_to: NAMELESS.person_id })],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
       "leaves the person empty when two people are suggested",
       [item({ kind: "contested", candidates: [ANN, BOB] })],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
       "leaves the person empty when it names the holder beside another suggested person",
       [item({ kind: "binding_conflict", bound_to: ANN.person_id, candidates: [ANN, BOB] })],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
       "confirms a pick of the person who has every account",
@@ -149,25 +149,25 @@ describe("matchRow", () => {
       "assign Cy Ott",
     ],
     [
-      "asks for a person when nobody is suggested and the row has an email",
+      "offers no action until a person is picked when nobody is suggested and the row has an email",
       [item({})],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
-      "asks for a person when nobody is suggested and the row has no email",
+      "offers no action until a person is picked when nobody is suggested and the row has no email",
       [item({ kind: "no_evidence", email: null, username: "ci-bot" })],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
-      "asks for a person on a record with no email from a roster of any name",
+      "offers no action until a person is picked on a record with no email from a roster of any name",
       [item({ kind: "no_evidence", source: "bamboohr", email: null, username: "nadia" })],
       undefined,
       null,
-      "choose_first",
+      null,
     ],
     [
       "assigns a pick on a row with no email",

@@ -56,6 +56,8 @@ const action = (label: string) => {
   if (!only || buttons.length !== 1) throw new Error(`expected one action in ${label}`);
   return only;
 };
+const noAction = (label: string) =>
+  rowOf(label).queryByRole("button", { name: (name) => name === `Assign ${label}` || name === `Confirm ${label}` });
 const drawer = () => screen.getByRole("dialog");
 const highlighted = () => screen.queryAllByRole("option").filter((option) => option.hasAttribute("data-highlighted"));
 const offered = () => screen.queryAllByRole("option").filter((option) => option.getAttribute("aria-disabled") !== "true");
@@ -85,7 +87,7 @@ describe("the review table", () => {
     render(<Workbench />);
 
     expect(picker("bo@example.com")).toHaveTextContent(/^Choose Carol Chen or Dan Ito$/);
-    expect(action("bo@example.com")).toHaveTextContent("Assign");
+    expect(noAction("bo@example.com")).not.toBeInTheDocument();
 
     expect(picker("cy@example.com")).toHaveTextContent("Dan Ito");
     expect(action("cy@example.com")).toHaveTextContent("Confirm");
@@ -95,7 +97,7 @@ describe("the review table", () => {
     expect(rowOf("ann@example.com").getByText("nobody has this email · 2 accounts · github +1")).toBeInTheDocument();
 
     expect(picker("bot-1")).toHaveTextContent("Choose a person");
-    expect(action("bot-1")).toHaveTextContent("Assign");
+    expect(noAction("bot-1")).not.toBeInTheDocument();
   });
 
   it("counts the suggested people in the empty picker when their names do not fit", () => {
@@ -114,9 +116,8 @@ describe("the review table", () => {
   });
 
   it.each([
-    ["bo@example.com", "Assign bo@example.com", "Assign"],
+    ["ann@example.com", "Assign ann@example.com", "Assign"],
     ["cy@example.com", "Confirm cy@example.com", "Confirm"],
-    ["bot-1", "Assign bot-1", "Assign"],
   ])("names the action of the row of %s for its account and keeps its text short", (label, name, text) => {
     render(<Workbench />);
 
@@ -206,16 +207,14 @@ describe("the review table", () => {
     }));
   });
 
-  it("opens the row's picker from the assign button while the row has no person", async () => {
+  it("shows the row's action only once the row has a person", async () => {
     render(<Workbench />);
+    expect(noAction("bo@example.com")).not.toBeInTheDocument();
 
-    await userEvent.click(action("bo@example.com"));
+    await userEvent.click(picker("bo@example.com"));
+    await userEvent.click(await screen.findByRole("option", { name: /Dan Ito/ }));
 
-    await waitFor(() => expect(screen.getByRole("combobox", { name: /Search people/ })).toHaveFocus());
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "CCCarol ChenEngineer",
-      "DIDan Ito",
-    ]);
+    expect(action("bo@example.com")).toHaveTextContent(/^Assign$/);
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
@@ -285,7 +284,7 @@ describe("the review table", () => {
     act(change);
 
     expect(picker("bo@example.com")).toHaveTextContent("Carol Chen or Dan Ito");
-    await userEvent.click(action("bo@example.com"));
+    expect(noAction("bo@example.com")).not.toBeInTheDocument();
     expect(workbench.bind).not.toHaveBeenCalled();
   });
 
@@ -301,7 +300,7 @@ describe("the review table", () => {
     render(<Workbench />);
 
     expect(picker("roster-7")).toHaveTextContent("Choose a person");
-    await userEvent.click(action("roster-7"));
+    await userEvent.click(picker("roster-7"));
 
     await waitFor(() => expect(screen.getByRole("combobox", { name: /Search people/ })).toHaveFocus());
     expect(workbench.exclude).not.toHaveBeenCalled();
@@ -422,8 +421,8 @@ describe("the review table", () => {
     ],
     [
       "on the row action the admin moved to while the decision runs",
-      async () => action("bo@example.com").focus(),
-      () => action("bo@example.com"),
+      async () => action("ann@example.com").focus(),
+      () => action("ann@example.com"),
     ],
   ])("leaves the focus %s", async (_case, move, target) => {
     let land: () => void = () => {};
@@ -474,7 +473,8 @@ describe("the review table", () => {
     publish([item({ kind: "no_evidence", source: "bamboohr", account_id: "hr-9", email: null, display_name: "Nadia Orlov" })]);
     render(<Workbench />);
 
-    expect(action("Nadia Orlov")).toHaveTextContent(/^Assign$/);
+    expect(picker("Nadia Orlov")).toHaveTextContent("Choose a person");
+    expect(noAction("Nadia Orlov")).not.toBeInTheDocument();
     await userEvent.click(rowOf("Nadia Orlov").getByRole("button", { name: "More actions for Nadia Orlov" }));
     expect(await screen.findByRole("menuitem", { name: "Not a person" })).toBeInTheDocument();
   });

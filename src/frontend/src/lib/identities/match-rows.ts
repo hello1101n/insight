@@ -22,8 +22,7 @@ export interface Move {
 
 export type RowAction =
   | { kind: "confirm"; decision: Extract<Decision, { kind: "keep" }> }
-  | { kind: "assign"; decision: Extract<Decision, { kind: "assign" }> }
-  | { kind: "choose_first" };
+  | { kind: "assign"; decision: Extract<Decision, { kind: "assign" }> };
 
 export interface RowOffers {
   notAPerson: boolean;
@@ -202,8 +201,8 @@ function placeholder(
 }
 
 // SAFETY: a record with no email can be an employee on the roster, and the API does not name the roster source. So Not a person is never a one-press action.
-function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
-  if (!filled) return { kind: "choose_first" };
+function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction | null {
+  if (!filled) return null;
   if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep", person: filled } };
   return { kind: "assign", decision: { kind: "assign", person: filled } };
 }

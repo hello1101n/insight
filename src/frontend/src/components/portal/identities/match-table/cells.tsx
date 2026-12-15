@@ -16,14 +16,7 @@ import { CELL } from "./layout";
 const ACTION_LABEL = {
   confirm: { text: "identities.table.confirm", name: "identities.table.confirm_row" },
   assign: { text: "identities.table.assign", name: "identities.table.assign_row" },
-  choose_first: { text: "identities.table.assign", name: "identities.table.assign_row" },
 } as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
-
-const ACTION_VARIANT = {
-  confirm: "default",
-  assign: "default",
-  choose_first: "outline",
-} as const satisfies Record<RowAction["kind"], "default" | "outline">;
 
 export interface RowHandlers {
   running: boolean;
@@ -57,9 +50,6 @@ export function MatchCells({
 
   const press = (pressed: RowAction) => {
     switch (pressed.kind) {
-      case "choose_first":
-        setPicking(true);
-        return;
       case "confirm":
         onDecide(key, row.accounts, pressed.decision);
         return;
@@ -74,7 +64,7 @@ export function MatchCells({
         <Button
           type="button"
           size="sm"
-          variant={ACTION_VARIANT[action.kind]}
+          className="min-w-20"
           disabled={running}
           focusableWhenDisabled
           loading={deciding === key}
@@ -85,7 +75,7 @@ export function MatchCells({
           {t(ACTION_LABEL[action.kind].text)}
         </Button>
       ) : inlineAction ? (
-        <Button key="reserve" type="button" size="sm" tabIndex={-1} aria-hidden className="invisible">
+        <Button key="reserve" type="button" size="sm" tabIndex={-1} aria-hidden className="invisible min-w-20">
           {t("identities.table.assign")}
         </Button>
       ) : null}
