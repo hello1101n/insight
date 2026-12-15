@@ -85,6 +85,26 @@ class TestTheScopeFlags:
         assert result.returncode == 64
         assert "--source-id applies to reconcile only" in result.stderr
 
+    def test_a_tenant_with_no_value_is_a_usage_error(self) -> None:
+        result = run("reconcile", "--tenant")
+
+        assert result.returncode == 64, result.stderr
+        assert "--tenant requires ID" in result.stderr
+
+    def test_tenant_with_adopt_is_a_usage_error(self) -> None:
+        """Adoption serves INSIGHT_TENANT_ID only. Accepted and ignored, the
+        flag would read as a narrowing that was applied."""
+        result = run("adopt", "--tenant", "a0000000-0000-4000-8000-000000000001")
+
+        assert result.returncode == 64
+        assert "--tenant applies to reconcile only" in result.stderr
+
+    def test_a_tenant_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
+        tenant = "a0000000-0000-4000-8000-000000000001"
+        result = run("reconcile", "--tenant", tenant, "--connector", "jira", "--source-id", "main")
+
+        assert result.returncode != 64, result.stderr
+
     def test_a_scoped_run_gets_as_far_as_reaching_for_the_mover(self) -> None:
         """The pair is accepted, so the run fails where a run with no mover
         fails — not on its arguments."""

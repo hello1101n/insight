@@ -130,7 +130,7 @@ def test_one_failed_read_leaves_schedules_unchanged_and_finishes_other_work(
         [{"connectionId": f"connection-{index}", "sourceId": f"source-{index}", "tags": []} for index in range(2)]
     )
     plan = "\n".join(
-        f"{name}\t{tmp_path}\t1\tnocode\t\t\tbronze_example\t{source}\texample-secret\thash"
+        f"{name}\t{tmp_path}\t1\tnocode\t\t\tbronze_example\t{source}\texample-secret\thash\texample-tenant"
         for name, source in [("example-connector", "main"), ("example-connector", "second")]
     )
     descriptors = "\n".join(
@@ -202,7 +202,7 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
         unset -f reconcile_resolve_schedule
         source '{ROOT}/lib/connector-naming.sh'
         disc_instances_of() {{ printf 'main\texample-secret\thash\n'; }}
-        disc_load_instances() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash'; }}
+        disc_load_instances() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example\tmain\texample-secret\thash\texample-tenant'; }}
         disc_load_descriptors() {{ printf 'example-connector\t{tmp_path}\t1\tnocode\t\t\tbronze_example'; }}
         ab_workspace_id() {{ printf 'workspace'; }}
         ab_list_definitions() {{ printf '[{{"name":"example-connector","sourceDefinitionId":"definition","custom":true}}]'; }}
@@ -230,7 +230,7 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
             "argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api",
             ["apply", "example-tenant-sync", "example-main-tenant-sync"],
         ),
-        ("_argo_delete_cronworkflow_named example", ["example"]),
+        ("_argo_delete_cronworkflow_named tenant example", ["example"]),
         (
             "argo_delete_cronworkflow example tenant main",
             ["example-tenant-sync", "example-main-tenant-sync", cron_workflow_name("example", "tenant", "main")],
@@ -253,6 +253,7 @@ def test_argo_helpers_do_not_skip_explicit_mutations(tmp_path: Path, operation: 
         kubectl() {{
           case "$*" in
             *' get workflows.argoproj.io '* | *' patch '*) ;;
+            *' get cronworkflow.argoproj.io/'*) printf 'tenant' ;;
             *' get '*) printf 'example-main-former-sync\tformer\n' ;;
             *' delete '*) printf '%s\n' "${{4#cronworkflow.argoproj.io/}}" >> '{calls}' ;;
             'apply -f -') cat >/dev/null; printf 'apply\n' >> '{calls}' ;;
@@ -295,6 +296,7 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
         ab_delete_source() {{ printf 'source %s\n' "$1" >> '{calls}'; }}
         disc_load_descriptors() {{ printf '%s' {shlex.quote(plan)}; }}
         kubectl() {{
+          [[ "$*" != *' get cronworkflow.argoproj.io/'* ]] || {{ printf 'example-tenant'; return 0; }}
           [[ "$*" == *' delete '* ]] || return 1
           printf '%s\n' "${{4#cronworkflow.argoproj.io/}}" >> '{calls}'
           printf 'deleted\n'

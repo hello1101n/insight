@@ -35,6 +35,8 @@ with open(path) as stored:
 with open(path, "w") as stored:
     yaml.safe_dump(merge(job, patch), stored)
 """
+#: Shares the first 8 characters with TENANT, so the earlier names collide.
+NEIGHBOUR = next(vector["tenant"] for vector in VECTORS if vector["tenant"] != TENANT)
 
 
 def _bash(script: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -117,9 +119,9 @@ case "$*" in
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\\n' "$name" ;;
-  *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o name')
+  *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${{4#cronworkflow.argoproj.io/}}"
-    [[ ! -f "$store/$name" ]] || printf 'cronworkflow.argoproj.io/%s\\n' "$name" ;;
+    [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
   *' patch cronworkflow.argoproj.io/'*' --type merge -p '*)
     python3 {merge_patch} "$store/${{4#cronworkflow.argoproj.io/}}" "$8" ;;
   *' get workflows.argoproj.io -l workflows.argoproj.io/cron-workflow='*',workflows.argoproj.io/completed!=true -o name')
@@ -148,9 +150,10 @@ esac
         kubectl.chmod(0o755)
         self.path = f"{kubectl.parent}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
 
-    def _seed(self, *names: str) -> None:
+    def _seed(self, *names: str, tenant: str = TENANT) -> None:
         for name in names:
-            (self.store / name).write_text("kind: CronWorkflow\n", encoding="utf-8")
+            manifest = {"kind": "CronWorkflow", "metadata": {"labels": {"insight.cyberfabric.com/tenant": tenant}}}
+            (self.store / name).write_text(yaml.safe_dump(manifest), encoding="utf-8")
 
     def _seed_workflow(self, name: str, cron_workflow: str, *, completed: bool) -> None:
         """A Workflow that the CronWorkflow started, with an owner reference to it."""
@@ -237,6 +240,16 @@ esac
         assert result.returncode == 0, result.stderr
         assert sorted(path.name for path in self.store.iterdir()) == sorted(
             ["jira-9df6d4da4e-sync", "jira-second-0f6b3c2e-sync", sibling]
+        )
+
+    def test_an_earlier_name_of_another_tenant_is_left_alone(self) -> None:
+        self._seed("jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync", tenant=NEIGHBOUR)
+
+        result = self._apply("main")
+
+        assert result.returncode == 0, result.stderr
+        assert sorted(path.name for path in self.store.iterdir()) == sorted(
+            ["jira-9df6d4da4e-sync", "jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync"]
         )
 
     def test_removing_an_instance_deletes_its_current_and_its_former_name(self) -> None:

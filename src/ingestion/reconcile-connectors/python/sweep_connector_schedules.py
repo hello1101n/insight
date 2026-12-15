@@ -11,11 +11,11 @@ from read_connector_schedules import ScheduleReadError
 from schedule_database import connect, install_tenant
 
 
-def secret_instances(secrets_tsv: str) -> set[tuple[str, str]]:
+def secret_instances(secrets_tsv: str, tenant: str) -> set[tuple[str, str]]:
     instances = set()
     for line in secrets_tsv.splitlines():
         fields = line.split("\t")
-        if len(fields) >= 3 and fields[0] and fields[2]:
+        if len(fields) >= 5 and fields[0] and fields[2] and fields[4] == tenant:
             instances.add((fields[0], fields[1]))
     return instances
 
@@ -23,7 +23,7 @@ def secret_instances(secrets_tsv: str) -> set[tuple[str, str]]:
 def run(env: Mapping[str, str], secrets_tsv: str, connector: str = "") -> int:
     if not any(key.startswith("CONNECTOR_SCHEDULES_DB_") for key in env):
         return 0
-    configured = secret_instances(secrets_tsv)
+    configured = secret_instances(secrets_tsv, env.get("INSIGHT_TENANT_ID", ""))
     with connect(env) as connection, connection.cursor() as cursor:
         if connector:
             cursor.execute(

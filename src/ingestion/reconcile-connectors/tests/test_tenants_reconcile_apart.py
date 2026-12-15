@@ -1,0 +1,346 @@
+"""Two tenants with the same connector and source id reconcile apart.
+
+Drives `reconcile_run` from the connector Secrets to the Airbyte objects and the
+CronWorkflows. Airbyte and the cluster are files the fakes read and write, so a
+second pass sees what the first one left.
+
+Run: pytest src/ingestion/reconcile-connectors/tests
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from reconcile_inputs import cron_workflow_name
+
+ROOT = Path(__file__).resolve().parents[1]
+VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
+TENANT = VECTORS[0]["tenant"]
+#: Shares the first 8 characters with TENANT.
+NEIGHBOUR = next(vector["tenant"] for vector in VECTORS if vector["tenant"] != TENANT)
+#: Holds objects in Airbyte and the cluster, and no connector Secret.
+FORMER = "c0000000-0000-4000-8000-000000000003"
+TENANT_LABEL = "insight.cyberfabric.com/tenant"
+
+#: Airbyte as a JSON file. `source` and `connection` answer the way
+#: `reconcile_sources` and `reconcile_connections` do.
+AIRBYTE = r"""
+import json, os, sys
+path, calls = os.environ["AIRBYTE"], os.environ["CALLS"]
+store = json.load(open(path))
+command, *args = sys.argv[1:]
+
+def record(line):
+    with open(calls, "a") as log:
+        log.write(line + "\n")
+
+if command == "list-sources":
+    print(json.dumps(store["sources"]))
+elif command == "list-connections":
+    print(json.dumps(store["connections"]))
+elif command == "source":
+    name, config, definition = args
+    found = [s["sourceId"] for s in store["sources"] if s["name"] == name]
+    if found:
+        print(f"noop\t{found[0]}")
+    else:
+        ident = f"src-{len(store['sources']) + 1}"
+        store["sources"].append({"name": name, "sourceId": ident, "sourceDefinitionId": definition,
+                                 "connectionConfiguration": json.loads(config)})
+        record(f"CREATE_SOURCE {name}")
+        print(f"create\t{ident}")
+elif command == "connection":
+    source, name = args
+    found = [c["connectionId"] for c in store["connections"] if c["sourceId"] == source]
+    if found:
+        print(f"noop\t{found[0]}\ttag-1")
+    else:
+        ident = f"conn-{len(store['connections']) + 1}"
+        store["connections"].append({"connectionId": ident, "sourceId": source, "name": name})
+        record(f"CREATE_CONNECTION {name}")
+        print(f"created\t{ident}")
+elif command == "delete-source":
+    (ident,) = args
+    store["sources"] = [s for s in store["sources"] if s["sourceId"] != ident]
+    store["connections"] = [c for c in store["connections"] if c["sourceId"] != ident]
+    record(f"DELETE_SOURCE {ident}")
+json.dump(store, open(path, "w"))
+"""
+
+#: The cluster: the connector Secrets, and the CronWorkflows as one file each.
+KUBECTL = r"""#!/usr/bin/env bash
+set -euo pipefail
+store="$CRONWORKFLOWS"
+case "$*" in
+  *' get secret -l '*) cat "$SECRETS" ;;
+  *' get secret '*' -o json') printf '{"data": {}}' ;;
+  'apply -f -')
+    manifest="$(cat)"
+    name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
+    printf '%s' "$manifest" > "$store/$name"
+    printf 'cronworkflow.argoproj.io/%s configured\n' "$name" ;;
+  *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
+    name="${4#cronworkflow.argoproj.io/}"
+    [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
+  *' delete cronworkflow.argoproj.io/'*)
+    name="${4#cronworkflow.argoproj.io/}"
+    if [[ -f "$store/$name" ]]; then rm "$store/$name"; printf 'deleted %s\n' "$name" >> "$CALLS"; fi ;;
+  *) printf 'unexpected kubectl call: %s\n' "$*" >&2; exit 1 ;;
+esac
+"""
+
+#: Every step that is not about the tenant answers as for a connector that is
+#: already up to date.
+STUBS = r"""
+log_init() { :; }
+log_close() { :; }
+log_run_summary() { :; }
+log_line() { printf '%s\n' "$*" >&2; }
+ab_destination_credentials_init() { :; }
+ab_destination_credentials_close() { :; }
+connector_schedules_read() { :; }
+connector_schedules_writable() { :; }
+disc_load_descriptors() { printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONNECTOR_DIR"; }
+disc_secret_borrowers() { :; }
+valsec_check_secret() { :; }
+reconcile_definitions() { printf 'noop\tnone\tdef-jira\n'; }
+reconcile_instance_settings() { printf '{}'; }
+argo_cutover_generation() { :; }
+reconcile_catalog_tag() { printf 'tag-1'; }
+reconcile_record_catalog() { :; }
+argo_resume_cronworkflow() { :; }
+reconcile_resolve_deployment_schedule() { printf 'default\n0 1 * * *'; }
+reconcile_resolve_schedule() { printf 'default\n0 1 * * *'; }
+reconcile_sweep_orphan_schedules() { :; }
+argo_warn_foreign_tenant_cronworkflows() { printf 'known tenants %s\n' "$*" >> "$CALLS"; }
+sweep_run() { :; }
+ab_workspace_id() { printf 'ws-1'; }
+ab_list_sources() { python3 "$FAKE_AIRBYTE" list-sources; }
+ab_list_connections() { python3 "$FAKE_AIRBYTE" list-connections; }
+ab_list_definitions() { printf '[{"name": "jira", "sourceDefinitionId": "def-jira", "custom": true}]'; }
+ab_delete_source() { python3 "$FAKE_AIRBYTE" delete-source "$1"; }
+reconcile_sources() { python3 "$FAKE_AIRBYTE" source "$5" "$2" "$4"; }
+reconcile_connections() { python3 "$FAKE_AIRBYTE" connection "$2" "$5-conn"; }
+"""
+
+
+def secret(name: str, tenant: str | None, source_id: str = "main") -> dict[str, object]:
+    metadata: dict[str, object] = {
+        "name": name,
+        "annotations": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/source-id": source_id},
+    }
+    if tenant is not None:
+        metadata["labels"] = {TENANT_LABEL: tenant}
+    return {"metadata": metadata, "data": {"token": "ZXhhbXBsZQ=="}}
+
+
+class Install:
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp = tmp_path
+        self.airbyte = tmp_path / "airbyte.json"
+        self.airbyte.write_text(json.dumps({"sources": [], "connections": []}), encoding="utf-8")
+        self.cronworkflows = tmp_path / "cronworkflows"
+        self.cronworkflows.mkdir()
+        self.calls = tmp_path / "calls"
+        self.secrets = tmp_path / "secrets.json"
+        self.with_secrets(secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR))
+        connector = tmp_path / "jira"
+        connector.mkdir()
+        (connector / "descriptor.yaml").write_text("name: jira\n", encoding="utf-8")
+        fake = tmp_path / "fake_airbyte.py"
+        fake.write_text(AIRBYTE, encoding="utf-8")
+        kubectl = tmp_path / "bin" / "kubectl"
+        kubectl.parent.mkdir()
+        kubectl.write_text(KUBECTL, encoding="utf-8")
+        kubectl.chmod(0o755)
+        self.env = {
+            **{key: value for key, value in os.environ.items() if not key.startswith("CONNECTOR_SCHEDULES_DB_")},
+            "PATH": f"{kubectl.parent}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "INSIGHT_NAMESPACE": "insight",
+            "INSIGHT_TENANT_ID": TENANT,
+            "CONNECTORS_DIR": str(tmp_path),
+            "AIRBYTE_URL": "http://127.0.0.1:1",
+            "ARGO_SERVICE_ACCOUNT": "example-reconcile",
+            "ARGO_INSTANCE_ID": "",
+            "AIRBYTE": str(self.airbyte),
+            "CALLS": str(self.calls),
+            "CRONWORKFLOWS": str(self.cronworkflows),
+            "SECRETS": str(self.secrets),
+            "CONNECTOR_DIR": str(connector),
+            "FAKE_AIRBYTE": str(fake),
+        }
+
+    def with_secrets(self, *items: dict[str, object]) -> None:
+        self.secrets.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
+
+    def seed(self, tenant: str, source_id: str) -> None:
+        store = json.loads(self.airbyte.read_text(encoding="utf-8"))
+        ident = f"seed-{tenant[:1]}-{source_id}"
+        store["sources"].append(
+            {
+                "name": f"jira-{source_id}-{tenant}",
+                "sourceId": ident,
+                "sourceDefinitionId": "def-jira",
+                "connectionConfiguration": {"insight_tenant_id": tenant, "insight_source_id": source_id},
+            }
+        )
+        store["connections"].append(
+            {"connectionId": f"conn-{ident}", "sourceId": ident, "name": f"jira-{source_id}-{tenant}-conn"}
+        )
+        self.airbyte.write_text(json.dumps(store), encoding="utf-8")
+        manifest = {"kind": "CronWorkflow", "metadata": {"labels": {TENANT_LABEL: tenant}}}
+        (self.cronworkflows / cron_workflow_name("jira", tenant, source_id)).write_text(
+            yaml.safe_dump(manifest), encoding="utf-8"
+        )
+
+    def reconcile(self, *arguments: str, stubs: str = "") -> subprocess.CompletedProcess[str]:
+        self.calls.unlink(missing_ok=True)
+        script = f"""
+        set -uo pipefail
+        source "{ROOT}/lib/reconcile.sh"
+        {STUBS}
+        {stubs}
+        reconcile_run 0 1 0 {" ".join(f"'{argument}'" for argument in arguments)}
+        """
+        return subprocess.run(["bash", "-c", script], env=self.env, capture_output=True, text=True, check=False)
+
+    def sources(self) -> dict[str, str]:
+        store = json.loads(self.airbyte.read_text(encoding="utf-8"))
+        return {s["name"]: s["connectionConfiguration"]["insight_tenant_id"] for s in store["sources"]}
+
+    def connections(self) -> dict[str, str]:
+        store = json.loads(self.airbyte.read_text(encoding="utf-8"))
+        source_names = {s["sourceId"]: s["name"] for s in store["sources"]}
+        return {c["name"]: source_names[c["sourceId"]] for c in store["connections"]}
+
+    def schedules(self) -> dict[str, str]:
+        return {
+            path.name: yaml.safe_load(path.read_text(encoding="utf-8"))["metadata"]["labels"][TENANT_LABEL]
+            for path in self.cronworkflows.iterdir()
+        }
+
+    def recorded(self) -> list[str]:
+        return self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
+
+
+@pytest.fixture
+def install(tmp_path: Path) -> Install:
+    return Install(tmp_path)
+
+
+def test_two_tenants_with_one_instance_each_get_their_own_objects_and_keep_them(install: Install) -> None:
+    first = install.reconcile()
+    after_first = (install.sources(), install.connections(), install.schedules())
+    second = install.reconcile()
+
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT, f"jira-main-{NEIGHBOUR}": NEIGHBOUR}
+    assert install.connections() == {
+        f"jira-main-{TENANT}-conn": f"jira-main-{TENANT}",
+        f"jira-main-{NEIGHBOUR}-conn": f"jira-main-{NEIGHBOUR}",
+    }
+    assert install.schedules() == {
+        cron_workflow_name("jira", TENANT, "main"): TENANT,
+        cron_workflow_name("jira", NEIGHBOUR, "main"): NEIGHBOUR,
+    }
+    assert (install.sources(), install.connections(), install.schedules()) == after_first
+    assert install.recorded() == [f"known tenants {NEIGHBOUR} {TENANT}"], "the second pass changed an object"
+
+
+def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None:
+    install.seed(NEIGHBOUR, "gone")
+    install.seed(FORMER, "main")
+
+    result = install.reconcile()
+
+    assert result.returncode == 0, result.stderr
+    assert set(install.sources()) == {f"jira-main-{TENANT}", f"jira-main-{NEIGHBOUR}", f"jira-main-{FORMER}"}
+    assert install.schedules() == {
+        cron_workflow_name("jira", TENANT, "main"): TENANT,
+        cron_workflow_name("jira", NEIGHBOUR, "main"): NEIGHBOUR,
+        cron_workflow_name("jira", FORMER, "main"): FORMER,
+    }
+    assert f"deleted {cron_workflow_name('jira', NEIGHBOUR, 'gone')}" in install.recorded()
+
+
+def test_one_tenant_that_aborts_does_not_stop_the_other(install: Install) -> None:
+    """NEIGHBOUR sorts first, so its pass aborts before TENANT starts."""
+    abort = f"""
+    eval "$(declare -f _reconcile_one_connector | sed '1s/^_reconcile_one_connector /_next_one_connector /')"
+    _reconcile_one_connector() {{ [[ "$INSIGHT_TENANT_ID" != "{NEIGHBOUR}" ]] || exit 1; _next_one_connector "$@"; }}
+    """
+
+    result = install.reconcile(stubs=abort)
+
+    assert result.returncode == 2
+    assert f"tenant {NEIGHBOUR}: reconcile stopped with exit code 1. The other tenants continue." in result.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT}
+    assert install.schedules() == {cron_workflow_name("jira", TENANT, "main"): TENANT}
+
+
+def test_the_tenant_flag_reconciles_that_tenant_alone(install: Install) -> None:
+    result = install.reconcile("", "", NEIGHBOUR)
+
+    assert result.returncode == 0, result.stderr
+    assert install.sources() == {f"jira-main-{NEIGHBOUR}": NEIGHBOUR}
+    assert install.schedules() == {cron_workflow_name("jira", NEIGHBOUR, "main"): NEIGHBOUR}
+
+
+def test_a_source_id_without_the_tenant_flag_names_the_instance_of_the_install_tenant(install: Install) -> None:
+    result = install.reconcile("jira", "main")
+
+    assert result.returncode == 0, result.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT}
+
+
+def test_the_tenant_flag_for_a_tenant_without_a_secret_fails_and_changes_nothing(install: Install) -> None:
+    result = install.reconcile("", "", FORMER)
+
+    assert result.returncode == 2
+    assert f"tenant {FORMER}: no connector Secret names this tenant" in result.stderr
+    assert install.sources() == {}
+    assert install.schedules() == {}
+
+
+def test_an_unlabelled_secret_in_the_app_namespace_belongs_to_the_install_tenant(install: Install) -> None:
+    install.with_secrets(secret("jira-a", None), secret("jira-b", NEIGHBOUR))
+
+    result = install.reconcile()
+
+    assert result.returncode == 0, result.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT, f"jira-main-{NEIGHBOUR}": NEIGHBOUR}
+
+
+def test_every_tenant_pass_reads_an_unlabelled_secret_as_the_install_tenant(install: Install) -> None:
+    """The orphan schedule sweep of a pass reads the Secrets again. A legacy
+    Secret read as the tenant of the pass would keep that tenant's rows."""
+    install.with_secrets(secret("jira-a", None), secret("jira-b", NEIGHBOUR, "second"))
+    record = r"""
+    reconcile_sweep_orphan_schedules() {
+      printf 'pass %s reads %s\n' "$INSIGHT_TENANT_ID" "$(disc_load_secrets | cut -f2,5 | tr '\t\n' '= ')" >> "$CALLS"
+    }
+    """
+
+    result = install.reconcile(stubs=record)
+
+    assert result.returncode == 0, result.stderr
+    reads = [line for line in install.recorded() if line.startswith("pass ")]
+    assert reads == [f"pass {tenant} reads main={TENANT} second={NEIGHBOUR} " for tenant in sorted([TENANT, NEIGHBOUR])]
+
+
+def test_an_unlabelled_secret_outside_the_app_namespace_is_refused(install: Install) -> None:
+    install.with_secrets(secret("jira-a", None))
+    script = f'source "{ROOT}/lib/discover.sh"\ndisc_secret_borrowers() {{ :; }}\ndisc_load_secrets example-other'
+
+    result = subprocess.run(["bash", "-c", script], env=install.env, capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert f"no valid {TENANT_LABEL} label" in result.stderr

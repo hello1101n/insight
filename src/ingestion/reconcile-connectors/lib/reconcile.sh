@@ -1522,8 +1522,10 @@ reconcile_dry_run() {
 }
 
 # ---------------------------------------------------------------------------
-# reconcile_run [opt_dry_run [opt_no_sync_trigger [opt_no_gc [opt_connector]]]]
-# Top-level orchestrator. Iterates descriptors, validates secrets, calls
+# reconcile_run [opt_dry_run [opt_no_sync_trigger [opt_no_gc [opt_connector \
+#               [opt_source_id [opt_tenant]]]]]]
+# Top-level orchestrator. Runs one pass for each tenant of the connector
+# Secrets (_reconcile_tenant). Each pass iterates descriptors, validates secrets, calls
 # layered reconcilers (definition, source, connection), applies Argo
 # CronWorkflow (idempotent), submits sync-trigger on data-affecting changes,
 # then runs optional GC. Returns 0 on success, 2 if any layer logged ERROR.
@@ -1995,6 +1997,7 @@ reconcile_run() {
   local opt_no_gc="${3:-0}"
   local opt_connector="${4:-}"
   local opt_source_id="${5:-}"
+  local opt_tenant="${6:-}"
 
   [[ "${opt_dry_run}" -eq 1 ]] && export RECONCILE_DRY_RUN=1
   [[ "${opt_no_gc}" -eq 1 ]]   && export RECONCILE_NO_GC=1
@@ -2013,8 +2016,6 @@ reconcile_run() {
       return 2
     fi
   fi
-  connector_schedules_read
-  connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
 
   # INVARIANT: the desired state is read once, and a read that failed stops the
   # tick. Every destructive path below is driven by "this instance is not in the
@@ -2029,6 +2030,96 @@ reconcile_run() {
     ab_destination_credentials_close
     return 2
   fi
+
+  # A source id names one instance, so without --tenant it names the instance
+  # of the install tenant.
+  [[ -n "${opt_tenant}" || -z "${opt_source_id}" ]] || opt_tenant="${INSIGHT_TENANT_ID:-}"
+  local -a tenants
+  mapfile -t tenants < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$11 != "" { print $11 }' | sort -u)
+  if [[ -n "${opt_tenant}" && " ${tenants[*]} " != *" ${opt_tenant} "* ]]; then
+    log_line ERROR "tenant ${opt_tenant}: no connector Secret names this tenant; reconciled nothing"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
+  local tenant
+  for tenant in "${tenants[@]}"; do
+    [[ -z "${opt_tenant}" || "${tenant}" == "${opt_tenant}" ]] || continue
+    _reconcile_isolated_tenant "${tenant}" \
+      "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
+      "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"
+  done
+
+  argo_warn_foreign_tenant_cronworkflows "${tenants[@]}"
+
+  # Layer 5 — record what the mover says about every sync. Deliberately last
+  # and deliberately unable to fail the tick: `sweep_run` always returns 0, so
+  # a broken recorder costs the page its freshness and costs reconciliation
+  # nothing.
+  sweep_run
+
+  log_run_summary "${_RECONCILE_CHANGED}" "${_RECONCILE_FAILED}"
+  log_close
+  ab_destination_credentials_close
+  return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_isolated_tenant <tenant> <plan_tsv> <opt_dry_run> \
+#                            <opt_no_sync_trigger> <opt_connector> <opt_source_id>
+# Runs _reconcile_tenant in a subshell with INSIGHT_TENANT_ID set to <tenant>
+# and RECONCILE_INSTALL_TENANT_ID set to the install tenant, and adds its counts
+# to this tick.
+#
+# INVARIANT: an abort in one tenant stops only that tenant, and no global of one
+# tenant reaches the next. The subshell keeps the errexit of the caller: a
+# subshell in an `if` or `||` context ignores `set -e`.
+# ---------------------------------------------------------------------------
+_reconcile_isolated_tenant() {
+  local tenant="$1"
+  shift
+  local counts errexit="" rc=0
+  if ! counts="$(mktemp -t insight-tenant-counts.XXXXXX)"; then
+    log_line ERROR "tenant ${tenant}: cannot create a temporary file; reconciled nothing"
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
+  [[ "$-" != *e* ]] || errexit=1
+
+  set +e
+  (
+    [[ -z "${errexit}" ]] || set -e
+    trap 'printf "%s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" > "${counts}"' EXIT
+    export RECONCILE_INSTALL_TENANT_ID="${INSIGHT_TENANT_ID:-}" INSIGHT_TENANT_ID="${tenant}" RECONCILE_LOG_TENANT="${tenant}"
+    _reconcile_tenant "$@"
+  )
+  rc=$?
+  [[ -z "${errexit}" ]] || set -e
+
+  local changed noop failed skipped
+  if read -r changed noop failed skipped < "${counts}"; then
+    _RECONCILE_CHANGED="${changed}"
+    _RECONCILE_NOOP="${noop}"
+    _RECONCILE_FAILED="${failed}"
+    _RECONCILE_SKIPPED="${skipped}"
+  fi
+  rm -f "${counts}"
+  if (( rc != 0 )); then
+    log_line ERROR "tenant ${tenant}: reconcile stopped with exit code ${rc}. The other tenants continue."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_tenant <plan_tsv> <opt_dry_run> <opt_no_sync_trigger> \
+#                   <opt_connector> <opt_source_id>
+# One tenant: INSIGHT_TENANT_ID. <plan_tsv> holds only the rows of this tenant,
+# without the tenant column.
+# ---------------------------------------------------------------------------
+_reconcile_tenant() {
+  local plan_tsv="$1" opt_dry_run="$2" opt_no_sync_trigger="$3"
+  local opt_connector="$4" opt_source_id="$5"
+
+  connector_schedules_read
+  connector_schedules_writable || _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
 
   _reconcile_mark_colliding_connectors "${plan_tsv}"
 
@@ -2060,23 +2151,10 @@ reconcile_run() {
   # shellcheck disable=SC2034
   : "${connector_dir:=}"  # silence unused-variable warning when no descriptors
 
-  argo_warn_foreign_tenant_cronworkflows "${INSIGHT_TENANT_ID:-}"
-
   # Layer 4a — instances whose Secret is gone while their siblings' remain.
   reconcile_prune_removed_instances "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
   reconcile_sweep_orphan_schedules "${opt_connector}" "${opt_source_id}"
 
-  # Layer 4b — GC (skipped when --no-gc).
+  # Layer 4b — GC (skipped when --no-gc set).
   reconcile_gc_orphans
-
-  # Layer 5 — record what the mover says about every sync. Deliberately last
-  # and deliberately unable to fail the tick: `sweep_run` always returns 0, so
-  # a broken recorder costs the page its freshness and costs reconciliation
-  # nothing.
-  sweep_run
-
-  log_run_summary "${_RECONCILE_CHANGED}" "${_RECONCILE_FAILED}"
-  log_close
-  ab_destination_credentials_close
-  return $(( _RECONCILE_FAILED > 0 ? 2 : 0 ))
 }

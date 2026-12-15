@@ -146,7 +146,7 @@ sweep__build_work() {
   # Re-delimited on US for the same reason reconcile_run does it: TAB is
   # IFS-whitespace, so the plan's empty fields would collapse and shift.
   while IFS=$'\037' read -r name connector_dir version type cdk_image dbt_select \
-        ns_format source_id secret_name cfg_hash; do
+        ns_format source_id secret_name cfg_hash tenant; do
     [[ -n "${name}" ]] || continue
     # Read into deliberately; the snapshot needs the identity and nothing else.
     : "${connector_dir}${version}${type}${cdk_image}${dbt_select}${cfg_hash}"
@@ -163,8 +163,7 @@ sweep__build_work() {
     # A descriptor no Secret names is not installed here, and reconcile agrees:
     # it deletes such a connector's source rather than driving it.
     [[ -n "${secret_name}" ]] || continue
-    tenant="$(reconcile_compute_tenant "${name}")" || return 1
-    conn_name="$(reconcile_compute_connection_name "${name}" "${source_id}")"
+    conn_name="$(INSIGHT_TENANT_ID="${tenant}" reconcile_compute_connection_name "${name}" "${source_id}")"
     # Not piped into `head`: without `pipefail` that hides a nonzero exit from
     # the filter, and a failed lookup would read as "no connection yet" — which
     # would seal a snapshot claiming a connector the mover was never asked

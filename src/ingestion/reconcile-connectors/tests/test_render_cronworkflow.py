@@ -159,16 +159,11 @@ class TestRenderer:
 
 
 def _retired(name: str) -> list[str]:
-    """The kubectl calls that retire a CronWorkflow of an earlier name with no running Workflow."""
+    """The kubectl calls that change a CronWorkflow of an earlier name with no running Workflow."""
     return [
-        f"-n insight get cronworkflow.argoproj.io/{name} --ignore-not-found -o name",
         (
             f"-n insight patch cronworkflow.argoproj.io/{name} --type merge -p "
             '{"metadata":{"annotations":{"insight.cyberfabric.com/retired":"true"}},"spec":{"suspend":true}}'
-        ),
-        (
-            "-n insight get workflows.argoproj.io -l "
-            f"workflows.argoproj.io/cron-workflow={name},workflows.argoproj.io/completed!=true -o name"
         ),
         f"-n insight delete cronworkflow.argoproj.io/{name} --ignore-not-found",
     ]
@@ -189,6 +184,10 @@ if [[ -n \"${FAKE_KUBECTL_FAIL_DELETE_NAME:-}\" \
   && \"$*\" == *\"delete cronworkflow.argoproj.io/${FAKE_KUBECTL_FAIL_DELETE_NAME}\"* ]]; then
   printf 'delete rejected\\n' >&2
   exit 1
+fi
+if [[ \"$*\" == *\" get cronworkflow.argoproj.io/\"* ]]; then
+  printf '%s' \"${FAKE_KUBECTL_TENANT:-}\"
+  exit 0
 fi
 [[ \"$*\" != *\" get workflows.argoproj.io \"* ]] || exit 0
 printf 'ok\\n'
@@ -230,21 +229,28 @@ argo_apply_cronworkflow \"$@\"
             source_id,
             "",
             "descriptor",
-            **env,
+            **{"FAKE_KUBECTL_TENANT": tenant, **env},
         )
 
     def _delete(
         self, connector: str, tenant: str, source_id: str = "example-source"
     ) -> subprocess.CompletedProcess[str]:
-        return self._run_argo('source "$ARGO_SCRIPT"\nargo_delete_cronworkflow "$@"', connector, tenant, source_id)
+        return self._run_argo(
+            'source "$ARGO_SCRIPT"\nargo_delete_cronworkflow "$@"',
+            connector,
+            tenant,
+            source_id,
+            FAKE_KUBECTL_TENANT=tenant,
+        )
 
     def _name(self, connector: str, tenant: str, source_id: str) -> subprocess.CompletedProcess[str]:
         return self._run_argo('source "$ARGO_SCRIPT"\nargo_cron_workflow_name "$@"', connector, tenant, source_id)
 
     def _kubectl_calls(self) -> list[str]:
+        """Every call except the reads: the tenant label and the running Workflows."""
         if not self.kubectl_log.exists():
             return []
-        return self.kubectl_log.read_text(encoding="utf-8").splitlines()
+        return [call for call in self.kubectl_log.read_text(encoding="utf-8").splitlines() if " get " not in call]
 
     @pytest.mark.parametrize("function", ["argo_render_cronworkflow", "argo_apply_cronworkflow"])
     @pytest.mark.parametrize("origin", [[], [""]])

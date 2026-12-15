@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def warn(listing: str, *, get_fails: bool = False) -> subprocess.CompletedProcess[str]:
+def warn(listing: str, *tenants: str, get_fails: bool = False) -> subprocess.CompletedProcess[str]:
     script = f"""
     set -uo pipefail
     export INSIGHT_NAMESPACE=insight
@@ -23,7 +23,7 @@ def warn(listing: str, *, get_fails: bool = False) -> subprocess.CompletedProces
         *) printf 'MUTATION %s\\n' "$*" ;;
       esac
     }}
-    argo_warn_foreign_tenant_cronworkflows example-tenant
+    argo_warn_foreign_tenant_cronworkflows {" ".join(tenants or ("example-tenant",))}
     """
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
 
@@ -36,6 +36,17 @@ def test_only_the_other_tenants_cronworkflows_are_named() -> None:
     assert [line.split()[2] for line in lines] == ["jira-main-former-sync", "zoom-main-x-sync"], lines
     assert all(line.startswith("WARN ") for line in lines)
     assert "MUTATION" not in result.stdout
+
+
+def test_the_cronworkflows_of_every_tenant_with_a_secret_are_not_named() -> None:
+    result = warn(
+        "jira-a-sync\\texample-tenant\\njira-b-sync\\tneighbour-tenant\\njira-c-sync\\tformer\\n",
+        "example-tenant",
+        "neighbour-tenant",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert [line.split()[2] for line in result.stdout.splitlines()] == ["jira-c-sync"]
 
 
 def test_a_failed_listing_is_reported() -> None:

@@ -16,11 +16,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 EXTRACT = ROOT / "python" / "extract_secret_loop.py"
 PLAN = ROOT / "python" / "plan_instances.py"
 
 DESCRIPTOR_COLUMNS = ("dir", "1", "nocode", "", "")
+TENANT = "0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f"
+NEIGHBOUR = "0f6b3c2e-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
 
 
 def descriptor(name: str) -> str:
@@ -29,17 +33,19 @@ def descriptor(name: str) -> str:
     return "\t".join([name, *DESCRIPTOR_COLUMNS, namespace])
 
 
-def secret_row(connector: str, source_id: str, name: str, cfg_hash: str = "hash") -> str:
-    return "\t".join([connector, source_id, name, cfg_hash])
+def secret_row(connector: str, source_id: str, name: str, cfg_hash: str = "hash", tenant: str = TENANT) -> str:
+    return "\t".join([connector, source_id, name, cfg_hash, tenant])
 
 
-def run_plan(tmp_path: Path, descriptors: list[str], secrets: list[str]) -> subprocess.CompletedProcess[str]:
+def run_plan(
+    tmp_path: Path, descriptors: list[str], secrets: list[str], *install_tenant: str
+) -> subprocess.CompletedProcess[str]:
     descriptors_file = tmp_path / "descriptors.tsv"
     secrets_file = tmp_path / "secrets.tsv"
     descriptors_file.write_text("\n".join(descriptors) + "\n", encoding="utf-8")
     secrets_file.write_text("\n".join(secrets) + "\n" if secrets else "", encoding="utf-8")
     return subprocess.run(
-        [sys.executable, str(PLAN), str(descriptors_file), str(secrets_file)],
+        [sys.executable, str(PLAN), str(descriptors_file), str(secrets_file), *install_tenant],
         capture_output=True,
         text=True,
         check=False,
@@ -55,13 +61,18 @@ def instances(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, 
     return rows
 
 
-def run_extract(secrets: list[dict]) -> subprocess.CompletedProcess[str]:
-    return run_extract_with([], secrets)
+def tenants(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, str]]:
+    """`(tenant, connector, source_id)` per emitted row."""
+    return [(fields[10], fields[0], fields[7]) for fields in (line.split("\t") for line in result.stdout.splitlines())]
 
 
-def run_extract_with(borrowers: list[str], secrets: list[dict]) -> subprocess.CompletedProcess[str]:
+def run_extract(secrets: list[dict], *legacy: str) -> subprocess.CompletedProcess[str]:
+    return run_extract_with([], secrets, *legacy)
+
+
+def run_extract_with(borrowers: list[str], secrets: list[dict], *legacy: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(EXTRACT), *borrowers],
+        [sys.executable, str(EXTRACT), *legacy, *borrowers],
         input=json.dumps({"items": secrets}),
         capture_output=True,
         text=True,
@@ -69,8 +80,46 @@ def run_extract_with(borrowers: list[str], secrets: list[dict]) -> subprocess.Co
     )
 
 
-def a_secret(name: str, annotations: dict[str, str]) -> dict:
-    return {"metadata": {"name": name, "annotations": annotations}, "data": {"k": "dg=="}}
+def a_secret(name: str, annotations: dict[str, str], tenant: str | None = TENANT) -> dict:
+    labels = {} if tenant is None else {"insight.cyberfabric.com/tenant": tenant}
+    return {"metadata": {"name": name, "annotations": annotations, "labels": labels}, "data": {"k": "dg=="}}
+
+
+JIRA = {"insight.cyberfabric.com/connector": "jira"}
+
+
+class TestTheTenantOfASecret:
+    def test_the_tenant_label_names_the_tenant(self) -> None:
+        result = run_extract([a_secret("insight-jira", JIRA)], "--legacy-tenant", NEIGHBOUR)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().split("\t")[4] == TENANT
+
+    def test_a_secret_without_the_label_takes_the_legacy_tenant(self) -> None:
+        result = run_extract([a_secret("insight-jira", JIRA, tenant=None)], "--legacy-tenant", NEIGHBOUR)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().split("\t")[4] == NEIGHBOUR
+
+    @pytest.mark.parametrize(
+        ("tenant", "legacy"),
+        [
+            (None, ()),
+            ("", ("--legacy-tenant", NEIGHBOUR)),
+            (TENANT.upper(), ("--legacy-tenant", NEIGHBOUR)),
+            ("default", ("--legacy-tenant", NEIGHBOUR)),
+            ("00000000-0000-0000-0000-000000000000", ("--legacy-tenant", NEIGHBOUR)),
+        ],
+        ids=["unlabelled-outside-the-app-namespace", "empty", "uppercase", "not-a-uuid", "nil"],
+    )
+    def test_a_secret_without_a_valid_tenant_is_skipped_with_a_warning(
+        self, tenant: str | None, legacy: tuple[str, ...]
+    ) -> None:
+        result = run_extract([a_secret("insight-jira", JIRA, tenant=tenant)], *legacy)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "", f"should refuse: {tenant!r}"
+        assert "has no valid insight.cyberfabric.com/tenant label" in result.stderr
 
 
 class TestASecretIsReadIntoAnInstance:
@@ -130,7 +179,7 @@ class TestTheJoin:
         """It is the row the loop reads as "not installed here", and the cascade
         that removes such a connector's leftovers walks the plan — dropped, its
         sources and schedules would stay behind for ever."""
-        result = run_plan(tmp_path, [descriptor("jira")], [])
+        result = run_plan(tmp_path, [descriptor("jira")], [], TENANT)
 
         assert result.returncode == 0, result.stderr
         assert instances(result) == [("jira", "", "")]
@@ -154,6 +203,32 @@ class TestTheJoin:
 
         assert result.returncode == 3
         assert "both claim" in result.stderr
+
+    def test_two_tenants_with_the_same_instance_are_two_plans(self, tmp_path: Path) -> None:
+        result = run_plan(
+            tmp_path,
+            [descriptor("jira"), descriptor("zulip")],
+            [secret_row("jira", "main", "secret-a"), secret_row("jira", "main", "secret-b", tenant=NEIGHBOUR)],
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert tenants(result) == sorted(
+            [(TENANT, "jira", "main"), (TENANT, "zulip", ""), (NEIGHBOUR, "jira", "main"), (NEIGHBOUR, "zulip", "")]
+        )
+
+    def test_the_install_tenant_is_planned_without_a_secret(self, tmp_path: Path) -> None:
+        """Its plan holds only descriptor rows, so the cascade removes what its
+        deleted Secrets left behind."""
+        result = run_plan(tmp_path, [descriptor("jira")], [secret_row("jira", "main", "secret-a")], NEIGHBOUR)
+
+        assert result.returncode == 0, result.stderr
+        assert tenants(result) == sorted([(TENANT, "jira", "main"), (NEIGHBOUR, "jira", "")])
+
+    def test_a_secret_row_without_a_tenant_is_refused(self, tmp_path: Path) -> None:
+        result = run_plan(tmp_path, [descriptor("jira")], [secret_row("jira", "main", "secret-a", tenant="")])
+
+        assert result.returncode == 3
+        assert "without a tenant" in result.stderr
 
     def test_the_order_is_the_same_from_one_tick_to_the_next(self, tmp_path: Path) -> None:
         """The log is read by comparing ticks, which an order that moves makes

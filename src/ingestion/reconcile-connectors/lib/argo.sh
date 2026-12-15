@@ -127,20 +127,22 @@ _argo_superseded_names() {
   done
 }
 
+# SAFETY: deletes only a CronWorkflow whose tenant label is <tenant>. An
+# earlier name holds 8 characters of the tenant, so another tenant can have it.
 # INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
 # running sync. `retire` is for a name of an earlier release: it suspends <name>,
 # marks it retired, and deletes it only when no Workflow of it runs. Each apply
 # retires it again, so it goes on the first apply after its last sync ends.
 _argo_delete_cronworkflow_named() {
-  local name="$1" mode="${2:-}"
-  local del_out running
+  local tenant="$1" name="$2" mode="${3:-}"
+  local owner del_out running
+  if ! owner="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found \
+        -o jsonpath='{.metadata.labels.insight\.cyberfabric\.com/tenant}' 2>&1)"; then
+    printf '%s: kubectl get failed: %s\n' "$name" "$owner" >&2
+    return 1
+  fi
+  [[ -n "${owner}" && "${owner}" == "${tenant}" ]] || return 0
   if [[ "${mode}" == retire ]]; then
-    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" \
-          --ignore-not-found -o name 2>&1)"; then
-      printf '%s: kubectl get failed: %s\n' "$name" "$del_out" >&2
-      return 1
-    fi
-    [[ -n "${del_out}" ]] || return 0
     # SAFETY: suspend before the read of its running Workflows, so that no
     # sync starts between that read and the delete.
     if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" patch cronworkflow.argoproj.io/"${name}" --type merge \
@@ -263,7 +265,7 @@ argo_apply_cronworkflow() {
   local superseded
   while IFS= read -r superseded; do
     [[ -n "${superseded}" ]] || continue
-    _argo_delete_cronworkflow_named "${superseded}" retire >/dev/null || return 2
+    _argo_delete_cronworkflow_named "$tenant" "${superseded}" retire >/dev/null || return 2
   done < <(_argo_superseded_names "$connector" "$tenant" "$insight_source_id" "${current_name}")
 }
 
@@ -277,18 +279,18 @@ argo_delete_cronworkflow() {
 
   while IFS= read -r superseded; do
     [[ -n "${superseded}" ]] || continue
-    _argo_delete_cronworkflow_named "${superseded}" || rc=1
+    _argo_delete_cronworkflow_named "$tenant" "${superseded}" || rc=1
   done < <(_argo_superseded_names "$connector" "$tenant" "$source_id" "${current_name}")
 
   [[ -n "${current_name}" ]] || return "$rc"
-  _argo_delete_cronworkflow_named "${current_name}" || rc=1
+  _argo_delete_cronworkflow_named "$tenant" "${current_name}" || rc=1
   return "$rc"
 }
 
-# Logs a WARN for each connector CronWorkflow of a tenant other than `tenant`.
-# A tenant change is not supported: reconcile never changes these objects.
+# Logs a WARN for each connector CronWorkflow of a tenant that is not one of
+# the arguments. Reconcile never changes these objects.
 argo_warn_foreign_tenant_cronworkflows() {
-  local tenant="$1" listed name other
+  local tenants=" $* " listed name other
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
         -l app.kubernetes.io/component=connector-sync \
         -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.insight\.cyberfabric\.com/tenant}{"\n"}{end}' 2>&1)"; then
@@ -296,8 +298,8 @@ argo_warn_foreign_tenant_cronworkflows() {
     return 0
   fi
   while IFS=$'\t' read -r name other; do
-    [[ -n "${name}" && "${other}" != "${tenant}" ]] || continue
-    log_line WARN "CronWorkflow ${name} has tenant '${other}', not ${tenant}. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
+    [[ -n "${name}" && "${tenants}" != *" ${other} "* ]] || continue
+    log_line WARN "CronWorkflow ${name} has tenant '${other}', and no connector Secret names this tenant. It continues to sync. Reconcile does not change it; see README \"Tenants\"."
   done <<<"${listed}"
 }
 
@@ -324,8 +326,8 @@ argo_delete_instance_cronworkflow() {
   local connector="$1" tenant="$2" source_id="$3"
   local name rc=0
   name="$(argo_cron_workflow_name "$connector" "$tenant" "$source_id")" || return 1
-  _argo_delete_cronworkflow_named "$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")" || rc=1
-  _argo_delete_cronworkflow_named "${name}" || rc=1
+  _argo_delete_cronworkflow_named "$tenant" "$(_argo_legacy_name_instance_label "$connector" "$tenant" "$source_id")" || rc=1
+  _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
   return "$rc"
 }
 
@@ -337,7 +339,7 @@ argo_delete_superseded_cronworkflows() {
   local name rc=0
   while IFS= read -r name; do
     [[ -n "${name}" ]] || continue
-    _argo_delete_cronworkflow_named "${name}" || rc=1
+    _argo_delete_cronworkflow_named "$tenant" "${name}" || rc=1
   done < <(_argo_superseded_names "$connector" "$tenant" "" "")
   return "$rc"
 }

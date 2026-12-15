@@ -51,14 +51,14 @@ def listing(records: Iterable[Source] | Iterable[Definition]) -> str:
     return json.dumps([record.payload() for record in records])
 
 
-def plan_row(connector: str, source_id: str = "", secret: str = "") -> str:
-    """One `disc_load_instances` row: seven descriptor columns, three instance.
+def plan_row(connector: str, source_id: str = "", secret: str = "", tenant: str = "example-tenant") -> str:
+    """One `disc_load_instances` row: seven descriptor columns, three instance, the tenant.
 
-    The instance columns are empty for a descriptor no Secret names, which is
-    what the removal passes read as "not installed here".
+    The instance columns are empty for a descriptor no Secret of the tenant
+    names, which is what the removal passes read as "not installed here".
     """
     namespace = "bronze_" + connector.replace("-", "_")
-    return "\t".join([connector, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash"])
+    return "\t".join([connector, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash", tenant])
 
 
 def write_sync_secret(directory: Path, version: str, password: str) -> None:

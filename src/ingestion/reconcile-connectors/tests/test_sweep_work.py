@@ -37,19 +37,20 @@ CONNECTIONS = json.dumps(
         {"name": "alpha-main-default-conn", "connectionId": "conn-alpha"},
         {"name": "bravo-main-default-conn", "connectionId": "conn-bravo"},
         {"name": "alpha-second-default-conn", "connectionId": "conn-alpha-second"},
+        {"name": "alpha-main-neighbour-conn", "connectionId": "conn-alpha-neighbour"},
     ]
 )
 
 
-def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret") -> str:
+def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret", tenant: str = "default") -> str:
     """One `disc_load_instances` row.
 
-    Ten columns: the descriptor's seven, then the instance's three. Written with
-    escapes because the stub renders it through `printf '%b'` — a literal tab
-    here would be indistinguishable from the padding around it.
+    Eleven columns: the descriptor's seven, the instance's three, the tenant.
+    Written with escapes because the stub renders it through `printf '%b'` — a
+    literal tab here would be indistinguishable from the padding around it.
     """
     namespace = "bronze_" + name.replace("-", "_")
-    return "\\t".join([name, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash"])
+    return "\\t".join([name, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash", tenant])
 
 
 #: One instance each of two connectors, and a third the install does not
@@ -57,10 +58,10 @@ def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret")
 DEFAULT_PLAN = "\\n".join([plan_row("alpha"), plan_row("bravo"), plan_row("charlie", source_id="", secret="")])
 
 
-def instance_labels(source_id: str) -> dict[str, str]:
+def instance_labels(source_id: str, connector: str = "example", tenant: str = "default") -> dict[str, str]:
     return {
-        "insight.cyberfabric.com/tenant": "default",
-        "insight.cyberfabric.com/connector": "example",
+        "insight.cyberfabric.com/tenant": tenant,
+        "insight.cyberfabric.com/connector": connector,
         "insight.cyberfabric.com/source-id": source_id,
     }
 
@@ -86,8 +87,7 @@ def build_work(
     kubectl() {{ printf 'kubectl-arg:%s\\n' "$@" >&2; {list_crons}; }}
     source "{ROOT}/lib/log.sh"
     disc_load_instances() {{ {loader}; }}
-    reconcile_compute_tenant() {{ printf 'default'; }}
-    reconcile_compute_connection_name() {{ printf '%s-%s-default-conn' "$1" "$2"; }}
+    reconcile_compute_connection_name() {{ printf '%s-%s-%s-conn' "$1" "$2" "$INSIGHT_TENANT_ID"; }}
     sweep__build_work "tick-1" {json.dumps(CONNECTIONS)}
     """
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
@@ -347,3 +347,22 @@ class TestEveryInstanceIsItsOwnRow:
         work = json.loads(result.stdout)
         reported = {(c["name"], c["source_id"], c.get("connection_id")) for c in work["connectors"]}
         assert reported == {("alpha", "main", "conn-alpha"), ("alpha", "second", "conn-alpha-second")}
+
+    def test_two_tenants_with_the_same_instance_keep_their_own_connection_and_schedule(self) -> None:
+        crons = {
+            "items": [
+                {"metadata": {"labels": instance_labels("main", "alpha", tenant)}, "spec": {"schedules": [cron]}}
+                for tenant, cron in [("default", "0 1 * * *"), ("neighbour", "0 2 * * *")]
+            ]
+        }
+        result = build_work(
+            "\\n".join([plan_row("alpha"), plan_row("alpha", tenant="neighbour")]), cronworkflows=json.dumps(crons)
+        )
+
+        assert result.returncode == 0, result.stderr
+        work = json.loads(result.stdout)
+        reported = {(c["tenant_id"], c.get("connection_id"), tuple(c["schedules"])) for c in work["connectors"]}
+        assert reported == {
+            ("default", "conn-alpha", ("0 1 * * *",)),
+            ("neighbour", "conn-alpha-neighbour", ("0 2 * * *",)),
+        }

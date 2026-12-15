@@ -10,7 +10,7 @@
 # update-connections.sh) with one CLI:
 #
 #   reconcile-connectors.sh [adopt|reconcile] [--dry-run]
-#                           [--connector <name>] [--no-gc]
+#                           [--tenant <id>] [--connector <name>] [--no-gc]
 #
 # Default subcommand is `reconcile`. `adopt` performs a one-shot
 # annotation pass on existing legacy resources (no creates / deletes).
@@ -55,18 +55,23 @@ Subcommands:
 
 Options:
   --dry-run              Print diff report without applying changes
+  --tenant <id>          Limit reconcile to one tenant (reconcile only). Two
+                         tenants can have the same connector and source id.
   --connector <name>     Limit reconcile to one connector — every instance of it
   --source-id <id>       Narrow further to one instance. Only accepted beside
                          --connector, and only for `reconcile`: a source id
                          names an instance WITHIN a connector and is not
                          guaranteed unique across them, and `adopt` refuses a
                          connector that has more than one instance at all.
+                         Without --tenant, the instance of INSIGHT_TENANT_ID.
   --no-gc                Skip orphan garbage collection (reconcile only)
   --no-sync-trigger      Suppress one-shot sync-trigger after data-affecting changes
   -h, --help             Show this usage and exit 0
 
 Environment:
-  INSIGHT_TENANT_ID      Override the cluster ConfigMap tenant_id
+  INSIGHT_TENANT_ID      Override the cluster ConfigMap tenant_id. The tenant
+                         of a connector Secret in the app namespace that has
+                         no insight.cyberfabric.com/tenant label
   AIRBYTE_URL            Airbyte server base URL
                          (e.g., http://airbyte-server.airbyte.svc:8001)
   AIRBYTE_TOKEN_FILE     Path to bearer token file
@@ -103,6 +108,7 @@ main() {
   local dry_run=0
   local connector=""
   local source_id=""
+  local tenant=""
   local no_gc=0
   local no_sync_trigger=0
 
@@ -119,6 +125,9 @@ main() {
       --source-id)
         [[ $# -ge 2 && -n "$2" ]] || { printf -- '--source-id requires ID\n' >&2; usage >&2; return 64; }
         source_id="$2"; shift 2 ;;
+      --tenant)
+        [[ $# -ge 2 && -n "$2" ]] || { printf -- '--tenant requires ID\n' >&2; usage >&2; return 64; }
+        tenant="$2"; shift 2 ;;
       --no-gc)           no_gc=1; shift ;;
       --no-sync-trigger) no_sync_trigger=1; shift ;;
       -h|--help)         usage; return 0 ;;
@@ -144,6 +153,12 @@ main() {
   if [[ -n "${source_id}" && "${subcmd}" != "reconcile" ]]; then
     printf -- '--source-id applies to reconcile only; %s does not select between instances\n' \
       "${subcmd}" >&2
+    usage >&2
+    return 64
+  fi
+  # `adopt` serves only INSIGHT_TENANT_ID.
+  if [[ -n "${tenant}" && "${subcmd}" != "reconcile" ]]; then
+    printf -- '--tenant applies to reconcile only; %s serves INSIGHT_TENANT_ID\n' "${subcmd}" >&2
     usage >&2
     return 64
   fi
@@ -190,12 +205,14 @@ main() {
         --arg subcommand "${subcmd}" \
         --arg connector "${connector:-}" \
         --arg source_id "${source_id:-}" \
+        --arg only_tenant "${tenant:-}" \
         --argjson dry_run "$(( dry_run ))" \
         --argjson no_gc "$(( no_gc ))" \
         --argjson no_sync_trigger "$(( no_sync_trigger ))" \
         '{tenant: $tenant, subcommand: $subcommand,
           connector: (if $connector == "" then "all" else $connector end),
           source_id: (if $source_id == "" then "all" else $source_id end),
+          tenants: (if $only_tenant == "" then "all" else $only_tenant end),
           dry_run: ($dry_run == 1), no_gc: ($no_gc == 1),
           no_sync_trigger: ($no_sync_trigger == 1)}')"
 
@@ -205,7 +222,7 @@ main() {
       adopt_run "${dry_run}" "${connector}"
       ;;
     reconcile)
-      reconcile_run "${dry_run}" "${no_sync_trigger}" "${no_gc}" "${connector}" "${source_id}"
+      reconcile_run "${dry_run}" "${no_sync_trigger}" "${no_gc}" "${connector}" "${source_id}" "${tenant}"
       ;;
     *)
       printf 'unreachable: bad subcommand %s\n' "${subcmd}" >&2

@@ -41,11 +41,13 @@ _log_json() {
     --arg event "${event}" \
     --arg msg "${msg}" \
     --arg run_id "${RECONCILE_RUN_ID:-}" \
+    --arg tenant "${RECONCILE_LOG_TENANT:-}" \
     --argjson extra "${extra}" \
     '{ts: $ts, level: $level, component: "reconcile"}
      + (if $event  != "" then {event: $event}   else {} end)
      + (if $msg    != "" then {msg: $msg}       else {} end)
      + (if $run_id != "" then {run_id: $run_id} else {} end)
+     + (if $tenant != "" then {tenant: $tenant} else {} end)
      + $extra'
 }
 
