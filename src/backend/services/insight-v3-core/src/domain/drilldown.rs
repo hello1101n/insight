@@ -208,7 +208,7 @@ impl Drilldowns<'_> {
         }
 
         let snapshot = self.snapshot_of(source).await?;
-        let order = order::OrderKey::build(&columns, &sort, compiled.hidden());
+        let order = order::OrderKey::build(&columns, &sort, compiled.identity());
 
         let resume = resume
             .map(|envelope| resumed(envelope, &fingerprint, &snapshot, &order))
@@ -247,7 +247,7 @@ impl Drilldowns<'_> {
             .into_iter()
             .map(|row| Row {
                 link: relation.and_then(|relation| self.links.link(relation, &row)),
-                values: order::presented(row, &columns, compiled.hidden()),
+                values: order::presented(row, &columns, compiled.identity()),
             })
             .collect();
 

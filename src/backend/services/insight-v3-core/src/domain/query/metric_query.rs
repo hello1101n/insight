@@ -592,6 +592,27 @@ pub(crate) struct UndatedQuery {
     binds: Vec<FilterBind>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RowIdentity {
+    Unkeyed,
+    Record,
+    Numbered { carried: Vec<String> },
+}
+
+impl RowIdentity {
+    pub(crate) fn columns(&self) -> Vec<&str> {
+        match self {
+            Self::Unkeyed => Vec::new(),
+            Self::Record => vec![RECORD_COLUMN],
+            Self::Numbered { carried } => carried
+                .iter()
+                .map(String::as_str)
+                .chain([TWIN_COLUMN])
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CompiledQuery {
     sql: String,
@@ -602,8 +623,7 @@ pub(crate) struct CompiledQuery {
     units: BTreeMap<String, Unit>,
     currencies: BTreeMap<String, Currency>,
     days: Vec<String>,
-    hidden: Vec<String>,
-    numbered: bool,
+    identity: RowIdentity,
     unfilled: bool,
     grain: Option<Grain>,
 }
@@ -632,8 +652,7 @@ impl CompiledQuery {
             units,
             currencies,
             days: Vec::new(),
-            hidden: Vec::new(),
-            numbered: false,
+            identity: RowIdentity::Unkeyed,
             unfilled,
             grain: None,
         }
@@ -679,12 +698,8 @@ impl CompiledQuery {
         &self.days
     }
 
-    pub(crate) fn hidden(&self) -> &[String] {
-        &self.hidden
-    }
-
-    pub(crate) fn numbered(&self) -> bool {
-        self.numbered
+    pub(crate) fn identity(&self) -> &RowIdentity {
+        &self.identity
     }
 
     pub(crate) fn column_type(&self, column: &str) -> Option<FieldType> {
