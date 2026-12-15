@@ -130,7 +130,7 @@ describe("the review table", () => {
   ])("names the action of the row of %s for its account and keeps its text short", (label, name, text) => {
     render(<Workbench />);
 
-    expect(rowOf(label).getByRole("button", { name })).toHaveTextContent(new RegExp(`^${text}$`));
+    expect(rowOf(label).getByRole("button", { name }).textContent).toBe(text);
   });
 
   it("marks a picked person as not saved until the action, and Escape on the picker drops the pick", async () => {

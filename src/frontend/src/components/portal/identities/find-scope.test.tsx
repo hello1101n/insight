@@ -166,7 +166,7 @@ const people = () => within(screen.getByRole("list", { name: "People", hidden: t
 const personRow = (name: RegExp) => people().getByRole("button", { name, hidden: true });
 const table = () => within(screen.getByRole("region", { name: "Accounts" }));
 const rowOf = (label: string) => {
-  const cell = table().getByRole("button", { name: new RegExp(`^${label}`) });
+  const cell = table().getByRole("button", { name: (name) => name.startsWith(label) });
   const row = cell.closest("tr");
   if (!row) throw new Error(`no row for ${label}`);
   return within(row);
@@ -632,7 +632,7 @@ describe("FindScope", () => {
       renderScope();
 
       await userEvent.click(rowOf("ann@example.com").getByRole("button", { name: "More actions for ann@example.com" }));
-      await userEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${item}`) }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: (name) => name.startsWith(item) }));
       const confirm = within(screen.getByRole("alertdialog", { name: title }));
       expect(confirm.getByText((text) => text.endsWith(`Bob Park holds this account today. ${final}`))).toBeInTheDocument();
       expect(store.decide).not.toHaveBeenCalled();

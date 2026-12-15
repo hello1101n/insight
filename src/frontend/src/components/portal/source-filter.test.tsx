@@ -31,7 +31,7 @@ describe("SourceFilter", () => {
   ])("labels the button with how many sources are picked: %s", (_case, picked, text) => {
     setup(picked);
 
-    expect(screen.getByRole("button", { name: /sources/i })).toHaveTextContent(new RegExp(`^${text}$`));
+    expect(screen.getByRole("button", { name: /sources/i }).textContent).toBe(text);
   });
 
   it("names the picked sources after the visible text for assistive tech when a filter is active", () => {
