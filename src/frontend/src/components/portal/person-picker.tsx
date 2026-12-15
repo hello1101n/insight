@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
@@ -23,18 +23,13 @@ export function PersonPicker({
   excludeIds = [],
   onlyIds,
   source = "identities",
-  suggested = [],
-  emptyHint,
 }: {
   onPick: (person: PersonSummary) => void;
   excludeIds?: string[];
   onlyIds?: ReadonlySet<string>;
   source?: PersonListSource;
-  suggested?: readonly PersonSummary[];
-  emptyHint?: string;
 }) {
   const { t } = useTranslation();
-  const suggestedLabel = useId();
   const [query, setQuery] = useState("");
   const debounced = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
 
@@ -51,8 +46,6 @@ export function PersonPicker({
     : [];
   const { loading, answersPreviousTerm, unreadPage, noMatches } =
     searchListState(list, { query, debounced, asked, shown: results.length });
-  const suggesting = !asked && query.trim() === "";
-  const shown = suggesting ? suggested.filter(offered) : results;
   const scroller = useRef<HTMLDivElement>(null);
   const loadMore = useAutoLoadOnScroll({
     hasNextPage: unreadPage,
@@ -86,29 +79,20 @@ export function PersonPicker({
           {t("identities.picker.no_matches")}
         </p>
       ) : null}
-      {suggesting && shown.length === 0 && emptyHint ? (
-        <p className="text-sm text-muted-foreground">{emptyHint}</p>
-      ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
-      {suggesting && shown.length > 0 ? (
-        <p id={suggestedLabel} className="text-xs text-muted-foreground">
-          {t("identities.review.suggested")}
-        </p>
-      ) : null}
-      {shown.length > 0 || unreadPage ? (
+      {results.length > 0 || unreadPage ? (
         <div
           ref={scroller}
           className="max-h-64 overflow-y-auto"
         >
           <ul
-            aria-labelledby={suggesting ? suggestedLabel : undefined}
             aria-busy={answersPreviousTerm}
             className={cn(
               "flex flex-col gap-1",
               answersPreviousTerm && "opacity-60"
             )}
           >
-            {shown.map((person) => (
+            {results.map((person) => (
               <li key={person.person_id}>
                 <Item size="sm" render={<button type="button" onClick={() => onPick(person)} />}>
                   <PersonFace person={person} insideButton />

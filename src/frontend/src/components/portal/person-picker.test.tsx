@@ -89,19 +89,6 @@ describe("PersonPicker", () => {
     expect(result.querySelectorAll("[tabindex], button, a, input")).toHaveLength(0);
   });
 
-  it("lists the suggested people until the admin types, then only the search results", async () => {
-    list.state.data = { pages: [page([CAROL])] };
-    render(<PersonPicker onPick={vi.fn()} suggested={[BOB]} />);
-
-    expect(screen.getByRole("list", { name: "Suggested people" })).toHaveTextContent("Bob Park");
-
-    await userEvent.type(screen.getByRole("searchbox"), "car");
-
-    expect(screen.getByRole("list")).toHaveTextContent("Carol Chen");
-    expect(screen.queryByText("Bob Park")).not.toBeInTheDocument();
-    expect(screen.queryByText("Suggested people")).not.toBeInTheDocument();
-  });
-
   it("stops at the length the service accepts", () => {
     render(<PersonPicker onPick={vi.fn()} />);
 
@@ -190,29 +177,14 @@ describe("PersonPicker", () => {
     expect(screen.getByRole("list")).toHaveAttribute("aria-busy", "false");
   });
 
-  it("suggests only the people the caller allows and has not excluded, whatever the case of their id", () => {
-    const dan = { ...BOB, person_id: "01900000-0000-7000-8000-0000000000d0", display_name: "Dan Ito" };
-    render(
-      <PersonPicker
-        onPick={vi.fn()}
-        suggested={[BOB, CAROL, dan]}
-        onlyIds={new Set([BOB.person_id, CAROL.person_id])}
-        excludeIds={[CAROL.person_id.toUpperCase()]}
-      />,
-    );
+  it("leaves out an excluded person whatever the case of their id", async () => {
+    list.state.data = { pages: [page([BOB, CAROL])] };
+    render(<PersonPicker onPick={vi.fn()} excludeIds={[CAROL.person_id.toUpperCase()]} />);
 
-    expect(screen.getByRole("list", { name: "Suggested people" }).textContent).toContain("Bob Park");
+    await userEvent.type(screen.getByRole("searchbox"), "c");
+
+    expect(screen.getByText("Bob Park")).toBeInTheDocument();
     expect(screen.queryByText("Carol Chen")).not.toBeInTheDocument();
-    expect(screen.queryByText("Dan Ito")).not.toBeInTheDocument();
-  });
-
-  it("shows the caller's hint where the suggestions go when there are none, until the admin types", async () => {
-    list.state.data = { pages: [page([CAROL])] };
-    render(<PersonPicker onPick={vi.fn()} emptyHint="Nobody to suggest." />);
-
-    expect(screen.getByText("Nobody to suggest.")).toBeInTheDocument();
-    await userEvent.type(screen.getByRole("searchbox"), "car");
-    expect(screen.queryByText("Nobody to suggest.")).not.toBeInTheDocument();
   });
 
   it("does not repeat persons the panel already shows", async () => {
