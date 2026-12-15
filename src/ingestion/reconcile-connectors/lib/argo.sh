@@ -127,6 +127,17 @@ _argo_superseded_names() {
   done
 }
 
+# The tenant label of the CronWorkflow <name>, or nothing when it does not exist.
+_argo_cronworkflow_tenant() {
+  local name="$1" owner
+  if ! owner="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found \
+        -o jsonpath='{.metadata.labels.insight\.cyberfabric\.com/tenant}' 2>&1)"; then
+    printf '%s: kubectl get failed: %s\n' "$name" "$owner" >&2
+    return 1
+  fi
+  printf '%s' "${owner}"
+}
+
 # SAFETY: deletes only a CronWorkflow whose tenant label is <tenant>. An
 # earlier name holds 8 characters of the tenant, so another tenant can have it.
 # INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
@@ -136,11 +147,7 @@ _argo_superseded_names() {
 _argo_delete_cronworkflow_named() {
   local tenant="$1" name="$2" mode="${3:-}"
   local owner del_out running
-  if ! owner="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found \
-        -o jsonpath='{.metadata.labels.insight\.cyberfabric\.com/tenant}' 2>&1)"; then
-    printf '%s: kubectl get failed: %s\n' "$name" "$owner" >&2
-    return 1
-  fi
+  owner="$(_argo_cronworkflow_tenant "${name}")" || return 1
   [[ -n "${owner}" && "${owner}" == "${tenant}" ]] || return 0
   if [[ "${mode}" == retire ]]; then
     # SAFETY: suspend before the read of its running Workflows, so that no
@@ -235,6 +242,16 @@ argo_apply_cronworkflow() {
   rendered="$(argo_render_cronworkflow "$connector" "$connection_name" \
                 "$schedule" "$tenant" "$insight_source_id" \
                 "$dbt_select" "$schedule_origin" "${@:8:1}")" || return 1
+
+  # SAFETY: the key is a prefix of a hash, so two tenants can render one name.
+  # An apply by that name would give the schedule of one tenant to the other.
+  local owner
+  owner="$(_argo_cronworkflow_tenant "${current_name}")" || return 1
+  if [[ -n "${owner}" && "${owner}" != "${tenant}" ]]; then
+    printf '%s: CronWorkflow %s belongs to tenant %s. Reconcile does not apply the schedule of tenant %s to it.\n' \
+      "$connector" "${current_name}" "${owner}" "${tenant}" >&2
+    return 1
+  fi
   local apply_command=(kubectl apply -f -)
   local managed_connection=""
   if [[ "${9:-}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then

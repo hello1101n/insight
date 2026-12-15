@@ -99,6 +99,7 @@ kubectl() {
   case "$*" in
     'apply -f -') cat > "$APPLIED_YAML" ;;
     *'get configmap'*) cat "$CONFIGMAPS" ;;
+    *' get cronworkflow.argoproj.io/'*) ;;
     *) printf '{"stringData": {"hubspot_access_token": "t"}}' ;;
   esac
 }

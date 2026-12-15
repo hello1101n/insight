@@ -635,3 +635,15 @@ def test_a_full_tick_does_not_migrate_while_a_secret_of_the_connector_is_held(ma
 
     assert definitions_of_sources(manifest_install) == before, result.stderr
     assert not [call for call in manifest_install.recorded() if call.startswith("DELETE_DEFINITION")]
+
+
+def test_a_cronworkflow_name_that_two_tenants_render_stays_with_the_tenant_that_has_it(install: Install) -> None:
+    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR applies first"
+    colliding = "argo_instance_key() { printf 0000000000; }"
+
+    results = [install.reconcile(stubs=colliding) for _ in range(2)]
+
+    assert [result.returncode for result in results] == [2, 2]
+    assert install.schedules() == {"jira-0000000000-sync": NEIGHBOUR}
+    refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {NEIGHBOUR}."
+    assert all(refusal in result.stderr for result in results), results[-1].stderr

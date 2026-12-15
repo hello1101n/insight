@@ -83,7 +83,10 @@ A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the
 Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside
 the tenant. Before it deletes a CronWorkflow by name, it reads the tenant label
-of that CronWorkflow and skips a CronWorkflow of another tenant. A tenant pass
+of that CronWorkflow and skips a CronWorkflow of another tenant. Before it
+applies a CronWorkflow by name, it reads the same label. When the CronWorkflow
+belongs to another tenant, the pass does not apply it and logs an ERROR for the
+instance. A tenant pass
 that fails or stops does not stop the passes of the other tenants.
 
 `--tenant` limits the run to one tenant. Two tenants can have the same connector
