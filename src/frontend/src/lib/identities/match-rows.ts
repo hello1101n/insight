@@ -120,7 +120,7 @@ function moveOf(
 
 const NOBODY_LOSES: Move = { from: [], count: 0, among: [] };
 
-// SAFETY: Not a person and a new person have no undo, so both ask first even when no person loses an account.
+// SAFETY: Not a person and a separate person have no undo, so both ask first even when no person loses an account.
 export function askFirst(
   accounts: readonly DecidedAccount[],
   decision: Decision,
