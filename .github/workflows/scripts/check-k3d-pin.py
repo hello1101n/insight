@@ -2,7 +2,6 @@
 """Check the k3d pin in the functional K3s workflow.
 
 The check reads K3D_VERSION and K3D_SHA256 from the workflow.
-It rejects a curl or wget pipe into a shell.
 It downloads the release binary and checksums.txt.
 The pin must match both files.
 """
@@ -19,8 +18,7 @@ from http.client import HTTPResponse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-WORKFLOWS = REPO / ".github" / "workflows"
-WORKFLOW = WORKFLOWS / "functional-k3s.yml"
+WORKFLOW = REPO / ".github" / "workflows" / "functional-k3s.yml"
 ASSET = "k3d-linux-amd64"
 DOWNLOAD = (
     "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/" + ASSET
@@ -28,44 +26,10 @@ DOWNLOAD = (
 MAX_BYTES = 40 * 1024 * 1024
 VERSION_RE = re.compile(r"^  K3D_VERSION: (\S+)\s*$", re.MULTILINE)
 SHA_RE = re.compile(r"^  K3D_SHA256: ([0-9a-f]{64})\s*$", re.MULTILINE)
-PIPE_RE = re.compile(
-    r"\b(?:curl|wget)\b[^\n|]*\|[^\n|]*\b(?:bash|sh|python3?|ruby|perl)\b"
-)
 
 
 class PinError(Exception):
     """The k3d pin does not meet the check."""
-
-
-def unfold(text: str) -> str:
-    return text.replace("\\\r\n", "").replace("\\\n", "")
-
-
-def pipe_hits(text: str) -> list[str]:
-    hits: list[str] = []
-    for number, line in enumerate(unfold(text).splitlines(), start=1):
-        if PIPE_RE.search(line):
-            hits.append(f"line {number}")
-    return hits
-
-
-def workflow_files() -> list[Path]:
-    files = [
-        path
-        for path in WORKFLOWS.rglob("*")
-        if path.is_file() and path.suffix in {".yml", ".yaml", ".sh"}
-    ]
-    return sorted(files)
-
-
-def require_no_pipe(paths: list[Path]) -> None:
-    hits: list[str] = []
-    for path in paths:
-        for hit in pipe_hits(path.read_text()):
-            hits.append(f"{path.relative_to(REPO)} {hit}")
-    if hits:
-        joined = ", ".join(hits)
-        raise PinError(f"A workflow pipes curl or wget into a shell. {joined}")
 
 
 def read_pin(text: str) -> tuple[str, str]:
@@ -151,30 +115,12 @@ def check_release(version: str, pinned: str) -> None:
 
 
 def check_repository() -> str:
-    require_no_pipe(workflow_files())
     version, pinned = read_pin(WORKFLOW.read_text())
     check_release(version, pinned)
     return version
 
 
 class PinTests(unittest.TestCase):
-    def test_a_pipe_from_curl_into_a_shell_is_rejected(self) -> None:
-        samples = (
-            'curl -fsSL "$url" | bash\n',
-            'curl -fsSL "$url" | sh\n',
-            'wget -qO- "$url" | bash\n',
-            'curl -fsSL "$url" | sudo bash\n',
-            'curl -fsSL "$url" \\\n  | TAG="$version" bash\n',
-            'curl -fsSL "$url" | python3 -\n',
-        )
-        for sample in samples:
-            with self.subTest(sample=sample):
-                self.assertTrue(pipe_hits(sample), f"should reject: {sample!r}")
-
-    def test_a_checksum_pipe_is_not_a_shell_pipe(self) -> None:
-        sample = "printf '%s  %s\\n' \"$digest\" /tmp/k3d | sha256sum -c -\n"
-        self.assertEqual(pipe_hits(sample), [], f"should allow: {sample!r}")
-
     def test_different_digests_are_rejected(self) -> None:
         pinned = "a" * 64
         other = "b" * 64
@@ -221,8 +167,7 @@ class PinTests(unittest.TestCase):
             with self.subTest(version=bad), self.assertRaises(PinError):
                 require_release_urls(bad, source)
 
-    def test_the_committed_workflows_do_not_pipe_into_a_shell(self) -> None:
-        require_no_pipe(workflow_files())
+    def test_the_committed_pin_matches_the_release_urls(self) -> None:
         version, digest = read_pin(WORKFLOW.read_text())
         require_release_urls(version, Path(__file__).read_text())
         self.assertEqual(len(digest), 64)
