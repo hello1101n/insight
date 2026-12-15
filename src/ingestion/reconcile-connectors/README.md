@@ -132,7 +132,9 @@ The new CronWorkflow keeps the
 `insight.cyberfabric.com/airbyte-resources-managed` annotation of the earlier
 one. If an operator paused the earlier one, the new one stays paused. Reconcile
 reads that pause before it suspends the earlier one, and it does not read the
-suspend of a retired CronWorkflow as a pause.
+suspend of a retired CronWorkflow as a pause. Without the schedules database,
+reconcile creates the new CronWorkflow with `spec.suspend: true` and does not
+apply it, so the next apply keeps the pause.
 
 ### A tenant change
 

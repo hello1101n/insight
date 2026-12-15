@@ -81,9 +81,12 @@ def cronworkflow(namespace: str, name: str) -> dict | None:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+def paused_by_operator(job: dict) -> bool:
+    return bool(job["spec"].get("suspend")) and job["metadata"].get("annotations", {}).get(RETIRED) != "true"
+
+
 def remember_legacy(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, job: dict) -> None:
-    annotations = job["metadata"].get("annotations", {})
-    if not job["spec"].get("suspend") or annotations.get(MANAGED) == "true" or annotations.get(RETIRED) == "true":
+    if not paused_by_operator(job) or job["metadata"].get("annotations", {}).get(MANAGED) == "true":
         return
     with connection.cursor() as cursor:
         cursor.execute(

@@ -63,13 +63,6 @@ def predecessors(document: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def live_jobs(document: dict[str, Any]) -> list[dict[str, Any]]:
-    """The live CronWorkflow, or before the first apply under its name, those of its earlier names."""
-    metadata = document["metadata"]
-    job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
-    return [job] if job is not None else predecessors(document)
-
-
 def manages_airbyte_sizes(job: dict[str, Any]) -> bool:
     if job["metadata"].get("annotations", {}).get(AIRBYTE_MANAGED) == "true":
         return True
@@ -88,12 +81,24 @@ def deploy(
     if submit:
         create(render_resources(manifest, requested, defaults, cron=False))
         return
+    document = yaml.safe_load(manifest)
+    metadata = document["metadata"]
+    job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
+    live = [job] if job is not None else predecessors(document)
     clear = (
         connection_id is not None
         and not requested.over(defaults).has_airbyte_sizes()
-        and any(map(manages_airbyte_sizes, live_jobs(yaml.safe_load(manifest))))
+        and any(map(manages_airbyte_sizes, live))
     )
-    apply(render_resources(manifest, requested, defaults, cron=True, managed=clear))
+    rendered = render_resources(manifest, requested, defaults, cron=True, managed=clear)
+    if job is None and any(map(suspension.paused_by_operator, live)):
+        # INVARIANT: a create, not an apply. An apply records the suspend in the
+        # last-applied configuration, and the next apply removes it.
+        paused = yaml.safe_load(rendered)
+        paused["spec"]["suspend"] = True
+        create(yaml.safe_dump(paused, sort_keys=False))
+    else:
+        apply(rendered)
     if clear and connection_id is not None:
         clear_airbyte_sizes(connection_id)
 

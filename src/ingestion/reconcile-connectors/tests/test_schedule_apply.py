@@ -440,6 +440,29 @@ def test_the_rename_keeps_an_operator_pause(database: MagicMock, monkeypatch: py
     assert paused[0] < statements.index("CREATE")
 
 
+@pytest.mark.parametrize(
+    ("annotations", "source_id", "carried"),
+    [({}, "main", True), ({applier.suspension.RETIRED: "true"}, "main", False), ({}, "second", False)],
+    ids=["operator-pause", "retired", "of-a-sibling"],
+)
+def test_without_the_schedules_database_the_rename_keeps_an_operator_pause(
+    monkeypatch: pytest.MonkeyPatch, annotations: dict[str, str], source_id: str, carried: bool
+) -> None:
+    manifest = _render("0 2 * * *").stdout
+    create = _cluster_with(monkeypatch, _earlier_cronworkflow(source_id, annotations, suspended=True))
+    apply = MagicMock()
+    monkeypatch.setattr(applier, "apply", apply)
+
+    applier.run({}, "example-connector", "main", manifest)
+
+    if carried:
+        assert apply.call_count == 0, "a pause in an apply is removed by the next apply"
+        assert yaml.safe_load(create.call_args.args[0])["spec"]["suspend"] is True
+    else:
+        assert create.call_count == 0
+        assert "suspend" not in yaml.safe_load(apply.call_args.args[0])["spec"]
+
+
 def test_the_suspend_of_a_retired_cronworkflow_is_not_an_operator_pause(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

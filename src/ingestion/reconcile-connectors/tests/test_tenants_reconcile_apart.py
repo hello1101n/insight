@@ -86,6 +86,7 @@ case "$*" in
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\n' "$name" ;;
+  *' get cronworkflows.argoproj.io -l '*' -o json') printf '{"items": []}' ;;
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${4#cronworkflow.argoproj.io/}"
     [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;

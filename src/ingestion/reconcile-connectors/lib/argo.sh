@@ -138,6 +138,27 @@ _argo_cronworkflow_tenant() {
   printf '%s' "${owner}"
 }
 
+# Prints `true` when an operator paused an earlier name of the instance: a
+# CronWorkflow of the same tenant, connector and source id, with another name,
+# suspended and not retired.
+# INVARIANT: the same rule as predecessors() and paused_by_operator() in the
+# schedule apply on the database path.
+_argo_paused_predecessor() {
+  local connector="$1" tenant="$2" source_id="$3" current_name="$4" listed
+  if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
+        -l "app.kubernetes.io/component=connector-sync,insight.cyberfabric.com/tenant=${tenant},insight.cyberfabric.com/connector=${connector}" \
+        -o json 2>&1)"; then
+    printf '%s: kubectl get of its earlier CronWorkflows failed: %s\n' "${current_name}" "${listed}" >&2
+    return 1
+  fi
+  printf '%s' "${listed}" | jq -r --arg name "${current_name}" --arg source_id "${source_id}" '
+    any((.items // [])[];
+      .metadata.name != $name
+      and .spec.suspend == true
+      and .metadata.annotations["insight.cyberfabric.com/retired"] != "true"
+      and any(.spec.workflowSpec.arguments.parameters[]?; .name == "insight_source_id" and .value == $source_id))'
+}
+
 # SAFETY: deletes only a CronWorkflow whose tenant label is <tenant>. An
 # earlier name holds 8 characters of the tenant, so another tenant can have it.
 # INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
@@ -264,6 +285,19 @@ argo_apply_cronworkflow() {
     fi
     if [[ -n "${10:-}" ]]; then
       apply_command+=(--catalog-generation "${10}")
+    fi
+  fi
+  if [[ "${apply_command[0]}" == kubectl && -z "${owner}" ]]; then
+    local paused
+    paused="$(_argo_paused_predecessor "$connector" "$tenant" "$insight_source_id" "${current_name}")" || return 1
+    if [[ "${paused}" == true ]]; then
+      # INVARIANT: a create, not an apply. An apply records the suspend in the
+      # last-applied configuration, and the next apply removes it.
+      rendered="$(printf '%s' "$rendered" | python3 -c 'import sys, yaml
+document = yaml.safe_load(sys.stdin)
+document["spec"]["suspend"] = True
+print(yaml.safe_dump(document, sort_keys=False), end="")')" || return 1
+      apply_command=(kubectl create -f -)
     fi
   fi
   if ! apply_out="$(printf '%s' "$rendered" | "${apply_command[@]}" 2>&1)"; then

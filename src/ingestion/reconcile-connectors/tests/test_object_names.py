@@ -114,11 +114,14 @@ set -euo pipefail
 store={self.store}
 workflows={self.workflows}
 case "$*" in
-  'apply -f -')
+  'apply -f -'|'create -f -')
     manifest="$(cat)"
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
+    [[ "$1" == apply || ! -f "$store/$name" ]] || {{ printf 'AlreadyExists\\n' >&2; exit 1; }}
     printf '%s' "$manifest" > "$store/$name"
-    printf 'cronworkflow.argoproj.io/%s configured\\n' "$name" ;;
+    printf 'cronworkflow.argoproj.io/%s %s\\n' "$name" "$1" ;;
+  *' get cronworkflows.argoproj.io -l '*' -o json')
+    python3 -c 'import json, os, sys, yaml; print(json.dumps({{"items": [yaml.safe_load(open(os.path.join(sys.argv[1], n))) for n in sorted(os.listdir(sys.argv[1]))]}}))' "$store" ;;
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o jsonpath='*)
     name="${{4#cronworkflow.argoproj.io/}}"
     [[ ! -f "$store/$name" ]] || python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["metadata"]["labels"]["insight.cyberfabric.com/tenant"], end="")' "$store/$name" ;;
@@ -251,6 +254,37 @@ esac
         assert sorted(path.name for path in self.store.iterdir()) == sorted(
             ["jira-9df6d4da4e-sync", "jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync"]
         )
+
+    @pytest.mark.parametrize(
+        ("annotations", "source_id", "carried"),
+        [({}, "main", True), ({suspension.RETIRED: "true"}, "main", False), ({}, "second", False)],
+        ids=["operator-pause", "retired", "of-a-sibling"],
+    )
+    def test_the_rename_keeps_an_operator_pause_without_the_schedules_database(
+        self, annotations: dict[str, str], source_id: str, carried: bool
+    ) -> None:
+        earlier = {
+            "kind": "CronWorkflow",
+            "metadata": {
+                "name": "jira-main-0f6b3c2e-sync",
+                "labels": {
+                    "app.kubernetes.io/component": "connector-sync",
+                    "insight.cyberfabric.com/tenant": TENANT,
+                    "insight.cyberfabric.com/connector": "jira",
+                },
+                "annotations": annotations,
+            },
+            "spec": {
+                "suspend": True,
+                "workflowSpec": {"arguments": {"parameters": [{"name": "insight_source_id", "value": source_id}]}},
+            },
+        }
+        (self.store / "jira-main-0f6b3c2e-sync").write_text(yaml.safe_dump(earlier), encoding="utf-8")
+
+        result = self._apply("main")
+
+        assert result.returncode == 0, result.stderr
+        assert self._schedules() == ([] if carried else ["jira-9df6d4da4e-sync"])
 
     def test_removing_an_instance_deletes_its_current_and_its_former_name(self) -> None:
         sibling = cron_workflow_name("jira", TENANT, "second")
