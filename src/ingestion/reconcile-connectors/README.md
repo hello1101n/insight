@@ -75,6 +75,10 @@ Reconcile logs a WARN for every other Secret without a valid label and does not
 apply it. That Secret can be of any tenant. So in that run, no tenant removes an
 instance of its connector.
 
+Two Secrets of one tenant can claim the same instance. Reconcile then logs an
+ERROR that names the Secrets and does not reconcile that tenant in that run.
+The other tenants continue.
+
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the
 Airbyte sources whose `insight_tenant_id` is that tenant. It prunes only inside

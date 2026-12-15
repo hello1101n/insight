@@ -450,3 +450,35 @@ def test_each_tenant_reads_only_its_own_settings_configmap(
     configs = install.configs()
     selected = tuple(configs[f"jira-main-{tenant}"].get("project_selection") for tenant in (TENANT, NEIGHBOUR))
     assert selected == expected, configs
+
+
+DUPLICATE_OF_NEIGHBOUR = (secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR), secret("jira-b-copy", NEIGHBOUR))
+DUPLICATE_OF_TENANT = (secret("jira-legacy", None), secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR))
+
+
+@pytest.mark.parametrize(
+    ("secrets", "held", "claimants", "arguments"),
+    [
+        (DUPLICATE_OF_NEIGHBOUR, NEIGHBOUR, "jira-b, jira-b-copy", ()),
+        (DUPLICATE_OF_TENANT, TENANT, "jira-a, jira-legacy", ()),
+        (DUPLICATE_OF_NEIGHBOUR, NEIGHBOUR, "jira-b, jira-b-copy", ("jira", "main", TENANT)),
+    ],
+    ids=["full-tick", "a-legacy-and-a-labelled-secret", "a-run-for-the-other-tenant"],
+)
+def test_two_secrets_that_claim_one_instance_hold_their_tenant_alone(
+    install: Install, secrets: tuple[dict[str, object], ...], held: str, claimants: str, arguments: tuple[str, ...]
+) -> None:
+    other = TENANT if held == NEIGHBOUR else NEIGHBOUR
+    install.with_secrets(*secrets)
+    install.seed(held, "gone")
+
+    result = install.reconcile(*arguments)
+
+    assert set(install.sources()) == {f"jira-gone-{held}", f"jira-main-{other}"}, result.stderr
+    error = f"Secrets {claimants} claim instance jira/main of tenant {held}."
+    if arguments:
+        assert result.returncode == 0, result.stderr
+        assert error not in result.stderr
+    else:
+        assert result.returncode == 2
+        assert error in result.stderr

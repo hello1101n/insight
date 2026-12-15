@@ -197,18 +197,23 @@ class TestTheJoin:
         assert instances(result) == [("jira", "", "")]
         assert "this build does not ship" in result.stderr
 
-    def test_two_secrets_claiming_one_instance_are_refused(self, tmp_path: Path) -> None:
+    def test_two_secrets_claiming_one_instance_give_one_row_without_a_cfg_hash(self, tmp_path: Path) -> None:
         """Which one won would depend on the order the API listed them, so one
         tick would reconcile the instance towards one Secret's credentials and
         the next towards the other's — with nothing wrong-looking in either."""
         result = run_plan(
             tmp_path,
             [descriptor("claude-team")],
-            [secret_row("claude-team", "main", "secret-a"), secret_row("claude-team", "main", "secret-b")],
+            [
+                secret_row("claude-team", "main", "secret-b"),
+                secret_row("claude-team", "main", "secret-a"),
+                secret_row("claude-team", "main", "secret-c", tenant=NEIGHBOUR),
+            ],
         )
 
-        assert result.returncode == 3
-        assert "both claim" in result.stderr
+        assert result.returncode == 0, result.stderr
+        rows = sorted(tuple(line.split("\t")[7:]) for line in result.stdout.splitlines())
+        assert rows == sorted([("main", "secret-a,secret-b", "", TENANT), ("main", "secret-c", "hash", NEIGHBOUR)])
 
     def test_two_tenants_with_the_same_instance_are_two_plans(self, tmp_path: Path) -> None:
         result = run_plan(

@@ -2094,8 +2094,7 @@ reconcile_run() {
   # INVARIANT: the desired state is read once, and a read that failed stops the
   # tick. Every destructive path below is driven by "this instance is not in the
   # plan", so a plan that is short because the API blinked would delete live
-  # sources — and a plan that is short because two Secrets claim one instance
-  # would delete whichever of them lost the race.
+  # sources.
   local plan_tsv
   if ! plan_tsv="$(disc_load_instances)"; then
     log_line ERROR "cannot read the connector Secrets; reconciling nothing this tick"
@@ -2121,6 +2120,17 @@ reconcile_run() {
   [[ -n "${opt_tenant}" || -z "${opt_source_id}" ]] || opt_tenant="${INSIGHT_TENANT_ID:-}"
   local -a tenants
   mapfile -t tenants < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$11 != "" { print $11 }' | sort -u)
+
+  # INVARIANT: a tenant with two Secrets that claim one instance gets no pass in
+  # this tick, so it removes nothing. Its other tenants do not wait for it.
+  local held_tenants=" " claim_tenant claim_connector claim_source_id claim_secrets
+  while IFS=$'\t' read -r claim_tenant claim_connector claim_source_id claim_secrets; do
+    [[ -n "${claim_tenant}" ]] || continue
+    held_tenants+="${claim_tenant} "
+    [[ -z "${opt_tenant}" || "${claim_tenant}" == "${opt_tenant}" ]] || continue
+    log_line ERROR "Secrets ${claim_secrets//,/, } claim instance ${claim_connector}/${claim_source_id} of tenant ${claim_tenant}. Reconcile changes nothing for this tenant in this tick."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$9 != "" && $10 == "" && $11 != "" { print $11 "\t" $1 "\t" $8 "\t" $9 }')
   if [[ -n "${opt_tenant}" && " ${tenants[*]} " != *" ${opt_tenant} "* ]]; then
     if [[ -n "${opt_source_id}" ]]; then
       tenants+=("${opt_tenant}")
@@ -2132,6 +2142,7 @@ reconcile_run() {
   local tenant
   for tenant in "${tenants[@]}"; do
     [[ -z "${opt_tenant}" || "${tenant}" == "${opt_tenant}" ]] || continue
+    [[ "${held_tenants}" != *" ${tenant} "* ]] || continue
     _reconcile_isolated_tenant "${tenant}" \
       "$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v tenant="${tenant}" '$11 == tenant' | cut -f1-10)" \
       "${opt_dry_run}" "${opt_no_sync_trigger}" "${opt_connector}" "${opt_source_id}"
