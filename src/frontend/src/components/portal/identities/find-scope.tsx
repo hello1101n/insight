@@ -5,17 +5,9 @@ import type { AccountMatch, PersonSummary } from "@/api/identity-client";
 import { AccountPanel } from "@/components/portal/identities/account-panel";
 import { FindAccounts } from "@/components/portal/identities/find-accounts";
 import { FindPeople } from "@/components/portal/identities/find-people";
+import { IdentitiesEmpty } from "@/components/portal/identities/identities-empty";
 import { type DrawerContent, IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { PersonPanel } from "@/components/portal/identities/person-panel";
-import {
-  Button,
-  Empty,
-  EmptyActions,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@gears-frontx/ui-kit";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
@@ -138,7 +130,12 @@ export function FindScope({
   return (
     <div className="flex flex-1 flex-col gap-4">
       {nothing && debounced.trim() ? (
-        <NoMatches filtered={sources.length > 0} onClear={onClearSearch} />
+        <IdentitiesEmpty
+          icon={<SearchX />}
+          title={t("identities.find.no_matches_title")}
+          description={t(sources.length > 0 ? "identities.find.no_matches" : "identities.find.no_matches_search")}
+          action={{ label: t("identities.clear_search"), run: onClearSearch }}
+        />
       ) : null}
       {nothing && !debounced.trim() ? (
         <p className="text-sm text-muted-foreground">{t("identities.find.none")}</p>
@@ -167,27 +164,5 @@ export function FindScope({
 
       <IdentityDrawer content={drawer} onClose={close} />
     </div>
-  );
-}
-
-function NoMatches({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <SearchX />
-        </EmptyMedia>
-        <EmptyTitle>{t("identities.find.no_matches_title")}</EmptyTitle>
-        <EmptyDescription>
-          {t(filtered ? "identities.find.no_matches" : "identities.find.no_matches_search")}
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyActions>
-        <Button type="button" variant="outline" size="sm" onClick={onClear}>
-          {t("identities.clear_search")}
-        </Button>
-      </EmptyActions>
-    </Empty>
   );
 }

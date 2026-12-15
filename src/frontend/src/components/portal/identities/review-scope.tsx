@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
+import { IdentitiesEmpty } from "@/components/portal/identities/identities-empty";
 import { IdentityDrawer } from "@/components/portal/identities/identity-drawer";
 import { MatchTable } from "@/components/portal/identities/match-table";
 import { MatchTableLoading } from "@/components/portal/identities/match-table/loading";
@@ -14,18 +15,7 @@ import {
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
 import { ComingSoon } from "@/components/widgets/coming-soon";
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Empty,
-  EmptyActions,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  Skeleton,
-} from "@gears-frontx/ui-kit";
+import { Alert, AlertDescription, Button, Skeleton } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import {
   accountSetKey,
@@ -251,9 +241,20 @@ function Workspace({
       ) : null}
       <p className="shrink-0 text-sm text-muted-foreground">{summary}</p>
 
-      {rows.length === 0 && !queue.loadMore && sources.length === 0 ? <NothingToReview /> : null}
+      {rows.length === 0 && !queue.loadMore && sources.length === 0 ? (
+        <IdentitiesEmpty
+          icon={<PartyPopper />}
+          title={t("identities.review.empty_title")}
+          description={t("identities.review.empty_description")}
+        />
+      ) : null}
       {(rows.length > 0 || (sources.length > 0 && !queue.loadMore)) && matchRows.length === 0 ? (
-        <NoMatches clear={clear} />
+        <IdentitiesEmpty
+          icon={<SearchX />}
+          title={t("identities.review.no_matches_title")}
+          description={clear.description}
+          action={clear}
+        />
       ) : null}
       {matchRows.length > 0 ? (
         <MatchTable
@@ -319,40 +320,5 @@ function Workspace({
         onClose={drawer.close}
       />
     </div>
-  );
-}
-
-function NothingToReview() {
-  const { t } = useTranslation();
-  return (
-    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <PartyPopper />
-        </EmptyMedia>
-        <EmptyTitle>{t("identities.review.empty_title")}</EmptyTitle>
-        <EmptyDescription>{t("identities.review.empty_description")}</EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-  );
-}
-
-function NoMatches({ clear }: { clear: ClearFilter }) {
-  const { t } = useTranslation();
-  return (
-    <Empty className="w-full max-w-none flex-none rounded-lg border border-dashed border-border py-10">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <SearchX />
-        </EmptyMedia>
-        <EmptyTitle>{t("identities.review.no_matches_title")}</EmptyTitle>
-        <EmptyDescription>{clear.description}</EmptyDescription>
-      </EmptyHeader>
-      <EmptyActions>
-        <Button type="button" variant="outline" size="sm" onClick={clear.run}>
-          {clear.label}
-        </Button>
-      </EmptyActions>
-    </Empty>
   );
 }
