@@ -408,3 +408,20 @@ describe("the popup person picker", () => {
     expect(picked).not.toHaveBeenCalled();
   });
 });
+
+describe("the inline person picker", () => {
+  it("leaves an excluded person out of the suggestions as well as the results", async () => {
+    render(
+      <PersonCombobox
+        inline
+        suggested={[CAROL, DAN].map((each) => ({ person: each, hasEmail: false, holds: false }))}
+        exclude={[{ person_id: DAN.person_id.toUpperCase() }]}
+        onPick={picked}
+      />,
+    );
+
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      expect.stringContaining("Carol Chen"),
+    ]);
+  });
+});

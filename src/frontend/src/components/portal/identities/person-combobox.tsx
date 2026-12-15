@@ -127,12 +127,9 @@ export function PersonCombobox({
   const asked = listsAnyone(term, "match");
   const list = usePersonList(term, "match");
 
-  const shownSuggestions = asked ? [] : suggestions;
-  const found = asked
-    ? (list.data?.pages ?? [])
-        .flatMap((page) => page.items)
-        .filter((person) => !exclude.some((each) => samePerson(each, person)))
-    : [];
+  const included = (person: PersonSummary) => !exclude.some((each) => samePerson(each, person));
+  const shownSuggestions = asked ? [] : suggestions.filter(({ person }) => included(person));
+  const found = asked ? (list.data?.pages ?? []).flatMap((page) => page.items).filter(included) : [];
   const groups: PersonGroup[] = [
     {
       value: "holds" as const,

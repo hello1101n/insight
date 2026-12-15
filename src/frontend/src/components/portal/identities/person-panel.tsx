@@ -7,12 +7,9 @@ import { AccountPicker } from "@/components/portal/identities/account-picker";
 import { AdminRoleControl } from "@/components/portal/identities/admin-role-control";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
-import {
-  DecisionReport,
-  PersonPickDialog,
-  SectionLabel,
-} from "@/components/portal/identities/panel-parts";
+import { DecisionReport, SectionLabel } from "@/components/portal/identities/panel-parts";
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
+import { PersonPickDialog } from "@/components/portal/identities/person-pick-dialog";
 import { rowActionAt } from "@/components/portal/identities/row-focus";
 import { PersonMarks } from "@/components/portal/person-cell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
@@ -72,7 +69,7 @@ function MergePick({
   return (
     <PersonPickDialog
       title={title}
-      excludeIds={[person.person_id]}
+      exclude={[person]}
       suggested={lookalikes.people}
       emptyHint={lookalikes.ready ? t("identities.person.merge_no_lookalikes") : undefined}
       onPick={onPick}
@@ -256,7 +253,7 @@ export function PersonPanel({
               source: step.account.source,
             }),
           })}
-          excludeIds={[person.person_id]}
+          exclude={[person]}
           onPick={(other) =>
             setStep({
               kind: "move",
