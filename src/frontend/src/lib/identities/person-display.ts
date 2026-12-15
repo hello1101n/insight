@@ -30,13 +30,13 @@ export function personDetail(person: PersonNaming & { job_title?: string | null 
 
 type NamedPerson = PersonNaming & { person_id: string; job_title?: string | null };
 
-export function distinctName(person: NamedPerson, among: readonly NamedPerson[]): string | null {
+export function distinctName(person: NamedPerson, among: readonly NamedPerson[], t: TFunction): string | null {
   const name = personName(person);
   const title = person.job_title?.trim();
   if (!name || !title) return name;
   const id = normalizePersonId(person.person_id);
   const namesake = among.some((other) => normalizePersonId(other.person_id) !== id && personName(other) === name);
-  return namesake ? `${name} (${title})` : name;
+  return namesake ? t("identities.merge.named", { name, detail: title }) : name;
 }
 
 export function personNames(
@@ -44,7 +44,7 @@ export function personNames(
   t: TFunction,
   among: readonly NamedPerson[] = [],
 ): string {
-  const named = people.map((person) => distinctName(person, among)).filter((name) => name !== null);
+  const named = people.map((person) => distinctName(person, among, t)).filter((name) => name !== null);
   const unnamed = people.length - named.length;
   if (unnamed === 0) return NAME_LIST.format(named);
   return NAME_LIST.format([...named, t("identities.person.unnamed_people", { count: unnamed })]);

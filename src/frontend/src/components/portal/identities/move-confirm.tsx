@@ -25,7 +25,7 @@ function wording(
 ) {
   switch (decision.kind) {
     case "assign": {
-      const name = distinctName(decision.person, among) ?? t("identities.person.unnamed");
+      const name = distinctName(decision.person, among, t) ?? t("identities.person.unnamed");
       return {
         title: t("identities.person.move_title", { label: subject, name }),
         consequence: null,

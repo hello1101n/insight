@@ -97,7 +97,7 @@ export function SelectionBar({
   const each = bulkConfirm(rows);
   const people = peopleById(rows);
   const among = [...people.values(), ...peopleOf(each.decision), ...(step.kind === "assign" ? [step.person] : [])];
-  const named = (person: PersonSummary) => distinctName(person, among) ?? t("identities.person.unnamed");
+  const named = (person: PersonSummary) => distinctName(person, among, t) ?? t("identities.person.unnamed");
   const withMove = (description: string, move: Move | null, accounts: number) =>
     [description, heldToday(move, accounts, t)].filter(Boolean).join(" ");
   const listed = (person: (account: DecidedAccount, filled: PersonSummary | null) => string | null) =>
