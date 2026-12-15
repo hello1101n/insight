@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { Badge, ToggleGroup, ToggleGroupItem } from "@gears-frontx/ui-kit";
-import { parseReviewKind, REVIEW_KINDS, type ReviewKind } from "@/lib/identities/review-rows";
+import { parseReviewKind, REVIEW_KINDS, type ReviewKind } from "@/lib/identities/review-kinds";
 
 export function KindChips({
   counts,

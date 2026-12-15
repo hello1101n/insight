@@ -1,6 +1,8 @@
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { accountLabel } from "@/lib/identities/account-display";
 import { accountKey } from "@/lib/identities/account-key";
 import { matchesAccountSearch } from "@/lib/identities/account-search";
+import type { ReviewKind } from "@/lib/identities/review-kinds";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
 export type ReviewReason =
@@ -21,10 +23,6 @@ const REVIEW_REASONS_BY_PRIORITY: readonly ReviewReason[] = [
   "no_email",
   "other",
 ];
-
-export const REVIEW_KINDS = ["all", "email_conflict", "confirm", "no_match"] as const;
-
-export type ReviewKind = (typeof REVIEW_KINDS)[number];
 
 const KIND_OF_REASON: Readonly<Record<ReviewReason, Exclude<ReviewKind, "all"> | null>> = {
   shared_email: "email_conflict",
@@ -56,31 +54,6 @@ export interface ReviewRow {
   reason: ReviewReason;
   accounts: AttentionItem[];
   people: SuggestedPerson[];
-}
-
-interface LabelledAccount {
-  account_id: string;
-  email?: string | null;
-  username?: string | null;
-  display_name?: string | null;
-}
-
-export function accountLabel(account: LabelledAccount): string {
-  return (
-    account.email?.trim() ||
-    account.username?.trim() ||
-    account.display_name?.trim() ||
-    account.account_id
-  );
-}
-
-export function sourceLabel(account: { source: string; account_id: string }): string {
-  return `${account.source} · ${account.account_id}`;
-}
-
-export function isInactive(account: { status?: string | null }): boolean {
-  const status = account.status?.trim().toLowerCase();
-  return Boolean(status) && status !== "active";
 }
 
 function reviewReason(kind: string): ReviewReason {
@@ -156,10 +129,6 @@ export function reviewRows(items: readonly AttentionItem[]): ReviewRow[] {
       REVIEW_REASONS_BY_PRIORITY.indexOf(left.reason) -
       REVIEW_REASONS_BY_PRIORITY.indexOf(right.reason),
   );
-}
-
-export function parseReviewKind(value: string | undefined): ReviewKind {
-  return REVIEW_KINDS.find((kind) => kind === value) ?? "all";
 }
 
 export function inReviewKind(row: ReviewRow, kind: ReviewKind): boolean {

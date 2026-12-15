@@ -16,9 +16,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@gears-frontx/ui-kit";
+import { sourceLabel } from "@/lib/identities/account-display";
 import { accountKey } from "@/lib/identities/account-key";
 import { detachOffered } from "@/lib/identities/decision";
-import { sourceLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 
 export function PersonAccounts({

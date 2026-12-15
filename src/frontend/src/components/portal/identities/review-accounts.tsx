@@ -12,8 +12,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@gears-frontx/ui-kit";
+import { isInactive, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey } from "@/lib/identities/account-key";
-import { isInactive, sourceLabel } from "@/lib/identities/review-rows";
 import { cn } from "@/lib/utils";
 
 export function ReviewAccounts({

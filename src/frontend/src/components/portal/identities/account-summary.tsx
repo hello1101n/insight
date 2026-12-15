@@ -2,8 +2,8 @@ import { useTranslation } from "react-i18next";
 
 import type { AccountMatch } from "@/api/identity-client";
 import { ItemActions, ItemContent, ItemDescription, ItemTitle } from "@gears-frontx/ui-kit";
+import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { personName } from "@/lib/identities/person-display";
-import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 
 export function AccountSummary({ account }: { account: AccountMatch }) {
   const { t } = useTranslation();

@@ -17,9 +17,9 @@ import {
   EmptyTitle,
 } from "@gears-frontx/ui-kit";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey, parseAccountKey } from "@/lib/identities/account-key";
 import { personDetail, personName } from "@/lib/identities/person-display";
-import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 import { useDecide } from "@/lib/identities/use-decide";
 import { type Linked, useLinkedAccount, useLinkedPerson } from "@/lib/identities/use-linked";
 import { normalizePersonId } from "@/lib/metrics/entity";

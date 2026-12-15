@@ -13,11 +13,11 @@ import { PersonSuggestion } from "@/components/portal/identities/person-suggesti
 import { SomeoneElsePicker } from "@/components/portal/identities/someone-else-picker";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
+import { accountLabel } from "@/lib/identities/account-display";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
 import { askFirst, holdersChanged, type Move } from "@/lib/identities/match-rows";
 import { personDisplayName } from "@/lib/identities/person-display";
-import { accountLabel } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";

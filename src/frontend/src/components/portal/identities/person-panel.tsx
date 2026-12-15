@@ -18,12 +18,12 @@ import { PersonMarks } from "@/components/portal/person-cell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Button } from "@gears-frontx/ui-kit";
+import { accountLabel } from "@/lib/identities/account-display";
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/decision";
 import { samePerson } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import { normalizePersonId } from "@/lib/metrics/entity";
-import { accountLabel } from "@/lib/identities/review-rows";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import {

@@ -1,10 +1,11 @@
 import type { TFunction } from "i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { isInactive } from "@/lib/identities/account-display";
 import { accountKey, type AccountRef } from "@/lib/identities/account-key";
 import { type DecidedAccount, type Decision, peopleOf } from "@/lib/identities/decision";
 import { personName, personNames } from "@/lib/identities/person-display";
-import { isInactive, type ReviewRow } from "@/lib/identities/review-rows";
+import type { ReviewRow } from "@/lib/identities/review-rows";
 import { normalizePersonId } from "@/lib/metrics/entity";
 
 export interface SuggestedMatch {

@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
+import { accountLabel, sourceLabel } from "@/lib/identities/account-display";
 import { accountKey } from "@/lib/identities/account-key";
 import type { DecidedAccount } from "@/lib/identities/decision";
 import {
@@ -10,7 +11,6 @@ import {
   type SuggestedMatch,
   samePerson,
 } from "@/lib/identities/match-rows";
-import { accountLabel, sourceLabel } from "@/lib/identities/review-rows";
 
 export function decidedAccount(account: AccountMatch): DecidedAccount {
   return { ...account, bound_to: account.person?.person_id ?? null };
