@@ -79,8 +79,6 @@ def release_url(version: str, name: str) -> str:
 
 
 def fetch(url: str) -> bytes:
-    # SAFETY: release_url accepts only a vX.Y.Z tag and a fixed asset name.
-    # curl receives that URL as one argument. The call uses no shell.
     result = subprocess.run(
         [
             "curl",

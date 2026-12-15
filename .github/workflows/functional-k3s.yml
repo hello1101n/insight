@@ -71,6 +71,8 @@ env:
 jobs:
   k3d-pin:
     name: k3d pin
+    # INVARIANT: the install step checks the digest on main. This job does not block cluster-smoke.
+    if: github.event_name == 'pull_request'
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-small' }}
     timeout-minutes: 5
     steps:
@@ -83,7 +85,6 @@ jobs:
 
   cluster-smoke:
     name: K3s GitOps Deploy
-    needs: k3d-pin
     # The cluster runs after the merge. A pull request only checks the k3d pin.
     if: github.event_name != 'pull_request'
     runs-on: ${{ (vars.INSIGHT_FORCE_GITHUB_HOSTED == 'true' || github.repository != 'constructorfabric/insight' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'ubuntu-latest' || 'insight-large' }}
