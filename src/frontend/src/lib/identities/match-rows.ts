@@ -52,15 +52,18 @@ export function isStaged(pick: PersonSummary | undefined, shown: PersonSummary |
   return pick !== undefined && !(shown && samePerson(pick, shown));
 }
 
-export function withPick(
-  picks: ReadonlyMap<string, PersonSummary>,
-  key: string,
-  person: PersonSummary | null,
-): ReadonlyMap<string, PersonSummary> {
+export type Picks = ReadonlyMap<string, PersonSummary>;
+
+export function withPick(picks: Picks, key: string, person: PersonSummary | null): Picks {
   const next = new Map(picks);
   if (person) next.set(key, person);
   else next.delete(key);
   return next;
+}
+
+export function livePicks(picks: Picks, live: ReadonlySet<string>): Picks | null {
+  if ([...picks.keys()].every((key) => live.has(key))) return null;
+  return new Map([...picks].filter(([key]) => live.has(key)));
 }
 
 export function accountSetKey(row: { key: string; accounts: readonly AccountRef[] }): string {

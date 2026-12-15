@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AccountMatch, PersonSummary } from "@/api/identity-client";
+import type { AccountMatch } from "@/api/identity-client";
 import { MatchTable } from "@/components/portal/identities/match-table";
 import { SectionLabel } from "@/components/portal/identities/panel-parts";
 import { rowActionOf, rowPickerOf } from "@/components/portal/identities/row-action";
@@ -10,10 +10,8 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
 import { accountMatchRow } from "@/lib/identities/find-rows";
-import { type MatchRow, withPick } from "@/lib/identities/match-rows";
+import { livePicks, type MatchRow, type Picks, withPick } from "@/lib/identities/match-rows";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
-
-type Picks = ReadonlyMap<string, PersonSummary>;
 
 interface AccountsList {
   isPending: boolean;
@@ -51,11 +49,9 @@ export function FindAccounts({
   const [deciding, setDeciding] = useState<string | null>(null);
 
   const rows = accounts.map((account) => accountMatchRow(account, picks.get(accountKey(account)), t));
-  const keys = new Set(rows.map((row) => row.key));
   const settled = !list.isPending && !list.isPlaceholderData;
-  if (settled && [...picks.keys()].some((key) => !keys.has(key))) {
-    setPicks(new Map([...picks].filter(([key]) => keys.has(key))));
-  }
+  const kept = settled ? livePicks(picks, new Set(rows.map((row) => row.key))) : null;
+  if (kept) setPicks(kept);
 
   useEffect(() => {
     const key = focusAfter.current;

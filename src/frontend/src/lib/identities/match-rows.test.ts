@@ -6,7 +6,7 @@ import { accountKey } from "@/lib/identities/account-key";
 import { correctionCalls } from "@/lib/identities/decision";
 import { reviewRows } from "@/lib/identities/review-rows";
 
-import { bulkConfirm, heldToday, matchRow, moveOf, type RowAction } from "./match-rows";
+import { bulkConfirm, heldToday, livePicks, matchRow, moveOf, type RowAction } from "./match-rows";
 
 const t = i18n.t.bind(i18n);
 const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
@@ -262,6 +262,18 @@ describe("matchRow", () => {
     ["Inactive", true],
   ])("marks a row with an account of status %j as inactive: %s", (status, inactive) => {
     expect(matchRow(rowOf(item({ status })), undefined, t).mark).toBe(inactive ? "inactive" : null);
+  });
+});
+
+describe("livePicks", () => {
+  const picks = new Map([["a", ANN], ["b", BOB]]);
+
+  it("keeps only the picks of rows still on screen", () => {
+    expect(livePicks(picks, new Set(["a"]))).toEqual(new Map([["a", ANN]]));
+  });
+
+  it("answers null when every pick is still on screen, so nothing re-renders", () => {
+    expect(livePicks(picks, new Set(["a", "b", "c"]))).toBeNull();
   });
 });
 

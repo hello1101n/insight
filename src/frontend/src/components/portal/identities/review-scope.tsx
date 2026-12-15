@@ -26,13 +26,18 @@ import {
   Skeleton,
 } from "@gears-frontx/ui-kit";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
-import { accountSetKey, matchRow, type MatchRow, withPick } from "@/lib/identities/match-rows";
+import {
+  accountSetKey,
+  livePicks,
+  matchRow,
+  type MatchRow,
+  type Picks,
+  withPick,
+} from "@/lib/identities/match-rows";
 import type { ReviewRow } from "@/lib/identities/review-rows";
 import { type DecideAccounts, useDecide } from "@/lib/identities/use-decide";
 import type { ReviewQueue } from "@/lib/identities/use-review-queue";
 import { type RowDrawer, useRowDrawer } from "@/lib/identities/use-row-drawer";
-
-type Picks = ReadonlyMap<string, PersonSummary>;
 
 type FocusAfter = ({ kind: "row"; key: string; index: number } | { kind: "first"; view: string }) & {
   from: Element | null;
@@ -74,14 +79,14 @@ export function ReviewScope(props: ScopeProps) {
   const [picks, setPicks] = useState<Picks>(new Map());
   const { queue, rows, shown, sources } = props;
   const drawer = useRowDrawer(rows, shown, queue.data !== undefined);
-  const live = new Set(rows.map(accountSetKey));
+  const kept = queue.data ? livePicks(picks, new Set(rows.map(accountSetKey))) : null;
   const sourcesKey = sources.join(",");
   const [pickedSources, setPickedSources] = useState(sourcesKey);
   if (pickedSources !== sourcesKey) {
     setPickedSources(sourcesKey);
     setPicks(new Map());
-  } else if (queue.data && [...picks.keys()].some((key) => !live.has(key))) {
-    setPicks(new Map([...picks].filter(([key]) => live.has(key))));
+  } else if (kept) {
+    setPicks(kept);
   }
 
   if (queue.data) {
