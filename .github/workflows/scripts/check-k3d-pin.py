@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-import socket
+import subprocess
 import sys
 import unittest
-import urllib.request
-from http.client import HTTPResponse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -72,45 +70,42 @@ def require_same_digest(pinned: str, published: str, binary: str) -> None:
         )
 
 
-def require_release_urls(version: str, source: str) -> None:
+def release_url(version: str, name: str) -> str:
     if re.fullmatch(r"v\d+\.\d+\.\d+", version) is None:
         raise PinError("K3D_VERSION is not a release tag.")
-    prefix = f"https://github.com/k3d-io/k3d/releases/download/{version}/"
-    checksums = f'"{prefix}checksums.txt"'
-    binary = f'"{prefix}{ASSET}"'
-    if source.count(checksums) != 1 or source.count(binary) != 1:
-        raise PinError("The release URLs in this check do not use K3D_VERSION.")
+    if name not in {ASSET, "checksums.txt"}:
+        raise PinError("The release file name is not an allowed asset.")
+    return f"https://github.com/k3d-io/k3d/releases/download/{version}/{name}"
 
 
-def read_limited(response: HTTPResponse) -> bytes:
-    data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise PinError("The download is larger than 40 MB.")
-    if not data:
-        raise PinError("The download is empty.")
-    return data
-
-
-def fetch_checksums() -> bytes:
-    # SAFETY: this argument stays a string literal. A computed URL matches the dynamic urllib rule.
-    with urllib.request.urlopen(
-        "https://github.com/k3d-io/k3d/releases/download/v5.9.0/checksums.txt"
-    ) as response:
-        return read_limited(response)
-
-
-def fetch_binary() -> bytes:
-    with urllib.request.urlopen(
-        "https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64"
-    ) as response:
-        return read_limited(response)
+def fetch(url: str) -> bytes:
+    # SAFETY: release_url accepts only a vX.Y.Z tag and a fixed asset name.
+    # curl receives that URL as one argument. The call uses no shell.
+    result = subprocess.run(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "2",
+            "--max-time",
+            "60",
+            "--max-filesize",
+            str(MAX_BYTES),
+            url,
+        ],
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0 or not result.stdout or len(result.stdout) > MAX_BYTES:
+        raise PinError("The release download failed.")
+    return result.stdout
 
 
 def check_release(version: str, pinned: str) -> None:
-    require_release_urls(version, Path(__file__).read_text())
-    socket.setdefaulttimeout(60)
-    published = digest_for_asset(fetch_checksums().decode())
-    binary = hashlib.sha256(fetch_binary()).hexdigest()
+    published = digest_for_asset(fetch(release_url(version, "checksums.txt")).decode())
+    binary = hashlib.sha256(fetch(release_url(version, ASSET))).hexdigest()
     require_same_digest(pinned, published, binary)
 
 
@@ -145,12 +140,12 @@ class PinTests(unittest.TestCase):
         digest = "a" * 64
         good = (
             "env:\n"
-            "  K3D_VERSION: v5.9.0\n"
+            "  K3D_VERSION: v1.2.3\n"
             f"  K3D_SHA256: {digest}\n"
             f'  curl -fsSL -o /tmp/k3d "{DOWNLOAD}"\n'
             "  printf '%s  %s\\n' \"${K3D_SHA256}\" /tmp/k3d | sha256sum -c -\n"
         )
-        self.assertEqual(read_pin(good), ("v5.9.0", digest))
+        self.assertEqual(read_pin(good), ("v1.2.3", digest))
         for sample in (
             good.replace("sha256sum -c -", "true"),
             good.replace(DOWNLOAD, "https://example.invalid/k3d"),
@@ -159,17 +154,21 @@ class PinTests(unittest.TestCase):
             with self.subTest(sample=sample), self.assertRaises(PinError):
                 read_pin(sample)
 
-    def test_release_urls_must_use_the_workflow_version(self) -> None:
-        source = Path(__file__).read_text()
-        version, _digest = read_pin(WORKFLOW.read_text())
-        require_release_urls(version, source)
-        for bad in ("v0.0.1", "latest", version + " "):
-            with self.subTest(version=bad), self.assertRaises(PinError):
-                require_release_urls(bad, source)
+    def test_a_release_url_uses_only_a_version_tag(self) -> None:
+        self.assertEqual(
+            release_url("v1.2.3", ASSET),
+            "https://github.com/k3d-io/k3d/releases/download/v1.2.3/k3d-linux-amd64",
+        )
+        for version in ("latest", "v1.2.3/other", "v1.2.3 ", ""):
+            with self.subTest(version=version), self.assertRaises(PinError):
+                release_url(version, ASSET)
+        with self.assertRaises(PinError):
+            release_url("v1.2.3", "install.sh")
 
-    def test_the_committed_pin_matches_the_release_urls(self) -> None:
+    def test_the_committed_pin_names_one_release(self) -> None:
         version, digest = read_pin(WORKFLOW.read_text())
-        require_release_urls(version, Path(__file__).read_text())
+        self.assertTrue(release_url(version, ASSET).endswith(f"/{version}/{ASSET}"))
+        self.assertNotIn(version, Path(__file__).read_text())
         self.assertEqual(len(digest), 64)
 
 
