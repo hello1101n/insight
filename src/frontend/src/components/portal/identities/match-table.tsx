@@ -59,14 +59,12 @@ const CELL = {
 const ACTION_LABEL = {
   confirm: { text: "identities.table.confirm", name: "identities.table.confirm_row" },
   assign: { text: "identities.table.assign", name: "identities.table.assign_row" },
-  move: { text: "identities.table.assign", name: "identities.table.assign_row" },
   choose_first: { text: "identities.table.assign", name: "identities.table.assign_row" },
 } as const satisfies Record<RowAction["kind"], { text: string; name: string }>;
 
 const ACTION_VARIANT = {
   confirm: "default",
   assign: "default",
-  move: "default",
   choose_first: "outline",
 } as const satisfies Record<RowAction["kind"], "default" | "outline">;
 
@@ -360,18 +358,11 @@ function MatchCells({
       case "choose_first":
         setPicking(true);
         return;
-      case "move":
-        setMoving({
-          row,
-          decision: { kind: "assign", person: pressed.to },
-          from: pressed.from,
-          count: pressed.count,
-          among: pressed.among,
-        });
-        return;
       case "confirm":
-      case "assign":
         onDecide(row, pressed.decision);
+        return;
+      case "assign":
+        ask(pressed.decision);
     }
   };
 

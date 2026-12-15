@@ -21,8 +21,8 @@ export interface Move {
 }
 
 export type RowAction =
-  | { kind: "confirm" | "assign"; decision: Decision }
-  | ({ kind: "move"; to: PersonSummary } & Move)
+  | { kind: "confirm"; decision: Extract<Decision, { kind: "keep" }> }
+  | { kind: "assign"; decision: Extract<Decision, { kind: "assign" }> }
   | { kind: "choose_first" };
 
 export interface RowOffers {
@@ -102,7 +102,7 @@ function leaves(holder: string, account: DecidedAccount, decision: Decision): bo
   }
 }
 
-export function moveOf(
+function moveOf(
   accounts: readonly DecidedAccount[],
   decision: Decision,
   people: readonly PersonSummary[],
@@ -205,10 +205,7 @@ function placeholder(
 function rowAction(row: ReviewRow, filled: PersonSummary | null): RowAction {
   if (!filled) return { kind: "choose_first" };
   if (holdsEvery(filled, row.accounts)) return { kind: "confirm", decision: { kind: "keep", person: filled } };
-
-  const decision = { kind: "assign", person: filled } as const;
-  const move = moveOf(row.accounts, decision, row.people.map(({ person }) => person));
-  return move ? { kind: "move", ...move, to: filled } : { kind: "assign", decision };
+  return { kind: "assign", decision: { kind: "assign", person: filled } };
 }
 
 export function matchRow(

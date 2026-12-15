@@ -6,7 +6,7 @@ import { accountKey } from "@/lib/identities/account-key";
 import { correctionCalls } from "@/lib/identities/decision";
 import { reviewRows } from "@/lib/identities/review-rows";
 
-import { bulkConfirm, heldToday, livePicks, matchRow, moveOf, type RowAction } from "./match-rows";
+import { askFirst, bulkConfirm, heldToday, livePicks, matchRow, type RowAction } from "./match-rows";
 
 const t = i18n.t.bind(i18n);
 const SOURCE_ID = "01900000-0000-7000-8000-00000000aa01";
@@ -37,13 +37,7 @@ function rowOf(...items: AttentionItem[]) {
 
 function actionName(action: RowAction | null): string | null {
   if (!action) return null;
-  if (action.kind === "move") {
-    const from = action.from.map((person) => person.display_name ?? "?").join(", ");
-    return `move ${action.count} from ${from} to ${action.to.display_name ?? "?"}`;
-  }
-  if (action.kind === "assign" && action.decision.kind === "assign") {
-    return `assign ${action.decision.person.display_name ?? "?"}`;
-  }
+  if (action.kind === "assign") return `assign ${action.decision.person.display_name ?? "?"}`;
   return action.kind;
 }
 
@@ -141,22 +135,11 @@ describe("matchRow", () => {
       "confirm",
     ],
     [
-      "asks to move the accounts a pick takes from the person who has them",
+      "assigns a pick that takes the accounts from the person who has them",
       [item({ kind: "provisioned_at_login", bound_to: BOB.person_id, candidates: [BOB] })],
       ANN,
       "Ann Lee",
-      "move 1 from Bob Park to Ann Lee",
-    ],
-    [
-      "names every person a pick takes accounts from",
-      [
-        item({ bound_to: BOB.person_id, candidates: [BOB] }),
-        item({ account_id: "a2", bound_to: CY.person_id, candidates: [CY] }),
-        item({ account_id: "a3" }),
-      ],
-      ANN,
-      "Ann Lee",
-      "move 2 from Bob Park, Cy Ott to Ann Lee",
+      "assign Ann Lee",
     ],
     [
       "assigns a pick from outside the suggestions",
@@ -277,12 +260,42 @@ describe("livePicks", () => {
   });
 });
 
-describe("moveOf", () => {
+describe("askFirst", () => {
   it("tells the holder apart from a person of the same name that the accounts move to", () => {
     const holder = { ...ANN, job_title: "Designer" };
-    const move = moveOf([item({ bound_to: ANN.person_id })], { kind: "assign", person: ANN_TWIN }, [holder]);
+    const move = askFirst([item({ bound_to: ANN.person_id })], { kind: "assign", person: ANN_TWIN }, [holder]);
 
     expect(heldToday(move, 1, t)).toBe("Ann Lee (Designer) holds this account today.");
+  });
+
+  it.each<[string, AttentionItem[], string]>([
+    [
+      "names the person an assign takes the account from",
+      [item({ kind: "provisioned_at_login", bound_to: BOB.person_id, candidates: [BOB] })],
+      "Bob Park holds this account today.",
+    ],
+    [
+      "names every person an assign takes accounts from and counts only their accounts",
+      [
+        item({ bound_to: BOB.person_id, candidates: [BOB] }),
+        item({ account_id: "a2", bound_to: CY.person_id, candidates: [CY] }),
+        item({ account_id: "a3" }),
+      ],
+      "Today 2 of these accounts belong to Bob Park and Cy Ott.",
+    ],
+  ])("%s", (_case, items, held) => {
+    const row = rowOf(...items);
+    const move = askFirst(row.accounts, { kind: "assign", person: ANN }, row.people.map(({ person }) => person));
+
+    expect(heldToday(move, row.accounts.length, t)).toBe(held);
+  });
+
+  it("asks before not a person and a new person even when nobody loses an account", () => {
+    const accounts = [item({ bound_to: null })];
+
+    expect(askFirst(accounts, { kind: "not_a_person" }, [])).not.toBeNull();
+    expect(askFirst(accounts, { kind: "separate" }, [])).not.toBeNull();
+    expect(askFirst(accounts, { kind: "assign", person: ANN }, [])).toBeNull();
   });
 });
 
