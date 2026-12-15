@@ -114,14 +114,16 @@ export function PersonPanel({
   const accounts = owned.data?.accounts ?? [];
   const close = () => setStep({ kind: "idle" });
 
+  const focusIsFree = () => {
+    const active = document.activeElement;
+    const root = panel.current;
+    return !active || !root || active.contains(root);
+  };
   useEffect(() => {
     const after = focusAfter.current;
     if (!after || !owned.data || accounts.some((each) => accountKey(each) === after.key)) return;
     focusAfter.current = null;
-    const active = document.activeElement;
-    const root = panel.current;
-    // SAFETY: the focus moves only when it was lost to the page or the drawer, never away from a control the admin chose.
-    if (active && root && !active.contains(root)) return;
+    if (!focusIsFree()) return;
     const list = accountList.current;
     (rowActionAt(list, after.index) ?? rowActionAt(list, after.index - 1) ?? addField.current)?.focus();
   });
