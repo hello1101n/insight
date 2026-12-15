@@ -85,21 +85,44 @@ class TestRename:
     def _cluster(self, tmp_path: Path) -> None:
         self.store = tmp_path / "cronworkflows"
         self.store.mkdir()
+        #: One file per Workflow: `<cron-workflow label> <owner, or -> <completed>`.
+        self.workflows = tmp_path / "workflows"
+        self.workflows.mkdir()
         kubectl = tmp_path / "bin" / "kubectl"
         kubectl.parent.mkdir()
         kubectl.write_text(
             f"""#!/usr/bin/env bash
 set -euo pipefail
 store={self.store}
+workflows={self.workflows}
 case "$*" in
   'apply -f -')
     manifest="$(cat)"
     name="$(printf '%s' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["metadata"]["name"])')"
     printf '%s' "$manifest" > "$store/$name"
     printf 'cronworkflow.argoproj.io/%s configured\\n' "$name" ;;
+  *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o name')
+    name="${{4#cronworkflow.argoproj.io/}}"
+    [[ ! -f "$store/$name" ]] || printf 'cronworkflow.argoproj.io/%s\\n' "$name" ;;
+  *' delete workflows.argoproj.io -l workflows.argoproj.io/cron-workflow='*',workflows.argoproj.io/completed=true')
+    selected="${{6#workflows.argoproj.io/cron-workflow=}}"
+    for workflow in "$workflows"/*; do
+      [[ -f "$workflow" ]] || continue
+      read -r label _ completed < "$workflow"
+      [[ "$label" != "${{selected%%,*}}" || "$completed" != true ]] || rm "$workflow"
+    done ;;
   *' delete cronworkflow.argoproj.io/'*)
     name="${{4#cronworkflow.argoproj.io/}}"
-    if [[ -f "$store/$name" ]]; then rm "$store/$name"; printf 'cronworkflow.argoproj.io "%s" deleted\\n' "$name"; fi ;;
+    [[ -f "$store/$name" ]] || exit 0
+    rm "$store/$name"
+    printf 'cronworkflow.argoproj.io "%s" deleted\\n' "$name"
+    # The garbage collector: the default cascade deletes the dependents, an orphan delete frees them.
+    for workflow in "$workflows"/*; do
+      [[ -f "$workflow" ]] || continue
+      read -r label owner completed < "$workflow"
+      [[ "$owner" == "$name" ]] || continue
+      if [[ "$*" == *' --cascade=orphan'* ]]; then printf '%s - %s\\n' "$label" "$completed" > "$workflow"; else rm "$workflow"; fi
+    done ;;
   *) printf 'unexpected kubectl call: %s\\n' "$*" >&2; exit 1 ;;
 esac
 """,
@@ -111,6 +134,10 @@ esac
     def _seed(self, *names: str) -> None:
         for name in names:
             (self.store / name).write_text("kind: CronWorkflow\n", encoding="utf-8")
+
+    def _seed_workflow(self, name: str, cron_workflow: str, *, completed: bool) -> None:
+        """A Workflow that the CronWorkflow started, with an owner reference to it."""
+        (self.workflows / name).write_text(f"{cron_workflow} {cron_workflow} {str(completed).lower()}\n")
 
     def _apply(self, source_id: str) -> subprocess.CompletedProcess[str]:
         return _bash(
@@ -139,6 +166,20 @@ esac
             "insight.cyberfabric.com/connector": "jira",
             "insight.cyberfabric.com/source-id": "main",
         }
+
+    def test_a_sync_that_runs_during_the_rename_finishes(self) -> None:
+        """The default cascade deletes every Workflow of a deleted CronWorkflow,
+        and so stops a sync that runs. The completed Workflows go as before."""
+        self._seed("jira-main-0f6b3c2e-sync")
+        self._seed_workflow("running", "jira-main-0f6b3c2e-sync", completed=False)
+        self._seed_workflow("finished", "jira-main-0f6b3c2e-sync", completed=True)
+        self._seed_workflow("of-a-sibling", "jira-second-0f6b3c2e-sync", completed=True)
+
+        result = self._apply("main")
+
+        assert result.returncode == 0, result.stderr
+        assert sorted(path.name for path in self.store.iterdir()) == ["jira-9df6d4da4e-sync"]
+        assert sorted(path.name for path in self.workflows.iterdir()) == ["of-a-sibling", "running"]
 
     def test_the_rename_of_one_instance_leaves_its_sibling_alone(self) -> None:
         sibling = cron_workflow_name("jira", TENANT, "second")

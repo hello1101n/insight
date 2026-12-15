@@ -253,7 +253,11 @@ def test_instance_apply_uses_the_lock_client_and_never_the_pass_snapshot(tmp_pat
     binaries = tmp_path / "bin"
     binaries.mkdir()
     kubectl = binaries / "kubectl"
-    kubectl.write_text(f'#!/bin/sh\n[ "$1" = -n ] || cat > {shlex.quote(str(applied))}\n')
+    kubectl.write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *" get cronworkflows.argoproj.io -l "*) echo \'{{"items": []}}\' ;; -n*) ;; '
+        f"*) cat > {shlex.quote(str(applied))} ;; esac\n"
+    )
     kubectl.chmod(0o755)
     deployment = tmp_path / "deployment.yaml"
     deployment.write_text(_render("0 2 * * *").stdout)
@@ -337,11 +341,17 @@ def test_reconcile_removes_a_cleared_source_allocation_only_when_managed(
 
     manifest = _render("0 2 * * *").stdout
     connection = "11111111-1111-1111-1111-111111111111"
-    kube_output = {"managed": "true\n", "legacy": '\n{"airbyte_cpu_millis":1000}', "absent": "\n"}
+    job = yaml.safe_load(manifest) | {"metadata": {"annotations": {applier.suspension.MANAGED: "true"}}}
+    if prior == "managed":
+        job["metadata"]["annotations"][AIRBYTE_MANAGED] = "true"
+    elif prior == "legacy":
+        job["spec"]["workflowSpec"]["arguments"]["parameters"].append(
+            {"name": "sync_resources", "value": '{"airbyte_cpu_millis":1000}'}
+        )
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
     apply = MagicMock()
     clear = MagicMock()
-    monkeypatch.setattr(applier.subprocess, "run", MagicMock(return_value=MagicMock(stdout=kube_output[prior])))
+    monkeypatch.setattr(applier.suspension, "cronworkflow", MagicMock(return_value=job))
     monkeypatch.setattr(
         applier.suspension, "patch", lambda _job, _pause, _choice, manifest: apply(yaml.safe_dump(manifest))
     )
@@ -354,3 +364,77 @@ def test_reconcile_removes_a_cleared_source_allocation_only_when_managed(
     else:
         clear.assert_not_called()
         assert AIRBYTE_MANAGED not in yaml.safe_load(apply.call_args.args[0])["metadata"]["annotations"]
+
+
+def _earlier_cronworkflow(source_id: str, annotations: dict[str, str], *, suspended: bool = False) -> dict:
+    """The CronWorkflow of an earlier name, as the connectors service and an operator leave it."""
+    job = yaml.safe_load(_render("0 2 * * *").stdout)
+    job["metadata"].update(name=f"example-connector-{source_id}-example-sync", annotations=annotations)
+    job["spec"]["suspend"] = suspended
+    for parameter in job["spec"]["workflowSpec"]["arguments"]["parameters"]:
+        if parameter["name"] == "insight_source_id":
+            parameter["value"] = source_id
+    return job
+
+
+def _cluster_with(monkeypatch: pytest.MonkeyPatch, *earlier: dict) -> MagicMock:
+    """No CronWorkflow under the current name, and `earlier` under the names of an earlier release."""
+    monkeypatch.setattr(applier.suspension, "cronworkflow", MagicMock(return_value=None))
+
+    def kubectl(argv: list[str], **_: object) -> MagicMock:
+        assert argv[:5] == ["kubectl", "-n", "insight", "get", "cronworkflows.argoproj.io"], argv
+        selector = dict(term.split("=", 1) for term in argv[argv.index("-l") + 1].split(","))
+        items = [job for job in earlier if selector.items() <= job["metadata"]["labels"].items()]
+        return MagicMock(stdout=json.dumps({"items": items}))
+
+    monkeypatch.setattr(applier.subprocess, "run", kubectl)
+    create = MagicMock()
+    monkeypatch.setattr(applier, "create", create)
+    return create
+
+
+@pytest.mark.parametrize(("source_id", "carried"), [("main", True), ("second", False)], ids=["own", "of-a-sibling"])
+def test_the_rename_keeps_the_airbyte_size_ownership_that_the_service_recorded(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch, source_id: str, carried: bool
+) -> None:
+    """The admin cleared the Airbyte sizes through the service. The service kept
+    the dbt size in the database and marked the live CronWorkflow, so that
+    reconcile clears the sizes on the Airbyte connection."""
+    from instance_resources import AIRBYTE_MANAGED
+
+    connection = "11111111-1111-1111-1111-111111111111"
+    database.fetchall.side_effect = [
+        [(1,)],
+        [(1,)],
+        [("example-connector", "main", 3, "[]", '{"dbt_cpu_millis": 500}')],
+        [(1,)],
+        [(1,)],
+    ]
+    manifest = _render("0 2 * * *").stdout
+    create = _cluster_with(monkeypatch, _earlier_cronworkflow(source_id, {AIRBYTE_MANAGED: "true"}))
+    clear = MagicMock()
+    monkeypatch.setattr(applier, "clear_airbyte_sizes", clear)
+
+    applier.run(ENV, "example-connector", "main", manifest, connection_id=connection)
+
+    created = yaml.safe_load(create.call_args.args[0])
+    parameters = {p["name"]: p["value"] for p in created["spec"]["workflowSpec"]["arguments"]["parameters"]}
+    assert json.loads(parameters["sync_resources"]) == {"dbt_cpu_millis": 500}
+    assert (created["metadata"]["annotations"].get(AIRBYTE_MANAGED) == "true") is carried
+    assert clear.call_args_list == ([((connection,),)] if carried else [])
+
+
+def test_the_rename_keeps_an_operator_pause(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An operator paused the CronWorkflow with kubectl. Only that object holds the pause."""
+    database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
+    statements: list[str] = []
+    database.execute.side_effect = lambda sql, args: statements.append(sql)
+    manifest = _render("0 2 * * *").stdout
+    create = _cluster_with(monkeypatch, _earlier_cronworkflow("main", {}, suspended=True))
+    create.side_effect = lambda _: statements.append("CREATE")
+
+    applier.run(ENV, "example-connector", "main", manifest)
+
+    paused = [index for index, sql in enumerate(statements) if "legacy_paused = TRUE" in sql]
+    assert paused, "the pause of the earlier CronWorkflow was not recorded"
+    assert paused[0] < statements.index("CREATE")

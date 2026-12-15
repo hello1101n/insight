@@ -7,7 +7,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import connector_suspension as suspension
 import yaml
@@ -18,6 +18,9 @@ from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 
 if TYPE_CHECKING:
     import pymysql
+
+#: The labels that select the sync CronWorkflows of one tenant and connector.
+INSTANCE_LABELS = ("app.kubernetes.io/component", "insight.cyberfabric.com/tenant", "insight.cyberfabric.com/connector")
 
 
 def apply(manifest: str) -> None:
@@ -36,31 +39,41 @@ def create(manifest: str) -> None:
     subprocess.run(["kubectl", "create", "-f", "-"], input=manifest, text=True, check=True, timeout=60)
 
 
-def manages_airbyte_sizes(manifest: str) -> bool:
-    metadata = yaml.safe_load(manifest)["metadata"]
-    annotation = AIRBYTE_MANAGED.replace(".", r"\.")
-    ownership = f"{{.metadata.annotations.{annotation}}}"
-    settings = '{.spec.workflowSpec.arguments.parameters[?(@.name=="sync_resources")].value}'
+def parameter(job: dict[str, Any], name: str) -> str | None:
+    parameters = job["spec"].get("workflowSpec", {}).get("arguments", {}).get("parameters", [])
+    return next((each.get("value") for each in parameters if each.get("name") == name), None)
+
+
+def predecessors(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The CronWorkflows of the instance under earlier names: its labels and its source id."""
+    metadata = document["metadata"]
+    selector = ",".join(f"{label}={metadata['labels'][label]}" for label in INSTANCE_LABELS)
     result = subprocess.run(
-        [
-            "kubectl",
-            "-n",
-            metadata["namespace"],
-            "get",
-            "cronworkflow",
-            metadata["name"],
-            "--ignore-not-found",
-            "-o",
-            f'jsonpath={ownership}{{"\\n"}}{settings}',
-        ],
+        ["kubectl", "-n", metadata["namespace"], "get", "cronworkflows.argoproj.io", "-l", selector, "-o", "json"],
         capture_output=True,
         text=True,
         check=True,
         timeout=30,
     )
-    managed, _, resources = result.stdout.partition("\n")
-    if managed == "true":
+    source_id = parameter(document, "insight_source_id")
+    return [
+        job
+        for job in json.loads(result.stdout)["items"]
+        if job["metadata"]["name"] != metadata["name"] and parameter(job, "insight_source_id") == source_id
+    ]
+
+
+def live_jobs(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The live CronWorkflow, or before the first apply under its name, those of its earlier names."""
+    metadata = document["metadata"]
+    job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
+    return [job] if job is not None else predecessors(document)
+
+
+def manages_airbyte_sizes(job: dict[str, Any]) -> bool:
+    if job["metadata"].get("annotations", {}).get(AIRBYTE_MANAGED) == "true":
         return True
+    resources = parameter(job, "sync_resources")
     return bool(resources) and InstanceResources.model_validate_json(resources).has_airbyte_sizes()
 
 
@@ -78,7 +91,7 @@ def deploy(
     clear = (
         connection_id is not None
         and not requested.over(defaults).has_airbyte_sizes()
-        and manages_airbyte_sizes(manifest)
+        and any(map(manages_airbyte_sizes, live_jobs(yaml.safe_load(manifest))))
     )
     apply(render_resources(manifest, requested, defaults, cron=True, managed=clear))
     if clear and connection_id is not None:
@@ -98,19 +111,22 @@ def deploy_schedule(
     document = yaml.safe_load(manifest)
     metadata = document["metadata"]
     job = suspension.cronworkflow(metadata["namespace"], metadata["name"])
-    if job is None:
-        state = suspension.read(connection, tenant, connector, source_id)
-        document["spec"]["suspend"] = state.effective
-        metadata.setdefault("annotations", {}).update({suspension.MANAGED: "true", suspension.CHOICE: state.choice})
-        create(render_resources(yaml.safe_dump(document, sort_keys=False), requested, defaults, cron=True))
-        return
+    live = [job] if job is not None else predecessors(document)
     clear = (
         connection_id is not None
         and not requested.over(defaults).has_airbyte_sizes()
-        and manages_airbyte_sizes(manifest)
+        and any(map(manages_airbyte_sizes, live))
     )
-    rendered = render_resources(manifest, requested, defaults, cron=True, managed=clear)
-    suspension.sync(connection, tenant, connector, source_id, job, yaml.safe_load(rendered))
+    rendered = yaml.safe_load(render_resources(manifest, requested, defaults, cron=True, managed=clear))
+    if job is None:
+        for earlier in live:
+            suspension.remember_legacy(connection, tenant, connector, source_id, earlier)
+        state = suspension.read(connection, tenant, connector, source_id)
+        rendered["spec"]["suspend"] = state.effective
+        rendered["metadata"]["annotations"].update({suspension.MANAGED: "true", suspension.CHOICE: state.choice})
+        create(yaml.safe_dump(rendered, sort_keys=False))
+    else:
+        suspension.sync(connection, tenant, connector, source_id, job, rendered)
     if clear and connection_id is not None:
         clear_airbyte_sizes(connection_id)
 

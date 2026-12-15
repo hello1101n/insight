@@ -127,16 +127,33 @@ _argo_superseded_names() {
   done
 }
 
+# INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
+# running sync. `retire` is for a name of an earlier release: it deletes the
+# completed Workflows, and a running Workflow loses its owner and finishes.
 _argo_delete_cronworkflow_named() {
-  local name="$1"
-  local del_out
+  local name="$1" mode="${2:-}"
+  local del_out cascade=()
+  if [[ "${mode}" == retire ]]; then
+    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" \
+          --ignore-not-found -o name 2>&1)"; then
+      printf '%s: kubectl get failed: %s\n' "$name" "$del_out" >&2
+      return 1
+    fi
+    [[ -n "${del_out}" ]] || return 0
+    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" delete workflows.argoproj.io \
+          -l "workflows.argoproj.io/cron-workflow=${name},workflows.argoproj.io/completed=true" 2>&1)"; then
+      printf '%s: kubectl delete of its completed Workflows failed: %s\n' "$name" "$del_out" >&2
+      return 1
+    fi
+    cascade=(--cascade=orphan)
+  fi
   # Pin the namespace explicitly. The rendered CronWorkflow lives in
   # `metadata.namespace: ${INSIGHT_NAMESPACE}`; kubectl without `-n`
   # falls back to the current context's default, and `--ignore-not-found`
   # then silently no-ops when contexts disagree — leaving the orphan in
   # place while the reconcile cascade believes it cleaned up.
   if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" \
-        delete cronworkflow.argoproj.io/"${name}" --ignore-not-found 2>&1)"; then
+        delete cronworkflow.argoproj.io/"${name}" --ignore-not-found "${cascade[@]}" 2>&1)"; then
     printf '%s: kubectl delete failed: %s\n' \
       "$name" "$del_out" >&2
     return 1
@@ -233,11 +250,12 @@ argo_apply_cronworkflow() {
   fi
 
   # INVARIANT: exit 2 means the apply succeeded but a superseded CronWorkflow
-  # was not removed — both schedule the sync until it is gone.
+  # was not removed — both schedule the sync until it is gone. The apply reads
+  # the superseded CronWorkflows (apply_connector_schedule.py), so they go after it.
   local superseded
   while IFS= read -r superseded; do
     [[ -n "${superseded}" ]] || continue
-    _argo_delete_cronworkflow_named "${superseded}" >/dev/null || return 2
+    _argo_delete_cronworkflow_named "${superseded}" retire >/dev/null || return 2
   done < <(_argo_superseded_names "$connector" "$tenant" "$insight_source_id" "${current_name}")
 }
 

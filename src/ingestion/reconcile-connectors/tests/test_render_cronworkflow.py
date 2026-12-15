@@ -158,6 +158,18 @@ class TestRenderer:
         assert expected in result.stderr
 
 
+def _retired(name: str) -> list[str]:
+    """The kubectl calls that delete a CronWorkflow of an earlier name and keep its running Workflow."""
+    return [
+        f"-n insight get cronworkflow.argoproj.io/{name} --ignore-not-found -o name",
+        (
+            "-n insight delete workflows.argoproj.io -l "
+            f"workflows.argoproj.io/cron-workflow={name},workflows.argoproj.io/completed=true"
+        ),
+        f"-n insight delete cronworkflow.argoproj.io/{name} --ignore-not-found --cascade=orphan",
+    ]
+
+
 class TestArgoCronWorkflow:
     @pytest.fixture(autouse=True)
     def _kubectl_on_path(self, tmp_path: Path) -> None:
@@ -298,12 +310,9 @@ argo_apply_cronworkflow \"$@\"
         assert result.returncode == 0, result.stderr
         assert self._kubectl_calls() == [
             "apply -f -",
-            f"-n insight delete cronworkflow.argoproj.io/example-connector-{tenant}-sync --ignore-not-found",
-            "-n insight delete cronworkflow.argoproj.io/example-connector-tenant-i-sync --ignore-not-found",
-            (
-                "-n insight delete cronworkflow.argoproj.io/"
-                "example-connector-example-source-tenant-i-sync --ignore-not-found"
-            ),
+            *_retired(f"example-connector-{tenant}-sync"),
+            *_retired("example-connector-tenant-i-sync"),
+            *_retired("example-connector-example-source-tenant-i-sync"),
         ]
 
     def test_apply_returns_2_when_legacy_cleanup_fails(self) -> None:
@@ -322,8 +331,8 @@ argo_apply_cronworkflow \"$@\"
         assert result.returncode == 0, result.stderr
         assert self._kubectl_calls() == [
             "apply -f -",
-            "-n insight delete cronworkflow.argoproj.io/example-connector-short-sync --ignore-not-found",
-            "-n insight delete cronworkflow.argoproj.io/example-connector-example-source-short-sync --ignore-not-found",
+            *_retired("example-connector-short-sync"),
+            *_retired("example-connector-example-source-short-sync"),
         ]
 
     def test_delete_removes_the_superseded_names_and_the_one_in_use(self) -> None:

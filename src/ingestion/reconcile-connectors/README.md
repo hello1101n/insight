@@ -74,6 +74,13 @@ passes (cascade, removed instances, orphan GC) skip a source of another tenant.
 A source with no `insight_tenant_id` stops the pass, and the pass deletes nothing.
 `tests/live` proves that a neighbour tenant does not change these objects.
 
+An earlier release named the sync CronWorkflow differently. When reconcile
+applies the CronWorkflow under the current name, it deletes the CronWorkflow of
+each earlier name and the completed Workflows of that CronWorkflow. A Workflow
+that runs at that time continues until it ends. The new CronWorkflow keeps the
+`insight.cyberfabric.com/airbyte-resources-managed` annotation of the earlier
+one. If an operator paused the earlier one, the new one stays paused.
+
 ### A tenant change
 
 Reconcile does not support a change of `INSIGHT_TENANT_ID`. It creates new

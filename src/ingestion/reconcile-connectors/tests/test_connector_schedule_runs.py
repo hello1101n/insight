@@ -228,7 +228,13 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
     [
         (
             "argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api",
-            ["apply", "example-tenant-sync", "example-main-tenant-sync"],
+            [
+                "apply",
+                "workflows.argoproj.io",
+                "example-tenant-sync",
+                "workflows.argoproj.io",
+                "example-main-tenant-sync",
+            ],
         ),
         ("_argo_delete_cronworkflow_named example", ["example"]),
         (

@@ -35,9 +35,10 @@ def test_new_cronworkflow_carries_effective_pause_before_creation(
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
     database.fetchone.return_value = (0, 0, 1, "saved-choice")
     create = MagicMock()
+    manifest = _render("0 2 * * *").stdout
     monkeypatch.setattr(applier, "create", create)
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=None))
-    manifest = _render("0 2 * * *").stdout
+    monkeypatch.setattr(applier.subprocess, "run", MagicMock(return_value=MagicMock(stdout='{"items": []}')))
 
     assert applier.run(ENV, "example", "main", manifest)
     rendered = yaml.safe_load(create.call_args.args[0])
