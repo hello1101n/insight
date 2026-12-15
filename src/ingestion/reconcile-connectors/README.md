@@ -45,7 +45,9 @@ A connector descriptor can list non-secret source config fields under
 `settings.fields`. For such a connector, reconcile reads the settings ConfigMap
 of each instance. The ConfigMap has the label `app.kubernetes.io/part-of=insight`
 and the same two annotations as the Secret: `insight.cyberfabric.com/connector`
-and `insight.cyberfabric.com/source-id`.
+and `insight.cyberfabric.com/source-id`. Reconcile reads a ConfigMap only for
+the tenant in its `insight.cyberfabric.com/tenant` label. A ConfigMap without
+that label belongs to the install tenant only.
 
 Reconcile adds the `data` fields of the ConfigMap to the source config and to the
 cfg-hash (`python/connector_settings.py`). A changed ConfigMap moves the cfg-hash,
@@ -56,8 +58,8 @@ The chart renders the settings ConfigMaps from `ingestion.reconcile.connectorSet
 Helm deletes a ConfigMap when its entry leaves the values.
 
 Reconcile refuses a ConfigMap with a field that `settings.fields` does not list,
-a field that the Secret or the platform also sets, or a second ConfigMap for the
-same instance. The source then stays as it is, and the run counts the instance
+a field that the Secret or the platform also sets, a tenant label that is not a
+UUID, or a second ConfigMap for the same instance. The source then stays as it is, and the run counts the instance
 as failed.
 
 ## Tenants

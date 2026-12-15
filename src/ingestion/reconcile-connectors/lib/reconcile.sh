@@ -1491,7 +1491,8 @@ reconcile_gc_orphans() {
 # reconcile_instance_settings <name> <connector_dir> <source_id> <secret_data_json>
 # Prints the fields of the instance's settings ConfigMap as a JSON object, or
 # `{}` when the descriptor declares no settings.fields or no ConfigMap names
-# the instance. Returns 1 when the ConfigMap is unreadable or unusable.
+# the instance in the tenant INSIGHT_TENANT_ID. Returns 1 when the ConfigMap is
+# unreadable or unusable.
 # ---------------------------------------------------------------------------
 reconcile_instance_settings() {
   local name="$1" connector_dir="$2" source_id="$3" secret_data_json="$4"
@@ -1512,7 +1513,9 @@ reconcile_instance_settings() {
   secret_keys="$(printf '%s' "${secret_data_json}" | python3 -c 'import json, sys; print(json.dumps(sorted(json.load(sys.stdin))))')"
 
   if ! printf '%s' "${listing}" | python3 "${_RECONCILE_PY_DIR}/connector_settings.py" \
-      --connector "${name}" --source-id "${source_id}" --fields "${fields}" --secret-keys "${secret_keys}"; then
+      --connector "${name}" --source-id "${source_id}" --tenant "${INSIGHT_TENANT_ID}" \
+      --install-tenant "${RECONCILE_INSTALL_TENANT_ID:-${INSIGHT_TENANT_ID}}" \
+      --fields "${fields}" --secret-keys "${secret_keys}"; then
     reconcile__log ERROR "${name}" "settings ConfigMap of source ${source_id} is unusable — the source stays as it is"
     return 1
   fi

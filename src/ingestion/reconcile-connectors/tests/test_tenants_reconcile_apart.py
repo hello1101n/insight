@@ -79,6 +79,7 @@ set -euo pipefail
 store="$CRONWORKFLOWS"
 case "$*" in
   *' get secret -l '*) cat "$SECRETS" ;;
+  *' get configmap -l '*) cat "$CONFIGMAPS" ;;
   *' get secret '*' -o json') printf '{"data": {}}' ;;
   'apply -f -')
     manifest="$(cat)"
@@ -150,6 +151,8 @@ class Install:
         self.calls = tmp_path / "calls"
         self.secrets = tmp_path / "secrets.json"
         self.with_secrets(secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR))
+        self.configmaps = tmp_path / "configmaps.json"
+        self.configmaps.write_text(json.dumps({"items": []}), encoding="utf-8")
         connector = tmp_path / "jira"
         connector.mkdir()
         (connector / "descriptor.yaml").write_text("name: jira\n", encoding="utf-8")
@@ -172,6 +175,7 @@ class Install:
             "CALLS": str(self.calls),
             "CRONWORKFLOWS": str(self.cronworkflows),
             "SECRETS": str(self.secrets),
+            "CONFIGMAPS": str(self.configmaps),
             "CONNECTOR_DIR": str(connector),
             "FAKE_AIRBYTE": str(fake),
         }
@@ -209,6 +213,10 @@ class Install:
         reconcile_run 0 1 0 {" ".join(f"'{argument}'" for argument in arguments)}
         """
         return subprocess.run(["bash", "-c", script], env=self.env, capture_output=True, text=True, check=False)
+
+    def configs(self) -> dict[str, dict[str, object]]:
+        store = json.loads(self.airbyte.read_text(encoding="utf-8"))
+        return {s["name"]: s["connectionConfiguration"] for s in store["sources"]}
 
     def sources(self) -> dict[str, str]:
         store = json.loads(self.airbyte.read_text(encoding="utf-8"))
@@ -403,3 +411,42 @@ def test_one_uuid_in_two_spellings_is_one_tenant(install: Install) -> None:
     assert result.returncode == 0, result.stderr
     assert install.sources() == {f"jira-main-{TENANT}": TENANT, f"jira-second-{TENANT}": TENANT}
     assert install.recorded()[-1] == f"known tenants {TENANT}"
+
+
+def settings(value: str, tenant: str | None) -> dict[str, object]:
+    configmap = secret(f"jira-{value}-settings", tenant)
+    configmap["data"] = {"project_selection": value}
+    return configmap
+
+
+@pytest.mark.parametrize(
+    ("secrets", "configmaps", "expected"),
+    [
+        ((secret("jira-a", None), secret("jira-b", NEIGHBOUR)), (settings("legacy", None),), ("legacy", None)),
+        (
+            (secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR)),
+            (settings("ours", TENANT), settings("theirs", NEIGHBOUR)),
+            ("ours", "theirs"),
+        ),
+    ],
+    ids=["an-unlabelled-configmap-is-the-install-tenant", "a-labelled-configmap-of-each-tenant"],
+)
+def test_each_tenant_reads_only_its_own_settings_configmap(
+    install: Install,
+    secrets: tuple[dict[str, object], ...],
+    configmaps: tuple[dict[str, object], ...],
+    expected: tuple[str | None, str | None],
+) -> None:
+    (install.tmp / "jira" / "descriptor.yaml").write_text(
+        "name: jira\nsettings:\n  fields:\n    - project_selection\n", encoding="utf-8"
+    )
+    install.with_secrets(*secrets)
+    install.configmaps.write_text(json.dumps({"items": list(configmaps)}), encoding="utf-8")
+    real_settings = f"""eval "$(sed -n '/^reconcile_instance_settings() {{/,/^}}/p' "{ROOT}/lib/reconcile.sh")" """
+
+    result = install.reconcile(stubs=real_settings)
+
+    assert result.returncode == 0, result.stderr
+    configs = install.configs()
+    selected = tuple(configs[f"jira-main-{tenant}"].get("project_selection") for tenant in (TENANT, NEIGHBOUR))
+    assert selected == expected, configs
