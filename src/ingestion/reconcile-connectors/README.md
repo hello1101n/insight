@@ -92,7 +92,8 @@ install tenant.
 
 A run with `--connector` and `--source-id` changes only that instance. When no
 Secret names the instance, the run deletes its sources, their connections and
-its sync CronWorkflow. The API starts this run after it deletes the Secret. The
+its sync CronWorkflow. It also deletes the instance with the same source id of
+each connector that uses the Secret of this connector (`secret.from_connector`). The API starts this run after it deletes the Secret. The
 run removes the instance also when its tenant has no Secret left.
 
 A full run does not reconcile a tenant that no Secret names, and does not delete

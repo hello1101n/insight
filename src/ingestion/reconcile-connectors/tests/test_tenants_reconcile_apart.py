@@ -183,23 +183,23 @@ class Install:
     def with_secrets(self, *items: dict[str, object]) -> None:
         self.secrets.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
 
-    def seed(self, tenant: str, source_id: str) -> None:
+    def seed(self, tenant: str, source_id: str, connector: str = "jira") -> None:
         store = json.loads(self.airbyte.read_text(encoding="utf-8"))
-        ident = f"seed-{tenant}-{source_id}"
+        ident = f"seed-{connector}-{tenant}-{source_id}"
         store["sources"].append(
             {
-                "name": f"jira-{source_id}-{tenant}",
+                "name": f"{connector}-{source_id}-{tenant}",
                 "sourceId": ident,
-                "sourceDefinitionId": "def-jira",
+                "sourceDefinitionId": f"def-{connector}",
                 "connectionConfiguration": {"insight_tenant_id": tenant, "insight_source_id": source_id},
             }
         )
         store["connections"].append(
-            {"connectionId": f"conn-{ident}", "sourceId": ident, "name": f"jira-{source_id}-{tenant}-conn"}
+            {"connectionId": f"conn-{ident}", "sourceId": ident, "name": f"{connector}-{source_id}-{tenant}-conn"}
         )
         self.airbyte.write_text(json.dumps(store), encoding="utf-8")
         manifest = {"kind": "CronWorkflow", "metadata": {"labels": {TENANT_LABEL: tenant}}}
-        (self.cronworkflows / cron_workflow_name("jira", tenant, source_id)).write_text(
+        (self.cronworkflows / cron_workflow_name(connector, tenant, source_id)).write_text(
             yaml.safe_dump(manifest), encoding="utf-8"
         )
 
@@ -377,6 +377,38 @@ def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone
         cron_workflow_name("jira", NEIGHBOUR, "gone"): NEIGHBOUR,
     }
     assert not [call for call in install.recorded() if call.startswith("gc ")], "the run pruned more than the instance"
+
+
+#: jira-directory has no Secret of its own and runs on the Secret of jira (spec 4).
+BUNDLED = r"""
+disc_load_descriptors() {
+  printf 'jira\t%s\t1\tnocode\t\t\tbronze_jira\n' "$CONNECTOR_DIR"
+  printf 'jira-directory\t%s\t1\tnocode\t\t\tbronze_jira_directory\n' "$CONNECTOR_DIR"
+}
+disc_secret_borrowers() { printf 'jira-directory=jira\n'; }
+ab_list_definitions() {
+  printf '[{"name": "jira", "sourceDefinitionId": "def-jira", "custom": true},
+           {"name": "jira-directory", "sourceDefinitionId": "def-jira-directory", "custom": true}]'
+}
+"""
+
+
+@pytest.mark.parametrize("left", [True, False], ids=["the-tenant-keeps-a-secret", "the-last-secret-of-the-tenant"])
+def test_a_run_for_one_removed_instance_also_removes_its_bundled_instance(install: Install, left: bool) -> None:
+    tenant = TENANT if left else FORMER
+    for connector in ("jira", "jira-directory"):
+        for each, source_id in ((tenant, "gone"), (tenant, "other"), (NEIGHBOUR, "gone")):
+            install.seed(each, source_id, connector)
+
+    result = install.reconcile("jira", "gone", tenant, stubs=BUNDLED)
+
+    assert result.returncode == 0, result.stderr
+    kept = [(tenant, "other"), (NEIGHBOUR, "gone")]
+    connectors = ("jira", "jira-directory")
+    assert set(install.sources()) == {f"{c}-{source_id}-{each}" for c in connectors for each, source_id in kept}
+    assert set(install.schedules()) == {
+        cron_workflow_name(c, each, source_id) for c in connectors for each, source_id in kept
+    }
 
 
 @pytest.mark.parametrize(

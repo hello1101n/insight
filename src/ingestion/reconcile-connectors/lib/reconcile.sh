@@ -1934,9 +1934,27 @@ reconcile_prune_removed_instances() {
 # reconcile_remove_instance <plan_tsv> <connector> <source_id>
 # The run for one instance after the API deleted its Secret (spec 7.2). When no
 # Secret of the tenant names the instance, deletes its sources, with their
-# connections, and its sync CronWorkflow. Nothing else.
+# connections, and its sync CronWorkflow. The instance <source_id> of each
+# connector that runs on the Secret of <connector> goes with it (spec 4).
+# Nothing else.
 # ---------------------------------------------------------------------------
 reconcile_remove_instance() {
+  local plan_tsv="$1" connector="$2" source_id="$3"
+  local borrowers pair
+  if ! borrowers="$(disc_secret_borrowers)"; then
+    reconcile__log ERROR "${connector}/${source_id}" "The read of the connectors that use the Secret of ${connector} failed. The instance stays."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
+
+  _reconcile_remove_one_instance "${plan_tsv}" "${connector}" "${source_id}" || return 1
+  while IFS= read -r pair; do
+    [[ -n "${pair}" && "${pair#*=}" == "${connector}" ]] || continue
+    _reconcile_remove_one_instance "${plan_tsv}" "${pair%%=*}" "${source_id}" || return 1
+  done <<<"${borrowers}"
+}
+
+_reconcile_remove_one_instance() {
   local plan_tsv="$1" connector="$2" source_id="$3"
   local subject="${connector}/${source_id}"
 
