@@ -278,14 +278,21 @@ What the admin sees:
 
 The run for one instance:
 
-- **Start.** After a write, the service submits a reconcile Workflow for the instance, the same way as for the sync actions. Reconcile can already work on one instance (`main.sh`: `--connector` and `--source-id`). The Workflow:
+- **Start.** After a write, the service submits a reconcile Workflow for the instance. The Workflow:
+  - runs the WorkflowTemplate `reconcile-instance`, which runs `main.sh` with `--tenant`, `--connector` and `--source-id`. `main.sh` gets `--tenant`, because two tenants can have the same connector and `source_id`;
+  - uses the service account of reconcile. The template and the CronWorkflow of the tick take the pod from one chart helper, so they have the same image, environment and account;
   - has the name `reconcile-<key>-<request id>`, with `key` from section 5.5, and the tenant, connector and `source_id` in its labels;
   - is deleted 1 day after it ends (`ttlStrategy`), as a sync action Workflow is;
-  - stops after 10 minutes (`activeDeadlineSeconds`). A run that stops this way leaves the instance Failing, with the reason "The check did not finish".
+  - stops after 10 minutes. The template sets `activeDeadlineSeconds`, not the service.
+
+  Today the admission policy of the connectors service (`_workflow-admission.tpl`) allows only the `ingestion-pipeline` Workflow. It gets a second allowed shape: `workflowTemplateRef` `reconcile-instance`, the reconcile service account, the same `ttlStrategy`, and exactly three parameters: `tenant` (a UUID), `connector` and `source_id` (`^[a-z0-9-]+$`). The policy refuses every other shape, so the service can use the reconcile account only through this template.
 
   The service limits the submits that run at the same time with the semaphore of the sync actions. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
-- **One run for each instance at a time.** The run and the scheduled tick both take the instance lock (`GET_LOCK` keyed by tenant, connector and `source_id`). Each holds it for the whole provisioning of the instance. Before reconcile deletes an object of an instance, it reads the Secret again under that lock. So a tick that listed the Secrets before the create does not delete the new source. A run waits for the lock only within its time limit. A later write wins: its run gets the lock after the earlier run and reads the Secret again.
-- **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. Each scheduled tick checks again every instance that has no connection yet, or whose Secret hash differs from the hash that reconcile last applied (the `cfg-hash` tag of the connection). So a failed check is tried again every 15 minutes, with no action of the admin. Until a check passes, the connection keeps the last config that passed.
+- **Lock.** The run and the tick take the instance lock that the schedules and the sync actions use today (`GET_LOCK` on tenant, connector and `source_id`, `schedule_lock.py`). Reconcile waits 60 seconds for it and the service waits 5 seconds, as today. The lock covers only the writes to Airbyte and to the cluster for the instance, which take seconds. The check runs before the lock, because it changes nothing.
+- **Revision.** Reconcile reads the `resourceVersion` of the Secret before the check. Under the lock, it reads the Secret again. When the `resourceVersion` changed, reconcile stops without a result: the run of the later write, or the next tick, handles the new revision. Before reconcile deletes an object of an instance, it also reads the Secret again under the lock. So a tick that listed the Secrets before the create does not delete the new source.
+- **Busy lock.** When reconcile does not get the lock in 60 seconds, the run ends without a result. The row stays "Checking", and the next tick handles the instance.
+- **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection, and when the config hash changed. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. The check call stops after 5 minutes, and then fails with the reason "The check did not finish". Until a check passes, the connection keeps the last config that passed.
+- **Result.** Each run that gets the lock ends in one result event for the instance, with the `resourceVersion` that it read: `connector.configured`, or `connector.check_failed` when the check or the provisioning failed. A write that changes no config field, for example the display name, gets `connector.configured` without a new check. Reconcile writes the applied `resourceVersion` on the sync CronWorkflow (label `insight.cyberfabric.com/secret-revision`). Each scheduled tick handles every instance that has no sync CronWorkflow, or whose label differs from the `resourceVersion` of its Secret. So a failed check is tried again every 15 minutes, with no action of the admin, and a lost run is repaired.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
 - **Reason.** The reason is the message of the Airbyte check. The service removes every secret field value of the instance from the message before it stores or returns it.
 - **Reach.** The check opens the same connections as a sync of the instance. The egress NetworkPolicy of #4388 is the control for both. A hosted tenant does not add connectors before #4388 is done (section 6).
@@ -320,7 +327,7 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 stateDiagram-v2
     [*] --> Pending: POST
     Pending --> Configured: check passed, provisioned
-    Pending --> Failing: check or provisioning failed, or the run stopped
+    Pending --> Failing: check or provisioning failed
     Configured --> Failing: sync or provisioning failed
     Failing --> Configured: the failed step passed later
     Configured --> Pending: PATCH
@@ -330,7 +337,11 @@ stateDiagram-v2
     Failing --> [*]: DELETE
 ```
 
-The states come from the connector-health data that reconcile and the sync runs write. The service does not store a state of its own. A failed check ends only when a later check passes. A sync result does not end it. A failed sync ends when a later sync succeeds.
+The service reads the state from the connector-health data that reconcile and the sync runs write, and from the `resourceVersion` of the Secret. It does not store a state of its own:
+
+- **Pending**, while no result event carries the current `resourceVersion` of the Secret. So after a write the row shows "Checking", and the result of an older revision never shows as the state of the new one.
+- **Failing**, when the latest result event for that revision is `connector.check_failed`. Only a later passed check ends it. A sync result does not end it.
+- **Configured** otherwise, or Failing while the latest sync failed. A failed sync ends when a later sync succeeds.
 
 The portal shows Pending as "Checking", Configured as "Working" and Failing as "Failing", with the reason. It uses these three labels everywhere.
 
