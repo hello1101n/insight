@@ -15,8 +15,8 @@ import apply_connector_schedule as applier
 import pymysql
 import pytest
 import yaml
-from mysql_statement import create_database_statement, drop_database_statement, use_database_statement
 from schedule_database import connect
+from schedule_statements import create_database_statement, drop_database_statement, use_database_statement
 from test_connector_schedule_client import ENV, TENANT
 from test_cronworkflow_error_logging import run_caller
 from test_render_cronworkflow import _render

@@ -13,14 +13,14 @@ import provision_schedule_account as account
 import pymysql
 import pytest
 from delete_connector_schedule import run
-from mysql_statement import (
+from mysql_statement import quote_identifier
+from schedule_database import connect
+from schedule_statements import (
     create_database_statement,
     drop_database_statement,
     drop_role_statement,
-    quote_identifier,
     use_database_statement,
 )
-from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
 
 if TYPE_CHECKING:

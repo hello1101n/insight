@@ -9,16 +9,15 @@ from pathlib import Path
 import provision_schedule_account as account
 import pymysql
 import pytest
-from mysql_statement import (
+from mysql_statement import quote_identifier, show_grants_statement
+from schedule_database import connect
+from schedule_failure import AccountConflict
+from schedule_statements import (
     create_database_statement,
     drop_database_statement,
     drop_role_statement,
-    quote_identifier,
-    show_grants_statement,
     use_database_statement,
 )
-from schedule_database import connect
-from schedule_failure import AccountConflict
 from test_schedule_account import create_schedule_schema
 from test_schedule_secret import hook
 

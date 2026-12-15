@@ -16,9 +16,9 @@ import delete_connector_schedule as deleter
 import pymysql
 import pytest
 import sweep_connector_schedules as sweeper
-from mysql_statement import create_database_statement, drop_database_statement, use_database_statement
 from reconcile_inputs import Definition, Source, listing, plan_row
 from schedule_database import connect
+from schedule_statements import create_database_statement, drop_database_statement, use_database_statement
 from test_connector_schedule_client import ENV, TENANT
 from test_schedule_account import NEIGHBOUR, create_schedule_schema
 

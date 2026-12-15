@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 from typing import Protocol
 
-_DATABASE_NAME = re.compile(r"[a-zA-Z0-9_]{1,64}")
-_ACCOUNT_NAME = re.compile(r"[a-zA-Z0-9_]{1,80}")
+DATABASE_NAME = re.compile(r"[a-zA-Z0-9_]{1,64}")
+ACCOUNT_NAME = re.compile(r"[a-zA-Z0-9_]{1,80}")
 
 
 class SQLCursor(Protocol):
@@ -12,11 +12,10 @@ class SQLCursor(Protocol):
 
 
 def quote_identifier(name: str, *, account: bool = False) -> str:
-    pattern = _ACCOUNT_NAME if account else _DATABASE_NAME
+    pattern = ACCOUNT_NAME if account else DATABASE_NAME
     if pattern.fullmatch(name) is None:
         raise ValueError("invalid identifier")
-    # INVARIANT: the regex admits no backtick. The replace still doubles one.
-    return "`" + name.replace("`", "``") + "`"
+    return "`" + name + "`"
 
 
 def show_grants_statement(name: str, *, for_role: bool) -> str:
@@ -51,20 +50,3 @@ def set_default_role_statement(role: str) -> str:
 
 def create_user(cursor: SQLCursor, user: str, password: str) -> None:
     cursor.execute("CREATE USER %s@'%%' IDENTIFIED BY %s", (user, password))
-
-
-def create_database_statement(name: str) -> str:
-    return "CREATE DATABASE " + quote_identifier(name)
-
-
-def use_database_statement(name: str) -> str:
-    return "USE " + quote_identifier(name)
-
-
-def drop_database_statement(name: str, *, if_exists: bool = False) -> str:
-    prefix = "DROP DATABASE IF EXISTS " if if_exists else "DROP DATABASE "
-    return prefix + quote_identifier(name)
-
-
-def drop_role_statement(role: str) -> str:
-    return "DROP ROLE IF EXISTS " + quote_identifier(role, account=True)

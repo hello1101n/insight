@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from mysql_statement import (
+    ACCOUNT_NAME,
+    DATABASE_NAME,
     create_role_statement,
     create_user,
     grant_role_statement,
@@ -147,7 +149,7 @@ def provision(env: Mapping[str, str]) -> None:
     user = account_name(env)
     password = setting(env, "CONNECTOR_SCHEDULES_ACCOUNT_PASSWORD")
     database = setting(env, "CONNECTOR_SCHEDULES_DB_NAME")
-    if not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", database) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", user):
+    if DATABASE_NAME.fullmatch(database) is None or ACCOUNT_NAME.fullmatch(user) is None:
         raise ValueError("invalid schedule account configuration")
     role = bounded_name(user + "_role")
     role_name = quote_identifier(role, account=True)
