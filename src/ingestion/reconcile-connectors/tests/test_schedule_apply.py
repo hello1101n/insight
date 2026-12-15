@@ -15,7 +15,7 @@ import apply_connector_schedule as applier
 import pymysql
 import pytest
 import yaml
-from mysql_statement import execute, quote_identifier
+from mysql_statement import create_database_statement, drop_database_statement, use_database_statement
 from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
 from test_cronworkflow_error_logging import run_caller
@@ -148,9 +148,9 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
     kubectl.write_text(f'#!/bin/sh\n[ "$1" = -n ] || cat > {shlex.quote(str(output))}\n')
     kubectl.chmod(0o755)
     with connect({**env, "CONNECTOR_SCHEDULES_DB_NAME": "mysql"}) as connection, connection.cursor() as cursor:
-        execute(cursor, "CREATE DATABASE " + quote_identifier(database_name))
+        cursor.execute(create_database_statement(database_name), None)
         try:
-            execute(cursor, "USE " + quote_identifier(database_name))
+            cursor.execute(use_database_statement(database_name), None)
             create_schedule_schema(cursor)
             for tenant, crons in [(TENANT, '["0 3 * * *"]'), (NEIGHBOUR, '["0 9 * * *"]')]:
                 cursor.execute(
@@ -220,7 +220,7 @@ def test_pass_waits_then_fails_or_applies_the_fresh_row(tmp_path: Path, mode: st
                     params = {p["name"]: p["value"] for p in spec["workflowSpec"]["arguments"]["parameters"]}
                     assert json.loads(params["sync_resources"]) == {"dbt_query_memory_bytes": 5368709120}
         finally:
-            execute(cursor, "DROP DATABASE " + quote_identifier(database_name))
+            cursor.execute(drop_database_statement(database_name), None)
 
 
 @pytest.mark.parametrize("mode", ["changed", "clear", "locked", "unreachable"])

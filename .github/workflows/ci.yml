@@ -183,16 +183,12 @@ jobs:
       - name: Connector wiring invariants
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/connector_wiring.py
-      - name: Install pinned schedule SQL libraries
+      - name: Install pinned PyMySQL
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           . src/ingestion/scripts/bootstrap-db/pins.env
-          {
-            printf 'PyMySQL==%s --hash=sha256:%s\n' "$PYMYSQL_VERSION" "$PYMYSQL_WHEEL_SHA256"
-            printf 'sqlalchemy==%s --hash=sha256:%s\n' "$SQLALCHEMY_VERSION" "$SQLALCHEMY_WHEEL_SHA256"
-            printf 'typing-extensions==%s --hash=sha256:%s\n' "$TYPING_EXTENSIONS_VERSION" "$TYPING_EXTENSIONS_WHEEL_SHA256"
-          } > "$RUNNER_TEMP/schedule-requirements.txt"
+          printf 'PyMySQL==%s --hash=sha256:%s\n' "$PYMYSQL_VERSION" "$PYMYSQL_WHEEL_SHA256" > "$RUNNER_TEMP/schedule-requirements.txt"
           python3 -m pip install --quiet --require-hashes --only-binary :all: --no-deps -r "$RUNNER_TEMP/schedule-requirements.txt"
       - name: Start MariaDB for schedule grants
         if: ${{ !cancelled() }}

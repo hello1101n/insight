@@ -7,7 +7,15 @@ import sys
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from mysql_statement import account_binds, execute, quote_identifier
+from mysql_statement import (
+    create_role_statement,
+    create_user,
+    grant_role_statement,
+    quote_identifier,
+    revoke_select_statement,
+    set_default_role_statement,
+    show_grants_statement,
+)
 from schedule_database import connect, setting
 from schedule_failure import AccountConflict, ScheduleFailure
 
@@ -79,23 +87,23 @@ def canonical_grant(grant: str) -> str:
 
 
 def account_principal(user: str) -> str:
-    return quote_identifier(user) + "@" + quote_identifier("%")
+    return quote_identifier(user, account=True) + "@`%`"
 
 
 def allowed_grants(user: str, role: str, database: str, *, for_role: bool) -> set[str]:
     if for_role:
-        principal = quote_identifier(role)
+        principal = quote_identifier(role, account=True)
         return {
             canonical_grant(grant)
             for grant in table_grants(database, principal) | older_release_grants(database, principal)
         }
     principal = account_principal(user)
-    role_name = quote_identifier(role)
+    role_name = quote_identifier(role, account=True)
     return {f"GRANT {role_name} TO {principal}", f"SET DEFAULT ROLE {role_name} FOR {principal}"}
 
 
 def check_grants(grants: list[str], user: str, role: str, database: str, *, for_role: bool) -> None:
-    principal = quote_identifier(role) if for_role else account_principal(user)
+    principal = quote_identifier(role, account=True) if for_role else account_principal(user)
     usage = re.escape(f"GRANT USAGE ON *.* TO {principal}") + r"(?: IDENTIFIED BY PASSWORD '[*A-F0-9]+')?"
     allowed = allowed_grants(user, role, database, for_role=for_role)
     if any(canonical_grant(grant) not in allowed and not re.fullmatch(usage, grant) for grant in grants):
@@ -109,11 +117,7 @@ def existing_grants(cursor: SSCursor, name: str, *, for_role: bool) -> list[str]
         return None
     if rows != [("Y" if for_role else "N",)]:
         raise AccountConflict
-    if for_role:
-        show_grants = "SHOW GRANTS FOR " + quote_identifier(name)
-    else:
-        show_grants = "SHOW GRANTS FOR " + account_principal(name)
-    execute(cursor, show_grants)
+    cursor.execute(show_grants_statement(name, for_role=for_role), None)
     return [grant for (grant,) in cursor]
 
 
@@ -146,7 +150,7 @@ def provision(env: Mapping[str, str]) -> None:
     if not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", database) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", user):
         raise ValueError("invalid schedule account configuration")
     role = bounded_name(user + "_role")
-    role_name = quote_identifier(role)
+    role_name = quote_identifier(role, account=True)
     with connect(env) as connection, connection.cursor() as cursor:
         user_grants = existing_grants(cursor, user, for_role=False)
         role_grants = existing_grants(cursor, role, for_role=True)
@@ -165,16 +169,16 @@ def provision(env: Mapping[str, str]) -> None:
             check_credentials(env, user, password)
 
         if user_grants is None:
-            execute(cursor, "CREATE USER :user@'%' IDENTIFIED BY :password", **account_binds(user, password))
+            create_user(cursor, user, password)
         if role_grants is None:
-            execute(cursor, "CREATE ROLE " + role_name)
+            cursor.execute(create_role_statement(role), None)
         for grant in sorted(table_grants(database, role_name)):
             cursor.execute(grant, None)
         for view in TENANTLESS_VIEWS:
             if view_grant(database, view, role_name) in (role_grants or []):
-                execute(cursor, "REVOKE SELECT ON " + _qualified(database, view) + " FROM " + role_name)
-        execute(cursor, "GRANT " + role_name + " TO :user@'%'", user=user)
-        execute(cursor, "SET DEFAULT ROLE " + role_name + " FOR :user@'%'", user=user)
+                cursor.execute(revoke_select_statement(database, view, role), None)
+        cursor.execute(grant_role_statement(role), (user,))
+        cursor.execute(set_default_role_statement(role), (user,))
 
 
 def main() -> int:

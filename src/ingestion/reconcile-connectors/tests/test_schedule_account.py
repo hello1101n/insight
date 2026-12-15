@@ -13,7 +13,13 @@ import provision_schedule_account as account
 import pymysql
 import pytest
 from delete_connector_schedule import run
-from mysql_statement import execute, quote_identifier
+from mysql_statement import (
+    create_database_statement,
+    drop_database_statement,
+    drop_role_statement,
+    quote_identifier,
+    use_database_statement,
+)
 from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
 
@@ -119,12 +125,12 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
     runtime.pop("CONNECTOR_SCHEDULES_DB_PASSWORD_FILE", None)
     with connect(admin_env) as admin, admin.cursor() as cursor:
         try:
-            execute(cursor, "CREATE DATABASE " + quote_identifier(database))
-            execute(cursor, "USE " + quote_identifier(database))
+            cursor.execute(create_database_statement(database), None)
+            cursor.execute(use_database_statement(database), None)
             create_schedule_schema(cursor)
             account.provision(account_env)
             for view in account.TENANTLESS_VIEWS:
-                cursor.execute(account.view_grant(database, view, quote_identifier(role)), None)
+                cursor.execute(account.view_grant(database, view, quote_identifier(role, account=True)), None)
             account.provision(account_env)
             with connect(runtime) as connection, connection.cursor() as narrow:
                 narrow.execute(
@@ -180,5 +186,5 @@ def test_live_schedule_account_can_read_the_view_and_delete_one_schedule() -> No
                         pytest.fail(f"forbidden privilege accepted: {sql}")
         finally:
             cursor.execute("DROP USER IF EXISTS %s@'%%'", (user,))
-            execute(cursor, "DROP ROLE IF EXISTS " + quote_identifier(role))
-            execute(cursor, "DROP DATABASE IF EXISTS " + quote_identifier(database))
+            cursor.execute(drop_role_statement(role), None)
+            cursor.execute(drop_database_statement(database, if_exists=True), None)

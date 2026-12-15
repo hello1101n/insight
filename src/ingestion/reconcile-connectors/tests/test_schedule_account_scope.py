@@ -9,7 +9,14 @@ from pathlib import Path
 import provision_schedule_account as account
 import pymysql
 import pytest
-from mysql_statement import execute, quote_identifier
+from mysql_statement import (
+    create_database_statement,
+    drop_database_statement,
+    drop_role_statement,
+    quote_identifier,
+    show_grants_statement,
+    use_database_statement,
+)
 from schedule_database import connect
 from schedule_failure import AccountConflict
 from test_schedule_account import create_schedule_schema
@@ -272,6 +279,22 @@ def test_secret_upgrade_failure_preserves_the_old_credentials_and_does_no_databa
         assert not any("patched" in event for event in events)
 
 
+def _foreign_select(database: str) -> str:
+    return (
+        "SELECT connector FROM " + quote_identifier(database) + "." + quote_identifier("connector_schedule_requests_v3")
+    )
+
+
+def _foreign_grant(database: str) -> str:
+    return (
+        "GRANT SELECT ON "
+        + quote_identifier(database)
+        + "."
+        + quote_identifier("connector_schedule_requests_v3")
+        + " TO %s@'%%'"
+    )
+
+
 @pytest.mark.skipif(
     os.environ.get("SCHEDULE_GRANTS_LIVE") != "1",
     reason="set SCHEDULE_GRANTS_LIVE=1 for disposable MariaDB scope tests",
@@ -295,8 +318,8 @@ def test_live_two_installations_keep_credentials_and_refuse_foreign_grants() -> 
     with connect(admin_env) as connection, connection.cursor() as cursor:
         try:
             for database in databases:
-                execute(cursor, "CREATE DATABASE " + quote_identifier(database))
-                execute(cursor, "USE " + quote_identifier(database))
+                cursor.execute(create_database_statement(database), None)
+                cursor.execute(use_database_statement(database), None)
                 create_schedule_schema(cursor)
             for env in environments:
                 account.provision(env)
@@ -315,32 +338,18 @@ def test_live_two_installations_keep_credentials_and_refuse_foreign_grants() -> 
                     narrow.execute("SELECT connector FROM connector_schedule_requests_v3", None)
                     assert list(narrow) == []
                     with pytest.raises(pymysql.MySQLError):
-                        execute(
-                            narrow,
-                            "SELECT connector FROM "
-                            + quote_identifier(other_database)
-                            + "."
-                            + quote_identifier("connector_schedule_requests_v3"),
-                        )
-            execute(
-                cursor,
-                "GRANT SELECT ON "
-                + quote_identifier(databases[1])
-                + "."
-                + quote_identifier("connector_schedule_requests_v3")
-                + " TO :account@'%'",
-                account=users[0],
-            )
-            execute(cursor, "SHOW GRANTS FOR " + account.account_principal(users[0]))
+                        narrow.execute(_foreign_select(other_database), None)
+            cursor.execute(_foreign_grant(databases[1]), (users[0],))
+            cursor.execute(show_grants_statement(users[0], for_role=False), None)
             before = list(cursor)
             with pytest.raises(AccountConflict):
                 account.provision(environments[0])
-            execute(cursor, "SHOW GRANTS FOR " + account.account_principal(users[0]))
+            cursor.execute(show_grants_statement(users[0], for_role=False), None)
             assert list(cursor) == before
         finally:
             for user in users:
                 cursor.execute("DROP USER IF EXISTS %s@'%%'", (user,))
             for role in roles:
-                execute(cursor, "DROP ROLE IF EXISTS " + quote_identifier(role))
+                cursor.execute(drop_role_statement(role), None)
             for database in databases:
-                execute(cursor, "DROP DATABASE IF EXISTS " + quote_identifier(database))
+                cursor.execute(drop_database_statement(database, if_exists=True), None)

@@ -16,7 +16,7 @@ import delete_connector_schedule as deleter
 import pymysql
 import pytest
 import sweep_connector_schedules as sweeper
-from mysql_statement import execute, quote_identifier
+from mysql_statement import create_database_statement, drop_database_statement, use_database_statement
 from reconcile_inputs import Definition, Source, listing, plan_row
 from schedule_database import connect
 from test_connector_schedule_client import ENV, TENANT
@@ -219,9 +219,9 @@ def live_schedules() -> Iterator[dict[str, str]]:
     env = {**os.environ, "CONNECTOR_SCHEDULES_DB_NAME": name, "INSIGHT_TENANT_ID": str(TENANT)}
     env.pop("CONNECTOR_SCHEDULES_DB_NAME_FILE", None)
     with connect({**env, "CONNECTOR_SCHEDULES_DB_NAME": "mysql"}) as connection, connection.cursor() as cursor:
-        execute(cursor, "CREATE DATABASE " + quote_identifier(name))
+        cursor.execute(create_database_statement(name), None)
         try:
-            execute(cursor, "USE " + quote_identifier(name))
+            cursor.execute(use_database_statement(name), None)
             create_schedule_schema(cursor)
             rows = [(TENANT, "example", "gone"), (TENANT, "example", "main"), (TENANT, "other", "gone")]
             for tenant, connector, source in [*rows, (NEIGHBOUR, "example", "gone")]:
@@ -231,7 +231,7 @@ def live_schedules() -> Iterator[dict[str, str]]:
                 )
             yield env
         finally:
-            execute(cursor, "DROP DATABASE " + quote_identifier(name))
+            cursor.execute(drop_database_statement(name), None)
 
 
 @pytest.mark.parametrize("mode", ["full", "connector", "source-id", "no-gc", "dry-run", "locked", "unreachable"])
