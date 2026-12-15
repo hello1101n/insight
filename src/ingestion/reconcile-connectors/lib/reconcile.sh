@@ -372,6 +372,82 @@ reconcile_is_mirror_move() {
 }
 
 # ---------------------------------------------------------------------------
+# reconcile_definition_moves <current_repo> <desired_repo>
+# True when the definition must move to <desired_repo> by a migration: it is
+# manifest-backed, or <desired_repo> is <current_repo> under a mirror.
+# ---------------------------------------------------------------------------
+reconcile_definition_moves() {
+  [[ "$1" != "$2" ]] && { [[ "$1" == "${_RECONCILE_MANIFEST_REPO}" ]] || reconcile_is_mirror_move "$1" "$2"; }
+}
+
+# ---------------------------------------------------------------------------
+# _reconcile_definition_of <workspace_id> <connector>
+# TSV `definition_id  docker_repository` of the custom definition of
+# <connector>, or nothing when it has none. Non-zero when Airbyte does not
+# answer.
+# ---------------------------------------------------------------------------
+_reconcile_definition_of() {
+  local definition_id def_json repository
+  definition_id="$(reconcile_find_custom_definition_id "$1" "$2")" || return 1
+  [[ -n "${definition_id}" ]] || return 0
+  def_json="$(ab_get_definition "${definition_id}")" || return 1
+  repository="$(printf '%s' "${def_json}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("dockerRepository",""))')" \
+    || return 1
+  printf '%s\t%s\n' "${definition_id}" "${repository}"
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_migrate_definitions <plan_tsv> <held_tenants>
+# A full tick, before the tenant passes: migrates the definition of each CDK
+# connector that must move (reconcile_definition_moves) to its image, once.
+#
+# INVARIANT: only this function migrates a definition. All tenants share one
+# definition, and its migration deletes the source of every tenant. Each tenant
+# pass after it creates its own source again. A connector with a held Secret
+# waits: no tenant pass creates the source of that Secret in this tick.
+# ---------------------------------------------------------------------------
+reconcile_migrate_definitions() {
+  local plan_tsv="$1" held_tenants="$2"
+  local candidates workspace_id name cdk_image waits definition definition_id current_repo desired_repo
+  candidates="$(printf '%s\n' "${plan_tsv}" | awk -F'\t' -v held="${held_tenants}" '
+      $4 == "cdk" && $5 != "" && $9 != "" {
+        image[$1] = $5
+        if ($10 == "" || index(held, " " $11 " ")) waits[$1] = 1
+      }
+      END { for (name in image) print name "\t" image[name] "\t" (waits[name] ? 1 : 0) }' | sort)"
+  [[ -n "${candidates}" ]] || return 0
+  if ! workspace_id="$(ab_workspace_id)"; then
+    log_line ERROR "The Airbyte workspace read failed. No definition migrates in this tick."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
+
+  while IFS=$'\t' read -r name cdk_image waits; do
+    [[ -n "${name}" ]] || continue
+    if ! definition="$(_reconcile_definition_of "${workspace_id}" "${name}")"; then
+      reconcile__log ERROR "${name}" "The definition read failed. The definition does not migrate in this tick."
+      _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      continue
+    fi
+    IFS=$'\t' read -r definition_id current_repo <<<"${definition}"
+    [[ -n "${definition_id}" ]] || continue
+    desired_repo="$(python3 "${_RECONCILE_PY_DIR}/split_docker_image_ref.py" "${cdk_image}" | cut -f1)"
+    reconcile_definition_moves "${current_repo}" "${desired_repo}" || continue
+
+    if (( waits )); then
+      reconcile__log WARN "${name}" "The definition needs a migration to ${desired_repo}. A Secret of ${name} is held in this tick, so the migration waits."
+      continue
+    fi
+    if ! reconcile_migrate_definition_kind "${name}" "${definition_id}" "${cdk_image}"; then
+      reconcile__log ERROR "${name}" "definition migration failed"
+      _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+      continue
+    fi
+    [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]] || _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
+  done <<<"${candidates}"
+}
+
+# ---------------------------------------------------------------------------
 # reconcile_migrate_definition_kind <connector_name> <old_definition_id> <cdk_image>
 #
 # Move a connector from a manifest-backed definition to a CDK-image-backed one,
@@ -399,8 +475,7 @@ reconcile_migrate_definition_kind() {
   local connector_name="$1" old_definition_id="$2" cdk_image="$3"
   local workspace_id sources_json bound_sources
 
-  # Defensive dry-run guard: reconcile_definitions already short-circuits before
-  # calling us, but enforce here too per dod-reconcile-dry-run-non-destructive.
+  # Dry run per dod-reconcile-dry-run-non-destructive.
   if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
     reconcile__log CHANGE "${connector_name}" \
       "would migrate definition ${old_definition_id} to ${cdk_image}"
@@ -522,7 +597,8 @@ for s in json.load(sys.stdin):
 # empty for type=cdk, WARN+skip until the image is published.
 #
 # Output: TSV `<action>\t<bump_kind>\t<definition_id>` on stdout where
-#   action     ∈ {republish, noop}
+#   action     ∈ {republish, noop, migrate}; `migrate` is a definition that
+#              only reconcile_migrate_definitions can move
 #   bump_kind  ∈ {none, patch, minor, major, migration}
 # ---------------------------------------------------------------------------
 reconcile_definitions() {
@@ -705,15 +781,14 @@ reconcile_definitions() {
     IFS=$'\t' read -r desc_repo desc_tag \
       < <(python3 "${_RECONCILE_PY_DIR}/split_docker_image_ref.py" "${cdk_image}")
 
-    if [[ "${current_repo}" != "${desc_repo}" && "${current_repo}" != "${_RECONCILE_MANIFEST_REPO}" ]] \
-       && ! reconcile_is_mirror_move "${current_repo}" "${desc_repo}"; then
+    if [[ "${current_repo}" != "${desc_repo}" ]] && ! reconcile_definition_moves "${current_repo}" "${desc_repo}"; then
       # Two CDK image repositories differing is a registry move or a descriptor
       # typo, not a change of connector kind, and tearing a live source down for
       # either would be out of all proportion. Unchanged from before: WARN and
       # leave it to an operator. The one move recognised is the install turning
-      # on a mirror for the image's registry, migrated below: the old reference
-      # is one the cluster may not pull, so leaving it means a source that
-      # never runs.
+      # on a mirror for the image's registry, migrated by
+      # reconcile_migrate_definitions: the old reference is one the cluster may
+      # not pull, so leaving it means a source that never runs.
       reconcile__log WARN "${connector_name}" \
         "cdk image repository changed (${current_repo} → ${desc_repo}); manual recreate-with-state needed — skipping for now"
       printf 'noop\tnone\t%s\n' "${definition_id}"
@@ -721,42 +796,7 @@ reconcile_definitions() {
     fi
 
     if [[ "${current_repo}" != "${desc_repo}" ]]; then
-      # Manifest-backed → CDK, or CDK → the same image under a mirror. A
-      # connector rewritten from a declarative manifest keeps its name, so the
-      # definition found above is the manifest runner's and its repository can
-      # never be updated into ours; a mirrored image hits the same wall, since
-      # only the tag of a definition can be updated. Migrating is the only way
-      # forward; leaving it in place would keep the old connection syncing the
-      # superseded extraction (or, for a mirror, failing to pull) while the
-      # repo claims otherwise.
-      # bump_kind=patch, same as the cdk first-publish this effectively is: a
-      # one-shot sync still fires (data changed), but never `dbt --full-refresh`
-      # — that would drop and rebuild the connector's incremental SCD2 models
-      # and erase the very history the state backup exists to protect.
-      if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
-        reconcile__log CHANGE "${connector_name}" \
-          "would migrate definition from ${current_repo} to ${desc_repo} (old source, connection and definition replaced; state preserved)"
-        printf 'republish\tpatch\t%s\n' "${definition_id}"
-        return 0
-      fi
-      # Called directly, never through a command substitution: it logs, and
-      # log_line writes JSON to stdout, so capturing it would swallow the log
-      # lines into the value. The new id is read back from Airbyte afterwards,
-      # which also confirms the definition really does hold the name now.
-      if ! reconcile_migrate_definition_kind \
-            "${connector_name}" "${definition_id}" "${cdk_image}"; then
-        reconcile__log ERROR "${connector_name}" "definition migration failed"
-        return 1
-      fi
-      local migrated_def_id
-      migrated_def_id="$(reconcile_find_custom_definition_id "${workspace_id}" "${connector_name}")"
-      if [[ -z "${migrated_def_id}" ]]; then
-        reconcile__log ERROR "${connector_name}" \
-          "migration reported success but no definition holds the name — the next pass republishes it as a first publish"
-        return 1
-      fi
-      _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
-      printf 'republish\tpatch\t%s\n' "${migrated_def_id}"
+      printf 'migrate\tnone\t%s\n' "${definition_id}"
       return 0
     fi
     current_value="${current_tag}"
@@ -1627,6 +1667,11 @@ _reconcile_one_connector() {
     _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
     return 0
   fi
+  if [[ "${def_action}" == "migrate" ]]; then
+    reconcile__log WARN "${name}" "The definition needs a migration to ${cdk_image}. The next full tick migrates it. This run skips ${name}."
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    return 0
+  fi
   [[ "${def_action}" == "republish" ]] && data_changed=1
 
   # Layer 2 — source
@@ -2163,6 +2208,10 @@ reconcile_run() {
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     fi
   fi
+  if [[ -z "${opt_tenant}${opt_connector}${opt_source_id}" ]]; then
+    reconcile_migrate_definitions "${plan_tsv}" "${held_tenants}"
+  fi
+
   local tenant
   for tenant in "${tenants[@]}"; do
     [[ -z "${opt_tenant}" || "${tenant}" == "${opt_tenant}" ]] || continue

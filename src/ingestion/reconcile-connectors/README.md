@@ -96,6 +96,13 @@ its sync CronWorkflow. It also deletes the instance with the same source id of
 each connector that uses the Secret of this connector (`secret.from_connector`). The API starts this run after it deletes the Secret. The
 run removes the instance also when its tenant has no Secret left.
 
+All tenants share one Airbyte source definition for each connector. A definition
+that must move to another image repository moves only in a full run: once,
+before the tenant passes. The migration deletes the source of every tenant, and
+each tenant pass then creates its own source again. A run with `--tenant`,
+`--connector` or `--source-id` does not migrate a definition. It logs a WARN and
+skips that connector.
+
 A full run does not reconcile a tenant that no Secret names, and does not delete
 its objects. When the last Secret of a tenant is deleted, only the run for that
 instance removes them.

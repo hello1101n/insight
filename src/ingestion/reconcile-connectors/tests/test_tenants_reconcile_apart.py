@@ -554,3 +554,84 @@ def test_two_secrets_that_claim_one_instance_hold_their_tenant_alone(
     else:
         assert result.returncode == 2
         assert error in result.stderr
+
+
+#: jira moves from a manifest definition to a CDK image. Airbyte has one
+#: definition for all tenants, and the migration deletes every source bound to it.
+MIGRATION = r"""
+eval "$(sed -n '/^reconcile_definitions() {/,/^}/p' "$RECONCILE_LIB")"
+disc_load_descriptors() { printf 'jira\t%s\t1\tcdk\texample.registry/source-jira:2.0.0\t\tbronze_jira\n' "$CONNECTOR_DIR"; }
+ab_list_definitions() { cat "$DEFINITIONS"; }
+ab_get_definition() {
+  if [[ "$1" == def-jira ]]; then
+    printf '{"dockerRepository": "airbyte/source-declarative-manifest", "dockerImageTag": "7.0.0"}'
+  else
+    printf '{"dockerRepository": "example.registry/source-jira", "dockerImageTag": "2.0.0"}'
+  fi
+}
+ab_get_state() { printf '{}'; }
+reconcile_state_is_set() { return 1; }
+ab_builder_find_by_definition() { :; }
+ab_delete_source_definition() { printf '[]' > "$DEFINITIONS"; printf 'DELETE_DEFINITION %s\n' "$1" >> "$CALLS"; }
+ab_create_custom_cdk_definition() {
+  printf '[{"name": "jira", "sourceDefinitionId": "def-jira-cdk", "custom": true}]' > "$DEFINITIONS"
+  printf 'def-jira-cdk'
+}
+"""
+
+
+def definitions_of_sources(install: Install) -> dict[str, str]:
+    store = json.loads(install.airbyte.read_text(encoding="utf-8"))
+    return {source["name"]: source["sourceDefinitionId"] for source in store["sources"]}
+
+
+@pytest.fixture
+def manifest_install(install: Install) -> Install:
+    assert install.reconcile().returncode == 0
+    definitions = install.tmp / "definitions.json"
+    definitions.write_text(json.dumps([{"name": "jira", "sourceDefinitionId": "def-jira", "custom": True}]))
+    install.env |= {"DEFINITIONS": str(definitions), "RECONCILE_LIB": str(ROOT / "lib" / "reconcile.sh")}
+    return install
+
+
+@pytest.mark.parametrize(
+    "arguments", [("jira", "main", TENANT), ("", "", NEIGHBOUR)], ids=["one-instance", "one-tenant"]
+)
+def test_a_narrowed_run_never_migrates_a_definition_that_all_tenants_share(
+    manifest_install: Install, arguments: tuple[str, ...]
+) -> None:
+    before = definitions_of_sources(manifest_install)
+
+    result = manifest_install.reconcile(*arguments, stubs=MIGRATION)
+
+    assert result.returncode == 0, result.stderr
+    assert definitions_of_sources(manifest_install) == before
+    assert not [call for call in manifest_install.recorded() if call.startswith("DELETE_DEFINITION")]
+    assert "The next full tick migrates it. This run skips jira." in result.stderr
+
+
+def test_a_full_tick_migrates_a_shared_definition_once_and_each_tenant_rebuilds_its_source(
+    manifest_install: Install,
+) -> None:
+    result = manifest_install.reconcile(stubs=MIGRATION)
+
+    assert result.returncode == 0, result.stderr
+    assert [call for call in manifest_install.recorded() if call.startswith("DELETE_DEFINITION")] == [
+        "DELETE_DEFINITION def-jira"
+    ]
+    assert definitions_of_sources(manifest_install) == {
+        f"jira-main-{TENANT}": "def-jira-cdk",
+        f"jira-main-{NEIGHBOUR}": "def-jira-cdk",
+    }
+
+
+def test_a_full_tick_does_not_migrate_while_a_secret_of_the_connector_is_held(manifest_install: Install) -> None:
+    manifest_install.with_secrets(
+        secret("jira-a", TENANT), secret("jira-b", NEIGHBOUR), secret("jira-bad", "not-a-uuid")
+    )
+    before = definitions_of_sources(manifest_install)
+
+    result = manifest_install.reconcile(stubs=MIGRATION)
+
+    assert definitions_of_sources(manifest_install) == before, result.stderr
+    assert not [call for call in manifest_install.recorded() if call.startswith("DELETE_DEFINITION")]
