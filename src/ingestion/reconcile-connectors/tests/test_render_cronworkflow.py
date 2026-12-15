@@ -159,7 +159,6 @@ class TestRenderer:
 
 
 def _retired(name: str) -> list[str]:
-    """The kubectl calls that change a CronWorkflow of an earlier name with no running Workflow."""
     return [
         (
             f"-n insight patch cronworkflow.argoproj.io/{name} --type merge -p "
@@ -247,7 +246,6 @@ argo_apply_cronworkflow \"$@\"
         return self._run_argo('source "$ARGO_SCRIPT"\nargo_cron_workflow_name "$@"', connector, tenant, source_id)
 
     def _kubectl_calls(self) -> list[str]:
-        """Every call except the reads: the tenant label and the running Workflows."""
         if not self.kubectl_log.exists():
             return []
         return [call for call in self.kubectl_log.read_text(encoding="utf-8").splitlines() if " get " not in call]

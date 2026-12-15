@@ -89,8 +89,7 @@ PY
 # The tenant is the `insight.cyberfabric.com/tenant` label. A Secret without
 # it takes the install tenant only in the app namespace (INSIGHT_NAMESPACE).
 # Elsewhere, and for a bad label, the row has an empty cfg_hash and tenant, and
-# stderr gets a WARN. The install tenant is RECONCILE_INSTALL_TENANT_ID in a
-# tenant pass, else INSIGHT_TENANT_ID.
+# stderr gets a WARN.
 # A connector whose descriptor sets `secret.from_connector` gets one row per
 # Secret of that connector (see disc_secret_borrowers).
 # ---------------------------------------------------------------------------
@@ -109,7 +108,6 @@ disc_load_secrets() {
   # the same SHA-256 policy as compute_cfg_hash.py — keep them in lockstep.
   local borrowers legacy_tenant=()
   borrowers="$(disc_secret_borrowers)" || return 1
-  # INVARIANT: the migration of the legacy Secrets (#4451) removes this fallback.
   local install_tenant="${RECONCILE_INSTALL_TENANT_ID:-${INSIGHT_TENANT_ID:-}}"
   if [[ "${namespace}" == "${INSIGHT_NAMESPACE}" && -n "${install_tenant}" ]]; then
     legacy_tenant=(--legacy-tenant "${install_tenant}")

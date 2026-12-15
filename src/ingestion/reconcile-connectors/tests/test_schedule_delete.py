@@ -139,7 +139,6 @@ def test_sweep_covers_siblings_removed_connectors_and_recreated_rows(
 def test_a_secret_without_a_tenant_keeps_the_schedules_of_its_connector(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The Secret can belong to any tenant, so no tenant can tell that its instance is gone."""
     database.fetchall.return_value = [("example", "main"), ("example", "gone"), ("other", "gone")]
     delete = MagicMock()
     monkeypatch.setattr(sweeper, "delete", delete)

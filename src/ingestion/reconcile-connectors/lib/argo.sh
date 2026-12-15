@@ -31,7 +31,7 @@ ARGO_TPL_DIR="$( cd "${ARGO_SCRIPT_DIR}/../templates" && pwd )"
 # 63-character DNS label. The controller rejects it only after a successful
 # apply, so the object exists, carries a SpecError condition and never
 # schedules. A tenant UUID has 36 characters, so the name holds a hash of the
-# instance and the labels hold the full tenant, connector and source id.
+# instance.
 ARGO_CRON_NAME_MAX_CHARS=52
 ARGO_INSTANCE_KEY_CHARS=10
 ARGO_LEGACY_TENANT_CHARS=8
@@ -107,8 +107,6 @@ _argo_legacy_name_instance_label() {
   printf '%s-%s-%s-sync' "$connector" "${source_id#"${connector}-"}" "$(_argo_legacy_tenant_prefix "$tenant")"
 }
 
-# INVARIANT: without a source id, only the shapes that name no instance. These
-# belong to the connector, and the other instances can still use them.
 _argo_superseded_names() {
   local connector="$1" tenant="$2" source_id="$3" current="$4"
   local candidate
@@ -127,7 +125,6 @@ _argo_superseded_names() {
   done
 }
 
-# The tenant label of the CronWorkflow <name>, or nothing when it does not exist.
 _argo_cronworkflow_tenant() {
   local name="$1" owner
   if ! owner="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" --ignore-not-found \
@@ -138,11 +135,8 @@ _argo_cronworkflow_tenant() {
   printf '%s' "${owner}"
 }
 
-# Prints `true` when an operator paused an earlier name of the instance: a
-# CronWorkflow of the same tenant, connector and source id, with another name,
-# suspended and not retired.
-# INVARIANT: the same rule as predecessors() and paused_by_operator() in the
-# schedule apply on the database path.
+# INVARIANT: the same rule as predecessors() and paused_by_operator() in
+# apply_connector_schedule.py.
 _argo_paused_predecessor() {
   local connector="$1" tenant="$2" source_id="$3" current_name="$4" listed
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
@@ -161,10 +155,8 @@ _argo_paused_predecessor() {
 
 # SAFETY: deletes only a CronWorkflow whose tenant label is <tenant>. An
 # earlier name holds 8 characters of the tenant, so another tenant can have it.
-# INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
-# running sync. `retire` is for a name of an earlier release: it suspends <name>,
-# marks it retired, and deletes it only when no Workflow of it runs. Each apply
-# retires it again, so it goes on the first apply after its last sync ends.
+# WORKAROUND: a delete cascades to the Workflows of <name> and stops a running
+# sync. `retire` deletes <name> only on the first apply after its last sync ends.
 _argo_delete_cronworkflow_named() {
   local tenant="$1" name="$2" mode="${3:-}"
   local owner del_out running
@@ -338,8 +330,6 @@ argo_delete_cronworkflow() {
   return "$rc"
 }
 
-# Logs a WARN for each connector CronWorkflow of a tenant that is not one of
-# the arguments. Reconcile never changes these objects.
 argo_warn_foreign_tenant_cronworkflows() {
   local tenants=" $* " listed name other
   if ! listed="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflows.argoproj.io \
@@ -369,8 +359,7 @@ argo_resume_cronworkflow() {
   printf '%s\n' "$out"
 }
 
-# Only this instance's own schedule, under its current name and the earlier
-# name that held its source id. Its siblings keep theirs, and the shapes
+# Only this instance's own schedule. Its siblings keep theirs, and the shapes
 # that name no instance are left where they are: they are shared, and removing
 # one instance is not a reason to touch what the others may still be using.
 argo_delete_instance_cronworkflow() {

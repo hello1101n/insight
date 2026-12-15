@@ -22,9 +22,7 @@ from reconcile_inputs import cron_workflow_name
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
 TENANT = VECTORS[0]["tenant"]
-#: Shares the first 8 characters with TENANT.
 NEIGHBOUR = next(vector["tenant"] for vector in VECTORS if vector["tenant"] != TENANT)
-#: Holds objects in Airbyte and the cluster, and no connector Secret.
 FORMER = "c0000000-0000-4000-8000-000000000003"
 TENANT_LABEL = "insight.cyberfabric.com/tenant"
 
@@ -73,7 +71,6 @@ elif command == "delete-source":
 json.dump(store, open(path, "w"))
 """
 
-#: The cluster: the connector Secrets, and the CronWorkflows as one file each.
 KUBECTL = r"""#!/usr/bin/env bash
 set -euo pipefail
 store="$CRONWORKFLOWS"
@@ -97,8 +94,6 @@ case "$*" in
 esac
 """
 
-#: Every step that is not about the tenant answers as for a connector that is
-#: already up to date.
 STUBS = r"""
 log_init() { :; }
 log_close() { :; }
@@ -280,7 +275,7 @@ def test_a_tenant_prunes_only_its_own_removed_instance(install: Install) -> None
 
 
 def test_one_tenant_that_aborts_does_not_stop_the_other(install: Install) -> None:
-    """NEIGHBOUR sorts first, so its pass aborts before TENANT starts."""
+    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must abort before the pass of TENANT starts"
     abort = f"""
     eval "$(declare -f _reconcile_one_connector | sed '1s/^_reconcile_one_connector /_next_one_connector /')"
     _reconcile_one_connector() {{ [[ "$INSIGHT_TENANT_ID" != "{NEIGHBOUR}" ]] || exit 1; _next_one_connector "$@"; }}
@@ -328,8 +323,6 @@ def test_an_unlabelled_secret_in_the_app_namespace_belongs_to_the_install_tenant
 
 
 def test_every_tenant_pass_reads_an_unlabelled_secret_as_the_install_tenant(install: Install) -> None:
-    """The orphan schedule sweep of a pass reads the Secrets again. A legacy
-    Secret read as the tenant of the pass would keep that tenant's rows."""
     install.with_secrets(secret("jira-a", None), secret("jira-b", NEIGHBOUR, "second"))
     record = r"""
     reconcile_sweep_orphan_schedules() {
@@ -355,7 +348,6 @@ def test_an_unlabelled_secret_outside_the_app_namespace_is_refused(install: Inst
     assert f"no valid {TENANT_LABEL} label" in result.stderr
 
 
-#: Records the GC, so a test can see that a run for one instance prunes nothing else.
 RECORD_GC = r"""
 reconcile_gc_orphans() { printf 'gc %s\n' "$INSIGHT_TENANT_ID" >> "$CALLS"; }
 """
@@ -363,7 +355,6 @@ reconcile_gc_orphans() { printf 'gc %s\n' "$INSIGHT_TENANT_ID" >> "$CALLS"; }
 
 @pytest.mark.parametrize("left", [True, False], ids=["the-tenant-keeps-a-secret", "the-last-secret-of-the-tenant"])
 def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone(install: Install, left: bool) -> None:
-    """The API deletes the Secret, then starts this run (spec 7.2)."""
     tenant = TENANT if left else FORMER
     for each, source_id in ((tenant, "gone"), (tenant, "other"), (NEIGHBOUR, "gone")):
         install.seed(each, source_id)
@@ -464,7 +455,6 @@ def test_a_failed_schedule_delete_keeps_the_whole_instance(install: Install) -> 
 def test_a_secret_without_a_valid_tenant_keeps_the_instances_of_its_connector(
     install: Install, secrets: tuple[dict[str, object], ...], seeded: str, arguments: tuple[str, ...]
 ) -> None:
-    """The Secret can belong to any tenant, so no tenant can tell that its instance is gone."""
     install.with_secrets(*secrets)
     install.seed(TENANT, seeded)
 
@@ -639,7 +629,7 @@ def test_a_full_tick_does_not_migrate_while_a_secret_of_the_connector_is_held(ma
 
 
 def test_a_cronworkflow_name_that_two_tenants_render_stays_with_the_tenant_that_has_it(install: Install) -> None:
-    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR applies first"
+    assert NEIGHBOUR < TENANT, "the pass of NEIGHBOUR must apply first"
     colliding = "argo_instance_key() { printf 0000000000; }"
 
     results = [install.reconcile(stubs=colliding) for _ in range(2)]

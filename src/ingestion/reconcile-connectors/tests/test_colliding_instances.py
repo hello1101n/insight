@@ -40,7 +40,6 @@ _reconcile_one_connector()          { printf 'RECONCILE %s %s\\n' "$1" "$8" >> "
 """
 
 
-#: Every instance gets one key, so any two instances of a connector collide.
 COLLIDING_KEY = "argo_instance_key() { printf 0000000000; }"
 
 
@@ -119,7 +118,6 @@ class TestDistinctInstancesAreLeftAlone:
         ]
 
     def test_a_source_id_that_repeats_the_connector_does_not_collide_with_main(self, tmp_path: Path) -> None:
-        """Under the earlier tenant-prefix rule these two had one name."""
         code, calls, stderr = run_tick(
             [plan_row("claude-team", "claude-team-main", "secret-a"), plan_row("claude-team", "main", "secret-b")],
             tmp_path,

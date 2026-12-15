@@ -21,8 +21,7 @@ MAIN = ROOT / "main.sh"
 
 #: What the libraries assert while being sourced. Pointed at nothing reachable
 #: on purpose: arguments are settled before the endpoint is probed, so a usage
-#: error must not depend on this address answering. The Python of the tests
-#: parses `--tenant`.
+#: error must not depend on this address answering.
 ENV = {
     "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
     "AIRBYTE_URL": "http://127.0.0.1:1",
@@ -94,8 +93,6 @@ class TestTheScopeFlags:
         assert "--tenant requires ID" in result.stderr
 
     def test_tenant_with_adopt_is_a_usage_error(self) -> None:
-        """Adoption serves INSIGHT_TENANT_ID only. Accepted and ignored, the
-        flag would read as a narrowing that was applied."""
         result = run("adopt", "--tenant", "a0000000-0000-4000-8000-000000000001")
 
         assert result.returncode == 64

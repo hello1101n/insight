@@ -21,7 +21,6 @@ def secret_instances(secrets_tsv: str, tenant: str) -> set[tuple[str, str]]:
 
 
 def connectors_without_tenant(secrets_tsv: str) -> set[str]:
-    """Connectors of a Secret without a tenant. It can be of any tenant, so no tenant removes their schedules."""
     fields = (line.split("\t") for line in secrets_tsv.splitlines())
     return {each[0] for each in fields if len(each) >= 5 and each[0] and not each[4]}
 

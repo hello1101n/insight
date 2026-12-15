@@ -19,8 +19,11 @@ from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 if TYPE_CHECKING:
     import pymysql
 
-#: The labels that select the sync CronWorkflows of one tenant and connector.
-INSTANCE_LABELS = ("app.kubernetes.io/component", "insight.cyberfabric.com/tenant", "insight.cyberfabric.com/connector")
+TENANT_CONNECTOR_LABELS = (
+    "app.kubernetes.io/component",
+    "insight.cyberfabric.com/tenant",
+    "insight.cyberfabric.com/connector",
+)
 
 
 def apply(manifest: str) -> None:
@@ -45,9 +48,8 @@ def parameter(job: dict[str, Any], name: str) -> str | None:
 
 
 def predecessors(document: dict[str, Any]) -> list[dict[str, Any]]:
-    """The CronWorkflows of the instance under earlier names: its labels and its source id."""
     metadata = document["metadata"]
-    selector = ",".join(f"{label}={metadata['labels'][label]}" for label in INSTANCE_LABELS)
+    selector = ",".join(f"{label}={metadata['labels'][label]}" for label in TENANT_CONNECTOR_LABELS)
     result = subprocess.run(
         ["kubectl", "-n", metadata["namespace"], "get", "cronworkflows.argoproj.io", "-l", selector, "-o", "json"],
         capture_output=True,

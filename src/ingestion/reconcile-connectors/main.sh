@@ -160,7 +160,6 @@ main() {
     usage >&2
     return 64
   fi
-  # `adopt` serves only INSIGHT_TENANT_ID.
   if [[ -n "${tenant}" && "${subcmd}" != "reconcile" ]]; then
     printf -- '--tenant applies to reconcile only; %s serves INSIGHT_TENANT_ID\n' "${subcmd}" >&2
     usage >&2

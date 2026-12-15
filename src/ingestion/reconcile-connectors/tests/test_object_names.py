@@ -35,7 +35,6 @@ with open(path) as stored:
 with open(path, "w") as stored:
     yaml.safe_dump(merge(job, patch), stored)
 """
-#: Shares the first 8 characters with TENANT, so the earlier names collide.
 NEIGHBOUR = next(vector["tenant"] for vector in VECTORS if vector["tenant"] != TENANT)
 
 
@@ -95,13 +94,10 @@ def test_main_and_a_source_id_that_repeats_the_connector_pass_the_guard() -> Non
 
 
 class TestRename:
-    """A fake cluster that keeps the CronWorkflows reconcile applies and deletes."""
-
     @pytest.fixture(autouse=True)
     def _cluster(self, tmp_path: Path) -> None:
         self.store = tmp_path / "cronworkflows"
         self.store.mkdir()
-        #: One file per Workflow: `<owner CronWorkflow> <completed>`.
         self.workflows = tmp_path / "workflows"
         self.workflows.mkdir()
         merge_patch = tmp_path / "merge_patch.py"
@@ -159,7 +155,6 @@ esac
             (self.store / name).write_text(yaml.safe_dump(manifest), encoding="utf-8")
 
     def _seed_workflow(self, name: str, cron_workflow: str, *, completed: bool) -> None:
-        """A Workflow that the CronWorkflow started, with an owner reference to it."""
         (self.workflows / name).write_text(f"{cron_workflow} {str(completed).lower()}\n")
 
     def _finish(self, name: str) -> None:
@@ -170,7 +165,6 @@ esac
         return {path.name: yaml.safe_load(path.read_text()) for path in self.store.iterdir()}
 
     def _schedules(self) -> list[str]:
-        """The CronWorkflows that start a sync."""
         return sorted(name for name, job in self._cronworkflows().items() if not job.get("spec", {}).get("suspend"))
 
     def _apply(self, source_id: str) -> subprocess.CompletedProcess[str]:
@@ -202,8 +196,6 @@ esac
         }
 
     def test_a_sync_that_runs_during_the_rename_finishes_and_only_one_schedule_starts_syncs(self) -> None:
-        """The default cascade deletes every Workflow of a deleted CronWorkflow,
-        and so stops a sync that runs. The earlier CronWorkflow stays, suspended."""
         self._seed("jira-main-0f6b3c2e-sync")
         self._seed_workflow("running", "jira-main-0f6b3c2e-sync", completed=False)
         self._seed_workflow("finished", "jira-main-0f6b3c2e-sync", completed=True)
@@ -246,6 +238,7 @@ esac
         )
 
     def test_an_earlier_name_of_another_tenant_is_left_alone(self) -> None:
+        assert NEIGHBOUR[:8] == TENANT[:8], "the two tenants must have the same earlier names"
         self._seed("jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync", tenant=NEIGHBOUR)
 
         result = self._apply("main")

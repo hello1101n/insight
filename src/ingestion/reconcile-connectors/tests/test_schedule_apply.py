@@ -367,7 +367,6 @@ def test_reconcile_removes_a_cleared_source_allocation_only_when_managed(
 
 
 def _earlier_cronworkflow(source_id: str, annotations: dict[str, str], *, suspended: bool = False) -> dict:
-    """The CronWorkflow of an earlier name, as the connectors service and an operator leave it."""
     job = yaml.safe_load(_render("0 2 * * *").stdout)
     job["metadata"].update(name=f"example-connector-{source_id}-example-sync", annotations=annotations)
     job["spec"]["suspend"] = suspended
@@ -378,7 +377,6 @@ def _earlier_cronworkflow(source_id: str, annotations: dict[str, str], *, suspen
 
 
 def _cluster_with(monkeypatch: pytest.MonkeyPatch, *earlier: dict) -> MagicMock:
-    """No CronWorkflow under the current name, and `earlier` under the names of an earlier release."""
     monkeypatch.setattr(applier.suspension, "cronworkflow", MagicMock(return_value=None))
 
     def kubectl(argv: list[str], **_: object) -> MagicMock:
@@ -397,9 +395,6 @@ def _cluster_with(monkeypatch: pytest.MonkeyPatch, *earlier: dict) -> MagicMock:
 def test_the_rename_keeps_the_airbyte_size_ownership_that_the_service_recorded(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, source_id: str, carried: bool
 ) -> None:
-    """The admin cleared the Airbyte sizes through the service. The service kept
-    the dbt size in the database and marked the live CronWorkflow, so that
-    reconcile clears the sizes on the Airbyte connection."""
     from instance_resources import AIRBYTE_MANAGED
 
     connection = "11111111-1111-1111-1111-111111111111"
@@ -425,7 +420,6 @@ def test_the_rename_keeps_the_airbyte_size_ownership_that_the_service_recorded(
 
 
 def test_the_rename_keeps_an_operator_pause(database: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An operator paused the CronWorkflow with kubectl. Only that object holds the pause."""
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
     statements: list[str] = []
     database.execute.side_effect = lambda sql, args: statements.append(sql)
@@ -466,7 +460,6 @@ def test_without_the_schedules_database_the_rename_keeps_an_operator_pause(
 def test_the_suspend_of_a_retired_cronworkflow_is_not_an_operator_pause(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reconcile suspends a CronWorkflow of an earlier name until its last sync ends."""
     database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
     statements: list[str] = []
     database.execute.side_effect = lambda sql, args: statements.append(sql)

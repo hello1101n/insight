@@ -62,7 +62,6 @@ def instances(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, 
 
 
 def tenants(result: subprocess.CompletedProcess[str]) -> list[tuple[str, str, str]]:
-    """`(tenant, connector, source_id)` per emitted row."""
     return [(fields[10], fields[0], fields[7]) for fields in (line.split("\t") for line in result.stdout.splitlines())]
 
 
@@ -236,7 +235,6 @@ class TestTheJoin:
         assert tenants(result) == sorted([(TENANT, "jira", "main"), (NEIGHBOUR, "jira", "")])
 
     def test_a_secret_without_a_tenant_is_a_row_without_a_tenant(self, tmp_path: Path) -> None:
-        """Reconcile reads the row as: no tenant prunes this connector."""
         result = run_plan(
             tmp_path,
             [descriptor("jira"), descriptor("zulip")],

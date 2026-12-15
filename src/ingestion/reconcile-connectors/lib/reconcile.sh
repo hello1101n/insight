@@ -371,21 +371,10 @@ reconcile_is_mirror_move() {
   [[ "$(python3 "${_RECONCILE_PY_DIR}/mirror_image_ref.py" "$1")" == "$2" ]]
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_definition_moves <current_repo> <desired_repo>
-# True when the definition must move to <desired_repo> by a migration: it is
-# manifest-backed, or <desired_repo> is <current_repo> under a mirror.
-# ---------------------------------------------------------------------------
 reconcile_definition_moves() {
   [[ "$1" != "$2" ]] && { [[ "$1" == "${_RECONCILE_MANIFEST_REPO}" ]] || reconcile_is_mirror_move "$1" "$2"; }
 }
 
-# ---------------------------------------------------------------------------
-# _reconcile_definition_of <workspace_id> <connector>
-# TSV `definition_id  docker_repository` of the custom definition of
-# <connector>, or nothing when it has none. Non-zero when Airbyte does not
-# answer.
-# ---------------------------------------------------------------------------
 _reconcile_definition_of() {
   local definition_id def_json repository
   definition_id="$(reconcile_find_custom_definition_id "$1" "$2")" || return 1
@@ -396,16 +385,10 @@ _reconcile_definition_of() {
   printf '%s\t%s\n' "${definition_id}" "${repository}"
 }
 
-# ---------------------------------------------------------------------------
-# reconcile_migrate_definitions <plan_tsv> <held_tenants>
-# A full tick, before the tenant passes: migrates the definition of each CDK
-# connector that must move (reconcile_definition_moves) to its image, once.
-#
 # INVARIANT: only this function migrates a definition. All tenants share one
 # definition, and its migration deletes the source of every tenant. Each tenant
 # pass after it creates its own source again. A connector with a held Secret
 # waits: no tenant pass creates the source of that Secret in this tick.
-# ---------------------------------------------------------------------------
 reconcile_migrate_definitions() {
   local plan_tsv="$1" held_tenants="$2"
   local candidates workspace_id name cdk_image waits definition definition_id current_repo desired_repo
@@ -2184,9 +2167,9 @@ reconcile_run() {
     log_line WARN "Secret ${held_secret} has no valid tenant label. No tenant removes an instance of ${held_connector} in this tick."
   done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && $11 == "" { print $1 "\t" $9 }')
 
-  # A source id names one instance, so without --tenant it names the instance
-  # of the install tenant.
-  [[ -n "${opt_tenant}" || -z "${opt_source_id}" ]] || opt_tenant="${INSIGHT_TENANT_ID:-}"
+  if [[ -z "${opt_tenant}" && -n "${opt_source_id}" ]]; then
+    opt_tenant="${INSIGHT_TENANT_ID:-}"
+  fi
   local -a tenants
   mapfile -t tenants < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$11 != "" { print $11 }' | sort -u)
 
@@ -2332,6 +2315,6 @@ _reconcile_tenant() {
   reconcile_prune_removed_instances "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
   reconcile_sweep_orphan_schedules "${opt_connector}" "${opt_source_id}"
 
-  # Layer 4b — GC (skipped when --no-gc set).
+  # Layer 4b — GC (skipped when --no-gc).
   reconcile_gc_orphans
 }
