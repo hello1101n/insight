@@ -163,6 +163,9 @@ sweep__build_work() {
     # A descriptor no Secret names is not installed here, and reconcile agrees:
     # it deletes such a connector's source rather than driving it.
     [[ -n "${secret_name}" ]] || continue
+    # INVARIANT: a row without a tenant is a Secret without a valid tenant label.
+    # The sweep refuses all of the work when one entry has no tenant.
+    [[ -n "${tenant}" ]] || continue
     conn_name="$(INSIGHT_TENANT_ID="${tenant}" reconcile_compute_connection_name "${name}" "${source_id}")"
     # Not piped into `head`: without `pipefail` that hides a nonzero exit from
     # the filter, and a failed lookup would read as "no connection yet" — which

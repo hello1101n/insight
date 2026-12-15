@@ -42,7 +42,9 @@ CONNECTIONS = json.dumps(
 )
 
 
-def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret", tenant: str = "default") -> str:
+def plan_row(
+    name: str, source_id: str = "main", secret: str = "insight-secret", tenant: str = "default", cfg_hash: str = "hash"
+) -> str:
     """One `disc_load_instances` row.
 
     Eleven columns: the descriptor's seven, the instance's three, the tenant.
@@ -50,12 +52,26 @@ def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret",
     literal tab here would be indistinguishable from the padding around it.
     """
     namespace = "bronze_" + name.replace("-", "_")
-    return "\\t".join([name, "dir", "1", "nocode", "", "", namespace, source_id, secret, "hash", tenant])
+    return "\\t".join([name, "dir", "1", "nocode", "", "", namespace, source_id, secret, cfg_hash, tenant])
 
 
 #: One instance each of two connectors, and a third the install does not
 #: configure — the plan carries it with its instance columns empty.
 DEFAULT_PLAN = "\\n".join([plan_row("alpha"), plan_row("bravo"), plan_row("charlie", source_id="", secret="")])
+
+
+def secret(connector: str, tenant: str) -> dict[str, object]:
+    return {
+        "metadata": {
+            "name": f"{connector}-{tenant}",
+            "labels": {"insight.cyberfabric.com/tenant": tenant},
+            "annotations": {
+                "insight.cyberfabric.com/connector": connector,
+                "insight.cyberfabric.com/source-id": "main",
+            },
+        },
+        "data": {"token": "ZXhhbXBsZQ=="},
+    }
 
 
 def instance_labels(source_id: str, connector: str = "example", tenant: str = "default") -> dict[str, str]:
@@ -314,6 +330,44 @@ class TestConfiguredMeansTheInstallHasIt:
         logged = json.loads(result.stdout)
         assert logged["level"] == "warn"
         assert "tick_id" not in logged
+
+    def test_a_secret_without_a_tenant_is_left_out_and_the_others_are_recorded(
+        self, ledger_rows: list[dict[str, object]]
+    ) -> None:
+        held = plan_row("bravo", secret="bravo-typo", tenant="", cfg_hash="")
+        result = build_work("\\n".join([held, plan_row("alpha")]))
+
+        assert result.returncode == 0, result.stderr
+        assert names(result) == ["alpha"]
+        assert run(io.StringIO(result.stdout)) == 0
+        assert [(row["event"], row["connector"]) for row in ledger_rows] == [
+            ("connector.configured", "alpha"),
+            ("sweep.completed", ""),
+        ]
+
+    def test_a_secret_with_a_bad_tenant_label_does_not_stop_the_record_of_the_others(
+        self, tmp_path: Path, ledger_rows: list[dict[str, object]]
+    ) -> None:
+        tenants = ["a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"]
+        secrets = [secret("alpha", tenant) for tenant in tenants] + [secret("bravo", "not-a-uuid")]
+        (tmp_path / "secrets.json").write_text(json.dumps({"items": secrets}), encoding="utf-8")
+        connections = [{"name": f"alpha-main-{tenant}-conn", "connectionId": f"conn-{tenant}"} for tenant in tenants]
+        script = f"""
+        set -uo pipefail
+        export INSIGHT_NAMESPACE=example-namespace INSIGHT_TENANT_ID={tenants[0]} CONNECTORS_DIR="{tmp_path}"
+        source "{ROOT}/lib/reconcile.sh"
+        source "{ROOT}/lib/sweep.sh"
+        kubectl() {{ case "$*" in *' get secret -l '*) cat "{tmp_path}/secrets.json" ;; *) printf '{{"items":[]}}' ;; esac; }}
+        disc_load_descriptors() {{ printf 'alpha\\tdir\\t1\\tnocode\\t\\t\\tbronze_alpha\\nbravo\\tdir\\t1\\tnocode\\t\\t\\tbronze_bravo\\n'; }}
+        disc_secret_borrowers() {{ :; }}
+        sweep__build_work tick-1 {shlex.quote(json.dumps(connections))}
+        """
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+        assert result.returncode == 0, result.stderr
+        assert run(io.StringIO(result.stdout)) == 0
+        configured = [(row["connector"], row["tenant_id"]) for row in ledger_rows if row["event"] != "sweep.completed"]
+        assert configured == [("alpha", tenant) for tenant in tenants]
 
     def test_no_descriptor_carries_a_secret_and_the_set_is_empty(self) -> None:
         """An empty set is not an error here. The caller refuses to seal it —
