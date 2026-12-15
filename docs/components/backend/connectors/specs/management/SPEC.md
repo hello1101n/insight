@@ -28,6 +28,7 @@ There is no credstore in version 1. Connector settings and credentials stay in K
 | `source_id` | The instance name inside the tenant. It cannot change after create: it is stored in every bronze row as `insight_source_id` |
 | Field | One config value of an instance. A **secret field** has `airbyte_secret: true` in the spec; all others are **plain fields** |
 | Connector Secret | The Kubernetes Secret that holds all fields of one instance |
+| Bundled connector | A connector with no Secret of its own. It uses the Secret of its **main connector** and comes with each instance of it, for example `github-directory` with `github` (section 4) |
 | Reconcile | The loop that runs every 15 minutes. It turns connector Secrets into Airbyte sources, connections and sync CronWorkflows |
 | Tenant admin | A person with the admin role in a tenant |
 
@@ -91,12 +92,12 @@ An `array` field is a list of strings or integers, for example the organizations
 
 `ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`.
 
-A connector that borrows the Secret of another connector (`secret.from_connector`) is a **companion** of that connector. It has no catalog entry of its own:
+A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
 
-- The entry of the owner lists it in `companions[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
-- Every required field of a companion must be a field of its owner. The generator fails when it is not.
-- One instance of the owner gives one instance of each companion, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
-- The portal shows a companion as part of its owner instance, not as a row of its own. A delete of the owner instance removes the companion too.
+- The entry of the main connector lists it in `bundled_connectors[]`. For example, the `github` entry lists `github-directory`, and the `zoom` entry lists `zoom-joined`.
+- Every required field of a bundled connector must be a field of its main connector. The generator fails when it is not.
+- One instance of the main connector gives one instance of each bundled connector, with the same `source_id`, as reconcile does today (`disc_secret_borrowers`). So an admin adds GitHub once, with one form and one token, and also gets the people of its organizations.
+- The portal shows a bundled instance as part of its main instance, not as a row of its own. A delete of the main instance removes the bundled instance too.
 
 For this rule, `github-directory` changes to `secret.from_connector: github` (section 9).
 
@@ -217,7 +218,7 @@ Rules:
 - A response shows a plain field with its value and a secret field only as `set: true` or `set: false`.
 - A secret value never appears in a response or in a log line. Logs carry field keys only.
 - `PATCH` is a merge patch. For a secret field: absent means keep, a string means replace, `null` means clear (optional fields only).
-- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across all connectors (else 409).
+- `source_id` is optional on create. The default is `<connector>-<slug of display_name>`. It must be a valid label value: DNS-1123 label, 63 characters or fewer, because labels carry it (section 5.5). It must be unique in the tenant across the instances that admins add (else 409). A bundled instance uses the `source_id` of its main instance (section 4).
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
 - A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
@@ -226,6 +227,7 @@ Rules:
 - This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
 - After a successful `POST`, `PATCH` or `DELETE`, the service starts a reconcile run for the instance (section 7.1). The answer does not wait for the run.
+- When the write succeeds but the submit of the run fails, the answer is still a success, with the state Pending. The service logs a warning, and the next scheduled tick provisions the instance. An error answer would make a client send the `POST` again and get 409.
 
 ## 7. Flows
 
@@ -261,24 +263,29 @@ sequenceDiagram
         R->>AB: start the first sync
         R-->>C: connector.configured event
         P->>C: GET /connectors
-        C-->>P: state Configured, first sync running
+        C-->>P: state Configured
     end
 ```
 
 What the admin sees:
 
 1. **Pick.** Manage → Connectors → Add connector opens the catalog, grouped by area. A connector with `ui_supported: false` is shown as "Ask your operator".
-2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (the `github-directory` companion, section 4).
-3. **Save.** The row of the new instance shows "Setting up" (state Pending).
-4. **Result.** After the run, the row shows one of:
-   - "Syncing", then "Configured", when the check passes. The first sync starts at once.
-   - "Check failed" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
+2. **Fill in.** The form shows the fields of the catalog entry in their `order`. A secret field is a password input. The admin does not see the fields that reconcile adds. For GitHub, the form has the name, the token, the organizations and the start date. A line under the form says that GitHub also brings in the people of these organizations (`github-directory`, a bundled connector, section 4).
+3. **Save.** The form closes, and the row of the instance shows "Checking" (state Pending). A notice says: "Saved. Not confirmed yet. The connection check runs now." Save works the same for a new instance and for a change.
+4. **Result.** While a row shows "Checking", the list reads the states again by itself. The admin can leave the page at any time: the run does not depend on it. After the run, the row shows one of:
+   - "Working", when the check passes.
+   - "Failing" with the reason, for example that GitHub refused the token. The admin opens Edit, fixes the field and saves again.
 
 The run for one instance:
 
-- **Start.** After a write, the service submits a reconcile Workflow for the instance (tenant, connector and `source_id`). Reconcile can already work on one instance (`main.sh`: `--connector` and `--source-id`). The service already submits Workflows for the sync actions. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
-- **One run for each instance at a time.** The run and the scheduled tick both take the instance lock (`GET_LOCK` keyed by tenant, connector and `source_id`). Each holds it for the whole provisioning of the instance. Before reconcile deletes an object of an instance, it reads the Secret again under that lock. So a tick that listed the Secrets before the create does not delete the new source.
-- **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. A config whose hash changed is checked again.
+- **Start.** After a write, the service submits a reconcile Workflow for the instance, the same way as for the sync actions. Reconcile can already work on one instance (`main.sh`: `--connector` and `--source-id`). The Workflow:
+  - has the name `reconcile-<key>-<request id>`, with `key` from section 5.5, and the tenant, connector and `source_id` in its labels;
+  - is deleted 1 day after it ends (`ttlStrategy`), as a sync action Workflow is;
+  - stops after 10 minutes (`activeDeadlineSeconds`). A run that stops this way leaves the instance Failing, with the reason "The check did not finish".
+
+  The service limits the submits that run at the same time with the semaphore of the sync actions. The scheduled tick every 15 minutes stays, and it repairs what a failed run left.
+- **One run for each instance at a time.** The run and the scheduled tick both take the instance lock (`GET_LOCK` keyed by tenant, connector and `source_id`). Each holds it for the whole provisioning of the instance. Before reconcile deletes an object of an instance, it reads the Secret again under that lock. So a tick that listed the Secrets before the create does not delete the new source. A run waits for the lock only within its time limit. A later write wins: its run gets the lock after the earlier run and reads the Secret again.
+- **Check.** Reconcile asks Airbyte to check the merged config before it creates the connection. Reconcile does the check, not the service, because reconcile merges the fields that it adds, such as the git proxy token. Each scheduled tick checks again every instance that has no connection yet, or whose Secret hash differs from the hash that reconcile last applied (the `cfg-hash` tag of the connection). So a failed check is tried again every 15 minutes, with no action of the admin. Until a check passes, the connection keeps the last config that passed.
 - **First sync.** Reconcile already starts a one-shot sync when it creates a source (ADR-0008). This does not change.
 - **Reason.** The reason is the message of the Airbyte check. The service removes every secret field value of the instance from the message before it stores or returns it.
 - **Reach.** The check opens the same connections as a sync of the instance. The egress NetworkPolicy of #4388 is the control for both. A hosted tenant does not add connectors before #4388 is done (section 6).
@@ -286,7 +293,7 @@ The run for one instance:
 ### 7.2 Change and delete
 
 - **Change:** the portal shows the plain fields and "set" for each secret field. The admin edits plain fields and can replace or clear a secret. The service patches the Secret and starts a run for the instance. The run checks the new config and updates the Airbyte source.
-- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A companion goes with its owner.
+- **Delete:** the portal asks for confirmation: "Syncs stop. The data already loaded stays." The service deletes the Secret and starts a run for the instance. The run finds no Secret for the instance. It deletes the source, the connection and the sync CronWorkflow, as reconcile does for a removed instance today. A bundled instance goes with its main instance.
 - **The data stays.** A delete keeps the bronze rows and everything built from them (section 7.3). A new instance with the same connector and `source_id` continues that data.
 - **Stop without delete:** the admin pauses the instance. Pause exists today.
 
@@ -294,14 +301,14 @@ The run for one instance:
 
 Version 1 keeps the data of a removed instance. A later action, "Delete its data", removes it, with a confirmation of its own. Tenant delete (#4390) needs the same purge, so the two come together (#4453). This is the design of the purge:
 
-`source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). So the purge always filters on the connector too.
+`source_id` alone does not identify an instance in a tenant. Legacy instances of different connectors share the `source_id` `main` (`extract_secret_loop.py:33`). A bundled instance has the `source_id` of its main instance (section 4). So the purge always filters on the connector too.
 
 - **Scope.** The purge touches only the relations of the connector: its bronze database (`connection.namespace` of the descriptor) and the dbt models in the `dbt_select` of the connector, with their staging models. It never scans the whole catalog.
 - **Filter in connector relations.** The bronze database and the staging models of the connector hold only that connector. There the purge deletes the rows with the `insight_tenant_id` and `insight_source_id` of the instance.
 - **Filter in shared relations.** A shared silver or gold relation holds rows of several connectors. There the purge deletes by tenant, `insight_source_id` and connector. The relation declares its connector column in `schema.yml` (`meta.connector_column`, for example `data_source`). The purge filters only a relation that declares it.
 - **Rebuild.** A relation in scope without `insight_source_id`, or a shared relation without a declared connector column, is not filtered. It aggregates rows of several sources, for example `gold/git_commit_file_line_totals`. After the deletes, the purge rebuilds these relations with a dbt `--full-refresh`. A full refresh has no tenant filter, so it rebuilds every tenant, as a major connector bump does (#4385).
 - **Identity.** The purge deletes the identity evidence of the instance, by tenant, connector and `source_id`.
-- **New instances.** The API makes `source_id` unique in the tenant across all connectors. A new instance never shares a `source_id` with another connector. The connector filter is still needed for legacy instances.
+- **Shared source ids.** The API makes `source_id` unique among the instances that admins add. A bundled instance still shares the `source_id` of its main instance. So the connector filter is needed for bundled instances and for legacy instances.
 - Gold shows the rows until the purge ends. After the purge and the rebuild, no metric uses them.
 - The purge runs after reconcile removes the connection, under the same dbt mutexes as the transforms. It writes a report: each relation, filtered or rebuilt, with the deleted row count.
 - The rows of other tenants, other connectors and other instances do not change. A two-tenant test with two connectors that both have `source_id` `main` proves it.
@@ -313,9 +320,9 @@ Version 1 keeps the data of a removed instance. A later action, "Delete its data
 stateDiagram-v2
     [*] --> Pending: POST
     Pending --> Configured: check passed, provisioned
-    Pending --> Failing: check or provisioning failed
+    Pending --> Failing: check or provisioning failed, or the run stopped
     Configured --> Failing: sync or provisioning failed
-    Failing --> Configured: next sync succeeded
+    Failing --> Configured: the failed step passed later
     Configured --> Pending: PATCH
     Failing --> Pending: PATCH
     Pending --> [*]: DELETE
@@ -323,7 +330,9 @@ stateDiagram-v2
     Failing --> [*]: DELETE
 ```
 
-The states come from the connector-health data that reconcile and the sync runs write. The service does not store a state of its own. The portal shows Pending as "Setting up", and Configured with a running sync as "Syncing".
+The states come from the connector-health data that reconcile and the sync runs write. The service does not store a state of its own. A failed check ends only when a later check passes. A sync result does not end it. A failed sync ends when a later sync succeeds.
+
+The portal shows Pending as "Checking", Configured as "Working" and Failing as "Failing", with the reason. It uses these three labels everywhere.
 
 ## 8. First tenant admin on a clean install
 
@@ -396,7 +405,7 @@ Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airb
 
 ## 11. Not in version 1
 
-- Test connection before save. After save, reconcile checks the connection (section 7.1).
+- A test of the connection before save. Save starts the same check at once, and the row shows its result (section 7.1).
 - Delete the data of a removed instance (#4453). It comes with tenant delete (#4390), which uses the same purge (section 7.3).
 - Settings fields (HubSpot property selection).
 - One connector for GitHub and GitHub directory (#4471). Version 1 keeps two connectors and shows them as one (section 4).
@@ -409,8 +418,8 @@ Credentials are stored as plain Kubernetes Secrets in etcd and as config in Airb
 |---|---|---|
 | 1 | #4386, #4438, #4385 | Tenant correctness in the connectors service and reconcile |
 | 2 | #4384, #4449 | Tenant list with the first admin; first admin signs in on a clean install |
-| 3 | #4447, #4448, #4450 | Catalog with companions; own namespace; instance API with the reconcile run and the connection check for one instance |
+| 3 | #4447, #4448, #4450 | Catalog with bundled connectors; own namespace; instance API with the reconcile run and the connection check for one instance |
 | 4 | #4452 | Portal screens |
-| 5 | #4451 | Migration of operator-made Secrets, with `github-directory` as a companion of `github` |
+| 5 | #4451 | Migration of operator-made Secrets, with `github-directory` as a bundled connector of `github` |
 | 6 | #4388 | Egress limits for connector pods |
 | After the epic | #4453, #4390, #4471 | Delete the data of a removed instance, with tenant delete; one connector for GitHub and GitHub directory |
