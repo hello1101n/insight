@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::auth::McpAdministrator;
+use super::auth::{McpAdministrator, McpDataWrite};
 use crate::api::AppState;
 use crate::api::definitions::{dashboards_json, listed_json, owner_json};
 use crate::api::folders::{folder_json, folders_json, holding_json};
@@ -703,6 +703,11 @@ impl CustomSurfaces {
         let Some(McpAdministrator(caller)) = parts.extensions.get::<McpAdministrator>() else {
             return refuse("only an administrator declares a dataset");
         };
+        if parts.extensions.get::<McpDataWrite>().is_none() {
+            return refuse(
+                "a personal API token declares a dataset only with the v3:data-write scope",
+            );
+        }
 
         let name = match parse_name(&request.name) {
             Ok(name) => name,
@@ -819,7 +824,7 @@ fn table_description(schema: &TableSchema) -> Value {
 impl CustomSurfaces {
     #[tool(
         name = "make_metric_personal",
-        description = "Makes a stored metric personal, so the Metrics page can show one value per person. The metric must group by one person field and aggregate one numeric value: a person field that carries a person handle (a dataset field declared with `person`, or a table field with `person`), read without `agg` and named in `group_by`; and one numeric field read with `agg` (or `divide`) as the value. The metric needs a time source (`time`, or a dataset default clock), because values are read over a window. `settings` holds `person_field` (the `as_name` of the person field), `value_field` (the `as_name` of the value field), `unit` (a label such as \"lines\", or null), `format` (number, percent, duration or currency), `direction` (higher_is_better, lower_is_better or neutral) and `description` (what the value means, in words people read). Settings that do not fit the metric are refused with the reason and nothing is saved. On success the settings are saved and the metric runs over P30D: answers `calculation` (sum, count, count_distinct, avg, min, max, percentile, ratio or percent) and `people_with_values`, the number of people with a value in that run. If that run fails, the settings stay and `run_error` says why. Nobody sees the metric until share_metric grants it."
+        description = "Makes a stored metric personal, so the Metrics page can show one value per person. The metric must group by one person field and aggregate one numeric value: a person field that carries a person handle (a dataset field declared with `person`, or a table field with `person`), read without `agg` and named in `group_by`; and one numeric field read with `agg` (or `divide`) as the value. The metric needs a time source (`time`, or a dataset default clock), because values are read over a window. `settings` holds `person_field` (the `as_name` of the person field), `value_field` (the `as_name` of the value field), `unit` (a label such as \"lines\", or null), `format` (number, percent, duration or currency), `direction` (higher_is_better, lower_is_better or neutral) and `description` (what the value means, in words people read). The optional `record_columns` lists the columns of the records dialog in order, such as [{\"key\": \"title\", \"column\": \"summary\", \"type\": \"string\", \"label\": \"Title\"}]. Each entry has a `key` (letters, digits or underscore, used once, not `time`, not `ref` and not starting with `__`), one `column` of the metric's table or one `field` of its dataset, a `type` (string, int or float) and a `label` (1 to 64 characters on one line). With the list, the dialog shows the reference of each record as \"Ref\" when its table has one, then these columns, then the record date as \"Date\". An empty list [] shows only the reference and the date. Without the list, it shows the time and the fields of the metric. Each call replaces all the settings. Settings that do not fit the metric are refused with the reason and nothing is saved. On success the settings are saved and the metric runs over P30D: answers `calculation` (sum, count, count_distinct, avg, min, max, percentile, ratio or percent) and `people_with_values`, the number of people with a value in that run. If that run fails, the settings stay and `run_error` says why. Nobody sees the metric until share_metric grants it."
     )]
     async fn make_metric_personal(
         &self,
