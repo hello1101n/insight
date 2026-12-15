@@ -10,9 +10,8 @@ import { distinctName } from "@/lib/identities/person-display";
 export type MoveDecision = Extract<Decision, { kind: "assign" | "not_a_person" | "separate" }>;
 
 function subjectOf(label: string, accounts: readonly DecidedAccount[], t: TFunction): string {
-  const [only] = accounts;
-  return accounts.length === 1 && only
-    ? t("identities.confirm.single_account", { label, source: only.source })
+  return accounts.length === 1
+    ? t("identities.confirm.single_account", { label, source: accounts[0].source })
     : t("identities.confirm.several_accounts", { label, count: accounts.length });
 }
 

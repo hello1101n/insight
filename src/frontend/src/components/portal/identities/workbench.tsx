@@ -132,9 +132,7 @@ export function Workbench({ scope }: { scope?: string }) {
             }
           />
         ) : null}
-        <div
-          className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto"
-        >
+        <div className="flex w-full items-center gap-2 @3xl:ms-auto @3xl:w-auto">
           <InputGroup className="min-w-0 flex-1 @3xl:w-64 @3xl:flex-none">
             <InputGroupAddon>
               <Search />

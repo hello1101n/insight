@@ -106,7 +106,7 @@ function Loading() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <Skeleton className="h-5 w-80 max-w-full shrink-0" />
-      <MatchTableLoading label={t("identities.table.label")} ticks />
+      <MatchTableLoading label={t("identities.table.label")} />
     </div>
   );
 }

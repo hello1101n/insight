@@ -7,7 +7,7 @@ import { CELL, NARROW_ROW } from "./layout";
 
 const LOADING_ROWS = 6;
 
-export function MatchTableLoading({ label, ticks = false }: { label: string; ticks?: boolean }) {
+export function MatchTableLoading({ label }: { label: string }) {
   const { t } = useTranslation();
   return (
     <div role="status" className="flex min-h-0 flex-col">
@@ -19,18 +19,13 @@ export function MatchTableLoading({ label, ticks = false }: { label: string; tic
         containerClassName="@container min-h-0 overflow-hidden rounded-lg border"
         className="grid min-w-full"
       >
-        <MatchHeader check={ticks ? <Checkbox disabled aria-label={t("identities.table.select_all")} /> : null} />
+        <MatchHeader check={<Checkbox disabled aria-label={t("identities.table.select_all")} />} />
         <TableBody className="grid">
           {Array.from({ length: LOADING_ROWS }, (_, index) => (
-            <TableRow
-              key={index}
-              className={`grid w-full ${ticks ? NARROW_ROW.ticked : NARROW_ROW.plain}`}
-            >
-              {ticks ? (
-                <TableCell className={CELL.check}>
-                  <Skeleton className="size-4" />
-                </TableCell>
-              ) : null}
+            <TableRow key={index} className={`grid w-full ${NARROW_ROW.ticked}`}>
+              <TableCell className={CELL.check}>
+                <Skeleton className="size-4" />
+              </TableCell>
               <TableCell className={CELL.account}>
                 <span className="flex flex-col gap-1 py-1">
                   <Skeleton className="h-3 w-40" />

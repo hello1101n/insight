@@ -7,9 +7,9 @@ import { ComingSoon } from "@/components/widgets/coming-soon";
 import { Badge } from "@gears-frontx/ui-kit";
 import { formatUtcAge, formatUtcInstant } from "@/lib/format";
 import type { AccountRef } from "@/lib/identities/account-key";
+import { samePerson } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
-import { accountTrail, type TrailEvent } from "@/lib/identities/trail";
-import { normalizePersonId } from "@/lib/metrics/entity";
+import { accountTrail } from "@/lib/identities/trail";
 import { useAccountBinding } from "@/queries/identity-resolution";
 
 const VERB_KEYS: ReadonlyMap<string, string> = new Map([
@@ -45,22 +45,7 @@ export function AccountHistory({
     );
   }
 
-  return (
-    <HistoryEvents
-      events={accountTrail(binding.data.history, binding.data.operations)}
-      known={known}
-    />
-  );
-}
-
-function HistoryEvents({
-  events,
-  known,
-}: {
-  events: readonly TrailEvent[];
-  known: readonly PersonSummary[];
-}) {
-  const { t } = useTranslation();
+  const events = accountTrail(binding.data.history, binding.data.operations);
   if (events.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">{t("identities.history.none")}</p>
@@ -93,11 +78,7 @@ function HistoryRow({
   const { t } = useTranslation();
   const reason = entry.reason?.trim() || undefined;
   const verbKey = reason ? VERB_KEYS.get(reason) : undefined;
-  const target =
-    entry.person ??
-    known.find(
-      (person) => normalizePersonId(person.person_id) === normalizePersonId(entry.person_id),
-    );
+  const target = entry.person ?? known.find((person) => samePerson(person, entry));
   const targetName = target ? personName(target) : null;
   const authorName = entry.author ? personName(entry.author) : null;
 

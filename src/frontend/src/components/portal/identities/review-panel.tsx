@@ -151,10 +151,7 @@ export function ReviewPanel({
       />
 
       {merging ? (
-        <MergeDialog
-          people={people}
-          onClose={() => setMerging(false)}
-        />
+        <MergeDialog people={people} onClose={() => setMerging(false)} />
       ) : null}
 
       {confirm}

@@ -81,10 +81,7 @@ export function PersonPicker({
       ) : null}
       {/* WORKAROUND: an IntersectionObserver ignores targets outside its root, so the marker stays inside the scroller. */}
       {results.length > 0 || unreadPage ? (
-        <div
-          ref={scroller}
-          className="max-h-64 overflow-y-auto"
-        >
+        <div ref={scroller} className="max-h-64 overflow-y-auto">
           <ul
             aria-busy={answersPreviousTerm}
             className={cn(

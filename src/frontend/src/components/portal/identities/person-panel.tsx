@@ -127,8 +127,7 @@ export function PersonPanel({
 
   const stillOwned = (account: AccountRef) =>
     owned.data === undefined || accounts.some((each) => accountKey(each) === accountKey(account));
-  const fromOther =
-    step.kind === "move" && normalizePersonId(step.from.person_id) !== normalizePersonId(person.person_id);
+  const fromOther = step.kind === "move" && !samePerson(step.from, person);
   const binding = useAccountBinding(fromOther ? step.account : null);
   const liveHolder = binding.data?.person_id ? normalizePersonId(binding.data.person_id) : null;
   const holderChanged =

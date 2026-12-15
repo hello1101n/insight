@@ -125,7 +125,7 @@ type Settle<TArgs> = (
 
 function useCorrection<TArgs>(
   run: (args: TArgs) => Promise<CorrectionResponse>,
-  settle?: Settle<TArgs>,
+  settle: Settle<TArgs>,
 ): Verb<TArgs> {
   const client = useQueryClient();
   return useMutation({
@@ -138,22 +138,20 @@ function useCorrection<TArgs>(
             ? { ...previous, items: dropDecided(previous.items, result.items) }
             : previous,
       );
-      if (settle) {
-        const settlements = settle(args, result);
-        client.setQueriesData<InfiniteData<AccountSearchResponse>>(
-          { queryKey: [...RESOLUTION_KEY, "account-search"] },
-          (previous) =>
-            previous
-              ? {
-                  ...previous,
-                  pages: previous.pages.map((page) => ({
-                    ...page,
-                    items: settleAccounts(page.items, result.items, settlements),
-                  })),
-                }
-              : previous,
-        );
-      }
+      const settlements = settle(args, result);
+      client.setQueriesData<InfiniteData<AccountSearchResponse>>(
+        { queryKey: [...RESOLUTION_KEY, "account-search"] },
+        (previous) =>
+          previous
+            ? {
+                ...previous,
+                pages: previous.pages.map((page) => ({
+                  ...page,
+                  items: settleAccounts(page.items, result.items, settlements),
+                })),
+              }
+            : previous,
+      );
       void client.invalidateQueries({ queryKey: RESOLUTION_KEY });
       void client.invalidateQueries({ queryKey: PERSON_SEARCH_KEY });
       void client.invalidateQueries({ queryKey: PEOPLE_SEARCH_KEY });

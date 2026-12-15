@@ -10,9 +10,7 @@ import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className={TEXT_EYEBROW}>{children}</div>
-  );
+  return <div className={TEXT_EYEBROW}>{children}</div>;
 }
 
 export function DecisionReport({ report }: { report: SequenceReport | null }) {

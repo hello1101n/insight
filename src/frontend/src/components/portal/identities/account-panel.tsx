@@ -16,22 +16,16 @@ import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountLabel } from "@/lib/identities/account-display";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
+import { samePerson } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
-import { normalizePersonId } from "@/lib/metrics/entity";
 
-interface Suggestion {
-  person: PersonSummary;
-  hasEmail: boolean;
-}
-
-function suggestions(account: AccountMatch): Suggestion[] {
-  const holder = account.person ? normalizePersonId(account.person.person_id) : null;
+function suggestions(account: AccountMatch): PersonSummary[] {
   const byEmail = account.address_holder;
-  if (!byEmail || normalizePersonId(byEmail.person_id) === holder) return [];
-  return [{ person: byEmail, hasEmail: true }];
+  if (!byEmail || (account.person && samePerson(account.person, byEmail))) return [];
+  return [byEmail];
 }
 
 function accountState(account: AccountMatch): string {
@@ -56,7 +50,7 @@ export function AccountPanel({
   const holder = account.person ?? null;
   const decided = decidedAccount(account);
   const suggested = suggestions(account);
-  const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
+  const known = [...(holder ? [holder] : []), ...suggested];
   const separateOffered = useSeparateOffered(decided);
   const changed = decidedFrom !== null && decidedFrom !== accountState(account);
 
@@ -118,13 +112,13 @@ export function AccountPanel({
         <section className="flex flex-col gap-2">
           <SectionLabel>{t("identities.review.suggested")}</SectionLabel>
           <ItemGroup className="gap-2" aria-label={t("identities.review.suggested")}>
-            {suggested.map(({ person, hasEmail }) => (
+            {suggested.map((person) => (
               <PersonSuggestion
                 key={person.person_id}
                 person={person}
-                note={hasEmail ? t("identities.account.has_email") : undefined}
+                note={t("identities.account.has_email")}
                 action={t("identities.review.assign", { count: 1 })}
-                primary={suggested.length === 1}
+                primary
                 disabled={running}
                 onDecide={() => ask({ kind: "assign", person })}
               />
