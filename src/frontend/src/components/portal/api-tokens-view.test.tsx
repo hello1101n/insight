@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { format } from "date-fns";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
 
@@ -34,6 +35,7 @@ function entry(overrides: Partial<ApiTokenEntry> = {}): ApiTokenEntry {
     token_id: "t-1",
     label: "laptop",
     hint: "iapi_v1_0123ab******k3Fq",
+    scopes: ["sql:read", "v3:api"],
     created_at: "2026-11-12T10:00:00Z",
     expires_at: "2099-11-12T10:00:00Z",
     ...overrides,
@@ -57,6 +59,7 @@ const CREATED = {
   token: SECRET,
   label: "ci",
   hint: "iapi_v1_0123ac******once",
+  scopes: ["sql:read"],
   created_at: "2026-11-12T10:00:00Z",
   expires_at: "2026-12-12T10:00:00Z",
 };
@@ -106,15 +109,26 @@ async function fillAndSubmit(
     within(dialog).getByRole("combobox", { name: "Expires" }),
     "30 days"
   );
+  await user.click(scopeBox(dialog, "SQL API"));
   await user.click(
     within(dialog).getByRole("button", { name: "Create token" })
   );
+}
+
+function scopeBox(dialog: HTMLElement, title: string): HTMLElement {
+  return within(dialog).getByRole("checkbox", {
+    name: (name) => name.startsWith(title),
+  });
 }
 
 beforeEach(() => {
   list.mockReset();
   create.mockReset();
   revoke.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("ApiTokensView", () => {
@@ -131,6 +145,11 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
     expect(within(row).getByText("Active")).toBeInTheDocument();
     expect(within(row).getByText("12 Nov 2099")).toBeInTheDocument();
+    expect(
+      within(row)
+        .getAllByText(/^(sql:read|v3:api)$/)
+        .map((badge) => badge.textContent)
+    ).toEqual(["v3:api", "sql:read"]);
     expect(list).toHaveBeenCalledWith(undefined, expect.anything());
   });
 
@@ -182,7 +201,7 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
   });
 
-  it("creates a token only once a name and a lifetime are chosen, and shows it once", async () => {
+  it("creates a token only once a name, a lifetime and a scope are chosen, and shows it once", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
@@ -199,7 +218,11 @@ describe("ApiTokensView", () => {
     await user.clear(within(dialog).getByLabelText("Name"));
     await fillAndSubmit(user, dialog);
 
-    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 30 });
+    expect(create).toHaveBeenCalledWith({
+      label: "ci",
+      lifetime_days: 30,
+      scopes: ["sql:read"],
+    });
     expect(await within(dialog).findByDisplayValue(SECRET)).toBeInTheDocument();
     expect(
       within(dialog).getByText("You see this token only once")
@@ -220,28 +243,97 @@ describe("ApiTokensView", () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
 
-  it("sends the whole days up to a custom expiry date", async () => {
+  it("sends the whole days up to a day picked in the calendar", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
     create.mockResolvedValue(CREATED);
 
     const dialog = await openCreateDialog(user);
     await user.type(within(dialog).getByLabelText("Name"), "ci");
-    await chooseOption(
-      user,
-      within(dialog).getByRole("combobox", { name: "Expires" }),
-      "Custom date…"
-    );
-    const date = within(dialog).getByLabelText("Expiry date");
-    const target = new Date();
-    target.setDate(target.getDate() + 10);
-    const value = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(target.getDate()).padStart(2, "0")}`;
-    await user.type(date, value);
+    const calendar = await openExpiryCalendar(user, dialog);
+    await user.click(dayButton(calendar, inLocalDays(1)));
+    await user.click(scopeBox(dialog, "SQL API"));
     await user.click(
       within(dialog).getByRole("button", { name: "Create token" })
     );
 
-    expect(create).toHaveBeenCalledWith({ label: "ci", lifetime_days: 10 });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "ci", lifetime_days: 1 })
+    );
+  });
+
+  it("shows days before tomorrow in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+
+    const dialog = await openCreateDialog(user);
+    const calendar = await openExpiryCalendar(user, dialog);
+
+    expect(dayButton(calendar, inLocalDays(1))).toBeEnabled();
+    expect(dayButton(calendar, inLocalDays(0))).toBeDisabled();
+  });
+
+  it("shows days more than a year ahead in the expiry calendar as disabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MID_MONTH);
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    const last = inLocalDays(365);
+
+    await openExpiryCalendar(user, await openCreateDialog(user));
+    for (let month = 0; month < 12; month += 1) {
+      await user.click(screen.getByRole("button", { name: /next month/i }));
+    }
+
+    const grid = screen.getByRole("grid");
+    expect(dayButton(grid, last)).toBeEnabled();
+    expect(dayButton(grid, inLocalDays(366))).toBeDisabled();
+  });
+
+  it("needs a scope before it creates a token, and sends the scopes in catalogue order", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue({ ...CREATED, scopes: ["v3:api", "v3:mcp"] });
+
+    const dialog = await openCreateDialog(user);
+    await user.type(within(dialog).getByLabelText("Name"), "agent");
+    await chooseOption(
+      user,
+      within(dialog).getByRole("combobox", { name: "Expires" }),
+      "30 days"
+    );
+    const submit = within(dialog).getByRole("button", { name: "Create token" });
+    expect(submit).toBeDisabled();
+
+    await user.click(scopeBox(dialog, "v3 MCP server"));
+    await user.click(scopeBox(dialog, "v3 API"));
+    await user.click(submit);
+
+    expect(create).toHaveBeenCalledWith({
+      label: "agent",
+      lifetime_days: 30,
+      scopes: ["v3:api", "v3:mcp"],
+    });
+  });
+
+  it("shows an example for each surface the new token reaches", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue({ ...CREATED, scopes: ["v3:api", "v3:mcp"] });
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+
+    expect(within(dialog).getByText("Try the v3 API")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(new RegExp(`${window.location.origin}/mcp/v3`))
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Try the SQL API")
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the shown token on screen until the admin closes it", async () => {
@@ -304,6 +396,48 @@ describe("ApiTokensView", () => {
     expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
   });
 
+  it("copies the token from its field and keeps the dialog open", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    );
+
+    expect(await navigator.clipboard.readText()).toBe(SECRET);
+    expect(
+      await within(dialog).findByRole("button", { name: "Token copied" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("asks for a manual copy when the clipboard refuses the field copy", async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue(page([]));
+    create.mockResolvedValue(CREATED);
+
+    const dialog = await openCreateDialog(user);
+    await fillAndSubmit(user, dialog);
+    await within(dialog).findByDisplayValue(SECRET);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
+      new Error("blocked")
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    );
+
+    expect(
+      await within(dialog).findByText(/copy it by hand/)
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Copy token" })
+    ).toBeInTheDocument();
+  });
+
   it("keeps the dialog open with the reason when creation is refused", async () => {
     const user = userEvent.setup();
     list.mockResolvedValue(page([]));
@@ -345,3 +479,37 @@ describe("ApiTokensView", () => {
     expect(await screen.findByText("No tokens to show")).toBeInTheDocument();
   });
 });
+
+const MID_MONTH = new Date(2026, 11, 9, 10, 0, 0);
+
+function inLocalDays(days: number): Date {
+  const today = new Date();
+  return new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + days
+  );
+}
+
+async function openExpiryCalendar(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement
+): Promise<HTMLElement> {
+  await chooseOption(
+    user,
+    within(dialog).getByRole("combobox", { name: "Expires" }),
+    "Custom date…"
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: /^Expiry date/ })
+  );
+  return screen.findByRole("grid");
+}
+
+function dayName(date: Date): RegExp {
+  return new RegExp(format(date, "MMMM do, yyyy"));
+}
+
+function dayButton(calendar: HTMLElement, date: Date): HTMLElement {
+  return within(calendar).getByRole("button", { name: dayName(date) });
+}
