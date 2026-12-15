@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from reconcile_inputs import Definition, Source, listing, plan_row, sync_user
+from reconcile_inputs import Definition, Source, cron_workflow_name, listing, plan_row, sync_user
 from test_connector_schedule_client import GOOD
 from test_cronworkflow_error_logging import STUBS, run_caller
 from test_render_cronworkflow import _render
@@ -226,10 +226,19 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("operation", "expected"),
     [
-        ("argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api", ["apply", "example-tenant-sync"]),
+        (
+            "argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api",
+            ["apply", "example-tenant-sync", "example-main-tenant-sync"],
+        ),
         ("_argo_delete_cronworkflow_named example", ["example"]),
-        ("argo_delete_cronworkflow example tenant main", ["example-tenant-sync", "example-main-tenant-sync"]),
-        ("argo_delete_instance_cronworkflow example tenant main", ["example-main-tenant-sync"]),
+        (
+            "argo_delete_cronworkflow example tenant main",
+            ["example-tenant-sync", "example-main-tenant-sync", cron_workflow_name("example", "tenant", "main")],
+        ),
+        (
+            "argo_delete_instance_cronworkflow example tenant main",
+            ["example-main-tenant-sync", cron_workflow_name("example", "tenant", "main")],
+        ),
         ("argo_delete_superseded_cronworkflows example tenant", ["example-tenant-sync"]),
     ],
 )
@@ -307,11 +316,16 @@ def test_unavailable_schedule_reads_still_remove_deleted_instances(tmp_path: Pat
             "example-example-tenant-sync",
             "example-example-sync",
             "example-gone-example-sync",
+            cron_workflow_name("example", "example-tenant", "gone"),
             "example-example-tenant-sync",
             "example-example-sync",
         ], recorded
     else:
-        assert recorded == ["source source-gone", "example-gone-example-sync"], recorded
+        assert recorded == [
+            "source source-gone",
+            "example-gone-example-sync",
+            cron_workflow_name("example", "example-tenant", "gone"),
+        ], recorded
 
 
 def test_renderer_accepts_api_and_sweep_preserves_it() -> None:

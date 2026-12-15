@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from reconcile_inputs import cron_workflow_name
 
 RECONCILE_DIR = Path(__file__).resolve().parents[1]
 RENDERER = RECONCILE_DIR / "python" / "render_cronworkflow.py"
@@ -252,7 +253,7 @@ argo_apply_cronworkflow \"$@\"
         result = self._name(connector, "tenantid", f"{connector}-i")
 
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == f"{connector}-i-tenantid-sync"
+        assert result.stdout.strip() == cron_workflow_name(connector, "tenantid", f"{connector}-i")
         assert len(result.stdout.strip()) == 52
 
     def test_an_empty_schedule_never_reaches_kubectl(self) -> None:
@@ -279,48 +280,6 @@ argo_apply_cronworkflow \"$@\"
         assert "Argo accepts at most 52" in result.stderr
         assert self._kubectl_calls() == []
 
-    def test_the_name_drops_a_source_id_that_repeats_the_connector(self) -> None:
-        """The convention is `<connector>-<suffix>`, and the name already
-        carries the connector — repeating it spends the 52-character budget
-        twice and reads as a stutter."""
-        result = self._name("claude-team-invoices", "tenantid", "claude-team-invoices-main")
-
-        assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "claude-team-invoices-main-tenantid-sync"
-
-    def test_a_source_id_outside_the_convention_is_used_whole(self) -> None:
-        """It does not start with the connector's name, so there is nothing to
-        drop. Shortening it by some other rule would be inventing one."""
-        result = self._name("claude-team", "tenantid", "reports-only")
-
-        assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "claude-team-reports-only-tenantid-sync"
-
-    def test_a_partial_prefix_is_not_treated_as_the_convention(self) -> None:
-        """`claude-team` is a prefix of `claude-teamwork` as text but not as the
-        convention, which is the whole name followed by a separator."""
-        result = self._name("claude-team", "tenantid", "claude-teamwork")
-
-        assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "claude-team-claude-teamwork-tenantid-sync"
-
-    def test_two_instances_that_would_share_a_name_are_refused(self) -> None:
-        """Applied, the second would replace the first's schedule under one
-        object: the connector still looks scheduled while one of its instances
-        has silently stopped syncing. Checked across the whole set before
-        anything is applied."""
-        result = self._run_argo(
-            'source "$ARGO_SCRIPT"\nargo_assert_distinct_cron_names "$@"',
-            "claude-team",
-            "tenantid",
-            "claude-team-main",
-            "main",
-        )
-
-        assert result.returncode == 1
-        assert "both name their CronWorkflow" in result.stderr
-        assert self._kubectl_calls() == [], "nothing may be applied once they collide"
-
     def test_distinct_instances_pass_the_guard(self) -> None:
         result = self._run_argo(
             'source "$ARGO_SCRIPT"\nargo_assert_distinct_cron_names "$@"',
@@ -332,7 +291,7 @@ argo_apply_cronworkflow \"$@\"
 
         assert result.returncode == 0, result.stderr
 
-    def test_apply_removes_both_superseded_names(self) -> None:
+    def test_apply_removes_every_superseded_name(self) -> None:
         tenant = "tenant-identifier"
         result = self._apply("example-connector", tenant)
 
@@ -341,6 +300,10 @@ argo_apply_cronworkflow \"$@\"
             "apply -f -",
             f"-n insight delete cronworkflow.argoproj.io/example-connector-{tenant}-sync --ignore-not-found",
             "-n insight delete cronworkflow.argoproj.io/example-connector-tenant-i-sync --ignore-not-found",
+            (
+                "-n insight delete cronworkflow.argoproj.io/"
+                "example-connector-example-source-tenant-i-sync --ignore-not-found"
+            ),
         ]
 
     def test_apply_returns_2_when_legacy_cleanup_fails(self) -> None:
@@ -360,6 +323,7 @@ argo_apply_cronworkflow \"$@\"
         assert self._kubectl_calls() == [
             "apply -f -",
             "-n insight delete cronworkflow.argoproj.io/example-connector-short-sync --ignore-not-found",
+            "-n insight delete cronworkflow.argoproj.io/example-connector-example-source-short-sync --ignore-not-found",
         ]
 
     def test_delete_removes_the_superseded_names_and_the_one_in_use(self) -> None:
@@ -373,6 +337,10 @@ argo_apply_cronworkflow \"$@\"
             (
                 "-n insight delete cronworkflow.argoproj.io/"
                 "example-connector-example-source-tenant-i-sync --ignore-not-found"
+            ),
+            (
+                "-n insight delete cronworkflow.argoproj.io/"
+                f"{cron_workflow_name('example-connector', tenant, 'example-source')} --ignore-not-found"
             ),
         ]
 

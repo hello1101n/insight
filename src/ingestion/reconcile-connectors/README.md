@@ -63,8 +63,12 @@ as failed.
 One reconcile run serves one tenant: `INSIGHT_TENANT_ID`. The run stops when
 the value is empty. Reconcile never reads a tenant from a connector Secret.
 
-Sources, connections and CronWorkflows are named `{connector}-{source_id}-{tenant}`
-(`-conn`, and a bounded `-sync` form for the schedule). Each source holds its
+Sources and connections are named `{connector}-{source_id}-{tenant}` and
+`{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
+`{connector}-{key}-sync`. The `key` is the first 10 hex characters of the SHA-256
+of `{tenant}/{connector}/{source_id}`. The labels of the CronWorkflow hold the
+full tenant, connector and source id. `testdata/object-names.json` holds the
+test vectors of this rule. Each source holds its
 tenant in `insight_tenant_id`, which every connector spec requires. The removal
 passes (cascade, removed instances, orphan GC) skip a source of another tenant.
 A source with no `insight_tenant_id` stops the pass, and the pass deletes nothing.
@@ -97,7 +101,8 @@ Each `connector.configured` row carries `schedules`, `schedule_timezone`,
 `schedule_origin` and `schedule_suspended` from its live CronWorkflow's
 `spec.schedules`, `spec.timezone`, `insight.cyberfabric.com/schedule-origin`
 annotation and `spec.suspend`. The sweep lists connector
-CronWorkflows once per tick and matches each instance by the name reconcile uses.
+CronWorkflows once per tick and matches each instance by its tenant, connector
+and source-id labels.
 Missing or unreadable CronWorkflows leave the expressions, timezone and origin empty;
 absent timezone and origin fields are empty too. Suspension defaults to false when absent,
 unreadable or missing. These values are never recomputed from desired inputs.

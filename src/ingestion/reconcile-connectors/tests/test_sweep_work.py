@@ -57,6 +57,14 @@ def plan_row(name: str, source_id: str = "main", secret: str = "insight-secret")
 DEFAULT_PLAN = "\\n".join([plan_row("alpha"), plan_row("bravo"), plan_row("charlie", source_id="", secret="")])
 
 
+def instance_labels(source_id: str) -> dict[str, str]:
+    return {
+        "insight.cyberfabric.com/tenant": "default",
+        "insight.cyberfabric.com/connector": "example",
+        "insight.cyberfabric.com/source-id": source_id,
+    }
+
+
 def build_work(
     plan: str = DEFAULT_PLAN,
     *,
@@ -121,12 +129,13 @@ def test_applied_schedules_are_recorded_and_lookup_failures_still_seal_the_tick(
             {
                 "metadata": {
                     "name": "example-main-default-sync",
+                    "labels": instance_labels("example-main"),
                     "annotations": {"insight.cyberfabric.com/schedule-origin": "annotation"},
                 },
                 "spec": {"schedules": schedules, "timezone": "Europe/London", "suspend": True},
             },
             {
-                "metadata": {"name": "example-second-default-sync"},
+                "metadata": {"name": "example-second-default-sync", "labels": instance_labels("example-second")},
                 "spec": {"schedules": ["0 8 * * *"], "suspend": False},
             },
         ]
@@ -197,6 +206,7 @@ def test_a_malformed_cronworkflow_loses_only_its_own_schedule(
             {
                 "metadata": {
                     "name": f"example-{source}-default-sync",
+                    "labels": instance_labels(source),
                     "annotations": {"insight.cyberfabric.com/schedule-origin": "annotation"},
                 },
                 "spec": {

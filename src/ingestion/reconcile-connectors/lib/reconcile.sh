@@ -1800,7 +1800,7 @@ _reconcile_one_connector() {
         apply_error="$(argo_error_reason "${apply_error}")"
         argo_log_schedule_release_failure "${name}" "${apply_rc}" "${apply_error}"
         if [[ "${apply_rc}" -eq 2 ]]; then
-          log_line ERROR "${name}: applied Argo CronWorkflow but failed to remove legacy CronWorkflow $(argo_cron_workflow_name_full_tenant "${name}" "${tenant}")${apply_error:+: ${apply_error}}"
+          log_line ERROR "${name}: applied Argo CronWorkflow but failed to remove legacy CronWorkflow${apply_error:+: ${apply_error}}"
           rc=1
         elif [[ "${apply_rc}" -ne 0 ]]; then
           log_line ERROR "${name}: failed to create/update Argo CronWorkflow${apply_error:+: ${apply_error}}"

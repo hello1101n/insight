@@ -8,6 +8,7 @@ would still pass while proving nothing.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -97,3 +98,9 @@ def sync_user(directory: Path, *current: str, username: str = "etl") -> str:
       esac
     }}
     """
+
+
+def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
+    """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
+    key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:10]
+    return f"{connector}-{key}-sync"
