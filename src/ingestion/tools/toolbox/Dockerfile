@@ -51,6 +51,8 @@ COPY scripts/bootstrap-db/pins.env /tmp/pins.env
 RUN . /tmp/pins.env && \
     pip install --no-cache-dir "dbt-clickhouse==${DBT_CLICKHOUSE_VERSION}" "dbt-core==${DBT_CORE_VERSION}" "certifi==2026.10.19" "pydantic>=2,<3" && \
     printf 'PyMySQL==%s --hash=sha256:%s\n' "$PYMYSQL_VERSION" "$PYMYSQL_WHEEL_SHA256" > /tmp/schedule-requirements.txt && \
+    printf 'sqlalchemy==%s --hash=sha256:%s\n' "$SQLALCHEMY_VERSION" "$SQLALCHEMY_WHEEL_SHA256" >> /tmp/schedule-requirements.txt && \
+    printf 'typing-extensions==%s --hash=sha256:%s\n' "$TYPING_EXTENSIONS_VERSION" "$TYPING_EXTENSIONS_WHEEL_SHA256" >> /tmp/schedule-requirements.txt && \
     pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/schedule-requirements.txt && \
     rm /tmp/pins.env /tmp/schedule-requirements.txt
 
