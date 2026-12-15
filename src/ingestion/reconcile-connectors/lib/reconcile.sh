@@ -1985,23 +1985,27 @@ _reconcile_remove_one_instance() {
     return 0
   fi
 
-  local airbyte_source_id instance removed=0 rc=0
-  while IFS=$'\037' read -r airbyte_source_id instance; do
-    [[ -n "${airbyte_source_id}" && "${instance}" == "${source_id}" ]] || continue
-    if ! ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1; then
-      reconcile__log ERROR "${subject}" "Delete of source ${airbyte_source_id} failed. The instance stays."
-      rc=1
-      continue
-    fi
-    removed=$((removed + 1))
-  done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
-
+  # INVARIANT: the schedule goes first, so no sync starts on a source that is
+  # about to go. A source that stays is deleted by the next run for the instance.
   local cron_out
   if ! cron_out="$(argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${source_id}" 2>&1)"; then
-    reconcile__log ERROR "${subject}" "Delete of the sync CronWorkflow failed: ${cron_out//$'\n'/ }"
-    rc=1
+    reconcile__log ERROR "${subject}" "Delete of the sync CronWorkflow failed: ${cron_out//$'\n'/ }. The instance stays."
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
   fi
-  if (( rc != 0 )); then
+
+  local airbyte_source_id instance removed=0 kept=()
+  while IFS=$'\037' read -r airbyte_source_id instance; do
+    [[ -n "${airbyte_source_id}" && "${instance}" == "${source_id}" ]] || continue
+    if ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1; then
+      removed=$((removed + 1))
+    else
+      kept+=("${airbyte_source_id}")
+    fi
+  done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
+
+  if (( ${#kept[@]} > 0 )); then
+    reconcile__log ERROR "${subject}" "The sync CronWorkflow is deleted, and source ${kept[*]} stays because its delete failed. The next run for this instance deletes it."
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
   elif (( removed > 0 )) || [[ -n "${cron_out}" ]]; then
     reconcile__log CHANGE "${subject}" "removed the instance: ${removed} source(s) and its sync CronWorkflow. No Secret names it."

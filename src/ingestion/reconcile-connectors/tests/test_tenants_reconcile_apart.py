@@ -423,6 +423,34 @@ def test_a_run_for_one_instance_tells_source_ids_apart_as_text(install: Install,
     assert cron_workflow_name("jira", TENANT, gone) not in install.schedules()
 
 
+def test_a_failed_source_delete_keeps_the_source_for_the_next_run_and_says_so(install: Install) -> None:
+    install.seed(FORMER, "gone")
+
+    failed = install.reconcile("jira", "gone", FORMER, stubs="ab_delete_source() { return 1; }")
+
+    assert failed.returncode == 2
+    assert set(install.sources()) == {f"jira-gone-{FORMER}"}
+    assert install.schedules() == {}
+    assert "The sync CronWorkflow is deleted, and source seed-jira-" in failed.stderr
+
+    rerun = install.reconcile("jira", "gone", FORMER)
+
+    assert rerun.returncode == 0, rerun.stderr
+    assert install.sources() == {}
+
+
+def test_a_failed_schedule_delete_keeps_the_whole_instance(install: Install) -> None:
+    install.seed(FORMER, "gone")
+    refuse = "argo_delete_instance_cronworkflow() { printf 'the API refused\\n' >&2; return 1; }"
+
+    result = install.reconcile("jira", "gone", FORMER, stubs=refuse)
+
+    assert result.returncode == 2
+    assert set(install.sources()) == {f"jira-gone-{FORMER}"}
+    assert set(install.schedules()) == {cron_workflow_name("jira", FORMER, "gone")}
+    assert "Delete of the sync CronWorkflow failed: the API refused. The instance stays." in result.stderr
+
+
 @pytest.mark.parametrize(
     ("secrets", "seeded", "arguments"),
     [
