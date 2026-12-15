@@ -14,9 +14,10 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@gears-frontx/ui-kit";
+import { accountKey } from "@/lib/identities/account-key";
 import { personName } from "@/lib/identities/person-display";
 import { useCorrectionSequence } from "@/lib/identities/use-correction-sequence";
-import { useMergePersons, usePersonAccountsMany } from "@/queries/identity-resolution";
+import { type AccountsToMove, useMergePersons, usePersonAccountsMany } from "@/queries/identity-resolution";
 
 const PREVIEW_ROWS = 5;
 
@@ -140,7 +141,7 @@ function MergePreview({
   name,
 }: {
   nobody: boolean;
-  moving: ReturnType<typeof usePersonAccountsMany>;
+  moving: AccountsToMove;
   name: string;
 }) {
   const { t } = useTranslation();
@@ -166,10 +167,7 @@ function MergePreview({
       <p>{t("identities.merge.preview", { count: moving.accounts.length, name })}</p>
       <ul className="mt-1.5 flex flex-col gap-1">
         {moving.accounts.slice(0, PREVIEW_ROWS).map((account) => (
-          <li
-            key={`${account.source}:${account.source_id}:${account.account_id}`}
-            className="truncate text-xs text-muted-foreground"
-          >
+          <li key={accountKey(account)} className="truncate text-xs text-muted-foreground">
             {account.source} · {account.email ?? account.username ?? account.account_id}
           </li>
         ))}
