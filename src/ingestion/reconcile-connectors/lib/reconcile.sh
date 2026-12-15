@@ -197,6 +197,41 @@ _reconcile_definitions_file() {
 }
 
 # ---------------------------------------------------------------------------
+# _reconcile_connector_sources <connector> <tenant>
+# TSV `airbyte_source_id  instance_source_id` for each source of <connector> in
+# <tenant> (python/select_connector_sources.py). Non-zero, with an ERROR in the
+# log, when the Airbyte listings do not tell which sources are its.
+# ---------------------------------------------------------------------------
+_reconcile_connector_sources() {
+  local connector="$1" tenant="$2"
+  local workspace_id sources_json
+  workspace_id="$(ab_workspace_id)"
+  sources_json="$(ab_list_sources "${workspace_id}")"
+
+  # Whose a source is comes from the definition Airbyte created it against, and
+  # only failing that from its name — see the INVARIANT in
+  # python/airbyte_sources.py.
+  local known_file definitions_file
+  known_file="$(mktemp -t insight-connectors.XXXXXX)" || return 1
+  if ! definitions_file="$(_reconcile_definitions_file "${workspace_id}")"; then
+    rm -f "${known_file}"
+    log_line ERROR "${connector}: cannot read the Airbyte definition listing — removed nothing, because which sources are this connector's cannot be established"
+    return 1
+  fi
+  disc_load_descriptors 2>/dev/null \
+    | python3 "${_RECONCILE_PY_DIR}/extract_descriptor_names.py" > "${known_file}"
+
+  if ! printf '%s' "${sources_json}" \
+        | python3 "${_RECONCILE_PY_DIR}/select_connector_sources.py" \
+            "${connector}" "${tenant}" "${known_file}" "${definitions_file}"; then
+    rm -f "${known_file}" "${definitions_file}"
+    log_line ERROR "${connector}: source selection refused the Airbyte listing. The cascade deleted nothing."
+    return 1
+  fi
+  rm -f "${known_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+}
+
+# ---------------------------------------------------------------------------
 # reconcile_cascade_delete <connector_name>
 # Deletes all Airbyte connections + sources + definition (if orphaned) and
 # the per-connector Argo CronWorkflow. Called when the Secret is missing.
@@ -217,44 +252,14 @@ reconcile_cascade_delete() {
   fi
   local tenant
   tenant="$(reconcile_compute_tenant "${connector}")" || return 1
-  local workspace_id
-  workspace_id="$(ab_workspace_id)"
-
-  # Find all sources whose name starts with the connector slug and delete them.
-  # ab_delete_source also cascades connections in newer Airbyte; we make it
-  # explicit for safety.
-  local sources_json
-  sources_json="$(ab_list_sources "${workspace_id}")"
-  local connections_json
-  connections_json="$(ab_list_connections "${workspace_id}")"
-
-  # Whose a source is comes from the definition Airbyte created it against, and
-  # only failing that from its name — see the INVARIANT in
-  # python/airbyte_sources.py.
-  local known_file definitions_file
-  known_file="$(mktemp -t insight-connectors.XXXXXX)" || return 1
-  if ! definitions_file="$(_reconcile_definitions_file "${workspace_id}")"; then
-    rm -f "${known_file}"
-    log_line ERROR "${connector}: cannot read the Airbyte definition listing — removed nothing, because which sources are this connector's cannot be established"
-    return 1
-  fi
-  disc_load_descriptors 2>/dev/null \
-    | python3 "${_RECONCILE_PY_DIR}/extract_descriptor_names.py" > "${known_file}"
 
   # Delete every source this connector owns, and with each one the schedule of
   # the instance it belongs to. The instance's own id is read back out of the
   # source's name rather than from a Secret: there is no Secret — that is why
-  # this path is running at all.
+  # this path is running at all. Airbyte deletes the connections of a source.
   # RECONCILE_DRY_RUN guard at top of reconcile_cascade_delete short-circuits.
   local selected
-  if ! selected="$(printf '%s' "${sources_json}" \
-        | python3 "${_RECONCILE_PY_DIR}/select_connector_sources.py" \
-            "${connector}" "${tenant}" "${known_file}" "${definitions_file}")"; then
-    rm -f "${known_file}" "${definitions_file}"
-    log_line ERROR "${connector}: source selection refused the Airbyte listing. The cascade deleted nothing."
-    return 1
-  fi
-  rm -f "${known_file}" "${definitions_file}"   # explicit cleanup; sourced libs MUST NOT install RETURN traps
+  selected="$(_reconcile_connector_sources "${connector}" "${tenant}")" || return 1
 
   local removed_sources=0 cron_out=""
   local airbyte_source_id instance
@@ -1566,6 +1571,10 @@ _reconcile_one_connector() {
   # once, so this cannot be the connector the API happened not to answer about
   # — a failed read stopped the tick before the loop began.
   if [[ -z "${secret_name}" ]]; then
+    if [[ "${_RECONCILE_HELD:-}" == *"|${name}|"* ]]; then
+      _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+      return 0
+    fi
     if ! reconcile_cascade_delete "${name}"; then
       return 1
     fi
@@ -1904,6 +1913,7 @@ reconcile_prune_removed_instances() {
   # read under TAB coalesces, and the columns after it shift into its place.
   while IFS=$'\037' read -r airbyte_source_id connector instance; do
     [[ -n "${airbyte_source_id}" && -n "${instance}" ]] || continue
+    [[ "${_RECONCILE_HELD:-}" != *"|${connector}|"* ]] || continue
     if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
       reconcile__log CHANGE "${connector}" \
         "would remove instance ${instance}: no Secret names it and its siblings are still configured"
@@ -1915,6 +1925,67 @@ reconcile_prune_removed_instances() {
       "removed instance ${instance}: no Secret names it and its siblings are still configured"
     _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
   done < <(printf '%s\n' "${removed}" | tr '\t' '\037')
+}
+
+# ---------------------------------------------------------------------------
+# reconcile_remove_instance <plan_tsv> <connector> <source_id>
+# The run for one instance after the API deleted its Secret (spec 7.2). When no
+# Secret of the tenant names the instance, deletes its sources, with their
+# connections, and its sync CronWorkflow. Nothing else.
+# ---------------------------------------------------------------------------
+reconcile_remove_instance() {
+  local plan_tsv="$1" connector="$2" source_id="$3"
+  local subject="${connector}/${source_id}"
+
+  if printf '%s\n' "${plan_tsv}" | awk -F'\t' -v connector="${connector}" -v source_id="${source_id}" \
+      '$1 == connector && $8 == source_id && $9 != "" { found = 1 } END { exit !found }'; then
+    return 0
+  fi
+  if [[ "${RECONCILE_NO_GC:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    reconcile__log INFO "${subject}" "kept: no Secret names it, and --no-gc is set"
+    return 0
+  fi
+  if [[ "${_RECONCILE_HELD:-}" == *"|${connector}|"* ]]; then
+    reconcile__log WARN "${subject}" "kept: no Secret names it, but a Secret of ${connector} has no valid tenant label"
+    _RECONCILE_SKIPPED=$((_RECONCILE_SKIPPED + 1))
+    return 0
+  fi
+  if [[ "${RECONCILE_DRY_RUN:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in
+    reconcile__log CHANGE "${subject}" "would remove the instance: no Secret names it"
+    return 0
+  fi
+
+  local tenant selected
+  tenant="$(reconcile_compute_tenant "${connector}")" || return 1
+  if ! selected="$(_reconcile_connector_sources "${connector}" "${tenant}")"; then
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    return 0
+  fi
+
+  local airbyte_source_id instance removed=0 rc=0
+  while IFS=$'\037' read -r airbyte_source_id instance; do
+    [[ -n "${airbyte_source_id}" && "${instance}" == "${source_id}" ]] || continue
+    if ! ab_delete_source "${airbyte_source_id}" >/dev/null 2>&1; then
+      reconcile__log ERROR "${subject}" "Delete of source ${airbyte_source_id} failed. The instance stays."
+      rc=1
+      continue
+    fi
+    removed=$((removed + 1))
+  done < <(printf '%s\n' "${selected}" | tr '\t' '\037')
+
+  local cron_out
+  if ! cron_out="$(argo_delete_instance_cronworkflow "${connector}" "${tenant}" "${source_id}" 2>&1)"; then
+    reconcile__log ERROR "${subject}" "Delete of the sync CronWorkflow failed: ${cron_out//$'\n'/ }"
+    rc=1
+  fi
+  if (( rc != 0 )); then
+    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+  elif (( removed > 0 )) || [[ -n "${cron_out}" ]]; then
+    reconcile__log CHANGE "${subject}" "removed the instance: ${removed} source(s) and its sync CronWorkflow. No Secret names it."
+    _RECONCILE_CHANGED=$((_RECONCILE_CHANGED + 1))
+  else
+    reconcile__log INFO "${subject}" "no Secret, source or sync CronWorkflow names the instance"
+  fi
 }
 
 reconcile_sweep_orphan_schedules() {
@@ -2031,14 +2102,29 @@ reconcile_run() {
     return 2
   fi
 
+  # INVARIANT: a Secret without a valid tenant label can be of any tenant. No
+  # tenant removes an instance of its connector in this tick. Else the tenant
+  # of the Secret removes the instance that the Secret configures.
+  _RECONCILE_HELD=""
+  local held_connector held_secret
+  while IFS=$'\t' read -r held_connector held_secret; do
+    [[ -n "${held_connector}" ]] || continue
+    _RECONCILE_HELD+="|${held_connector}|"
+    log_line WARN "Secret ${held_secret} has no valid tenant label. No tenant removes an instance of ${held_connector} in this tick."
+  done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && $11 == "" { print $1 "\t" $9 }')
+
   # A source id names one instance, so without --tenant it names the instance
   # of the install tenant.
   [[ -n "${opt_tenant}" || -z "${opt_source_id}" ]] || opt_tenant="${INSIGHT_TENANT_ID:-}"
   local -a tenants
   mapfile -t tenants < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$11 != "" { print $11 }' | sort -u)
   if [[ -n "${opt_tenant}" && " ${tenants[*]} " != *" ${opt_tenant} "* ]]; then
-    log_line ERROR "tenant ${opt_tenant}: no connector Secret names this tenant; reconciled nothing"
-    _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    if [[ -n "${opt_source_id}" ]]; then
+      tenants+=("${opt_tenant}")
+    else
+      log_line ERROR "tenant ${opt_tenant}: no connector Secret names this tenant; reconciled nothing"
+      _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
+    fi
   fi
   local tenant
   for tenant in "${tenants[@]}"; do
@@ -2152,6 +2238,10 @@ _reconcile_tenant() {
   : "${connector_dir:=}"  # silence unused-variable warning when no descriptors
 
   # Layer 4a — instances whose Secret is gone while their siblings' remain.
+  if [[ -n "${opt_source_id}" ]]; then
+    reconcile_remove_instance "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
+    return 0
+  fi
   reconcile_prune_removed_instances "${plan_tsv}" "${opt_connector}" "${opt_source_id}"
   reconcile_sweep_orphan_schedules "${opt_connector}" "${opt_source_id}"
 

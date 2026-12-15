@@ -17,6 +17,8 @@ small enough to want in argv.
 Stdout: one TSV row per connector INSTANCE, the descriptor's seven columns
         followed by source_id, secret_name, cfg_hash and tenant. Each tenant
         gets its own plan: every descriptor, joined with that tenant's Secrets.
+        A Secret without a tenant gets a row with the cfg_hash and the tenant
+        empty, before the plans of the tenants.
 Exit:   0 success; 2 on bad arg count; 3 when two Secrets claim one instance.
 
 A descriptor with no Secret of a tenant emits one row for that tenant with the
@@ -73,12 +75,14 @@ def main() -> int:
     secrets = _rows(sys.argv[2], 5)
     tenants = {sys.argv[3]} - {""} if len(sys.argv) == 4 else set()
 
-    known = {row[0] for row in descriptors}
+    known = {row[0]: row for row in descriptors}
     by_instance: dict[tuple[str, str], dict[str, tuple[str, str]]] = defaultdict(dict)
+    without_tenant: list[list[str]] = []
     for connector, source_id, secret_name, cfg_hash, tenant in secrets:
         if not tenant:
-            sys.stderr.write(f"ERROR: secret {secret_name} reached the plan without a tenant\n")
-            return 3
+            if connector in known:
+                without_tenant.append([*known[connector], source_id, secret_name, "", ""])
+            continue
         tenants.add(tenant)
         if connector not in known:
             sys.stderr.write(
@@ -97,6 +101,8 @@ def main() -> int:
 
     # Sorted so one tick's work is in the same order as the next one's: the log
     # is read by comparing ticks, and an order that moves makes that impossible.
+    for row in sorted(without_tenant):
+        print("\t".join(row))
     for tenant in sorted(tenants):
         for descriptor in sorted(descriptors, key=lambda row: row[0]):
             instances = sorted(by_instance.get((tenant, descriptor[0]), {}).items())

@@ -63,11 +63,15 @@ as failed.
 ## Tenants
 
 Each connector Secret holds its tenant in the `insight.cyberfabric.com/tenant`
-label. The value is a lowercase UUID with hyphens. A Secret in the app namespace
-(`INSIGHT_NAMESPACE`) with no label belongs to the install tenant,
-`INSIGHT_TENANT_ID`. The migration of the legacy Secrets (#4451) removes this
-rule. Reconcile logs a WARN for every other Secret without a valid label and
-skips it. The run stops when `INSIGHT_TENANT_ID` is empty.
+label. The value is a UUID. Reconcile reads each tenant, from a label,
+`INSIGHT_TENANT_ID` or `--tenant`, in one form: lowercase, with hyphens. A Secret
+in the app namespace (`INSIGHT_NAMESPACE`) with no label belongs to the install
+tenant, `INSIGHT_TENANT_ID`. The migration of the legacy Secrets (#4451) removes
+this rule. The run stops when `INSIGHT_TENANT_ID` is empty or is not a UUID.
+
+Reconcile logs a WARN for every other Secret without a valid label and does not
+apply it. That Secret can be of any tenant. So in that run, no tenant removes an
+instance of its connector.
 
 A run reconciles each tenant in turn: the tenants of the Secrets and the install
 tenant. A tenant pass sees only the instances of its own Secrets and the
@@ -80,9 +84,14 @@ that fails or stops does not stop the passes of the other tenants.
 and source id, so `--source-id` without `--tenant` names the instance of the
 install tenant.
 
-A tenant that no Secret names is not reconciled. Reconcile does not delete its
-objects, and when the last Secret of a tenant is deleted, the objects of that
-tenant stay.
+A run with `--connector` and `--source-id` changes only that instance. When no
+Secret names the instance, the run deletes its sources, their connections and
+its sync CronWorkflow. The API starts this run after it deletes the Secret. The
+run removes the instance also when its tenant has no Secret left.
+
+A full run does not reconcile a tenant that no Secret names, and does not delete
+its objects. When the last Secret of a tenant is deleted, only the run for that
+instance removes them.
 
 Sources and connections are named `{connector}-{source_id}-{tenant}` and
 `{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named

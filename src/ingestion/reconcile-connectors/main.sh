@@ -55,7 +55,7 @@ Subcommands:
 
 Options:
   --dry-run              Print diff report without applying changes
-  --tenant <id>          Limit reconcile to one tenant (reconcile only). Two
+  --tenant <uuid>        Limit reconcile to one tenant (reconcile only). Two
                          tenants can have the same connector and source id.
   --connector <name>     Limit reconcile to one connector — every instance of it
   --source-id <id>       Narrow further to one instance. Only accepted beside
@@ -85,18 +85,20 @@ EOF
 # (also covers inst-ad-resolve-tenant for the adopt flow)
 # ---------------------------------------------------------------------------
 resolve_tenant_id() {
-  if [[ -n "${INSIGHT_TENANT_ID:-}" ]]; then
-    printf '%s' "${INSIGHT_TENANT_ID}"
-    return 0
+  local val="${INSIGHT_TENANT_ID:-}" tenant
+  if [[ -z "${val}" ]]; then
+    val="$(kubectl -n data get cm insight-config \
+            -o jsonpath='{.data.tenant_id}' 2>/dev/null || true)"
   fi
-  local val
-  val="$(kubectl -n data get cm insight-config \
-          -o jsonpath='{.data.tenant_id}' 2>/dev/null || true)"
   if [[ -z "${val}" ]]; then
     printf 'resolve_tenant_id: no INSIGHT_TENANT_ID env and no ConfigMap insight-config in ns data\n' >&2
     return 1
   fi
-  printf '%s' "${val}"
+  if ! tenant="$(python3 "${SCRIPT_DIR}/python/tenant_id.py" "${val}")"; then
+    printf 'resolve_tenant_id: the tenant id %s is not a UUID. Reconcile stops.\n' "${val}" >&2
+    return 1
+  fi
+  printf '%s' "${tenant}"
 }
 # @cpt-end:cpt-insightspec-flow-reconcile-run-reconcile-v2:p1:inst-rr-resolve-tenant
 
@@ -127,7 +129,9 @@ main() {
         source_id="$2"; shift 2 ;;
       --tenant)
         [[ $# -ge 2 && -n "$2" ]] || { printf -- '--tenant requires ID\n' >&2; usage >&2; return 64; }
-        tenant="$2"; shift 2 ;;
+        tenant="$(python3 "${SCRIPT_DIR}/python/tenant_id.py" "$2")" \
+          || { printf -- '--tenant requires a UUID\n' >&2; usage >&2; return 64; }
+        shift 2 ;;
       --no-gc)           no_gc=1; shift ;;
       --no-sync-trigger) no_sync_trigger=1; shift ;;
       -h|--help)         usage; return 0 ;;

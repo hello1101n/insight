@@ -179,7 +179,8 @@ def test_one_failed_read_leaves_schedules_unchanged_and_finishes_other_work(
     if caller == "reconcile":
         instance_count = 1 if scope == "instance" else 2
         assert recorded.count("connection") == instance_count, recorded
-        assert recorded[-3:] == ["prune", "gc", "sweep"], recorded
+        removals = ["sweep"] if scope == "instance" else ["prune", "gc", "sweep"]
+        assert [call for call in recorded if call in {"prune", "gc", "sweep"}] == removals, recorded
         assert recorded.count("sync") == (0 if dry_run else instance_count), recorded
     else:
         connector_count = 2 if scope == "all" else 1

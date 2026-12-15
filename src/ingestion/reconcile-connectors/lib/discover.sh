@@ -88,8 +88,9 @@ PY
 # skipped with a WARN to stderr (Decision #8: bad/unlabelled → WARN+skip).
 # The tenant is the `insight.cyberfabric.com/tenant` label. A Secret without
 # it takes the install tenant only in the app namespace (INSIGHT_NAMESPACE).
-# Elsewhere it is skipped with a WARN. The install tenant is
-# RECONCILE_INSTALL_TENANT_ID in a tenant pass, else INSIGHT_TENANT_ID.
+# Elsewhere, and for a bad label, the row has an empty cfg_hash and tenant, and
+# stderr gets a WARN. The install tenant is RECONCILE_INSTALL_TENANT_ID in a
+# tenant pass, else INSIGHT_TENANT_ID.
 # A connector whose descriptor sets `secret.from_connector` gets one row per
 # Secret of that connector (see disc_secret_borrowers).
 # ---------------------------------------------------------------------------

@@ -101,25 +101,31 @@ class TestTheTenantOfASecret:
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip().split("\t")[4] == NEIGHBOUR
 
+    @pytest.mark.parametrize("label", [TENANT.upper(), TENANT.replace("-", "")], ids=["uppercase", "no-hyphens"])
+    def test_a_label_names_its_uuid_in_the_canonical_form(self, label: str) -> None:
+        result = run_extract([a_secret("insight-jira", JIRA, tenant=label)])
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().split("\t")[4] == TENANT, f"should read {label!r} as {TENANT}"
+
     @pytest.mark.parametrize(
         ("tenant", "legacy"),
         [
             (None, ()),
             ("", ("--legacy-tenant", NEIGHBOUR)),
-            (TENANT.upper(), ("--legacy-tenant", NEIGHBOUR)),
             ("default", ("--legacy-tenant", NEIGHBOUR)),
             ("00000000-0000-0000-0000-000000000000", ("--legacy-tenant", NEIGHBOUR)),
         ],
-        ids=["unlabelled-outside-the-app-namespace", "empty", "uppercase", "not-a-uuid", "nil"],
+        ids=["unlabelled-outside-the-app-namespace", "empty", "not-a-uuid", "nil"],
     )
-    def test_a_secret_without_a_valid_tenant_is_skipped_with_a_warning(
+    def test_a_secret_without_a_valid_tenant_is_a_row_without_a_tenant_and_a_warning(
         self, tenant: str | None, legacy: tuple[str, ...]
     ) -> None:
         result = run_extract([a_secret("insight-jira", JIRA, tenant=tenant)], *legacy)
 
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "", f"should refuse: {tenant!r}"
-        assert "has no valid insight.cyberfabric.com/tenant label" in result.stderr
+        assert result.stdout == "jira\tmain\tinsight-jira\t\t\n", f"should refuse: {tenant!r}"
+        assert "WARN: secret insight-jira has no valid insight.cyberfabric.com/tenant label" in result.stderr
 
 
 class TestASecretIsReadIntoAnInstance:
@@ -224,11 +230,17 @@ class TestTheJoin:
         assert result.returncode == 0, result.stderr
         assert tenants(result) == sorted([(TENANT, "jira", "main"), (NEIGHBOUR, "jira", "")])
 
-    def test_a_secret_row_without_a_tenant_is_refused(self, tmp_path: Path) -> None:
-        result = run_plan(tmp_path, [descriptor("jira")], [secret_row("jira", "main", "secret-a", tenant="")])
+    def test_a_secret_without_a_tenant_is_a_row_without_a_tenant(self, tmp_path: Path) -> None:
+        """Reconcile reads the row as: no tenant prunes this connector."""
+        result = run_plan(
+            tmp_path,
+            [descriptor("jira"), descriptor("zulip")],
+            [secret_row("jira", "main", "secret-a"), secret_row("jira", "main", "secret-b", "", tenant="")],
+        )
 
-        assert result.returncode == 3
-        assert "without a tenant" in result.stderr
+        assert result.returncode == 0, result.stderr
+        assert tenants(result) == [("", "jira", "main"), (TENANT, "jira", "main"), (TENANT, "zulip", "")]
+        assert instances(result)[0] == ("jira", "main", "secret-b")
 
     def test_the_order_is_the_same_from_one_tick_to_the_next(self, tmp_path: Path) -> None:
         """The log is read by comparing ticks, which an order that moves makes

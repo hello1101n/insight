@@ -6,11 +6,12 @@ Stdin:  `kubectl get secret -l ... -o json` payload (an Items list).
 Stdout: TSV `connector\tsource_id\tsecret_name\tcfg_hash\ttenant` per
         labelled secret. A secret with no connector annotation emits a WARN to
         stderr and is skipped — it names nothing this loop manages.
-        The tenant is the `insight.cyberfabric.com/tenant` label, a lowercase
-        hyphenated UUID. A secret without the label takes `--legacy-tenant`,
-        which the caller gives only for the app namespace. A secret with a bad
-        label, or with no label and no legacy tenant, emits a WARN and is
-        skipped.
+        The tenant is the `insight.cyberfabric.com/tenant` label, a UUID,
+        emitted in its canonical form (tenant_id.py). A secret without the
+        label takes `--legacy-tenant`, which the caller gives only for the app
+        namespace. A secret with a bad label, or with no label and no legacy
+        tenant, emits a WARN and its row with the cfg_hash and the tenant
+        empty: the caller must not read its connector as removed.
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
         instance per OWNER Secret, on the same credentials.
@@ -30,7 +31,8 @@ import hashlib
 import json
 import sys
 from typing import Any
-from uuid import UUID
+
+import tenant_id
 
 #: INVARIANT: the same fallback `reconcile_compute_source_id` applies. Two
 #: places deciding what an unannotated instance is called is two names for one
@@ -43,15 +45,6 @@ TENANT_LABEL = "insight.cyberfabric.com/tenant"
 def _canonical_cfg_hash(secret_data: dict[str, Any]) -> str:
     canonical = json.dumps(secret_data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _tenant(label: str) -> str | None:
-    """The label as a canonical non-nil UUID, or None."""
-    try:
-        parsed = UUID(label)
-    except ValueError:
-        return None
-    return label if str(parsed) == label and parsed.int != 0 else None
 
 
 def _borrowers(pairs: list[str]) -> dict[str, list[str]]:
@@ -86,13 +79,13 @@ def main() -> int:
         if label is None:
             tenant = legacy_tenant or None
         else:
-            tenant = _tenant(label) if isinstance(label, str) else None
-        if tenant is None:
-            sys.stderr.write(f"WARN: secret {name} has no valid {TENANT_LABEL} label, skip\n")
-            continue
+            tenant = tenant_id.canonical(label) if isinstance(label, str) else None
         source_id = annotations.get("insight.cyberfabric.com/source-id") or DEFAULT_SOURCE_ID
-        secret_data: dict[str, Any] = item.get("data", {}) or {}
-        cfg_hash = _canonical_cfg_hash(secret_data)
+        if tenant is None:
+            sys.stderr.write(f"WARN: secret {name} has no valid {TENANT_LABEL} label. Reconcile does not apply it.\n")
+            tenant = cfg_hash = ""
+        else:
+            cfg_hash = _canonical_cfg_hash(item.get("data", {}) or {})
         for each in [connector, *borrowers.get(connector, [])]:
             print(f"{each}\t{source_id}\t{name}\t{cfg_hash}\t{tenant}")
     return 0

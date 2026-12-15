@@ -181,7 +181,7 @@ class Install:
 
     def seed(self, tenant: str, source_id: str) -> None:
         store = json.loads(self.airbyte.read_text(encoding="utf-8"))
-        ident = f"seed-{tenant[:1]}-{source_id}"
+        ident = f"seed-{tenant}-{source_id}"
         store["sources"].append(
             {
                 "name": f"jira-{source_id}-{tenant}",
@@ -342,5 +342,64 @@ def test_an_unlabelled_secret_outside_the_app_namespace_is_refused(install: Inst
     result = subprocess.run(["bash", "-c", script], env=install.env, capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
+    assert result.stdout == "jira\tmain\tjira-a\t\t\n", "the row has no tenant"
     assert f"no valid {TENANT_LABEL} label" in result.stderr
+
+
+#: Records the GC, so a test can see that a run for one instance prunes nothing else.
+RECORD_GC = r"""
+reconcile_gc_orphans() { printf 'gc %s\n' "$INSIGHT_TENANT_ID" >> "$CALLS"; }
+"""
+
+
+@pytest.mark.parametrize("left", [True, False], ids=["the-tenant-keeps-a-secret", "the-last-secret-of-the-tenant"])
+def test_a_run_for_one_instance_whose_secret_is_gone_removes_that_instance_alone(install: Install, left: bool) -> None:
+    """The API deletes the Secret, then starts this run (spec 7.2)."""
+    tenant = TENANT if left else FORMER
+    for each, source_id in ((tenant, "gone"), (tenant, "other"), (NEIGHBOUR, "gone")):
+        install.seed(each, source_id)
+
+    result = install.reconcile("jira", "gone", tenant, stubs=RECORD_GC)
+
+    assert result.returncode == 0, result.stderr
+    assert install.sources() == {f"jira-other-{tenant}": tenant, f"jira-gone-{NEIGHBOUR}": NEIGHBOUR}
+    assert set(install.connections()) == {f"jira-other-{tenant}-conn", f"jira-gone-{NEIGHBOUR}-conn"}
+    assert install.schedules() == {
+        cron_workflow_name("jira", tenant, "other"): tenant,
+        cron_workflow_name("jira", NEIGHBOUR, "gone"): NEIGHBOUR,
+    }
+    assert not [call for call in install.recorded() if call.startswith("gc ")], "the run pruned more than the instance"
+
+
+@pytest.mark.parametrize(
+    ("secrets", "seeded", "arguments"),
+    [
+        ((secret("jira-a", TENANT), secret("jira-bad", "not-a-uuid", "second")), "second", ()),
+        ((secret("jira-bad", "not-a-uuid"), secret("jira-b", NEIGHBOUR)), "main", ()),
+        ((secret("jira-a", TENANT), secret("jira-bad", "not-a-uuid", "gone")), "gone", ("jira", "gone", TENANT)),
+    ],
+    ids=["a-sibling-remains", "no-secret-of-the-tenant-remains", "a-run-for-the-instance"],
+)
+def test_a_secret_without_a_valid_tenant_keeps_the_instances_of_its_connector(
+    install: Install, secrets: tuple[dict[str, object], ...], seeded: str, arguments: tuple[str, ...]
+) -> None:
+    """The Secret can belong to any tenant, so no tenant can tell that its instance is gone."""
+    install.with_secrets(*secrets)
+    install.seed(TENANT, seeded)
+
+    result = install.reconcile(*arguments)
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-{seeded}-{TENANT}" in install.sources()
+    assert cron_workflow_name("jira", TENANT, seeded) in install.schedules()
+    assert "WARN Secret jira-bad has no valid tenant label." in result.stderr
+
+
+def test_one_uuid_in_two_spellings_is_one_tenant(install: Install) -> None:
+    install.with_secrets(secret("jira-a", TENANT.upper()), secret("jira-b", None, "second"))
+
+    result = install.reconcile()
+
+    assert result.returncode == 0, result.stderr
+    assert install.sources() == {f"jira-main-{TENANT}": TENANT, f"jira-second-{TENANT}": TENANT}
+    assert install.recorded()[-1] == f"known tenants {TENANT}"

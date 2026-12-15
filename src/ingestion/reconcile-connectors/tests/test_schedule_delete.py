@@ -136,6 +136,19 @@ def test_sweep_covers_siblings_removed_connectors_and_recreated_rows(
         assert (f"schedule orphan delete failed for {name}/{source_id}: RuntimeError" in error) == failure
 
 
+def test_a_secret_without_a_tenant_keeps_the_schedules_of_its_connector(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Secret can belong to any tenant, so no tenant can tell that its instance is gone."""
+    database.fetchall.return_value = [("example", "main"), ("example", "gone"), ("other", "gone")]
+    delete = MagicMock()
+    monkeypatch.setattr(sweeper, "delete", delete)
+    secrets_tsv = f"example\tmain\texample-secret\thash\t{TENANT}\nexample\tgone\tunlabelled-secret\t\t\n"
+
+    assert sweeper.run(ENV, secrets_tsv) == 0
+    assert [call.args[1:] for call in delete.call_args_list] == [("other", "gone")]
+
+
 @pytest.mark.parametrize("descriptor", ["unshipped", "invalid"])
 def test_secrets_keep_schedules_even_when_the_descriptor_cannot_be_used(
     database: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, descriptor: str
