@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 
 import type { AttentionResponse, PersonSummary } from "@/api/identity-client";
 import { IdentityDrawer } from "@/components/portal/identities/identity-drawer";
-import { MatchTable, MatchTableLoading } from "@/components/portal/identities/match-table";
+import { MatchTable } from "@/components/portal/identities/match-table";
+import { MatchTableLoading } from "@/components/portal/identities/match-table/loading";
 import {
   firstRowAction,
   rowActionAt,
