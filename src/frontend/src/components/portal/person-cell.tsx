@@ -148,7 +148,6 @@ export function PersonFace({
         </Avatar>
       </ItemMedia>
       <ItemContent>
-        {/* INVARIANT: the name line is as tall as a badge, so a person with a badge keeps the height of the others. */}
         <ItemTitle className="min-h-5">
           {name ?? t("identities.person.unnamed")}
           <PersonMarks person={person} insideButton={insideButton} />

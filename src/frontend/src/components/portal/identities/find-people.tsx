@@ -89,7 +89,6 @@ export function FindPeople({
           <Item
             key={person.person_id}
             size="xs"
-            // INVARIANT: the padding puts the face on the text edge of the accounts table, and the fill inside its frame.
             className="px-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             render={
               <button

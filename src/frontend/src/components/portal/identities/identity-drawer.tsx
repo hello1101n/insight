@@ -40,7 +40,6 @@ export function IdentityDrawer({
           finalFocus={finalFocus}
         >
           <SheetHeader>
-            {/* INVARIANT: the title line is as tall as the close button, so the two share a centre line. */}
             <SheetTitle className="truncate pr-8 leading-(--control-height-md)">{content.title}</SheetTitle>
             {content.description ? (
               <SheetDescription className="truncate">{content.description}</SheetDescription>

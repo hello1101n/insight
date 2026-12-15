@@ -173,7 +173,6 @@ export function SelectionBar({
         disabled={running}
         onClick={onClear}
       />
-      {/* INVARIANT: a phone shows the count alone, so the bar fits one line; the region label still names it in full. */}
       <span className={cn(TEXT_NAME, "tabular-nums")}>
         <span className="max-md:hidden">{t("identities.selection.count", { count: rows.length })}</span>
         <span className="md:hidden" aria-hidden>

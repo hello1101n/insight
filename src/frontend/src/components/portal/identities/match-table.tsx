@@ -128,7 +128,6 @@ export function MatchTable({
 }: MatchTableProps) {
   const { t } = useTranslation();
   const stacked = useShellLayout() === "phone";
-  // WORKAROUND: the virtualizer reads its scroll element on render, and a ref never re-renders.
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   // INVARIANT: on a phone the table has no scroller of its own, so its rows follow the page scroll below what sits above them.
   const scroller = stacked && viewport ? scrollParent(viewport) : viewport;
@@ -147,7 +146,6 @@ export function MatchTable({
   const [footerBox, setFooterBox] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!stacked || !scroller || !footerBox) return;
-    // SAFETY: the sticky footer covers the bottom of the page, so a control that takes the focus scrolls to above it.
     const pad = () => {
       scroller.style.scrollPaddingBottom = `${footerBox.offsetHeight}px`;
     };
@@ -161,12 +159,12 @@ export function MatchTable({
   }, [stacked, scroller, footerBox]);
   const virtualizerRef = useRef<Virtualizer<HTMLElement, Element>>(null);
   useLayoutEffect(() => {
-    // INVARIANT: runs before the virtualizer's effect, which writes its offset into a new scroller; with none, it reads the new scroller's offset.
+    // WORKAROUND: runs before the virtualizer's effect, which writes its offset into a new scroller; with none, it reads the new scroller's offset.
     if (virtualizerRef.current) virtualizerRef.current.scrollOffset = null;
   }, [scroller]);
   const virtualizer = useVirtualizer({
     count: rows.length,
-    // INVARIANT: the virtualizer starts once its scroller is known, at that scroller's offset, so mounting never scrolls the page.
+    // WORKAROUND: the virtualizer starts once its scroller is known, at that scroller's offset, so mounting never scrolls the page.
     enabled: scroller !== null,
     getScrollElement: () => scroller,
     initialOffset: () => scroller?.scrollTop ?? 0,
@@ -394,7 +392,6 @@ function MatchCells({
           {t(ACTION_LABEL[action.kind].text)}
         </Button>
       ) : inlineAction ? (
-        // INVARIANT: the unseen button keeps the width of Assign, so a staged pick does not move the picker.
         <Button key="reserve" type="button" size="sm" tabIndex={-1} aria-hidden className="invisible">
           {t("identities.table.assign")}
         </Button>
@@ -429,7 +426,6 @@ function MatchCells({
           className="flex min-w-0 flex-col items-start rounded-sm text-left select-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={() => onOpen(row)}
         >
-          {/* INVARIANT: the first line is as tall as a badge, so a row with a badge keeps the height of the others. */}
           <span className="flex h-5 max-w-full items-center gap-2">
             <span className="truncate font-medium hover:underline">{label}</span>
             {row.mark ? <Badge variant="outline">{row.mark}</Badge> : null}

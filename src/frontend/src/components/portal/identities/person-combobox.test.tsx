@@ -60,7 +60,6 @@ vi.mock("@/queries/identity-resolution", async (importOriginal) => ({
       search.previous = got;
       return { ...base, data: { pages: [{ items: got }] }, isFetching: search.refetching.has(term) };
     }
-    // INVARIANT: as with keepPreviousData, a term with no answer yet shows the rows of the last answered term.
     return {
       ...base,
       data: search.previous && { pages: [{ items: search.previous }] },
@@ -144,7 +143,6 @@ afterEach(() => {
 });
 
 const LIST_HEIGHT_PX = 320;
-// WORKAROUND: jsdom has no layout, so the list reports a fixed height and the tests read the height that the picker sets.
 const giveTheListAHeight = () =>
   vi
     .spyOn(HTMLElement.prototype, "offsetHeight", "get")
