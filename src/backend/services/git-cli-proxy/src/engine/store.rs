@@ -1686,7 +1686,7 @@ fn window_pack_files(git_dir: &Path, skeleton_packs: &[String]) -> Vec<PathBuf> 
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 return false;
             };
-            if name.starts_with("tmp_") {
+            if is_unfinished_pack_name(name) {
                 return true;
             }
             let stem = name.split('.').next().unwrap_or(name);
@@ -1695,9 +1695,24 @@ fn window_pack_files(git_dir: &Path, skeleton_packs: &[String]) -> Vec<PathBuf> 
         .collect()
 }
 
+fn is_unfinished_pack_name(name: &str) -> bool {
+    name.starts_with("tmp_") || name.starts_with(".tmp")
+}
+
 fn recorded_skeleton(git_dir: &Path) -> Option<Vec<String>> {
     let packs = pack_names(git_dir);
     (!packs.is_empty()).then(|| packs.into_iter().collect())
+}
+
+fn finished_pack_stem(path: &Path) -> Option<String> {
+    if path.extension().is_none_or(|ext| ext != "pack") {
+        return None;
+    }
+    let stem = path.file_stem()?.to_string_lossy();
+    if !stem.starts_with("pack-") {
+        return None;
+    }
+    Some(stem.into_owned())
 }
 
 fn pack_names(git_dir: &Path) -> BTreeSet<String> {
@@ -1707,11 +1722,7 @@ fn pack_names(git_dir: &Path) -> BTreeSet<String> {
             entries
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "pack"))
-                .filter_map(|path| {
-                    path.file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                })
+                .filter_map(|path| finished_pack_stem(&path))
                 .collect()
         },
     )
@@ -3136,6 +3147,30 @@ pub(crate) mod tests {
         sh(&git_dir, &format!("git cat-file -e {head}^{{tree}}"));
     }
 
+    #[test]
+    fn a_git_temporary_pack_is_not_a_finished_pack() {
+        let oid = "55970a6123d879e70b261c0af149a0b4c6473d2f";
+        let finished = format!("pack-{oid}");
+        let cases = [
+            (format!("{finished}.pack"), Some(finished.as_str()), false),
+            (format!(".tmp-5970-pack-{oid}.pack"), None, true),
+            ("tmp_pack_abc123".to_owned(), None, true),
+            (format!("{finished}.idx"), None, false),
+        ];
+        for (name, stem, unfinished) in cases {
+            assert_eq!(
+                finished_pack_stem(Path::new(&name)).as_deref(),
+                stem,
+                "should classify pack stem: {name}"
+            );
+            assert_eq!(
+                is_unfinished_pack_name(&name),
+                unfinished,
+                "should classify unfinished pack: {name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn an_entry_that_predates_pack_tracking_is_never_shed_by_guesswork() {
         let (f, k, _) = entry_with_fetched_blobs("shed-legacy").await;
@@ -3822,7 +3857,10 @@ pub(crate) mod tests {
         let (f, k, _) = entry_with_fetched_blobs("shed-tmp-pack").await;
         let pack_dir = f.store.entry_dir(&k).join("repo.git/objects/pack");
         let stranded = pack_dir.join("tmp_pack_abc123");
-        if let Err(e) = std::fs::write(&stranded, vec![0u8; 4096]) {
+        let dotted = pack_dir.join(".tmp-5970-pack-55970a6123d879e70b261c0af149a0b4c6473d2f.pack");
+        if let Err(e) = std::fs::write(&stranded, vec![0u8; 4096])
+            .and_then(|()| std::fs::write(&dotted, vec![0u8; 4096]))
+        {
             panic!("stage stranded pack: {e}");
         }
 
@@ -3833,6 +3871,10 @@ pub(crate) mod tests {
         assert!(
             !stranded.exists(),
             "a partial pack no fetch owns must not count against the entry forever"
+        );
+        assert!(
+            !dotted.exists(),
+            "a .tmp pack git has not renamed yet must not count against the entry forever"
         );
     }
 
