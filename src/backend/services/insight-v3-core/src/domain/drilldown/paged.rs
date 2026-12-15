@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use super::Column;
 use super::cursor::CursorKey;
-use super::order::{INNER, OrderKey};
+use super::order::{INNER, OrderKey, tie_text};
 use super::point::Equality;
 use crate::domain::query::metric_query::{CompiledQuery, FilterBind, TWIN_COLUMN};
 
@@ -82,17 +82,25 @@ fn source(inner: &CompiledQuery, columns: &[Column]) -> String {
         return inner.sql().to_owned();
     }
 
-    let partition: Vec<String> = columns
+    let counted: Vec<&str> = columns
         .iter()
         .map(|column| column.key.as_str())
         .chain(inner.hidden().iter().map(String::as_str))
         .filter(|name| *name != TWIN_COLUMN)
-        .map(|name| format!("{INNERMOST}.`{name}`"))
+        .collect();
+    let partition: Vec<String> = counted
+        .iter()
+        .map(|name| tie_text(INNERMOST, name))
+        .collect();
+    let nulls_last: Vec<String> = counted
+        .iter()
+        .map(|name| format!("isNull({INNERMOST}.`{name}`)"))
         .collect();
 
     format!(
-        "SELECT {INNERMOST}.*, row_number() OVER (PARTITION BY {}) AS `{TWIN_COLUMN}` FROM ({}) AS {INNERMOST}",
+        "SELECT {INNERMOST}.*, row_number() OVER (PARTITION BY {} ORDER BY {}) AS `{TWIN_COLUMN}` FROM ({}) AS {INNERMOST}",
         partition.join(", "),
+        nulls_last.join(", "),
         inner.sql()
     )
 }

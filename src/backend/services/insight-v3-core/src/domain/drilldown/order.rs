@@ -20,6 +20,10 @@ pub(super) fn is_reserved(name: &str) -> bool {
         || is_carried(name)
 }
 
+pub(super) fn tie_text(layer: &str, name: &str) -> String {
+    format!("ifNull(toString({layer}.`{name}`), '')")
+}
+
 #[derive(Debug)]
 pub(super) struct OrderKey {
     key: String,
@@ -91,7 +95,7 @@ impl OrderKey {
     }
 
     fn tie_sql(name: &str) -> String {
-        format!("ifNull(toString({}), '')", Self::column(name))
+        tie_text(INNER, name)
     }
 
     pub(super) fn projection(&self) -> String {

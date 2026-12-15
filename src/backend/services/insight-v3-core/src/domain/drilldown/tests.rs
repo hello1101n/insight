@@ -606,7 +606,9 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
 
     assert!(
         sql.contains(
-            "FROM (SELECT __i.*, row_number() OVER (PARTITION BY __i.`day`, __i.`total`) \
+            "FROM (SELECT __i.*, row_number() OVER (PARTITION BY \
+             ifNull(toString(__i.`day`), ''), ifNull(toString(__i.`total`), '') \
+             ORDER BY isNull(__i.`day`), isNull(__i.`total`)) \
              AS `__drilldown_twin` FROM (SELECT "
         ),
         "{sql}"
@@ -620,6 +622,41 @@ fn a_plain_read_over_a_table_numbers_its_twins_in_a_layer_of_its_own() {
     let grouped = grouped_over_a_table();
     assert!(!grouped.numbered());
     assert!(grouped.hidden().is_empty());
+}
+
+#[test]
+fn rows_the_cursor_compares_as_the_same_text_are_numbered_as_twins_in_a_stable_order() {
+    let inner = compiled(json!({
+        "table": "events",
+        "fields": [
+            { "column": "day", "type": "string", "as_name": "day" },
+            { "column": "lines", "type": "int", "as_name": "total" }
+        ]
+    }));
+    let order = OrderKey::build(&columns()[..2], &sort("day", false), inner.hidden());
+
+    let (sql, _) = wrap(&inner, &order, &[], None, None, 100, &columns()[..2]);
+
+    let window = &sql[sql.find("PARTITION BY").unwrap_or_default()..];
+    let (partition, numbered) = window.split_once(" ORDER BY ").unwrap_or((window, ""));
+    for (index, name) in ["day", "total"].into_iter().enumerate() {
+        let compared = format!("ifNull(toString(__m.`{name}`), '') AS `__drilldown_tie{index}`");
+        let counted = format!("ifNull(toString(__i.`{name}`), '')");
+        assert!(
+            sql.contains(&compared),
+            "the cursor compares `{name}` as text: {sql}"
+        );
+        assert!(
+            partition.contains(&counted),
+            "a null and an empty `{name}` share one count of twins: {sql}"
+        );
+    }
+    assert!(
+        numbered.starts_with(&format!(
+            "isNull(__i.`day`), isNull(__i.`total`)) AS `{TWIN_COLUMN}`"
+        )),
+        "a null and an empty value take the same twin number on every read: {sql}"
+    );
 }
 
 #[test]
@@ -653,7 +690,9 @@ fn a_plain_read_carries_record_keys_that_order_and_number_its_rows_but_stay_hidd
 
     assert!(
         sql.contains(&format!(
-            "PARTITION BY __i.`day`, __i.`total`, __i.`{source}`, __i.`{hash}`)"
+            "ifNull(toString(__i.`{source}`), ''), ifNull(toString(__i.`{hash}`), '') \
+             ORDER BY isNull(__i.`day`), isNull(__i.`total`), isNull(__i.`{source}`), \
+             isNull(__i.`{hash}`)) AS `{TWIN_COLUMN}`"
         )),
         "{sql}"
     );
@@ -963,7 +1002,7 @@ fn personal_records_page_by_the_carried_keys_of_a_linked_table() {
     let reference = carried_column("id_readable");
     assert!(
         sql.contains(&format!(
-            "__i.`person`, __i.`{}`",
+            "ifNull(toString(__i.`person`), ''), ifNull(toString(__i.`{}`), '')",
             carried_column("data_source")
         )),
         "{sql}"
