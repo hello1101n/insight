@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import { AssignSomeoneElse } from "@/components/portal/identities/assign-someone-else";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
 import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
@@ -11,12 +12,11 @@ import {
   SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { ReviewAccounts } from "@/components/portal/identities/review-accounts";
-import { SomeoneElsePicker } from "@/components/portal/identities/someone-else-picker";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
 import type { Decision } from "@/lib/identities/decision";
 import { askFirst, holdersChanged, holdsEvery, type Move } from "@/lib/identities/match-rows";
-import { personDisplayName, personName } from "@/lib/identities/person-display";
+import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
@@ -42,7 +42,6 @@ export function ReviewPanel({
 
   const checked = row.accounts.filter((account) => !unchecked.has(accountKey(account)));
   const people = row.people.map(({ person }) => person);
-  const pickLabel = t(people.length > 0 ? "identities.review.someone_else" : "identities.account.assign_to");
   const idle = !running && checked.length > 0;
   if (moving && holdersChanged(moving.accounts, row.accounts)) setMoving(null);
 
@@ -115,29 +114,14 @@ export function ReviewPanel({
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-2">
-        <SectionLabel>{pickLabel}</SectionLabel>
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <SomeoneElsePicker
-              label={pickLabel}
-              exclude={people}
-              value={staged}
-              onPick={setStaged}
-              onRevert={staged ? () => setStaged(null) : undefined}
-            />
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            disabled={!idle || !staged}
-            aria-label={staged ? t("identities.account.assign_pick", { name: personDisplayName(staged) }) : undefined}
-            {...singlePress(() => staged && ask({ kind: "assign", person: staged }))}
-          >
-            {t("identities.table.assign")}
-          </Button>
-        </div>
-      </section>
+      <AssignSomeoneElse
+        label={t(people.length > 0 ? "identities.review.someone_else" : "identities.account.assign_to")}
+        exclude={people}
+        staged={staged}
+        onStage={setStaged}
+        disabled={!idle}
+        onAssign={(person) => ask({ kind: "assign", person })}
+      />
 
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("identities.review.other_decisions")}</SectionLabel>

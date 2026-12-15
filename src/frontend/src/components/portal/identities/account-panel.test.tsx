@@ -24,8 +24,8 @@ vi.mock("@/queries/identity-resolution", () => ({
   },
 }));
 
-vi.mock("@/components/portal/identities/someone-else-picker", () => ({
-  SomeoneElsePicker: ({
+vi.mock("@/components/portal/identities/person-combobox", () => ({
+  PersonCombobox: ({
     exclude,
     value,
     onPick,

@@ -20,16 +20,6 @@ vi.mock("@/lib/portal/use-shell-layout", () => ({ useShellLayout: () => "wide" }
 vi.mock("@/queries/identity-resolution", async (importOriginal) =>
   (await import("@/test/identity-workbench")).identityQueriesMock(importOriginal),
 );
-vi.mock("@/components/portal/identities/someone-else-picker", async () => {
-  const { EVE } = await import("@/test/identity-workbench");
-  return {
-    SomeoneElsePicker: ({ onPick }: { onPick: (person: typeof EVE) => void }) => (
-      <button type="button" onClick={() => onPick(EVE)}>
-        Pick Eve Park
-      </button>
-    ),
-  };
-});
 vi.mock("@/components/portal/identities/find-scope", () => ({ FindScope: () => <div>find scope</div> }));
 
 import {
@@ -877,7 +867,9 @@ describe("the row drawer", () => {
     portalRouter.set({ acct: accountKey(BOT) });
     render(<Workbench />);
 
-    await userEvent.click(within(drawer()).getByRole("button", { name: "Pick Eve Park" }));
+    await userEvent.click(within(drawer()).getByRole("combobox", { name: "Assign to" }));
+    await userEvent.type(await screen.findByRole("combobox", { name: /Search people/ }), "eve");
+    await userEvent.click(await screen.findByRole("option", { name: /Eve Park/ }));
     await userEvent.click(within(drawer()).getByRole("button", { name: "Assign Eve Park" }));
 
     expect(workbench.bind).toHaveBeenCalledWith(expect.objectContaining({
