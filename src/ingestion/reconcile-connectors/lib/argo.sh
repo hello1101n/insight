@@ -128,11 +128,12 @@ _argo_superseded_names() {
 }
 
 # INVARIANT: a plain delete also deletes the Workflows of <name> and stops a
-# running sync. `retire` is for a name of an earlier release: it deletes the
-# completed Workflows, and a running Workflow loses its owner and finishes.
+# running sync. `retire` is for a name of an earlier release: it suspends <name>,
+# marks it retired, and deletes it only when no Workflow of it runs. Each apply
+# retires it again, so it goes on the first apply after its last sync ends.
 _argo_delete_cronworkflow_named() {
   local name="$1" mode="${2:-}"
-  local del_out cascade=()
+  local del_out running
   if [[ "${mode}" == retire ]]; then
     if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" get cronworkflow.argoproj.io/"${name}" \
           --ignore-not-found -o name 2>&1)"; then
@@ -140,12 +141,19 @@ _argo_delete_cronworkflow_named() {
       return 1
     fi
     [[ -n "${del_out}" ]] || return 0
-    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" delete workflows.argoproj.io \
-          -l "workflows.argoproj.io/cron-workflow=${name},workflows.argoproj.io/completed=true" 2>&1)"; then
-      printf '%s: kubectl delete of its completed Workflows failed: %s\n' "$name" "$del_out" >&2
+    # SAFETY: suspend before the read of its running Workflows, so that no
+    # sync starts between that read and the delete.
+    if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" patch cronworkflow.argoproj.io/"${name}" --type merge \
+          -p '{"metadata":{"annotations":{"insight.cyberfabric.com/retired":"true"}},"spec":{"suspend":true}}' 2>&1)"; then
+      printf '%s: kubectl patch failed: %s\n' "$name" "$del_out" >&2
       return 1
     fi
-    cascade=(--cascade=orphan)
+    if ! running="$(kubectl -n "${INSIGHT_NAMESPACE}" get workflows.argoproj.io \
+          -l "workflows.argoproj.io/cron-workflow=${name},workflows.argoproj.io/completed!=true" -o name 2>&1)"; then
+      printf '%s: kubectl get of its running Workflows failed: %s\n' "$name" "$running" >&2
+      return 1
+    fi
+    [[ -z "${running}" ]] || return 0
   fi
   # Pin the namespace explicitly. The rendered CronWorkflow lives in
   # `metadata.namespace: ${INSIGHT_NAMESPACE}`; kubectl without `-n`
@@ -153,7 +161,7 @@ _argo_delete_cronworkflow_named() {
   # then silently no-ops when contexts disagree — leaving the orphan in
   # place while the reconcile cascade believes it cleaned up.
   if ! del_out="$(kubectl -n "${INSIGHT_NAMESPACE}" \
-        delete cronworkflow.argoproj.io/"${name}" --ignore-not-found "${cascade[@]}" 2>&1)"; then
+        delete cronworkflow.argoproj.io/"${name}" --ignore-not-found 2>&1)"; then
     printf '%s: kubectl delete failed: %s\n' \
       "$name" "$del_out" >&2
     return 1

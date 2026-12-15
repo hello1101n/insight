@@ -438,3 +438,18 @@ def test_the_rename_keeps_an_operator_pause(database: MagicMock, monkeypatch: py
     paused = [index for index, sql in enumerate(statements) if "legacy_paused = TRUE" in sql]
     assert paused, "the pause of the earlier CronWorkflow was not recorded"
     assert paused[0] < statements.index("CREATE")
+
+
+def test_the_suspend_of_a_retired_cronworkflow_is_not_an_operator_pause(
+    database: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reconcile suspends a CronWorkflow of an earlier name until its last sync ends."""
+    database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
+    statements: list[str] = []
+    database.execute.side_effect = lambda sql, args: statements.append(sql)
+    manifest = _render("0 2 * * *").stdout
+    _cluster_with(monkeypatch, _earlier_cronworkflow("main", {applier.suspension.RETIRED: "true"}, suspended=True))
+
+    applier.run(ENV, "example-connector", "main", manifest)
+
+    assert not [sql for sql in statements if "legacy_paused = TRUE" in sql]

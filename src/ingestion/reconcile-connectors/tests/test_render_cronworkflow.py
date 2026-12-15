@@ -159,14 +159,18 @@ class TestRenderer:
 
 
 def _retired(name: str) -> list[str]:
-    """The kubectl calls that delete a CronWorkflow of an earlier name and keep its running Workflow."""
+    """The kubectl calls that retire a CronWorkflow of an earlier name with no running Workflow."""
     return [
         f"-n insight get cronworkflow.argoproj.io/{name} --ignore-not-found -o name",
         (
-            "-n insight delete workflows.argoproj.io -l "
-            f"workflows.argoproj.io/cron-workflow={name},workflows.argoproj.io/completed=true"
+            f"-n insight patch cronworkflow.argoproj.io/{name} --type merge -p "
+            '{"metadata":{"annotations":{"insight.cyberfabric.com/retired":"true"}},"spec":{"suspend":true}}'
         ),
-        f"-n insight delete cronworkflow.argoproj.io/{name} --ignore-not-found --cascade=orphan",
+        (
+            "-n insight get workflows.argoproj.io -l "
+            f"workflows.argoproj.io/cron-workflow={name},workflows.argoproj.io/completed!=true -o name"
+        ),
+        f"-n insight delete cronworkflow.argoproj.io/{name} --ignore-not-found",
     ]
 
 
@@ -186,6 +190,7 @@ if [[ -n \"${FAKE_KUBECTL_FAIL_DELETE_NAME:-}\" \
   printf 'delete rejected\\n' >&2
   exit 1
 fi
+[[ \"$*\" != *\" get workflows.argoproj.io \"* ]] || exit 0
 printf 'ok\\n'
 """,
             encoding="utf-8",

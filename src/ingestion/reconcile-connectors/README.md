@@ -76,10 +76,16 @@ A source with no `insight_tenant_id` stops the pass, and the pass deletes nothin
 
 An earlier release named the sync CronWorkflow differently. When reconcile
 applies the CronWorkflow under the current name, it deletes the CronWorkflow of
-each earlier name and the completed Workflows of that CronWorkflow. A Workflow
-that runs at that time continues until it ends. The new CronWorkflow keeps the
+each earlier name, together with its Workflows. If a Workflow of that
+CronWorkflow runs, reconcile suspends the CronWorkflow and adds the annotation
+`insight.cyberfabric.com/retired`. The Workflow continues until it ends. The
+first reconcile run after that deletes the CronWorkflow and its Workflows.
+
+The new CronWorkflow keeps the
 `insight.cyberfabric.com/airbyte-resources-managed` annotation of the earlier
-one. If an operator paused the earlier one, the new one stays paused.
+one. If an operator paused the earlier one, the new one stays paused. Reconcile
+reads that pause before it suspends the earlier one, and it does not read the
+suspend of a retired CronWorkflow as a pause.
 
 ### A tenant change
 

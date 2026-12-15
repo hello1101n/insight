@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import connector_suspension as suspension
 import pytest
 import yaml
 from reconcile_inputs import cron_workflow_name
@@ -21,6 +22,19 @@ ROOT = Path(__file__).resolve().parents[1]
 ARGO = ROOT / "lib" / "argo.sh"
 VECTORS = json.loads((ROOT / "testdata" / "object-names.json").read_text(encoding="utf-8"))
 TENANT = VECTORS[0]["tenant"]
+#: `kubectl patch --type merge` on a stored CronWorkflow. The patches here set values and remove none.
+MERGE_PATCH = """import json, sys, yaml
+
+def merge(target, patch):
+    return target | {key: merge(target.get(key, {}), value) if isinstance(value, dict) else value
+                     for key, value in patch.items()}
+
+path, patch = sys.argv[1], json.loads(sys.argv[2])
+with open(path) as stored:
+    job = yaml.safe_load(stored)
+with open(path, "w") as stored:
+    yaml.safe_dump(merge(job, patch), stored)
+"""
 
 
 def _bash(script: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -85,9 +99,11 @@ class TestRename:
     def _cluster(self, tmp_path: Path) -> None:
         self.store = tmp_path / "cronworkflows"
         self.store.mkdir()
-        #: One file per Workflow: `<cron-workflow label> <owner, or -> <completed>`.
+        #: One file per Workflow: `<owner CronWorkflow> <completed>`.
         self.workflows = tmp_path / "workflows"
         self.workflows.mkdir()
+        merge_patch = tmp_path / "merge_patch.py"
+        merge_patch.write_text(MERGE_PATCH, encoding="utf-8")
         kubectl = tmp_path / "bin" / "kubectl"
         kubectl.parent.mkdir()
         kubectl.write_text(
@@ -104,24 +120,25 @@ case "$*" in
   *' get cronworkflow.argoproj.io/'*' --ignore-not-found -o name')
     name="${{4#cronworkflow.argoproj.io/}}"
     [[ ! -f "$store/$name" ]] || printf 'cronworkflow.argoproj.io/%s\\n' "$name" ;;
-  *' delete workflows.argoproj.io -l workflows.argoproj.io/cron-workflow='*',workflows.argoproj.io/completed=true')
+  *' patch cronworkflow.argoproj.io/'*' --type merge -p '*)
+    python3 {merge_patch} "$store/${{4#cronworkflow.argoproj.io/}}" "$8" ;;
+  *' get workflows.argoproj.io -l workflows.argoproj.io/cron-workflow='*',workflows.argoproj.io/completed!=true -o name')
     selected="${{6#workflows.argoproj.io/cron-workflow=}}"
     for workflow in "$workflows"/*; do
       [[ -f "$workflow" ]] || continue
-      read -r label _ completed < "$workflow"
-      [[ "$label" != "${{selected%%,*}}" || "$completed" != true ]] || rm "$workflow"
+      read -r owner completed < "$workflow"
+      [[ "$owner" != "${{selected%%,*}}" || "$completed" == true ]] || printf 'workflow.argoproj.io/%s\\n' "${{workflow##*/}}"
     done ;;
-  *' delete cronworkflow.argoproj.io/'*)
+  *' delete cronworkflow.argoproj.io/'*' --ignore-not-found')
     name="${{4#cronworkflow.argoproj.io/}}"
     [[ -f "$store/$name" ]] || exit 0
     rm "$store/$name"
     printf 'cronworkflow.argoproj.io "%s" deleted\\n' "$name"
-    # The garbage collector: the default cascade deletes the dependents, an orphan delete frees them.
+    # The garbage collector: the default cascade deletes the Workflows that the CronWorkflow owns.
     for workflow in "$workflows"/*; do
       [[ -f "$workflow" ]] || continue
-      read -r label owner completed < "$workflow"
-      [[ "$owner" == "$name" ]] || continue
-      if [[ "$*" == *' --cascade=orphan'* ]]; then printf '%s - %s\\n' "$label" "$completed" > "$workflow"; else rm "$workflow"; fi
+      read -r owner _ < "$workflow"
+      [[ "$owner" != "$name" ]] || rm "$workflow"
     done ;;
   *) printf 'unexpected kubectl call: %s\\n' "$*" >&2; exit 1 ;;
 esac
@@ -137,7 +154,18 @@ esac
 
     def _seed_workflow(self, name: str, cron_workflow: str, *, completed: bool) -> None:
         """A Workflow that the CronWorkflow started, with an owner reference to it."""
-        (self.workflows / name).write_text(f"{cron_workflow} {cron_workflow} {str(completed).lower()}\n")
+        (self.workflows / name).write_text(f"{cron_workflow} {str(completed).lower()}\n")
+
+    def _finish(self, name: str) -> None:
+        owner, _ = (self.workflows / name).read_text().split()
+        (self.workflows / name).write_text(f"{owner} true\n")
+
+    def _cronworkflows(self) -> dict[str, dict]:
+        return {path.name: yaml.safe_load(path.read_text()) for path in self.store.iterdir()}
+
+    def _schedules(self) -> list[str]:
+        """The CronWorkflows that start a sync."""
+        return sorted(name for name, job in self._cronworkflows().items() if not job.get("spec", {}).get("suspend"))
 
     def _apply(self, source_id: str) -> subprocess.CompletedProcess[str]:
         return _bash(
@@ -167,9 +195,9 @@ esac
             "insight.cyberfabric.com/source-id": "main",
         }
 
-    def test_a_sync_that_runs_during_the_rename_finishes(self) -> None:
+    def test_a_sync_that_runs_during_the_rename_finishes_and_only_one_schedule_starts_syncs(self) -> None:
         """The default cascade deletes every Workflow of a deleted CronWorkflow,
-        and so stops a sync that runs. The completed Workflows go as before."""
+        and so stops a sync that runs. The earlier CronWorkflow stays, suspended."""
         self._seed("jira-main-0f6b3c2e-sync")
         self._seed_workflow("running", "jira-main-0f6b3c2e-sync", completed=False)
         self._seed_workflow("finished", "jira-main-0f6b3c2e-sync", completed=True)
@@ -178,8 +206,27 @@ esac
         result = self._apply("main")
 
         assert result.returncode == 0, result.stderr
-        assert sorted(path.name for path in self.store.iterdir()) == ["jira-9df6d4da4e-sync"]
-        assert sorted(path.name for path in self.workflows.iterdir()) == ["of-a-sibling", "running"]
+        assert self._schedules() == ["jira-9df6d4da4e-sync"]
+        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e-sync", "jira-main-0f6b3c2e-sync"]
+        retired = self._cronworkflows()["jira-main-0f6b3c2e-sync"]
+        assert retired["metadata"]["annotations"] == {suspension.RETIRED: "true"}
+        assert sorted(path.name for path in self.workflows.iterdir()) == ["finished", "of-a-sibling", "running"]
+
+    def test_the_earlier_cronworkflow_and_its_workflows_go_on_the_apply_after_its_last_sync(self) -> None:
+        """A Workflow of a scheduled sync has no TTL. Its CronWorkflow is the
+        owner that limits its history, so it must not outlive that owner."""
+        self._seed("jira-main-0f6b3c2e-sync")
+        self._seed_workflow("running", "jira-main-0f6b3c2e-sync", completed=False)
+        self._seed_workflow("finished", "jira-main-0f6b3c2e-sync", completed=True)
+        self._seed_workflow("of-a-sibling", "jira-second-0f6b3c2e-sync", completed=False)
+        assert self._apply("main").returncode == 0
+        self._finish("running")
+
+        result = self._apply("main")
+
+        assert result.returncode == 0, result.stderr
+        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e-sync"]
+        assert sorted(path.name for path in self.workflows.iterdir()) == ["of-a-sibling"]
 
     def test_the_rename_of_one_instance_leaves_its_sibling_alone(self) -> None:
         sibling = cron_workflow_name("jira", TENANT, "second")

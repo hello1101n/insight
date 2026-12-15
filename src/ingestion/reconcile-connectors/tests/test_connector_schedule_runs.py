@@ -228,13 +228,7 @@ def test_dry_run_reports_the_selected_origin(caller: str, tmp_path: Path) -> Non
     [
         (
             "argo_apply_cronworkflow example connection '0 3 * * *' tenant main '' api",
-            [
-                "apply",
-                "workflows.argoproj.io",
-                "example-tenant-sync",
-                "workflows.argoproj.io",
-                "example-main-tenant-sync",
-            ],
+            ["apply", "example-tenant-sync", "example-main-tenant-sync"],
         ),
         ("_argo_delete_cronworkflow_named example", ["example"]),
         (
@@ -258,6 +252,7 @@ def test_argo_helpers_do_not_skip_explicit_mutations(tmp_path: Path, operation: 
         argo_render_cronworkflow() {{ printf 'example manifest'; }}
         kubectl() {{
           case "$*" in
+            *' get workflows.argoproj.io '* | *' patch '*) ;;
             *' get '*) printf 'example-main-former-sync\tformer\n' ;;
             *' delete '*) printf '%s\n' "${{4#cronworkflow.argoproj.io/}}" >> '{calls}' ;;
             'apply -f -') cat >/dev/null; printf 'apply\n' >> '{calls}' ;;
