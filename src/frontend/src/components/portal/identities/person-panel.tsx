@@ -271,9 +271,7 @@ export function PersonPanel({
           label={accountLabel(step.account)}
           accounts={[step.account]}
           decision={step.decision}
-          from={[step.from]}
-          count={1}
-          among={[step.from, person, ...peopleOf(step.decision)]}
+          move={{ from: [step.from], count: 1, among: [step.from, person, ...peopleOf(step.decision)] }}
           running={running}
           onConfirm={() => {
             const leaving = accountKey(step.account);

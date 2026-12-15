@@ -263,7 +263,7 @@ function Workspace({
           running={decision.running}
           deciding={deciding}
           onPick={onPick}
-          onDecide={(row, choice) => void decideRow(row.key, row.accounts, choice)}
+          onDecide={(key, accounts, choice) => void decideRow(key, accounts, choice)}
           onOpen={(row) => drawer.open(row.accounts)}
           footer={
             checkedRows.length > 0 ? (

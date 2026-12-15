@@ -4,26 +4,23 @@ import { useTranslation } from "react-i18next";
 import type { AccountMatch, PersonSummary } from "@/api/identity-client";
 import { AccountHistory } from "@/components/portal/identities/account-history";
 import { AssignSomeoneElse } from "@/components/portal/identities/assign-someone-else";
-import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import {
   DecisionReport,
   SectionLabel,
   SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
+import { useAskFirst } from "@/components/portal/identities/use-ask-first";
 import { PersonLine } from "@/components/portal/person-cell";
 import { Badge, Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountLabel } from "@/lib/identities/account-display";
 import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { decidedAccount } from "@/lib/identities/find-rows";
-import { askFirst, holdersChanged, type Move } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 import { useSeparateOffered } from "@/lib/identities/use-separate-offered";
 import { normalizePersonId } from "@/lib/metrics/entity";
-
-type Moving = Move & { decision: MoveDecision; accounts: readonly DecidedAccount[] };
 
 interface Suggestion {
   person: PersonSummary;
@@ -53,7 +50,6 @@ export function AccountPanel({
   const { t } = useTranslation();
   const [staged, setStaged] = useState<PersonSummary | null>(null);
   const [report, setReport] = useState<SequenceReport | null>(null);
-  const [moving, setMoving] = useState<Moving | null>(null);
   const [decidedFrom, setDecidedFrom] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -63,7 +59,6 @@ export function AccountPanel({
   const known = [...(holder ? [holder] : []), ...suggested.map(({ person }) => person)];
   const separateOffered = useSeparateOffered(decided);
   const changed = decidedFrom !== null && decidedFrom !== accountState(account);
-  if (moving && holdersChanged(moving.accounts, [decided])) setMoving(null);
 
   useEffect(() => {
     // SAFETY: the button that decided can leave with the change, so the focus stays in the drawer instead of the page behind it.
@@ -79,11 +74,14 @@ export function AccountPanel({
     setStaged(null);
     setDecidedFrom(accountState(account));
   };
-  const ask = (decision: MoveDecision) => {
-    const move = askFirst([decided], decision, known);
-    if (move) setMoving({ ...move, decision, accounts: [decided] });
-    else void decide(decision);
-  };
+  const { ask, confirm } = useAskFirst({
+    accounts: [decided],
+    live: [decided],
+    people: known,
+    label: accountLabel(account),
+    running,
+    decide: (accounts, decision) => void decide(decision, accounts),
+  });
 
   return (
     <div ref={root} className="flex flex-col gap-5">
@@ -173,22 +171,7 @@ export function AccountPanel({
         <AccountHistory accountRef={account} known={known} />
       </section>
 
-      {moving ? (
-        <MoveConfirm
-          label={accountLabel(account)}
-          accounts={moving.accounts}
-          decision={moving.decision}
-          from={moving.from}
-          count={moving.count}
-          among={moving.among}
-          running={running}
-          onConfirm={() => {
-            setMoving(null);
-            void decide(moving.decision, moving.accounts);
-          }}
-          onClose={() => setMoving(null)}
-        />
-      ) : null}
+      {confirm}
     </div>
   );
 }

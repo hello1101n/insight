@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AttentionItem, PersonSummary } from "@/api/identity-client";
+import type { PersonSummary } from "@/api/identity-client";
 import { AssignSomeoneElse } from "@/components/portal/identities/assign-someone-else";
 import { MergeDialog } from "@/components/portal/identities/merge-dialog";
-import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import { PersonSuggestion } from "@/components/portal/identities/person-suggestion";
 import {
   DecisionReport,
@@ -12,17 +11,16 @@ import {
   SeparateButton,
 } from "@/components/portal/identities/panel-parts";
 import { ReviewAccounts } from "@/components/portal/identities/review-accounts";
+import { useAskFirst } from "@/components/portal/identities/use-ask-first";
 import { Button, ItemGroup } from "@gears-frontx/ui-kit";
 import { accountKey } from "@/lib/identities/account-key";
-import type { Decision } from "@/lib/identities/decision";
-import { askFirst, holdersChanged, holdsEvery, type Move } from "@/lib/identities/match-rows";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import { holdsEvery } from "@/lib/identities/match-rows";
 import { personName } from "@/lib/identities/person-display";
 import type { ReviewRow } from "@/lib/identities/review-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import type { SequenceReport } from "@/lib/identities/use-correction-sequence";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
-
-type Moving = Move & { decision: MoveDecision; accounts: readonly AttentionItem[] };
 
 export function ReviewPanel({
   row,
@@ -38,23 +36,24 @@ export function ReviewPanel({
   const [staged, setStaged] = useState<PersonSummary | null>(null);
   const [report, setReport] = useState<SequenceReport | null>(null);
   const [merging, setMerging] = useState(false);
-  const [moving, setMoving] = useState<Moving | null>(null);
 
   const checked = row.accounts.filter((account) => !unchecked.has(accountKey(account)));
   const people = row.people.map(({ person }) => person);
   const idle = !running && checked.length > 0;
-  if (moving && holdersChanged(moving.accounts, row.accounts)) setMoving(null);
 
-  const decide = async (decision: Decision, accounts: readonly AttentionItem[] = checked) => {
+  const decide = async (decision: Decision, accounts: readonly DecidedAccount[] = checked) => {
     const report = await onDecide(accounts, decision);
     if (report) setReport(report);
     if (report?.failure === null) setStaged(null);
   };
-  const ask = (decision: MoveDecision) => {
-    const move = askFirst(checked, decision, people);
-    if (move) setMoving({ ...move, decision, accounts: checked });
-    else void decide(decision);
-  };
+  const { ask, confirm } = useAskFirst({
+    accounts: checked,
+    live: row.accounts,
+    people,
+    label: row.label,
+    running,
+    decide: (accounts, decision) => void decide(decision, accounts),
+  });
   const toggle = (key: string) =>
     setUnchecked((current) => {
       const next = new Set(current);
@@ -158,22 +157,7 @@ export function ReviewPanel({
         />
       ) : null}
 
-      {moving ? (
-        <MoveConfirm
-          label={row.label}
-          accounts={moving.accounts}
-          decision={moving.decision}
-          from={moving.from}
-          count={moving.count}
-          among={moving.among}
-          running={running}
-          onConfirm={() => {
-            setMoving(null);
-            void decide(moving.decision, moving.accounts);
-          }}
-          onClose={() => setMoving(null)}
-        />
-      ) : null}
+      {confirm}
     </div>
   );
 }

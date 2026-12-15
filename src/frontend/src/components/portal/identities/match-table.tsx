@@ -3,10 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
-import { MoveConfirm, type MoveDecision } from "@/components/portal/identities/move-confirm";
 import { PersonCombobox } from "@/components/portal/identities/person-combobox";
 import { rowActionProps, rowPickerProps } from "@/components/portal/identities/row-action";
 import { RowMenu } from "@/components/portal/identities/row-menu";
+import { useAskFirst } from "@/components/portal/identities/use-ask-first";
 import {
   Badge,
   Button,
@@ -19,14 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from "@gears-frontx/ui-kit";
-import type { Decision } from "@/lib/identities/decision";
-import {
-  askFirst,
-  holdersChanged,
-  type MatchRow,
-  type Move,
-  type RowAction,
-} from "@/lib/identities/match-rows";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
+import type { MatchRow, RowAction } from "@/lib/identities/match-rows";
 import { singlePress } from "@/lib/identities/single-press";
 import { useShellLayout } from "@/lib/portal/use-shell-layout";
 
@@ -68,8 +62,6 @@ const ACTION_VARIANT = {
   choose_first: "outline",
 } as const satisfies Record<RowAction["kind"], "default" | "outline">;
 
-type Moving = Move & { row: MatchRow; decision: MoveDecision };
-
 interface Ticks {
   isChecked: (row: MatchRow) => boolean;
   onCheck: (rows: readonly MatchRow[], on: boolean) => void;
@@ -85,7 +77,7 @@ interface RowHandlers {
   running: boolean;
   deciding: string | null;
   onPick: (row: MatchRow, person: PersonSummary | null) => void;
-  onDecide: (row: MatchRow, decision: Decision) => void;
+  onDecide: (key: string, accounts: readonly DecidedAccount[], decision: Decision) => void;
   onOpen: (row: MatchRow) => void;
 }
 
@@ -344,22 +336,23 @@ function MatchCells({
 }: RowHandlers & { row: MatchRow; opened: boolean; inlineAction: boolean }) {
   const { t } = useTranslation();
   const [picking, setPicking] = useState(false);
-  const [moving, setMoving] = useState<Moving | null>(null);
   const { key, label, action } = row;
-  if (moving && holdersChanged(moving.row.accounts, row.accounts)) setMoving(null);
+  const { ask, confirm } = useAskFirst({
+    accounts: row.accounts,
+    live: row.accounts,
+    people: row.suggested.map(({ person }) => person),
+    label,
+    running,
+    decide: (accounts, decision) => onDecide(key, accounts, decision),
+  });
 
-  const ask = (decision: MoveDecision) => {
-    const move = askFirst(row.accounts, decision, row.suggested.map(({ person }) => person));
-    if (move) setMoving({ ...move, row, decision });
-    else onDecide(row, decision);
-  };
   const press = (pressed: RowAction) => {
     switch (pressed.kind) {
       case "choose_first":
         setPicking(true);
         return;
       case "confirm":
-        onDecide(row, pressed.decision);
+        onDecide(key, row.accounts, pressed.decision);
         return;
       case "assign":
         ask(pressed.decision);
@@ -387,22 +380,7 @@ function MatchCells({
           {t("identities.table.assign")}
         </Button>
       ) : null}
-      {moving ? (
-        <MoveConfirm
-          label={moving.row.label}
-          accounts={moving.row.accounts}
-          decision={moving.decision}
-          from={moving.from}
-          count={moving.count}
-          among={moving.among}
-          running={running}
-          onConfirm={() => {
-            setMoving(null);
-            onDecide(moving.row, moving.decision);
-          }}
-          onClose={() => setMoving(null)}
-        />
-      ) : null}
+      {confirm}
     </>
   );
 

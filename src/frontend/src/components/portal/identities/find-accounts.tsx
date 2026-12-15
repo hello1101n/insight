@@ -8,9 +8,9 @@ import { rowActionOf, rowPickerOf } from "@/components/portal/identities/row-act
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { accountKey } from "@/lib/identities/account-key";
-import type { Decision } from "@/lib/identities/decision";
+import type { DecidedAccount, Decision } from "@/lib/identities/decision";
 import { accountMatchRow } from "@/lib/identities/find-rows";
-import { livePicks, type MatchRow, type Picks, withPick } from "@/lib/identities/match-rows";
+import { livePicks, type Picks, withPick } from "@/lib/identities/match-rows";
 import type { DecideAccounts } from "@/lib/identities/use-decide";
 
 interface AccountsList {
@@ -61,17 +61,17 @@ export function FindAccounts({
     (rowPickerOf(area.current, key) ?? searchRef.current)?.focus();
   });
 
-  const decideRow = async (row: MatchRow, decision: Decision) => {
+  const decideRow = async (key: string, accounts: readonly DecidedAccount[], decision: Decision) => {
     if (running) return;
-    focusAfter.current = row.key;
-    setDeciding(row.key);
-    const report = await decide(row.accounts, decision);
+    focusAfter.current = key;
+    setDeciding(key);
+    const report = await decide(accounts, decision);
     setDeciding(null);
     if (report?.failure !== null) {
       focusAfter.current = null;
       return;
     }
-    setPicks((current) => withPick(current, row.key, null));
+    setPicks((current) => withPick(current, key, null));
   };
 
   if (list.isError) {
@@ -109,7 +109,7 @@ export function FindAccounts({
           load: () => void list.fetchNextPage(),
         }}
         onPick={(row, person) => setPicks((current) => withPick(current, row.key, person))}
-        onDecide={(row, decision) => void decideRow(row, decision)}
+        onDecide={(key, accounts, decision) => void decideRow(key, accounts, decision)}
         onOpen={(row) => onOpen(row.key)}
       />
       <p aria-live="polite" className="shrink-0 text-sm text-muted-foreground">
