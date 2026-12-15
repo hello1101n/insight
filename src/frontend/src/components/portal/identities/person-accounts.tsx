@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { PersonAccountEntry, PersonSummary } from "@/api/identity-client";
 import { AccountHistory } from "@/components/portal/identities/account-history";
 import type { MoveDecision } from "@/components/portal/identities/move-confirm";
-import { rowActionProps } from "@/components/portal/identities/row-action";
+import { rowActionProps } from "@/components/portal/identities/row-focus";
 import {
   Badge,
   Button,

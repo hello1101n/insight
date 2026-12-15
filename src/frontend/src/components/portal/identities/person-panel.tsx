@@ -13,7 +13,7 @@ import {
   SectionLabel,
 } from "@/components/portal/identities/panel-parts";
 import { PersonAccounts } from "@/components/portal/identities/person-accounts";
-import { rowActionAt } from "@/components/portal/identities/row-action";
+import { rowActionAt } from "@/components/portal/identities/row-focus";
 import { PersonMarks } from "@/components/portal/person-cell";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";

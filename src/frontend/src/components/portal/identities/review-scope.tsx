@@ -10,7 +10,7 @@ import {
   firstRowAction,
   rowActionAt,
   rowActionOf,
-} from "@/components/portal/identities/row-action";
+} from "@/components/portal/identities/row-focus";
 import { ReviewPanel } from "@/components/portal/identities/review-panel";
 import { SelectionBar } from "@/components/portal/identities/selection-bar";
 import { ComingSoon } from "@/components/widgets/coming-soon";

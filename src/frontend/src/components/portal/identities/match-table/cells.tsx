@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PersonSummary } from "@/api/identity-client";
 import { PersonCombobox } from "@/components/portal/identities/person-combobox";
-import { rowActionProps, rowPickerProps } from "@/components/portal/identities/row-action";
+import { rowActionProps, rowPickerProps } from "@/components/portal/identities/row-focus";
 import { RowMenu } from "@/components/portal/identities/row-menu";
 import { useAskFirst } from "@/components/portal/identities/use-ask-first";
 import { Badge, Button, TableCell } from "@gears-frontx/ui-kit";

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AccountMatch } from "@/api/identity-client";
 import { MatchTable } from "@/components/portal/identities/match-table";
 import { SectionLabel } from "@/components/portal/identities/panel-parts";
-import { rowActionOf, rowPickerOf } from "@/components/portal/identities/row-action";
+import { rowActionOf, rowPickerOf } from "@/components/portal/identities/row-focus";
 import { CenteredSpinner } from "@/components/widgets/centered-spinner";
 import { ComingSoon } from "@/components/widgets/coming-soon";
 import { accountKey } from "@/lib/identities/account-key";
