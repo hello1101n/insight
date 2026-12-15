@@ -1958,8 +1958,10 @@ _reconcile_remove_one_instance() {
   local plan_tsv="$1" connector="$2" source_id="$3"
   local subject="${connector}/${source_id}"
 
+  # INVARIANT: `($8 "")` compares as text. awk compares two numeric strings as
+  # numbers, and then source id 07 names the instance 7.
   if printf '%s\n' "${plan_tsv}" | awk -F'\t' -v connector="${connector}" -v source_id="${source_id}" \
-      '$1 == connector && $8 == source_id && $9 != "" { found = 1 } END { exit !found }'; then
+      '$1 == connector && ($8 "") == source_id && $9 != "" { found = 1 } END { exit !found }'; then
     return 0
   fi
   if [[ "${RECONCILE_NO_GC:-0}" -eq 1 ]]; then  # RULE-DEFAULTS-OK: feature flag — OFF when caller doesn't opt in

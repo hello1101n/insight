@@ -411,6 +411,18 @@ def test_a_run_for_one_removed_instance_also_removes_its_bundled_instance(instal
     }
 
 
+@pytest.mark.parametrize(("kept", "gone"), [("1000", "1e3"), ("7", "07")])
+def test_a_run_for_one_instance_tells_source_ids_apart_as_text(install: Install, kept: str, gone: str) -> None:
+    install.with_secrets(secret("jira-a", TENANT, kept))
+    install.seed(TENANT, gone)
+
+    result = install.reconcile("jira", gone, TENANT)
+
+    assert result.returncode == 0, result.stderr
+    assert f"jira-{gone}-{TENANT}" not in install.sources()
+    assert cron_workflow_name("jira", TENANT, gone) not in install.schedules()
+
+
 @pytest.mark.parametrize(
     ("secrets", "seeded", "arguments"),
     [
