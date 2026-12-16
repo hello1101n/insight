@@ -61,6 +61,7 @@ pub struct AppState {
     pub drilldown_exports: Arc<Semaphore>,
     pub config: GearConfig,
     pub external_links: ExternalSourceRegistry,
+    pub audit: insight_audit::Emitter,
 }
 
 pub(crate) async fn is_admin_caller(
@@ -104,6 +105,9 @@ pub fn register_routes(
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
+        .layer(axum::middleware::map_response(
+            insight_http_retry_after::retry_after_header,
+        ))
         .layer(insight_http_metrics::ServerMetricsLayer::new("analytics"))
         .layer(insight_log_context::LogContextLayer::new());
 
