@@ -187,8 +187,8 @@ esac
             result = self._apply("main")
             assert result.returncode == 0, result.stderr
 
-        assert sorted(path.name for path in self.store.iterdir()) == ["jira-9df6d4da4e-sync"]
-        labels = yaml.safe_load((self.store / "jira-9df6d4da4e-sync").read_text())["metadata"]["labels"]
+        assert sorted(path.name for path in self.store.iterdir()) == ["jira-9df6d4da4e9c9141d4f6-sync"]
+        labels = yaml.safe_load((self.store / "jira-9df6d4da4e9c9141d4f6-sync").read_text())["metadata"]["labels"]
         assert {key: labels[key] for key in labels if key.startswith("insight.cyberfabric.com/")} == {
             "insight.cyberfabric.com/tenant": TENANT,
             "insight.cyberfabric.com/connector": "jira",
@@ -204,8 +204,8 @@ esac
         result = self._apply("main")
 
         assert result.returncode == 0, result.stderr
-        assert self._schedules() == ["jira-9df6d4da4e-sync"]
-        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e-sync", "jira-main-0f6b3c2e-sync"]
+        assert self._schedules() == ["jira-9df6d4da4e9c9141d4f6-sync"]
+        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e9c9141d4f6-sync", "jira-main-0f6b3c2e-sync"]
         retired = self._cronworkflows()["jira-main-0f6b3c2e-sync"]
         assert retired["metadata"]["annotations"] == {suspension.RETIRED: "true"}
         assert sorted(path.name for path in self.workflows.iterdir()) == ["finished", "of-a-sibling", "running"]
@@ -223,7 +223,7 @@ esac
         result = self._apply("main")
 
         assert result.returncode == 0, result.stderr
-        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e-sync"]
+        assert sorted(self._cronworkflows()) == ["jira-9df6d4da4e9c9141d4f6-sync"]
         assert sorted(path.name for path in self.workflows.iterdir()) == ["of-a-sibling"]
 
     def test_the_rename_of_one_instance_leaves_its_sibling_alone(self) -> None:
@@ -234,7 +234,7 @@ esac
 
         assert result.returncode == 0, result.stderr
         assert sorted(path.name for path in self.store.iterdir()) == sorted(
-            ["jira-9df6d4da4e-sync", "jira-second-0f6b3c2e-sync", sibling]
+            ["jira-9df6d4da4e9c9141d4f6-sync", "jira-second-0f6b3c2e-sync", sibling]
         )
 
     def test_an_earlier_name_of_another_tenant_is_left_alone(self) -> None:
@@ -245,7 +245,7 @@ esac
 
         assert result.returncode == 0, result.stderr
         assert sorted(path.name for path in self.store.iterdir()) == sorted(
-            ["jira-9df6d4da4e-sync", "jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync"]
+            ["jira-9df6d4da4e9c9141d4f6-sync", "jira-main-0f6b3c2e-sync", "jira-0f6b3c2e-sync"]
         )
 
     @pytest.mark.parametrize(
@@ -277,11 +277,11 @@ esac
         result = self._apply("main")
 
         assert result.returncode == 0, result.stderr
-        assert self._schedules() == ([] if carried else ["jira-9df6d4da4e-sync"])
+        assert self._schedules() == ([] if carried else ["jira-9df6d4da4e9c9141d4f6-sync"])
 
     def test_removing_an_instance_deletes_its_current_and_its_former_name(self) -> None:
         sibling = cron_workflow_name("jira", TENANT, "second")
-        self._seed("jira-main-0f6b3c2e-sync", "jira-9df6d4da4e-sync", sibling)
+        self._seed("jira-main-0f6b3c2e-sync", "jira-9df6d4da4e9c9141d4f6-sync", sibling)
 
         result = _bash('argo_delete_instance_cronworkflow "$@"', "jira", TENANT, "main", PATH=self.path)
 

@@ -118,7 +118,7 @@ instance removes them.
 
 Sources and connections are named `{connector}-{source_id}-{tenant}` and
 `{connector}-{source_id}-{tenant}-conn`. The sync CronWorkflow is named
-`{connector}-{key}-sync`. The `key` is the first 10 hex characters of the SHA-256
+`{connector}-{key}-sync`. The `key` is the first 20 hex characters of the SHA-256
 of `{tenant}/{connector}/{source_id}`. The labels of the CronWorkflow hold the
 full tenant, connector and source id. `testdata/object-names.json` holds the
 test vectors of this rule. Each source holds its

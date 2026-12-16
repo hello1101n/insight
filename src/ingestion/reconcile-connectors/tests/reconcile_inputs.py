@@ -102,5 +102,5 @@ def sync_user(directory: Path, *current: str, username: str = "etl") -> str:
 
 def cron_workflow_name(connector: str, tenant: str, source_id: str) -> str:
     """The sync CronWorkflow name, an oracle that `test_object_names.py` pins to the shared vectors."""
-    key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:10]
+    key = hashlib.sha256(f"{tenant}/{connector}/{source_id}".encode()).hexdigest()[:20]
     return f"{connector}-{key}-sync"

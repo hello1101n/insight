@@ -6,7 +6,7 @@ use super::{Error, validation::Violation};
 // WORKAROUND: Argo refuses a CronWorkflow name longer than 52 characters only
 // after the apply, and the object then never schedules.
 const WORKFLOW_NAME_MAX_CHARS: usize = 52;
-const INSTANCE_KEY_HEX_CHARS: usize = 10;
+const INSTANCE_KEY_HEX_CHARS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tenant(Uuid);

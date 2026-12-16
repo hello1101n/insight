@@ -33,7 +33,7 @@ ARGO_TPL_DIR="$( cd "${ARGO_SCRIPT_DIR}/../templates" && pwd )"
 # schedules. A tenant UUID has 36 characters, so the name holds a hash of the
 # instance.
 ARGO_CRON_NAME_MAX_CHARS=52
-ARGO_INSTANCE_KEY_CHARS=10
+ARGO_INSTANCE_KEY_CHARS=20
 ARGO_LEGACY_TENANT_CHARS=8
 
 # INVARIANT: the connectors service computes the same key

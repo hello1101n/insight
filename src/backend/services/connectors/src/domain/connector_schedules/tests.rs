@@ -131,7 +131,7 @@ const TENANT: &str = "00000000-0000-0000-0000-000000000002";
 pub(super) fn object() -> Result<DynamicObject, serde_json::Error> {
     serde_json::from_value(json!({
         "apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
-        "metadata": {"name": "jira-82e47bd48a-sync", "namespace": "example", "uid": "example-uid", "resourceVersion": "7",
+        "metadata": {"name": "jira-82e47bd48a336af9681e-sync", "namespace": "example", "uid": "example-uid", "resourceVersion": "7",
             "labels": {"insight.cyberfabric.com/connector": "jira", "insight.cyberfabric.com/tenant": TENANT, "app.kubernetes.io/component": "connector-sync"},
             "annotations": {workflow::ORIGIN: "descriptor", workflow::DEPLOYMENT: "{\"origin\":\"descriptor\",\"crons\":[\"0 4 * * *\"]}", "example.test/unrelated": "retained"}},
         "spec": {"schedules": ["0 4 * * *"], "timezone": "UTC", "suspend": true,

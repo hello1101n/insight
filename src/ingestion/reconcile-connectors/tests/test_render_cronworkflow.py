@@ -270,7 +270,7 @@ argo_apply_cronworkflow \"$@\"
         assert self._kubectl_calls() == []
 
     def test_a_52_character_name_is_accepted(self) -> None:
-        connector = "c" * 36
+        connector = "c" * 26
         result = self._name(connector, "tenantid", f"{connector}-i")
 
         assert result.returncode == 0, result.stderr
@@ -294,7 +294,7 @@ argo_apply_cronworkflow \"$@\"
         assert self._kubectl_calls() == []
 
     def test_a_53_character_name_is_rejected_before_kubectl(self) -> None:
-        connector = "c" * 37
+        connector = "c" * 27
         result = self._apply(connector, "tenantid", f"{connector}-i")
 
         assert result.returncode == 1, result.stderr
