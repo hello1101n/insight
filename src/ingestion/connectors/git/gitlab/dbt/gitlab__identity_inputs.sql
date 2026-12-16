@@ -25,14 +25,39 @@
 -- author of a request and the author of a commit it carries are different
 -- identities. The claim is append-only, so a wrong one could not be withdrawn.
 --
--- Only `email` and `display_name` rows, never the `value_type='id'` binding
--- the shared macro also emits: what an account means is the persons-seed's
--- decision, not this model's.
+-- Each `gitlab` account also states one `value_type='id'` row with its own
+-- account id. The persons-seed binds an account to a person only through this
+-- row. A `gitlab-commit-email` account states no id row. The seed does not
+-- mint a person for it.
 --
 -- Column order matches the macro's output — silver.identity_inputs is a
 -- positional UNION ALL, and check-field-parity.py audits the shape.
 
-WITH observations AS (
+WITH accounts AS (
+    SELECT insight_tenant_id, insight_source_id, account_id
+    FROM {{ ref('gitlab__account_emails') }}
+
+    UNION ALL
+
+    SELECT insight_tenant_id, insight_source_id, account_id
+    FROM {{ ref('gitlab__account_names') }}
+),
+
+observations AS (
+    SELECT DISTINCT
+        {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
+        toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, '')))) AS insight_source_id,
+        'gitlab' AS insight_source_type,
+        account_id AS source_account_id,
+        'id' AS value_type,
+        account_id AS value,
+        'gitlab.entity_id' AS value_field_name,
+        'UPSERT' AS operation_type,
+        now64(3) AS _synced_at
+    FROM accounts
+
+    UNION ALL
+
     SELECT
         {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
         toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, '')))) AS insight_source_id,
