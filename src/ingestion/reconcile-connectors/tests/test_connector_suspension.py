@@ -82,6 +82,7 @@ def test_new_cronworkflow_of_a_suspended_tenant_is_created_paused(
     monkeypatch.setattr(suspension, "cronworkflow", MagicMock(return_value=None))
     monkeypatch.setenv("INSIGHT_SUSPENDED_TENANTS", json.dumps([str(TENANT)]))
     manifest = _render("0 2 * * *").stdout
+    monkeypatch.setattr(applier.subprocess, "run", MagicMock(return_value=MagicMock(stdout='{"items": []}')))
 
     for env, paused in ((ENV, True), (ENV | {"INSIGHT_TENANT_ID": str(OTHER_TENANT)}, False)):
         database.fetchall.side_effect = [[(1,)], [(1,)], [], [(1,)], [(1,)]]
