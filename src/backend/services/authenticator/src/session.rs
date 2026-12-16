@@ -56,6 +56,15 @@ pub struct Impersonator {
     pub email: String,
 }
 
+impl Impersonator {
+    #[must_use]
+    pub fn act_claim(&self) -> crate::jwt::ActClaim {
+        crate::jwt::ActClaim {
+            sub: self.person_id.clone(),
+        }
+    }
+}
+
 impl std::fmt::Debug for Impersonator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Impersonator")
@@ -119,6 +128,15 @@ impl SessionRecord {
     #[must_use]
     pub fn has_expired(&self, now: u64) -> bool {
         now >= self.expires_at || now >= self.absolute_expires_at
+    }
+
+    #[must_use]
+    pub fn audit_impersonator(&self) -> Option<insight_audit::Impersonator> {
+        self.impersonator
+            .as_ref()
+            .map(|i| insight_audit::Impersonator {
+                person_id: i.person_id.clone(),
+            })
     }
 
     fn to_fields(&self) -> Vec<(&'static str, String)> {
@@ -822,8 +840,13 @@ impl SessionManager {
     }
 
     pub async fn revoke_session(&self, session_id: &str) -> anyhow::Result<bool> {
+        Ok(self.take_session(session_id).await?.is_some())
+    }
+
+    /// Revokes the session and returns its record, or `None` when it did not exist.
+    pub async fn take_session(&self, session_id: &str) -> anyhow::Result<Option<SessionRecord>> {
         let Some(r) = self.load_session(session_id).await? else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut conn = self.conn.clone();
         let mut pipe = redis::pipe();
@@ -852,7 +875,7 @@ impl SessionManager {
         pipe.query_async::<()>(&mut conn)
             .await
             .context("revoke session pipeline")?;
-        Ok(true)
+        Ok(Some(r))
     }
 
     pub async fn revoke_user_sessions(
@@ -878,6 +901,46 @@ impl SessionManager {
             }
         }
         Ok(revoked)
+    }
+
+    /// Revokes every indexed session of the tenant, view-as sessions included.
+    pub async fn revoke_tenant_sessions(&self, tenant_id: &str) -> anyhow::Result<u64> {
+        let mut conn = self.conn.clone();
+        let prefix = user_sessions_key(tenant_id, "");
+        let keys = scan_keys(&mut conn, &format!("{prefix}*"))
+            .await
+            .context("scan tenant session indexes")?;
+        let mut revoked = 0u64;
+        for key in &keys {
+            if let Some(person_id) = key.strip_prefix(&prefix) {
+                revoked += self.revoke_user_sessions(tenant_id, person_id).await?;
+            }
+        }
+        Ok(revoked)
+    }
+}
+
+/// Keys that match the glob `pattern`, each once.
+pub(crate) async fn scan_keys(
+    conn: &mut ConnectionManager,
+    pattern: &str,
+) -> redis::RedisResult<std::collections::BTreeSet<String>> {
+    let mut keys = std::collections::BTreeSet::new();
+    let mut cursor = 0u64;
+    loop {
+        let (next, batch): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(pattern)
+            .arg("COUNT")
+            .arg(500)
+            .query_async(conn)
+            .await?;
+        keys.extend(batch);
+        if next == 0 {
+            return Ok(keys);
+        }
+        cursor = next;
     }
 }
 

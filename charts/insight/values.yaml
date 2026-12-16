@@ -238,14 +238,14 @@ ingestion:
   # `serviceaccount "argo-workflow" not found`.
   templates:
     enabled: true
-  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.13.09.13-f8a86c9" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
+  toolboxImage: "ghcr.io/hello1101n/insight-toolbox:2026.12.15.12.12-4f2e254" # e.g. "ghcr.io/hello1101n/insight-toolbox:2026.04.28.10.34-b08b460"
   # The sample-data seeder's image, for TEST stands only. Nothing in the chart
   # runs it: `src/ingestion/tools/seed/seed-stand.sh` reads this value to render
   # a one-shot Job. Its own image rather than the toolbox on purpose — the
   # toolbox runs migrations on real stands and does not carry demo data. Empty
   # (the default) means the stand cannot be seeded until an operator names an
   # image, either here or with the script's `--image` flag.
-  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.13.09.13-f8a86c9" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
+  seedImage: "ghcr.io/hello1101n/insight-seed:2026.12.15.12.12-4f2e254" # e.g. "ghcr.io/hello1101n/insight-seed:2026.04.28.10.34-b08b460"
   syncResourceDefaults: {}
   airbyteSync:
     capacityCheck:
@@ -395,6 +395,24 @@ clickhouse:
   # and this release creates, grants and revokes nothing. The topology guard
   # then only notes the missing replicated directory instead of refusing.
   provisionAccess: true
+  # Per-tenant read quota `insight_tenant` (#4391), a backstop on the service
+  # users presentation, insight_v3, insight_identity, insight_connectors and
+  # insight_mcp. A tenant-bound read sends its tenant as `quota_key`, so each
+  # tenant spends one bucket across all these services; a refused read answers HTTP 429 with
+  # Retry-After. A statement without a tenant (writes, DDL, jobs over every
+  # tenant) spends the bucket of its user, so set each limit above the load
+  # of the whole service. Reads of `system.*` tables only are not counted.
+  # Needs provisionAccess. Off (default): the deploy drops the quota.
+  # Set at least one max* limit when enabled; empty = no limit on it.
+  tenantQuota:
+    enabled: false
+    intervalSecs: 60
+    maxQueries: ""
+    maxQuerySelects: ""
+    maxResultRows: ""
+    maxReadRows: ""
+    maxReadBytes: ""
+    maxExecutionTimeSecs: ""
   syncUser:
     username: insight_sync
     passwordSecret:
@@ -446,6 +464,13 @@ redis:
 # ─── Redpanda ────────────────────────────────────────────────────────────
 redpanda:
   brokers: "" # MUST be set (external L2 Redpanda brokers, comma-separated host:port)
+# ─── Audit topic ─────────────────────────────────────────────────────────
+# Settings of the Redpanda topic `insight.audit.events`. The first audit
+# producer applies them when it creates the topic. A change does not alter a
+# topic that exists: use `rpk topic alter-config` for that.
+audit:
+  topicRetentionMs: 86400000 # 1 day. No consumer reads the topic yet. 0 = cluster default.
+  topicReplicationFactor: 1
 # ═══════════════════════════════════════════════════════════════════════════
 #  APPLICATION SERVICES (mandatory — no deploy-flag)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -698,12 +723,28 @@ keycloakConfig:
 # person (with idpSubClaim: oid, the Entra object ID, not sub): the login is
 # looked up by that value. After each install and upgrade, a hook Job gives
 # each admin a person and the admin role in the tenant. It removes nothing.
+# suspended: true stops the tenant (#4390). Its realm is disabled, the
+# authenticator refuses every sign-in and token of the tenant and revokes its
+# sessions and MCP grants when it starts, and its connector schedules pause
+# (manual syncs return Paused; reconcile pauses only the install tenant
+# until #4385). The data stays. The deploy restarts the
+# authenticator and connectors by itself. A gateway JWT or MCP access token
+# issued before it stays valid until it expires (5 and 10 minutes by
+# default). Set false or remove the key to resume; users sign in again.
+# See "Suspend a tenant" in deploy/gitops/README.md.
+# settings: overrides of install values for this tenant. A key that is not set
+# keeps the install value. Only the keys in the example are allowed; another
+# key fails the render. A tenant can turn AI assist on while the install keeps
+# it off: then set analytics.aiAssist.tokenEncryptionKey or credentialsSecret.
+# With credentials.autoGenerate, a change of settings does not restart
+# analytics: restart it (kubectl rollout restart deploy/<release>-analytics).
 # The chart refuses keycloakConfig.tenants and authenticator.oidc.brokeredIdps:
 # move them here.
 #   - realm: acme
 #     tenantId: 0f6b3c2e-5d4a-4e7b-9c1d-2a3b4c5d6e7f
 #     host: acme.insight.example
 #     displayName: Acme
+#     suspended: false          # true: no sign-in, no tokens, schedules paused
 #     clientSecretEnv: ACME_AUTHENTICATOR_CLIENT_SECRET  # default INSIGHT_AUTHENTICATOR_CLIENT_SECRET; add it to authenticator.extraEnv
 #     identityProviders:
 #       - alias: entra
@@ -726,6 +767,16 @@ keycloakConfig:
 #     admins:
 #       - idp: entra
 #         externalId: 3f2a1b4c-0000-4000-8000-000000000000  # the oid of the admin (idpSubClaim: oid)
+#     settings:
+#       metricCatalog:
+#         tenantMetricsEnabled: true  # analytics.metricCatalog.tenantMetricsEnabled
+#       aiAssist:
+#         enabled: true               # analytics.aiAssist.enabled
+#         adminOnly: false            # analytics.aiAssist.adminOnly
+#       frontend:
+#         nav:
+#           hide: ["zone:reports"]    # frontend.nav.hide; [] hides nothing
+#           planned: []               # frontend.nav.planned
 tenants: []
 # ─── Analytics ────────────────────────────────────────────────────────────
 analytics:

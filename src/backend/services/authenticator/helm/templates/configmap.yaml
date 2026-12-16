@@ -1,3 +1,4 @@
+{{- define "insight-authenticator.configmap" -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -141,6 +142,8 @@ data:
           audit:
             brokers: {{ .Values.audit.brokers | quote }}
             topic: {{ .Values.audit.topic | quote }}
+            retention_ms: {{ .Values.audit.retentionMs | int64 }}
+            replication_factor: {{ .Values.audit.replicationFactor | int }}
           # CSRF Origin-allowlist fallback for state-changing /auth/* requests;
           # empty = fail closed (X-CSRF-Token required).
           {{- with .Values.csrfOrigins }}
@@ -170,3 +173,5 @@ data:
                 {{- toYaml $entry | nindent 16 }}
               {{- end }}
             {{- end }}
+{{- end }}
+{{ include "insight-authenticator.configmap" . }}

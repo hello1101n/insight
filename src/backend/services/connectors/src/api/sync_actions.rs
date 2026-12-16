@@ -5,6 +5,8 @@ use axum::{
     extract::{Extension, Path},
     http::{HeaderMap, StatusCode},
 };
+use insight_audit::Action;
+use serde_json::json;
 use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, Http};
 use toolkit_security::SecurityContext;
@@ -81,6 +83,14 @@ async fn start(
     let receipt = sync_actions::start(&state, tenant, &instance, id)
         .await
         .map_err(domain_error)?;
+    super::audit_instance(
+        &state,
+        &ctx,
+        &headers,
+        Action::SyncStarted,
+        (instance.connector(), instance.source_id()),
+        json!({"sync_id": receipt.sync_id}),
+    );
     Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 
@@ -98,6 +108,14 @@ async fn cancel(
     let receipt = sync_actions::cancel(&state, tenant, &instance, id, request)
         .await
         .map_err(domain_error)?;
+    super::audit_instance(
+        &state,
+        &ctx,
+        &headers,
+        Action::SyncCancelled,
+        (instance.connector(), instance.source_id()),
+        json!({"sync_id": receipt.sync_id}),
+    );
     Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 
@@ -158,6 +176,9 @@ fn domain_error(error: Error) -> CanonicalError {
                 .create()
         }
         other => {
+            if let Some(refusal) = super::error::quota_refusal("connector sync", &other) {
+                return refusal;
+            }
             tracing::warn!(error = %other, "The connector sync operation did not complete.");
             CanonicalError::service_unavailable()
                 .with_detail("The sync operation is unavailable.")

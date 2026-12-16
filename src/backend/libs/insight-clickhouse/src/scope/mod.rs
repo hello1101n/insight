@@ -14,13 +14,7 @@ use uuid::Uuid;
 use crate::{Client, Error};
 use reads::Relation;
 
-const DEFAULT_TENANT_COLUMN: &str = "insight_tenant_id";
-
-/// Relations whose tenant column is not [`DEFAULT_TENANT_COLUMN`].
-const TENANT_COLUMNS: &[(&str, &str)] = &[
-    ("ingestion_history.sync_events", "tenant_id"),
-    ("product_usage.usage_events", "tenant_id"),
-];
+const TENANT_COLUMN: &str = "insight_tenant_id";
 
 /// Settings a caller may put on a scoped read: tags and resource limits. A
 /// setting that decides which rows a read sees, or how the server plans the
@@ -51,9 +45,15 @@ impl TenantScope {
     ///
     /// Returns [`Error::InvalidQuery`] if the context carries no tenant.
     pub(crate) fn of(ctx: &SecurityContext) -> Result<Self, Error> {
-        let tenant = ctx.subject_tenant_id();
+        Self::named(ctx.subject_tenant_id())
+    }
+
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for the nil tenant.
+    pub(crate) fn named(tenant: Uuid) -> Result<Self, Error> {
         if tenant.is_nil() {
-            tracing::warn!("refused a tenant-scoped read for a context without a tenant");
+            tracing::warn!("refused a tenant-bound statement for the nil tenant");
             return Err(Error::InvalidQuery(
                 "a tenant-scoped read needs a context with a tenant".to_owned(),
             ));
@@ -61,11 +61,11 @@ impl TenantScope {
         Ok(Self { tenant })
     }
 
-    fn predicate(self, column: &str) -> String {
-        format!("{column} = '{}'", self.tenant)
+    fn predicate(self) -> String {
+        format!("{TENANT_COLUMN} = '{}'", self.tenant)
     }
 
-    fn quota_key(self) -> String {
+    pub(crate) fn quota_key(self) -> String {
         self.tenant.to_string()
     }
 }
@@ -129,6 +129,17 @@ impl<'a> Scoped<'a> {
             Some(filters) => query.with_setting("additional_table_filters", filters),
             None => query,
         }))
+    }
+}
+
+impl Scoped<'_> {
+    /// Returns a read no tenant filter bounds, for rows that belong to no
+    /// tenant, read on behalf of this tenant: it spends this tenant's quota
+    /// bucket, not the bucket that every tenant of the service user shares.
+    pub fn unfiltered(&self, sql: &str) -> clickhouse::query::Query {
+        self.client
+            .system_query(sql)
+            .with_setting("quota_key", self.scope.quota_key())
     }
 }
 
@@ -226,7 +237,7 @@ fn table_filters(
         if index > 0 {
             map.push_str(", ");
         }
-        let predicate = scope.predicate(tenant_column(&key));
+        let predicate = scope.predicate();
         // INVARIANT: `key` holds only `[A-Za-z0-9_.]` (`reads::relation`) and
         // the predicate only a column name and a UUID, so neither can close
         // the quoted literal.
@@ -241,12 +252,7 @@ fn qualified(relation: &Relation, own_database: &str) -> String {
     format!("{database}.{}", relation.table)
 }
 
-fn tenant_column(key: &str) -> &'static str {
-    TENANT_COLUMNS
-        .iter()
-        .find(|(relation, _)| *relation == key)
-        .map_or(DEFAULT_TENANT_COLUMN, |(_, column)| column)
-}
-
+#[cfg(test)]
+mod quota_tests;
 #[cfg(test)]
 mod tests;

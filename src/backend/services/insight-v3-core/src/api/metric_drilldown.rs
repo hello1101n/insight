@@ -22,6 +22,7 @@ use crate::domain::drilldown::{
     PointError, Row, Sort,
 };
 use crate::domain::kinds::widget::Role;
+use crate::domain::metric_run::Drilled;
 use crate::domain::query::metric_query::{ColumnKind, MetricQueryError, Unit};
 use crate::domain::query::time_window::{Grain, WindowRequest};
 use crate::domain::surfaces::CustomError;
@@ -144,6 +145,10 @@ struct Selection {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The API exposes independent display flags for each column."
+)]
 pub(super) struct ColumnOut {
     key: String,
     pub(super) label: String,
@@ -155,6 +160,8 @@ pub(super) struct ColumnOut {
     exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     currency: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    day: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -194,13 +201,13 @@ async fn page_metric(
         .await
         .map_err(|error| drilldown_error(caller, DrilldownError::Custom(error), &name))?;
 
-    read_page(&state, caller, &name, body, &[], grain).await
+    read_page(&state, caller, &Drilled::one(name), body, &[], grain).await
 }
 
 pub(super) async fn read_page(
     state: &AppState,
     caller: Caller,
-    name: &DefinitionId,
+    drilled: &Drilled,
     body: Result<Option<Json<serde_json::Value>>, JsonRejection>,
     roles: &[(Role, String)],
     grain: Option<Grain>,
@@ -212,11 +219,11 @@ pub(super) async fn read_page(
     let _permit = acquire(state).await?;
     let page = state
         .drilldowns()
-        .page(name, &asked)
+        .page(drilled, &asked)
         .await
-        .map_err(|error| drilldown_error(caller, error, name))?;
+        .map_err(|error| drilldown_error(caller, error, drilled.first()))?;
 
-    Ok(Json(response(name.as_str(), &asked, page)).into_response())
+    Ok(Json(response(drilled.first().as_str(), &asked, page)).into_response())
 }
 
 fn asked(
@@ -330,6 +337,7 @@ pub(super) fn column_out(column: &Column, sortable: bool) -> ColumnOut {
             .currency
             .as_ref()
             .map(|currency| currency.as_str().to_owned()),
+        day: column.day,
     }
 }
 
@@ -350,7 +358,9 @@ fn hidden_from_member(error: &DrilldownError) -> bool {
         | DrilldownError::Cursor(_)
         | DrilldownError::Rebuilt
         | DrilldownError::Point(_) => false,
-        DrilldownError::Custom(_) | DrilldownError::Reserved(_) => true,
+        DrilldownError::Custom(_)
+        | DrilldownError::Reserved(_)
+        | DrilldownError::DetailsDiffer(_) => true,
     }
 }
 
@@ -383,8 +393,11 @@ fn drilldown_error(caller: Caller, error: DrilldownError, name: &DefinitionId) -
             .create(),
         DrilldownError::Reserved(_) => DrilldownApiError::invalid_field("body", said),
         DrilldownError::Point(error) => point_error(&error),
+        DrilldownError::DetailsDiffer(_) => DrilldownApiError::failed_precondition()
+            .with_precondition_violation("detail metrics", said, "DETAILS_DIFFER")
+            .create(),
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

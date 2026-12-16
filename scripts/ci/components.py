@@ -62,6 +62,17 @@ COMPONENTS = [
         "cover": False,
         "paths": ["src/backend/libs/insight-migration"],
     },
+    # cover=False: the Kafka send path needs a live Redpanda, which CI does not
+    # start. The envelope and the producer queue have unit tests; the Redpanda
+    # test is #[ignore]d (INTEGRATION_TESTS_REDPANDA_BROKERS).
+    {
+        "name": "insight-audit",
+        "lang": "rust",
+        "root": "src/backend",
+        "package": "insight-audit",
+        "cover": False,
+        "paths": ["src/backend/libs/insight-audit"],
+    },
     {
         "name": "insight-external-sources",
         "lang": "rust",
@@ -180,6 +191,7 @@ COMPONENTS = [
             "src/backend/services/connectors",
             "docs/components/backend/connectors/openapi.json",
             "src/ingestion/scripts/migrations/20260827000000_connector-sync-history.sql",
+            "deploy/gitops/system/grafana/values.yaml",
             CONNECTOR_RESOURCE_FIXTURE,
         ],
         "triggered_by": ["insight-clickhouse", "insight-migration"],

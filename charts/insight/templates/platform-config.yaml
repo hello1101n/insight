@@ -41,11 +41,13 @@ data:
   # emit. "false" / "" is a standalone single node.
   CLICKHOUSE_CLUSTER_MODE: {{ include "insight.clickhouse.clusterMode" . | quote }}
   CLICKHOUSE_CLUSTER_NAME: {{ include "insight.clickhouse.clusterName" . | quote }}
+  SQL_API_ENABLED: {{ .Values.global.sqlApi.enabled | quote }}
 
   # ─── MariaDB ───
   MARIADB_HOST:     {{ include "insight.mariadb.host" .     | quote }}
   MARIADB_PORT:     {{ include "insight.mariadb.port" .     | quote }}
   MARIADB_DATABASE: {{ include "insight.mariadb.database" . | quote }}
+  MARIADB_V3_DATABASE: {{ .Values.insightV3Core.databaseName | quote }}
   MARIADB_USERNAME: {{ required "mariadb.username is required" .Values.mariadb.username | quote }}
 
   # ─── Redis ───

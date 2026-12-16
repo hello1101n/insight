@@ -205,7 +205,7 @@ mod tests {
             "spec":{
                 "workflowTemplateRef":{"name":"ingestion-pipeline"},
                 "arguments":{"parameters":[
-                    {"name":"connection_name","value":"example-main-example-tenant-conn"},
+                    {"name":"connection_name","value":"example-main-10000000-0000-4000-8000-000000000001-conn"},
                     {"name":"data_source","value":"example"},
                     {"name":"insight_source_id","value":"main"}
                 ]}
@@ -356,6 +356,7 @@ mod tests {
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
             ingestion_read_slots: tokio::sync::Semaphore::new(1),
+            audit: insight_audit::Emitter::disabled("connectors"),
         };
         let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;
         let http = insight_http_client::client_builder()?.build()?;

@@ -31,6 +31,8 @@ const CREATED: &str = "2026-01-15T12:00:00Z";
 const START: &str = "/v1/connectors/example/main/syncs";
 const KUBE: &str = "/apis/argoproj.io/v1alpha1/namespaces/example";
 
+mod audit;
+
 type Workflows = Arc<Mutex<BTreeMap<String, Value>>>;
 
 #[derive(Debug, Serialize, clickhouse::Row)]
@@ -189,9 +191,9 @@ async fn request_as(
 async fn record(db: &DatabaseConnection, name: &str) -> anyhow::Result<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution)
          VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
-        [RUN.into(), TENANT.into(), name.into()],
+        [RUN.into(), Uuid::parse_str(TENANT)?.into(), name.into()],
     )).await?;
     Ok(())
 }
@@ -216,6 +218,7 @@ async fn one_confirmed_request_creates_one_workflow_and_cancels_only_its_executi
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
             cluster,
             db: db.clone(),
         }),
@@ -316,6 +319,7 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
             )),
             schedule_slots: tokio::sync::Semaphore::new(2),
             ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
             cluster,
             db: db.clone(),
         }),
@@ -355,9 +359,9 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
     );
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution)
          VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
-        [installed.to_string().into(), TENANT.into(), name.clone().into()],
+        [installed.to_string().into(), Uuid::parse_str(TENANT)?.into(), name.clone().into()],
     ))
     .await?;
     let cancel = format!("{START}/{installed}/cancel");
@@ -378,6 +382,55 @@ async fn a_tenant_starts_and_cancels_only_its_own_syncs_on_an_install_of_another
         [installed.to_string().into()],
     ))
     .await?;
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated INTEGRATION_TESTS_MARIADB_URL database"]
+async fn a_suspended_tenant_gets_paused_and_another_tenant_starts_its_sync() -> anyhow::Result<()> {
+    let db = Database::connect(std::env::var("INTEGRATION_TESTS_MARIADB_URL")?).await?;
+    crate::migration::Migrator::up(&db, None).await?;
+    let neighbour = "20000000-0000-4000-8000-000000000002";
+    let runs = Workflows::default();
+    let (mut cluster, url, server) = cluster_of(Arc::clone(&runs), &[TENANT, neighbour]).await?;
+    cluster.suspended_tenants = Arc::new([Uuid::parse_str(TENANT)?].into_iter().collect());
+    let warehouse = Mock::new();
+    let app = register_routes(
+        Router::new(),
+        &OpenApiRegistryImpl::new(),
+        Arc::new(AppState {
+            identity: IdentityClient::new(&url)?,
+            ch: insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                warehouse.url(),
+                "example",
+            )),
+            schedule_slots: tokio::sync::Semaphore::new(2),
+            ingestion_read_slots: tokio::sync::Semaphore::new(2),
+            audit: insight_audit::Emitter::disabled("connectors"),
+            cluster,
+            db: db.clone(),
+        }),
+    );
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let paused = request_as(&app, TENANT, START, Uuid::now_v7(), Value::Null).await?;
+    assert_eq!(paused.0, StatusCode::CONFLICT, "{paused:?}");
+    assert!(runs.lock().await.is_empty());
+
+    warehouse.add(handlers::provide([Configured {
+        connector: "example",
+    }]));
+    let key = Uuid::now_v7();
+    let started = request_as(&app, neighbour, START, key, Value::Null).await?;
+    assert_eq!(started.0, StatusCode::ACCEPTED, "{started:?}");
+    let run = runs.lock().await[&format!("manual-sync-{}", key.simple())].clone();
+    assert_eq!(
+        run["metadata"]["labels"]["insight.cyberfabric.com/tenant"],
+        neighbour
+    );
     server.abort();
     Ok(())
 }

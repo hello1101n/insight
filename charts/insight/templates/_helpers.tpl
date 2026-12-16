@@ -169,6 +169,9 @@ true
 # false leaves them to the operator.
 - name: CLICKHOUSE_PROVISION_ACCESS
   value: {{ .Values.clickhouse.provisionAccess | quote }}
+{{- if and (((.Values.clickhouse).tenantQuota).enabled) (not .Values.clickhouse.provisionAccess) }}
+{{- fail "clickhouse.tenantQuota.enabled needs clickhouse.provisionAccess: the quota is provisioned with the service users" }}
+{{- end }}
 - name: CLICKHOUSE_USER
   value: {{ required "clickhouse.username is required" .Values.clickhouse.username | quote }}
 - name: CLICKHOUSE_PASSWORD
@@ -184,6 +187,23 @@ true
     secretKeyRef:
       name: {{ $serviceSecret | quote }}
       key: {{ $key | quote }}
+{{- end }}
+{{- with .Values.clickhouse.tenantQuota }}
+{{- $quota := . }}
+{{- if not (kindIs "bool" .enabled) }}
+{{- fail "clickhouse.tenantQuota.enabled must be true or false" }}
+{{- end }}
+- name: CLICKHOUSE_TENANT_QUOTA_ENABLED
+  value: {{ .enabled | quote }}
+- name: CLICKHOUSE_TENANT_QUOTA_INTERVAL_SECS
+  value: {{ .intervalSecs | default 60 | int64 | quote }}
+{{- range $key, $env := dict "maxQueries" "QUERIES" "maxQuerySelects" "QUERY_SELECTS" "maxResultRows" "RESULT_ROWS" "maxReadRows" "READ_ROWS" "maxReadBytes" "READ_BYTES" "maxExecutionTimeSecs" "EXECUTION_TIME_SECS" }}
+{{- $limit := index $quota $key }}
+{{- if not (or (kindIs "invalid" $limit) (eq (toString $limit) "")) }}
+- name: CLICKHOUSE_TENANT_QUOTA_MAX_{{ $env }}
+  value: {{ $limit | int64 | quote }}
+{{- end }}
+{{- end }}
 {{- end }}
 - name: CLICKHOUSE_SYNC_USER
   value: {{ include "insight.clickhouse.syncUser" . | quote }}
@@ -344,6 +364,19 @@ a key that used to carry a copy of it fails the render instead of being ignored.
 {{- fail (printf "authenticator.oidc.defaultTenantId must be a lowercase UUID, got %q." $tenant) -}}
 {{- end -}}
 {{- $tenant -}}
+{{- end -}}
+
+{{/*
+insight.knownTenants is a JSON list of every tenant of the install: the install
+tenant and each tenants[].tenantId, sorted and without repeats. A data-quality
+run writes a finding for each of them, so each per-tenant alert can resolve.
+*/}}
+{{- define "insight.knownTenants" -}}
+{{- $ids := list (include "insight.tenantId" .) -}}
+{{- range $t := include "insight.tenants" . | fromYamlArray -}}
+{{- $ids = append $ids $t.tenantId -}}
+{{- end -}}
+{{- $ids | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
 {{/*

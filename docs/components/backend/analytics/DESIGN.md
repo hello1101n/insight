@@ -180,6 +180,12 @@ Schema changes and built-in definition reconciliation run only in the `migrate` 
 
 The service reads the gold, silver and identity relations and writes nothing there. Its only ClickHouse write is product-usage beacons into `product_usage.usage_events`, using ClickHouse asynchronous inserts; a failed write is logged and the beacon dropped, and with usage recording off the route answers 204 and records nothing.
 
+#### Feature Flags Are Per Tenant
+
+- [ ] `p2` - **ID**: `cpt-insightspec-constraint-analytics-tenant-settings`
+
+Three flags apply per tenant: `metricCatalog.tenantMetricsEnabled`, `aiAssist.enabled` and `aiAssist.adminOnly`. The install value is the default. The chart value `tenants[].settings` overrides it for one tenant. The service gets the overrides as `tenant_settings`, a JSON map keyed by tenant UUID, and resolves the flags for the tenant of the caller. The AI model and the AI keys apply to the whole install. When the install or one tenant turns AI assist on, the service does not start without the encryption key.
+
 #### Tenant Comes From the Signed Token
 
 - [ ] `p1` - **ID**: `cpt-insightspec-constraint-analytics-tenant-claim`
@@ -354,7 +360,7 @@ Build a prompt from the reading the client sends, the tenant's system prompt and
 
 ##### Responsibility boundaries
 
-Does not read the warehouse. Every route but its configuration answers 404 when the feature is off.
+Does not read the warehouse. Every route but its configuration answers 404 when the feature is off for the tenant of the caller (`cpt-insightspec-constraint-analytics-tenant-settings`).
 
 ##### Related components (by ID)
 
@@ -394,10 +400,10 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 |--------|------|-------------|------|
 | `POST` | `/v1/metric-results` | Compute readings for people or the tenant | authenticated |
 | `GET` | `/v1/metric-definitions` | List every definition the tenant can read | authenticated |
-| `GET`, `POST` | `/v1/metrics` | List or create the tenant's custom metrics | authenticated |
-| `GET`, `PUT`, `DELETE` | `/v1/metrics/{metric_key}` | Read, replace or delete one custom metric | authenticated |
+| `GET`, `POST` | `/v1/metrics` | List or create the tenant's custom metrics | read authenticated; write admin |
+| `GET`, `PUT`, `DELETE` | `/v1/metrics/{metric_key}` | Read, replace or delete one custom metric | read authenticated; write admin |
 | `GET` | `/v1/metrics/export` | Export custom metrics | authenticated |
-| `POST` | `/v1/metrics/import` | Import custom metrics | authenticated |
+| `POST` | `/v1/metrics/import` | Import custom metrics | admin |
 | `POST` | `/v1/metric-drilldown` | Page the evidence behind a reading | authenticated |
 | `POST` | `/v1/metric-drilldown/export` | Export that evidence | authenticated |
 | `POST` | `/v1/reports/preview`, `/v1/reports/export` | Preview or export a metric report | authenticated |
@@ -415,6 +421,8 @@ Every read but the usage configuration is admin-only; nothing here feeds metric 
 The SQL explorer listens separately: an MCP tool authenticated by an OAuth access token with the `mcp:query` scope, and an HTTP query endpoint authenticated by a static bearer token.
 
 **Error responses** (the contract lists every status per route): 400 for a malformed request, an unknown or unavailable metric key, or a view over its row limit; 401 without a valid token; 403 for an invisible person, a missing admin role, or a tenant-level read while tenant metrics are off; 404 for a missing custom metric, and for AI routes while the feature is off; 409 for a custom metric key already taken; 415 for a body that is not JSON; 429 when export, drilldown or explanation capacity is exhausted; 500 when identity cannot answer an authorization question.
+
+**Audit events**: a successful write to a custom metric, to `/v1/ai/settings` or to a tenant-scope entry of `/v1/ai/context` emits one event to the Redpanda topic `insight.audit.events` through the shared crate `insight-audit`. A refused or failed write emits nothing. The tenant, the actor and the view-as impersonator come from the caller's `SecurityContext`, never from the request body. An import emits one event with an empty target id; its details give the counts and at most 50 imported keys. Details never hold a system prompt or the text of a context entry, only their lengths. [Audit events](../audit/AUDIT-EVENTS.md) gives the envelope and the action names. `/v1/ai/credentials` and person-scope context entries emit no event.
 
 ### 3.4 Internal Dependencies
 

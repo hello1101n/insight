@@ -230,8 +230,26 @@ async fn replace_updates_and_rejects_source_conflict() -> R {
         ReplaceOutcome::NotFound
     );
 
+    let other_tenant = Uuid::now_v7();
+    let foreign = sum_graph(&suffix());
+    create_custom_metric(&db, other_tenant, &foreign).await?;
+    let mut borrowed = fetched.clone();
+    borrowed.source_key = foreign.source_key.clone();
+    assert_eq!(
+        replace_custom_metric(&db, tenant, &first.metric_key, &borrowed).await?,
+        ReplaceOutcome::Replaced,
+        "another tenant's source_key must not conflict"
+    );
+    assert!(
+        fetch_custom_metric(&db, other_tenant, &foreign.metric_key)
+            .await?
+            .is_some(),
+        "the other tenant's metric must stay"
+    );
+
     delete_custom_metric(&db, tenant, &first.metric_key).await?;
     delete_custom_metric(&db, tenant, &second.metric_key).await?;
+    delete_custom_metric(&db, other_tenant, &foreign.metric_key).await?;
     Ok(())
 }
 
@@ -321,7 +339,7 @@ async fn a_builtin_metric_key(db: &DatabaseConnection) -> Result<String, sea_orm
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
             "SELECT metric_key FROM metric_definitions \
-             WHERE origin = 'builtin' AND tenant_id IS NULL LIMIT 1",
+             WHERE origin = 'builtin' AND insight_tenant_id IS NULL LIMIT 1",
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::Custom("no seeded builtin definitions".to_owned()))?;

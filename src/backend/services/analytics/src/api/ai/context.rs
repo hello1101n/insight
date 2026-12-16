@@ -5,6 +5,8 @@ use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
+use insight_audit::{Action, Target};
+use insight_log_context::correlation_id;
 use sea_orm::{
     ActiveModelTrait as _, ColumnTrait, Condition, ConnectionTrait, EntityTrait, Order,
     PaginatorTrait as _, QueryFilter, QueryOrder, Set, TransactionError, TransactionTrait as _,
@@ -24,11 +26,13 @@ use crate::domain::ai::prompt::Entry;
 use crate::infra::db::entities::ai_context_entries as entries;
 use crate::migration::ai_assist_schema;
 
+const AUDIT_TARGET: &str = "ai_context";
+
 pub async fn list_context(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let rows = visible_rows(&state, ctx.subject_tenant_id(), ctx.subject_id()).await?;
 
@@ -43,7 +47,7 @@ pub async fn create_context(
     headers: HeaderMap,
     Json(req): Json<CreateContextRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     if req.scope == Scope::Tenant {
         require_admin(&state, &headers, admin_only_context).await?;
     }
@@ -84,6 +88,17 @@ pub async fn create_context(
         })
         .await
         .map_err(unwrap_transaction_error)?;
+    audit_tenant_entry(
+        &state,
+        &ctx,
+        &headers,
+        Action::AiContextCreated,
+        &stored,
+        serde_json::json!({
+            "title_chars": stored.title.chars().count(),
+            "body_chars": stored.body.chars().count(),
+        }),
+    );
 
     Ok((StatusCode::CREATED, Json(to_response(stored))))
 }
@@ -95,7 +110,7 @@ pub async fn update_context(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateContextRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let existing = writable_row(&state, &ctx, &headers, id).await?;
     let now = Utc::now();
@@ -113,6 +128,19 @@ pub async fn update_context(
         .update(&state.db)
         .await
         .map_err(|e| write_error(&e, "context update"))?;
+    audit_tenant_entry(
+        &state,
+        &ctx,
+        &headers,
+        Action::AiContextUpdated,
+        &stored,
+        serde_json::json!({
+            "title_changed": req.title.is_some(),
+            "body_changed": req.body.is_some(),
+            "title_chars": stored.title.chars().count(),
+            "body_chars": stored.body.chars().count(),
+        }),
+    );
 
     Ok(Json(to_response(stored)))
 }
@@ -123,7 +151,7 @@ pub async fn delete_context(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let existing = writable_row(&state, &ctx, &headers, id).await?;
 
@@ -131,6 +159,14 @@ pub async fn delete_context(
         .exec(&state.db)
         .await
         .map_err(|e| write_error(&e, "context delete"))?;
+    audit_tenant_entry(
+        &state,
+        &ctx,
+        &headers,
+        Action::AiContextDeleted,
+        &existing,
+        serde_json::json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -179,6 +215,27 @@ async fn visible_rows(
         .all(&state.db)
         .await
         .map_err(|e| read_error(&e, "context list"))
+}
+
+// INVARIANT: only a tenant-scope entry is an admin write; a person-scope entry is the caller's own.
+fn audit_tenant_entry(
+    state: &AppState,
+    ctx: &SecurityContext,
+    headers: &HeaderMap,
+    action: Action,
+    entry: &entries::Model,
+    details: serde_json::Value,
+) {
+    if entry.scope != Scope::Tenant.as_str() {
+        return;
+    }
+    state.audit.emit_request(
+        ctx,
+        correlation_id(headers),
+        action,
+        Target::new(AUDIT_TARGET, entry.id.to_string()),
+        details,
+    );
 }
 
 async fn writable_row(

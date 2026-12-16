@@ -334,6 +334,10 @@ tenants:                             # one Keycloak realm for each tenant (top l
     admins:                          # the admins of the tenant. A hook Job grants them `admin` on each install and upgrade
       - idp: "<IDP_ALIAS>"           # a provider alias of this tenant
         externalId: "<ADMIN_IDP_SUBJECT>"  # the value of the idpSubClaim of that provider for the person
+    # settings:                      # optional: overrides of install values for this tenant only
+    #   metricCatalog: { tenantMetricsEnabled: true }
+    #   aiAssist: { enabled: true, adminOnly: false }
+    #   frontend: { nav: { hide: ["zone:reports"], planned: [] } }
 
 identityResolution:
   deploy: true                       # chart default — the authenticator's login-bootstrap resolve
@@ -487,6 +491,18 @@ The login page of the realm lists every identity provider of the tenant. It does
 
 A `github` provider has no ID token. Its `idp_sub` mapper reads the field `id` of the GitHub user profile. This number does not change when the user renames the account. Do not set `idpSubClaim: login` for GitHub: a user can change the login. A GitHub provider entry needs only `clientId` and `clientSecret` in `config`.
 
+`tenants[].settings` overrides these install values for one tenant:
+
+| Tenant key | Install value | Read by |
+|---|---|---|
+| `metricCatalog.tenantMetricsEnabled` | `analytics.metricCatalog.tenantMetricsEnabled` | analytics |
+| `aiAssist.enabled` | `analytics.aiAssist.enabled` | analytics (`/v1/ai/config`) |
+| `aiAssist.adminOnly` | `analytics.aiAssist.adminOnly` | analytics (`/v1/ai/config`) |
+| `frontend.nav.hide` | `frontend.nav.hide` | SPA, through `/auth/me` |
+| `frontend.nav.planned` | `frontend.nav.planned` | SPA, through `/auth/me` |
+
+A key that the tenant does not set keeps the install value. A tenant list replaces the install list; an empty list is a value. `frontend.nav.*` changes only the menu of the SPA: the API still serves a hidden zone to a person who has access to it. Do not use `hide` as an access control. Another key stops the render. The SPA also shows `tenants[].displayName` as the title of the browser tab. A change of the analytics keys does not restart analytics: run `kubectl rollout restart deploy/<release>-analytics`. A change of `displayName` or `frontend` restarts the authenticator.
+
 Write each provider secret in `config` as a `$(env:...)` placeholder, and put its value in `insight-keycloak-config`. Do not write `$(env:...)` in a YAML comment: the Job substitutes comments too, and an unknown name stops the import.
 
 ## Step 3 — Create the namespace and apply the secrets
@@ -553,7 +569,22 @@ A line a gears service writes while handling a request carries, in its `spans` c
 - `tenant_id` — present only on authenticated requests;
 - `service` and `version` — from the service's `opentelemetry.resource` config (`service_name` and the `service.version` attribute, which the chart sets to the image tag) — the same identity traces carry.
 
-Startup and background lines carry none of these yet — that requires a gears toolkit change, tracked in constructorfabric/insight#2488.
+Startup lines carry none of these yet — that requires a gears toolkit change, tracked in constructorfabric/insight#2488.
+
+Background work names its tenant with the same field, `tenant_id`:
+
+- A line of identity-resolution background work for one tenant (persons sync, persons seed, tenant admin seed) carries `tenant_id` in its `log_ctx` span.
+- A line of an ingestion step (sync, dbt, data quality, reconcile) carries the install tenant from `authenticator.oidc.defaultTenantId`. Python steps write it as `fields.tenant_id`. Reconcile writes it as a top-level `tenant_id`.
+- Each ingestion workflow pod carries the label `insight.cyberfabric.com/tenant`. The bundled Alloy copies it to the Loki label `tenant_id`, so dbt and shell lines are labelled too. Example query: `{namespace="insight", tenant_id="<tenant>"}`.
+- A data-quality finding names one tenant in `fields.tenant_id`. The emitter counts the failing rows of a check per `insight_tenant_id` in its `dbt_test__audit` relation and writes one finding per tenant. Each tenant of the install that has no failing rows gets a passing finding, so its alert resolves. A check whose rows have no tenant column reports the install tenant.
+
+> **Upgrade note for your own data-quality alerts:** a data-quality run now writes one finding for each tenant, and a passing finding for each tenant without failing rows. An alert rule on `data_quality_finding` that does not group by the tenant of the finding merges the tenants into one series. Then the passing finding of one tenant can hide the failing finding of another tenant. Before the upgrade, update the configuration that you keep outside this chart:
+>
+> 1. In each alert rule on `data_quality_finding`, extract `finding_tenant_id="fields.tenant_id"` and add `finding_tenant_id` to the `by` clause. Do not extract it as `tenant_id`: the pod stream label `tenant_id` (step 3) holds the install tenant, and LogQL renames a parsed label with the same name to `tenant_id_extracted`.
+> 2. In the notification route of these alerts, add `finding_tenant_id` to `group_by`.
+> 3. In your Alloy (or other log collector) pod discovery, copy the pod label `insight.cyberfabric.com/tenant` to the Loki label `tenant_id`.
+>
+> The sample configuration in `deploy/gitops/system/` already does these three steps.
 
 No token, session credential or personal data is reachable from a log line: values a service must hold but never say (session credentials, IdP tokens, client secrets, store passwords, addresses) render as a `<redacted>` marker, and each service's own test suite carries seeded-leak tests that fail where a leaking line is written. One check, `scripts/ci/logging_bar.py`, reports every service against this bar (shape, level, fields, leaks) on each pipeline run.
 

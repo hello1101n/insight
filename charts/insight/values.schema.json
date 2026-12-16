@@ -228,6 +228,14 @@
     "mariadb":    { "$ref": "#/definitions/infraDep" },
     "redis":      { "$ref": "#/definitions/infraDep" },
     "redpanda":   { "$ref": "#/definitions/infraDep" },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topicRetentionMs":       { "type": "integer", "minimum": 0 },
+        "topicReplicationFactor": { "type": "integer", "minimum": 1 }
+      }
+    },
 
     "apiGateway": {
       "allOf": [
@@ -255,10 +263,63 @@
     "identity":           { "$ref": "#/definitions/appService" },
     "frontend":           { "$ref": "#/definitions/appService" },
 
-    "observability": { "$ref": "#/definitions/observability" }
+    "observability": { "$ref": "#/definitions/observability" },
+
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "realm":             {},
+          "tenantId":          {},
+          "host":              {},
+          "displayName":       { "type": "string" },
+          "clientSecretEnv":   {},
+          "identityProviders": {},
+          "admins":            {},
+          "suspended":         {},
+          "settings":          { "$ref": "#/definitions/tenantSettings" }
+        }
+      }
+    }
   },
 
   "definitions": {
+    "tenantSettings": {
+      "description": "Per-tenant overrides of install values. A key that is not set keeps the install value.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metricCatalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "tenantMetricsEnabled": { "type": "boolean" } }
+        },
+        "aiAssist": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled":   { "type": "boolean" },
+            "adminOnly": { "type": "boolean" }
+          }
+        },
+        "frontend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nav": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "hide":    { "type": "array", "items": { "type": "string" } },
+                "planned": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
     "clickhouseQuery": {
       "type": "object",
       "additionalProperties": false,

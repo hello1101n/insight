@@ -15,10 +15,10 @@ use crate::domain::metric_access::authorize_tenant_metrics;
 use crate::domain::person_visibility::authorize_and_hydrate_person_profiles;
 use crate::domain::reports::dto::{ReportPreviewRequest, ReportPreviewResponse};
 use crate::domain::reports::executor::{
-    ReportExecutionContext, ReportRowSink, ReportSinkError, execute_report,
+    ReportExecutionContext, ReportExecutionError, ReportRowSink, ReportSinkError, execute_report,
 };
 use crate::domain::reports::planner::{ReportPlan, ReportPlannerLimits, plan_report};
-use crate::domain::reports::query::ClickHouseReportQueryRunner;
+use crate::domain::reports::query::{ClickHouseReportQueryRunner, ReportQueryError};
 use crate::domain::reports::row::ReportRow;
 use crate::domain::reports::validation::{
     ReportSubjectSelection, ValidatedReportRecipe, validate_preview,
@@ -55,7 +55,7 @@ async fn build_preview(
     request: ReportPreviewRequest,
     deadline: tokio::time::Instant,
 ) -> Result<ReportPreviewResponse, CanonicalError> {
-    authorize_tenant_subject(state, &request.subject)?;
+    authorize_tenant_subject(state, ctx, &request.subject)?;
 
     let recipe = validate_preview(&state.db, ctx.subject_tenant_id(), request).await?;
     let _generation = export::acquire_generation(state, deadline).await?;
@@ -77,7 +77,7 @@ async fn build_preview(
         PreviewSink::default(),
     )
     .await
-    .map_err(report_internal)?;
+    .map_err(report_failure)?;
 
     let total_rows = if execution.not_ready.is_some() {
         0
@@ -99,13 +99,19 @@ async fn build_preview(
 
 pub(super) fn authorize_tenant_subject(
     state: &AppState,
+    ctx: &SecurityContext,
     subject: &crate::domain::reports::dto::ReportSubject,
 ) -> Result<(), CanonicalError> {
     if matches!(
         subject,
         crate::domain::reports::dto::ReportSubject::Tenant {}
     ) {
-        authorize_tenant_metrics(state.config.metric_catalog.tenant_metrics_enabled)?;
+        authorize_tenant_metrics(
+            state
+                .config
+                .effective(ctx.subject_tenant_id())
+                .tenant_metrics_enabled,
+        )?;
     }
 
     Ok(())
@@ -181,6 +187,15 @@ fn preview_inputs(
         },
         preview_profiles,
     ))
+}
+
+pub(super) fn report_failure(error: ReportExecutionError) -> CanonicalError {
+    if let ReportExecutionError::Query(ReportQueryError::Fetch(fetch)) = &error
+        && let Some(quota) = fetch.quota_exceeded()
+    {
+        return insight_http_retry_after::quota_refusal("report", quota.retry_after());
+    }
+    report_internal(error)
 }
 
 pub(super) fn report_internal(error: impl std::fmt::Debug) -> CanonicalError {

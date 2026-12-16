@@ -4,7 +4,6 @@ use anyhow::Context as _;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::AuditEmitter;
 use crate::config::AuthenticatorConfig;
 use crate::session::{NewSession, SessionManager, SessionRecord};
 
@@ -14,7 +13,7 @@ pub(crate) async fn state(cfg: AuthenticatorConfig) -> anyhow::Result<Arc<AppSta
         &url,
         "http://127.0.0.1:9",
         cfg,
-        AuditEmitter::disabled(),
+        insight_audit::Emitter::disabled(crate::gear::AUDIT_SERVICE),
         None,
     )
     .await
@@ -28,6 +27,24 @@ pub(crate) async fn seed_session(
     issuer: &str,
     idp_sub: &str,
 ) -> anyhow::Result<String> {
+    let seeded = seed_session_with_jwt(sessions, tenant_id, person_id, issuer, idp_sub, "").await?;
+    Ok(seeded.session_id)
+}
+
+#[derive(Debug)]
+pub(crate) struct SeededSession {
+    pub(crate) session_id: String,
+    pub(crate) token: String,
+}
+
+pub(crate) async fn seed_session_with_jwt(
+    sessions: &SessionManager,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    issuer: &str,
+    idp_sub: &str,
+    jwt: &str,
+) -> anyhow::Result<SeededSession> {
     let now = u64::try_from(chrono::Utc::now().timestamp())?;
     let session_id = Uuid::now_v7().to_string();
     let token = Uuid::now_v7().to_string();
@@ -52,13 +69,13 @@ pub(crate) async fn seed_session(
                 user_agent: String::new(),
                 ip: String::new(),
                 csrf_token: String::new(),
-                current_token: token,
+                current_token: token.clone(),
                 impersonator: None,
             },
-            jwt: String::new(),
+            jwt: jwt.to_owned(),
             jwt_reissue_after_seconds: 60,
             refresh_due_at: None,
         })
         .await?;
-    Ok(session_id)
+    Ok(SeededSession { session_id, token })
 }

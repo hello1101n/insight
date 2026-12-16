@@ -87,7 +87,7 @@ const UNPACK_WINNER: &str = "winner.1 AS resolved_job_id, \
      winner.4 AS resolved_job_updated_at, winner.5 AS resolved_duration_ms, \
      winner.6 AS resolved_records_reported";
 
-const INSTANCE_COLUMNS: &str = "connector, tenant_id, source_id";
+const INSTANCE_COLUMNS: &str = "connector, insight_tenant_id, source_id";
 
 static LAST_SYNC_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -147,7 +147,7 @@ struct IntervalRow {
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct SyncRow {
     connector: String,
-    tenant_id: String,
+    insight_tenant_id: String,
     source_id: String,
     #[serde(rename = "resolved_job_id")]
     job_id: String,
@@ -194,7 +194,7 @@ struct HistoryRow {
 #[derive(Debug, Deserialize, clickhouse::Row)]
 struct ConnectorRow {
     connector: String,
-    tenant_id: String,
+    insight_tenant_id: String,
     source_id: String,
     schedules: Vec<String>,
     schedule_timezone: String,
@@ -206,7 +206,7 @@ impl ConnectorRow {
     fn into_entry(self) -> (InstanceKey, Option<AppliedSchedule>) {
         let key = InstanceKey {
             connector: self.connector,
-            tenant_id: self.tenant_id,
+            tenant_id: self.insight_tenant_id,
             source_id: self.source_id,
         };
         let schedule = AppliedSchedule::from_record(
@@ -219,14 +219,14 @@ impl ConnectorRow {
     }
 }
 
-// SAFETY: the sweep tick and its timing read `sweep.completed` rows unscoped.
-// Those rows carry no tenant, so they hold no connector, sync or schedule.
+// SAFETY: the sweep tick and its timing read `sweep.completed` rows unfiltered.
+// Those rows carry no tenant, so they hold no connector, sync or schedule. The
+// reads still spend the caller's quota, so one tenant cannot spend the others'.
 pub(crate) async fn read_health(
-    ch: &insight_clickhouse::Client,
     tenant: Scoped<'_>,
 ) -> Result<LedgerFacts, insight_clickhouse::Error> {
-    let sealed = match ch
-        .system_query(&SEALED_TICK_SQL)
+    let sealed = match tenant
+        .unfiltered(&SEALED_TICK_SQL)
         .fetch_optional::<SealedTickRow>()
         .await
     {
@@ -245,7 +245,8 @@ pub(crate) async fn read_health(
         })
         .transpose()?;
     let (interval, syncs, configured) = tokio::try_join!(
-        ch.system_query(&READ_INTERVAL_SQL)
+        tenant
+            .unfiltered(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
         last_syncs.fetch_all::<SyncRow>(),
@@ -326,7 +327,7 @@ fn merge(
         };
         let key = InstanceKey {
             connector: row.connector,
-            tenant_id: row.tenant_id,
+            tenant_id: row.insight_tenant_id,
             source_id: row.source_id,
         };
         by_instance.insert(key, Some(sync));
@@ -365,12 +366,61 @@ pub(super) fn absent_ledger(error: &clickhouse::error::Error) -> bool {
 }
 
 #[cfg(test)]
+mod quota {
+    use insight_clickhouse::test_support::Capture;
+    use uuid::Uuid;
+
+    use super::read_health;
+
+    #[tokio::test]
+    async fn every_health_read_spends_the_caller_s_bucket() -> Result<(), Box<dyn std::error::Error>>
+    {
+        const NO_SEALED_TICK: &[u8] = &[];
+        let capture = Capture::answering(NO_SEALED_TICK).await?;
+        let ch = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            capture.url(),
+            "default",
+        ));
+        let tenants = [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)];
+
+        for tenant in tenants {
+            let ctx = toolkit_security::SecurityContext::builder()
+                .subject_id(Uuid::from_u128(1))
+                .subject_tenant_id(tenant)
+                .build()?;
+            let _ = read_health(ch.scoped(&ctx)?).await;
+        }
+
+        let keys: Vec<Option<String>> = capture
+            .received()
+            .iter()
+            .map(|query| query.pair("quota_key").map(str::to_owned))
+            .collect();
+        let [a, b] = tenants.map(|tenant| Some(tenant.to_string()));
+        assert!(
+            keys.len() >= 4,
+            "every read of both callers is sent: {keys:?}"
+        );
+        let split = keys
+            .iter()
+            .position(|key| *key == b)
+            .ok_or("the second caller reads")?;
+        assert!(keys[..split].iter().all(|key| *key == a), "{keys:?}");
+        assert!(keys[split..].iter().all(|key| *key == b), "{keys:?}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod guards {
     use super::*;
 
     const MIGRATION: &str = include_str!(
         "../../../../../../ingestion/scripts/migrations/20260827000000_connector-sync-history.sql"
     );
+    const GRAFANA_VALUES: &str =
+        include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
+    const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
     fn statements() -> [(&'static str, &'static str); 6] {
         [
@@ -415,7 +465,7 @@ mod guards {
             "tick_id",
             "job_id",
             "connector",
-            "tenant_id",
+            "insight_tenant_id",
             "source_id",
             "event",
             "schedules",
@@ -435,12 +485,12 @@ mod guards {
     fn the_summary_groups_by_the_whole_identity() {
         let sql = normalised(&LAST_SYNC_SQL);
         assert!(
-            sql.contains("group by connector, tenant_id, source_id"),
+            sql.contains("group by connector, insight_tenant_id, source_id"),
             "{sql}"
         );
         let configured = normalised(&CONFIGURED_SET_SQL);
         assert!(
-            configured.contains("distinct connector, tenant_id, source_id"),
+            configured.contains("distinct connector, insight_tenant_id, source_id"),
             "{configured}"
         );
     }
@@ -538,7 +588,7 @@ mod guards {
         .map(|(source, cron, timezone, origin, suspended)| {
             ConnectorRow {
                 connector: "example-tracker".to_owned(),
-                tenant_id: "example-tenant".to_owned(),
+                insight_tenant_id: "example-tenant".to_owned(),
                 source_id: source.to_owned(),
                 schedules: vec![cron.to_owned()],
                 schedule_timezone: timezone.to_owned(),
@@ -549,7 +599,7 @@ mod guards {
         });
         let syncs = ["main", "second"].map(|source| SyncRow {
             connector: "example-tracker".to_owned(),
-            tenant_id: "example-tenant".to_owned(),
+            insight_tenant_id: "example-tenant".to_owned(),
             source_id: source.to_owned(),
             job_id: "1".to_owned(),
             status: "succeeded".to_owned(),
@@ -587,7 +637,7 @@ mod guards {
     fn only_the_configured_instance_carries_its_recorded_schedule() {
         let (key, schedule) = ConnectorRow {
             connector: "example-tracker".to_owned(),
-            tenant_id: "example-tenant".to_owned(),
+            insight_tenant_id: "example-tenant".to_owned(),
             source_id: "main".to_owned(),
             schedules: vec!["0 22 * * *".to_owned()],
             schedule_timezone: "Europe/Sofia".to_owned(),
@@ -597,7 +647,7 @@ mod guards {
         .into_entry();
         let syncs = ["main", "removed"].map(|source| SyncRow {
             connector: key.connector.clone(),
-            tenant_id: key.tenant_id.clone(),
+            insight_tenant_id: key.tenant_id.clone(),
             source_id: source.to_owned(),
             job_id: "1".to_owned(),
             status: "succeeded".to_owned(),
@@ -689,6 +739,19 @@ mod guards {
                 "{name} can return an unbounded number of rows",
             );
         }
+    }
+
+    #[test]
+    fn the_sync_failed_alert_picks_the_newest_job_like_the_page() {
+        let rule = GRAFANA_VALUES
+            .split_once(SYNC_FAILED_RULE)
+            .map_or("", |(_, rule)| rule);
+        let rule = rule.split_once("- uid: ").map_or(rule, |(body, _)| body);
+        let expected = format!("argmax(status, {})", normalised(&ROW_ORDER));
+        assert!(
+            normalised(rule).contains(&expected),
+            "the sync-failed alert must order jobs as {expected}"
+        );
     }
 
     #[test]

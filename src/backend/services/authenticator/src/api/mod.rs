@@ -24,7 +24,7 @@ pub struct AppState {
     pub resolver: Arc<dyn PersonResolver>,
     pub service_registry: ServiceRegistry,
     pub authn_client: Arc<dyn authenticator_sdk::AuthenticatorClientV1>,
-    pub audit: crate::audit::AuditEmitter,
+    pub audit: insight_audit::Emitter,
     pub mcp_oauth: McpOAuthStore,
     pub api_tokens_db: sea_orm::DatabaseConnection,
     pub api_token_lookup_slots: tokio::sync::Semaphore,
@@ -39,7 +39,7 @@ impl AppState {
         redis_url: &str,
         identity_url: &str,
         cfg: AuthenticatorConfig,
-        audit: crate::audit::AuditEmitter,
+        audit: insight_audit::Emitter,
         api_tokens_db: Option<sea_orm::DatabaseConnection>,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error>> {
         use p256::elliptic_curve::Generate as _;
@@ -96,6 +96,10 @@ pub fn register_routes(
 mod log_context_tests;
 #[cfg(test)]
 mod log_leak_tests;
+#[cfg(test)]
+mod suspension_tests;
+#[cfg(test)]
+mod tenant_settings_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -430,7 +434,7 @@ fn register_internal_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Ro
             false,
             "The token scope the route needs: `sql:read`, `v3:api` or `v3:data-write` for the gateway JWT, `v3:mcp` with a resource. Absent means `sql:read`, or `v3:mcp` with a resource",
         )
-        .no_content_response(StatusCode::OK, "JWT attached via X-Gateway-Jwt")
+        .no_content_response(StatusCode::OK, "JWT in X-Gateway-Jwt, its tenant in X-Gateway-Tenant")
         .error_400(openapi)
         .error_401(openapi)
         .error_403(openapi)
@@ -444,7 +448,10 @@ fn register_internal_routes(router: Router, openapi: &dyn OpenApiRegistry) -> Ro
         .tag("internal")
         .anonymous()
         .exposed()
-        .no_content_response(StatusCode::OK, "JWT attached via X-Gateway-Jwt")
+        .no_content_response(
+            StatusCode::OK,
+            "JWT in X-Gateway-Jwt, its tenant in X-Gateway-Tenant",
+        )
         .error_401(openapi)
         .handler(handlers::authz)
         .register(router, openapi)

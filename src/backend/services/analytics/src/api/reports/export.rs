@@ -12,8 +12,8 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 
 use super::{
-    AppState, authorize_tenant_subject, hydrate_profiles, map_planning_error, report_internal,
-    report_limit,
+    AppState, authorize_tenant_subject, hydrate_profiles, map_planning_error, report_failure,
+    report_internal, report_limit,
 };
 use crate::api::error::ReportError;
 use crate::domain::reports::dto::{ReportExportFormat, ReportExportRequest};
@@ -52,7 +52,7 @@ async fn export_report_inner(
 ) -> Result<Response<Body>, CanonicalError> {
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(state.config.reports.request_timeout_secs);
-    authorize_tenant_subject(state, &request.subject)?;
+    authorize_tenant_subject(state, ctx, &request.subject)?;
 
     let format = request.format;
     let recipe = tokio::time::timeout_at(
@@ -151,7 +151,7 @@ async fn map_execution_failure(
 ) -> CanonicalError {
     if !matches!(&error, ReportExecutionError::Sink(_)) {
         stop_writer(writer, deadline).await;
-        return report_internal(error);
+        return report_failure(error);
     }
 
     match tokio::time::timeout_at(deadline, writer).await {

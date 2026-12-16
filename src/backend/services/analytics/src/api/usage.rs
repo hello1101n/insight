@@ -30,7 +30,7 @@ const SESSION_START: &str = "session_start";
 const NIL_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
 const WINDOW: &str =
-    "tenant_id = toUUID(?) AND toDate(ts) >= toDate(?) AND toDate(ts) <= toDate(?)";
+    "insight_tenant_id = toUUID(?) AND toDate(ts) >= toDate(?) AND toDate(ts) <= toDate(?)";
 
 const VISITS: &str = "uniqExactIf(session_id, session_id != '')";
 
@@ -97,6 +97,9 @@ fn admin_only() -> CanonicalError {
 }
 
 fn read_error(error: impl std::fmt::Display) -> CanonicalError {
+    if let Some(quota) = insight_clickhouse::QuotaExceeded::from_message(&error.to_string()) {
+        return insight_http_retry_after::quota_refusal("usage read", quota.retry_after());
+    }
     tracing::error!(error = %error, "usage summary query failed");
     CanonicalError::internal("failed to read usage").create()
 }

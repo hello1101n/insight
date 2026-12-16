@@ -7,6 +7,10 @@ use serde::Deserialize;
 
 use insight_external_sources::ExternalSourceConfig;
 
+mod tenant;
+
+pub use tenant::{EffectiveSettings, TenantSettingsMap};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityPolicy {
@@ -81,6 +85,10 @@ pub struct GearConfig {
     pub sql_api: SqlApiConfig,
 
     pub external_sources: Vec<ExternalSourceConfig>,
+
+    pub audit: insight_audit::AuditConfig,
+    #[serde(deserialize_with = "tenant::de_tenant_settings")]
+    pub tenant_settings: TenantSettingsMap,
 }
 
 impl Default for GearConfig {
@@ -101,6 +109,8 @@ impl Default for GearConfig {
             mcp: McpConfig::default(),
             sql_api: SqlApiConfig::default(),
             external_sources: Vec::new(),
+            audit: insight_audit::AuditConfig::default(),
+            tenant_settings: TenantSettingsMap::new(),
         }
     }
 }
