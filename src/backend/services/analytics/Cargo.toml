@@ -13,9 +13,11 @@ workspace = true
 
 [dependencies]
 authenticator-sdk = { workspace = true }
+insight-audit = { workspace = true }
 insight-clickhouse = { workspace = true }
 insight-external-sources = { workspace = true }
 insight-http-metrics = { workspace = true }
+insight-http-retry-after = { workspace = true }
 insight-log-context = { workspace = true }
 insight-openapi = { workspace = true }
 insight-print-config = { workspace = true }
@@ -75,7 +77,9 @@ clap = { workspace = true }
 
 [dev-dependencies]
 authenticator-sdk = { workspace = true, features = ["test-util"] }
+insight-audit = { workspace = true, features = ["test-support"] }
 insight-log-context = { workspace = true, features = ["test-support"] }
+insight-clickhouse = { workspace = true, features = ["test-support"] }
 sea-orm = { workspace = true, features = ["mock"] }
 tower = { version = "0.5", features = ["util"] }
 clickhouse = { workspace = true, features = ["test-util"] }
