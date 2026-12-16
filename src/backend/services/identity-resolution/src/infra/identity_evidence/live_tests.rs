@@ -89,9 +89,13 @@ const OBSERVATIONS: &[Observation] = &[
     upsert(Run::Earlier, "lower", "email", "dana@example.com"),
     upsert(Run::Earlier, "silent", "id", "silent"),
     upsert(Run::Earlier, "silent", "username", "erin"),
+    upsert(Run::Earlier, "bot", "id", "bot"),
+    delete(Run::Earlier, "bot", "id"),
+    upsert(Run::Later, "bot", "display_name", "Build Bot"),
 ];
 
 const ADDRESSES: &[(&str, Option<&str>, &[&str], bool)] = &[
+    ("bot", None, &[], true),
     (
         "closed",
         Some("carl@example.com"),

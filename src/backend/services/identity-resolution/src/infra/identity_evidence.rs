@@ -33,7 +33,11 @@ const FOLD_SQL_TEMPLATE: &str = r"
         ifNull(insight_source_type, '')                 AS source_type,
         ifNull(toString(insight_source_id), '')         AS source_id,
         ifNull(source_account_id, '')                   AS account_id,
-        argMax(ifNull(operation_type, ''), (_synced_at, _version)) AS latest_op,
+        if(
+            countIf(value_type = 'id') > 0,
+            argMaxIf(ifNull(operation_type, ''), (_synced_at, operation_type = 'DELETE'), value_type = 'id'),
+            argMax(ifNull(operation_type, ''), (_synced_at, _version))
+        )                                               AS latest_op,
         argMinIf(
             ifNull(value, ''), (-toUnixTimestamp64Milli(_synced_at), ifNull(value, '')),
             value_type = 'email' AND operation_type = 'UPSERT' AND value != ''
