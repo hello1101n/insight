@@ -1065,6 +1065,148 @@ mod tests {
         assert_eq!(ItemKind::ALL.len(), 6);
     }
 
+    const ANN: u128 = 0xA1;
+    const BOB: u128 = 0xB0;
+
+    type Entries = Vec<(ItemKind, Vec<Uuid>)>;
+
+    fn queued_beside_ann_and_bob(
+        reach: EvidenceReach,
+        accounts: &[EvidenceAccount],
+    ) -> (Vec<Entries>, usize) {
+        let ann = observed("directory", "D1", Some("ann@example.com"));
+        let bob = observed("directory", "D2", Some("bob@example.com"));
+        let bindings = HashMap::from([
+            (ann.account.clone(), seed_bound(ANN)),
+            (bob.account.clone(), seed_bound(BOB)),
+        ]);
+        let mut evidence = vec![ann, bob];
+        evidence.extend_from_slice(accounts);
+
+        let review = super::build(evidence, reach, &bindings);
+
+        let entries = accounts
+            .iter()
+            .map(|account| {
+                review
+                    .items
+                    .iter()
+                    .filter(|i| i.account == account.account)
+                    .map(|i| (i.kind, i.candidates.clone()))
+                    .collect()
+            })
+            .collect();
+        (entries, review.rates.pending)
+    }
+
+    fn contested(persons: &[u128]) -> Entries {
+        vec![(
+            ItemKind::Contested,
+            persons.iter().copied().map(Uuid::from_u128).collect(),
+        )]
+    }
+
+    #[test]
+    fn an_unbound_account_is_queued_by_every_address_it_carries() {
+        let cases = [
+            (
+                "an older address names a person, whole evidence",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"]),
+                (Vec::new(), 1),
+            ),
+            (
+                "an older address names a person, a prefix of the evidence",
+                EvidenceReach::Prefix,
+                carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"]),
+                (contested(&[ANN]), 1),
+            ),
+            (
+                "an older address of an account without an id names a person",
+                EvidenceReach::Whole,
+                EvidenceAccount {
+                    states_binding_id: false,
+                    ..carrying("gitlab", "G1", &["noreply@example.com", "ann@example.com"])
+                },
+                (Vec::new(), 1),
+            ),
+            (
+                "no current address, a carried one names a person",
+                EvidenceReach::Whole,
+                EvidenceAccount {
+                    email: None,
+                    ..carrying("gitlab", "G1", &["ann@example.com"])
+                },
+                (Vec::new(), 1),
+            ),
+            (
+                "the addresses name two persons",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["ann@example.com", "bob@example.com"]),
+                (contested(&[ANN, BOB]), 1),
+            ),
+            (
+                "no address names a person",
+                EvidenceReach::Whole,
+                carrying("gitlab", "G1", &["noreply@example.com", "old@example.com"]),
+                (Vec::new(), 1),
+            ),
+        ];
+
+        let queued: Vec<(&str, (Entries, usize))> = cases
+            .iter()
+            .map(|(case, reach, account, _)| {
+                let (mut entries, pending) =
+                    queued_beside_ann_and_bob(*reach, std::slice::from_ref(account));
+                (*case, (entries.remove(0), pending))
+            })
+            .collect();
+
+        let expected: Vec<(&str, (Entries, usize))> = cases
+            .into_iter()
+            .map(|(case, _, _, entry)| (case, entry))
+            .collect();
+        assert_eq!(queued, expected, "(items, pending) per case");
+    }
+
+    #[test]
+    fn unbound_accounts_that_share_their_current_address_are_queued_together() {
+        let cases = [
+            (
+                "another address of one account names a person",
+                [
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    without_source_id("gitlab-commit-email", "C1", Some("team@example.com")),
+                ],
+                (vec![Vec::new(), Vec::new()], 2),
+            ),
+            (
+                "their other addresses name two persons",
+                [
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    carrying("jira", "J1", &["team@example.com", "bob@example.com"]),
+                ],
+                (vec![contested(&[ANN, BOB]), contested(&[ANN, BOB])], 2),
+            ),
+        ];
+
+        let queued: Vec<(&str, (Vec<Entries>, usize))> = cases
+            .iter()
+            .map(|(case, accounts, _)| {
+                (
+                    *case,
+                    queued_beside_ann_and_bob(EvidenceReach::Whole, accounts),
+                )
+            })
+            .collect();
+
+        let expected: Vec<(&str, (Vec<Entries>, usize))> = cases
+            .into_iter()
+            .map(|(case, _, entries)| (case, entries))
+            .collect();
+        assert_eq!(queued, expected, "(items per account, pending) per case");
+    }
+
     #[test]
     fn the_address_holder_is_the_one_person_whose_accounts_claim_the_address() {
         let ann = carrying("directory", "U1", &["ann@example.com", "team@example.com"]);

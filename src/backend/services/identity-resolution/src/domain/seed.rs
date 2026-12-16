@@ -2110,4 +2110,206 @@ mod tests {
         assert_eq!(out.minted_from_roster, 0);
         assert_eq!(out.skipped_no_email, 1);
     }
+
+    const ANN: u128 = 0xA1;
+    const BOB: u128 = 0xB0;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Decision {
+        Person(Uuid, AssignmentKind),
+        Contested,
+        NoAddress,
+        NoSourceId,
+    }
+
+    fn linked(person: u128) -> Decision {
+        Decision::Person(Uuid::from_u128(person), AssignmentKind::LinkedByEmail)
+    }
+
+    fn first_mint() -> Decision {
+        Decision::Person(Uuid::from_u128(1), AssignmentKind::Minted)
+    }
+
+    fn account_carrying(source_type: &str, account_id: &str, addresses: &[&str]) -> SeedProfile {
+        let newest = epoch() + TimeDelta::days(30);
+        let mut rows = vec![input(
+            source_type,
+            account_id,
+            BINDING_VALUE_TYPE,
+            account_id,
+            false,
+            newest,
+        )];
+        for (age, address) in (0..).zip(addresses) {
+            let synced = newest - TimeDelta::days(age);
+            rows.push(input(
+                source_type,
+                account_id,
+                "email",
+                address,
+                false,
+                synced,
+            ));
+        }
+        build_profiles(rows).remove(0)
+    }
+
+    fn resolve_beside_ann_and_bob(accounts: Vec<SeedProfile>) -> ResolveOutcome {
+        let ann = prof("directory", "D1", Some("ann@example.com"), false);
+        let bob = prof("directory", "D2", Some("bob@example.com"), false);
+        let known = HashMap::from([
+            (ann.account.clone(), seed_bound(ANN)),
+            (bob.account.clone(), seed_bound(BOB)),
+        ]);
+        let mut profiles = vec![ann, bob];
+        profiles.extend(accounts);
+        let claims = claims_of(&profiles, &known);
+
+        resolve_without_roster(group_by_email(profiles), &known, &claims, counter())
+    }
+
+    fn decision_of(out: &ResolveOutcome, account_id: &str) -> Decision {
+        let assigned = out.assignments.iter().find(|a| {
+            a.profiles
+                .iter()
+                .any(|p| p.account.account_id == account_id)
+        });
+        if let Some(assignment) = assigned {
+            return Decision::Person(assignment.person_id, assignment.kind);
+        }
+
+        match (
+            out.skipped_contested_email,
+            out.skipped_no_email,
+            out.skipped_no_source_id,
+        ) {
+            (1.., 0, 0) => Decision::Contested,
+            (0, 1.., 0) => Decision::NoAddress,
+            (0, 0, 1..) => Decision::NoSourceId,
+            counts => panic!("no one reason skips {account_id}: {counts:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unbound_account_is_decided_by_every_address_it_carries() {
+        let cases = [
+            (
+                "an older address names a person",
+                &["noreply@example.com", "ann@example.com"][..],
+                linked(ANN),
+            ),
+            (
+                "the newest address is blank",
+                &["  ", "ann@example.com"],
+                linked(ANN),
+            ),
+            (
+                "the addresses name two persons",
+                &["ann@example.com", "bob@example.com"],
+                Decision::Contested,
+            ),
+            (
+                "no address names a person",
+                &["noreply@example.com", "old@example.com"],
+                first_mint(),
+            ),
+            ("no address at all", &[], Decision::NoAddress),
+        ];
+
+        let decided: Vec<(&str, Decision)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let out =
+                    resolve_beside_ann_and_bob(vec![account_carrying("gitlab", "G1", addresses)]);
+                (*case, decision_of(&out, "G1"))
+            })
+            .collect();
+
+        let expected: Vec<(&str, Decision)> = cases
+            .into_iter()
+            .map(|(case, _, decision)| (case, decision))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    #[test]
+    fn unbound_accounts_that_share_their_newest_address_are_decided_together() {
+        let cases = [
+            (
+                "another address of one account names a person",
+                [
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com"],
+                ],
+                [linked(ANN), linked(ANN)],
+            ),
+            (
+                "their other addresses name two persons",
+                [
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com", "bob@example.com"],
+                ],
+                [Decision::Contested, Decision::Contested],
+            ),
+            (
+                "no address names a person",
+                [
+                    &["team@example.com", "old@example.com"][..],
+                    &["team@example.com"],
+                ],
+                [first_mint(), first_mint()],
+            ),
+        ];
+
+        let decided: Vec<(&str, [Decision; 2])> = cases
+            .iter()
+            .map(|(case, [first, second], _)| {
+                let out = resolve_beside_ann_and_bob(vec![
+                    account_carrying("gitlab", "G1", first),
+                    account_carrying("jira", "J1", second),
+                ]);
+                (*case, [decision_of(&out, "G1"), decision_of(&out, "J1")])
+            })
+            .collect();
+
+        let expected: Vec<(&str, [Decision; 2])> = cases
+            .into_iter()
+            .map(|(case, _, decisions)| (case, decisions))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    #[test]
+    fn an_account_that_states_no_id_is_never_minted_whatever_its_addresses_name() {
+        let cases = [
+            (
+                "no address names a person",
+                &["noreply@example.com", "old@example.com"][..],
+                Decision::NoSourceId,
+            ),
+            (
+                "an older address names a person",
+                &["noreply@example.com", "ann@example.com"],
+                linked(ANN),
+            ),
+        ];
+
+        let decided: Vec<(&str, Decision)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let mut id_less = account_carrying("gitlab-commit-email", "C1", addresses);
+                id_less
+                    .observations
+                    .retain(|o| o.value_type != BINDING_VALUE_TYPE);
+                let out = resolve_beside_ann_and_bob(vec![id_less]);
+                (*case, decision_of(&out, "C1"))
+            })
+            .collect();
+
+        let expected: Vec<(&str, Decision)> = cases
+            .into_iter()
+            .map(|(case, _, decision)| (case, decision))
+            .collect();
+        assert_eq!(decided, expected);
+    }
 }
