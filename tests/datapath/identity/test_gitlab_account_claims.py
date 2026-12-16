@@ -5,6 +5,9 @@ numeric user id that `gitlab__pull_requests` keys a merge request's author on; a
 merge request's commits contribute no claim, since a commit says nothing about who
 opened the request and a claim cannot be withdrawn; and one address published as
 both `email` and `public_email` is one claim, attributed to `email`.
+
+The account also states its own id, the row that the persons-seed binds. An
+address that no account claims states no id.
 """
 
 from __future__ import annotations
@@ -120,8 +123,8 @@ def _claims(cfg: InstanceConfig, account_id: int) -> list[tuple[str, str, str]]:
 def test_gitlab_publishes_its_account_claims_and_infers_none_from_commits(
     connector_path: ConnectorPath, instance_cfg: InstanceConfig, tenant: str, run_tag: str
 ) -> None:
-    """The account's own address and name arrive; the address on a commit its merge
-    request carries does not."""
+    """The account's own id, address and name arrive; the address on a commit its merge
+    request carries does not, and stays an id-less account of its own."""
     envelope = Envelope(tenant, run_tag)
     account_id = _account_id(run_tag)
     published = f"author.{run_tag}@example.com"
@@ -137,9 +140,11 @@ def test_gitlab_publishes_its_account_claims_and_infers_none_from_commits(
     )
 
     claims = [(kind, value) for kind, value, _ in _claims(instance_cfg, account_id)]
-    assert claims == [("display_name", display_name), ("email", published)], (
-        "the account's own e-mail and name are what the persons-seed binds on"
-    )
+    assert claims == [
+        ("display_name", display_name),
+        ("email", published),
+        ("id", str(account_id)),
+    ], "the persons-seed binds an account only through its id row, matched on its own e-mail"
 
     inferred = clickhouse.query(
         instance_cfg,
@@ -149,6 +154,17 @@ def test_gitlab_publishes_its_account_claims_and_infers_none_from_commits(
     assert int(inferred[0][0]) == 0, (
         "an address from the request's commits was claimed for an account — a commit says "
         "nothing about who opened the request, and the claim cannot be withdrawn later"
+    )
+
+    unowned = clickhouse.query(
+        instance_cfg,
+        "SELECT value_type FROM identity.identity_inputs"
+        " WHERE insight_source_type = 'gitlab-commit-email'"
+        f"   AND source_account_id = '{commit_author}' ORDER BY value_type",
+    )
+    assert [row[0] for row in unowned] == ["display_name", "email"], (
+        "an address no account claims waits for an operator; an id row would let the "
+        "persons-seed mint a person for it"
     )
 
 
