@@ -25,10 +25,10 @@
 -- author of a request and the author of a commit it carries are different
 -- identities. The claim is append-only, so a wrong one could not be withdrawn.
 --
--- Each `gitlab` account also states one `value_type='id'` row with its own
--- account id. The persons-seed binds an account to a person only through this
--- row. A `gitlab-commit-email` account states no id row. The seed does not
--- mint a person for it.
+-- INVARIANT: only a `gitlab` account states a `value_type='id'` row. The
+-- persons-seed binds or mints a person only for an account with that row.
+-- An id row on a `gitlab-commit-email` account would mint a person for an
+-- address.
 --
 -- Column order matches the macro's output — silver.identity_inputs is a
 -- positional UNION ALL, and check-field-parity.py audits the shape.

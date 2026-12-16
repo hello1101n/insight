@@ -5,9 +5,6 @@ numeric user id that `gitlab__pull_requests` keys a merge request's author on; a
 merge request's commits contribute no claim, since a commit says nothing about who
 opened the request and a claim cannot be withdrawn; and one address published as
 both `email` and `public_email` is one claim, attributed to `email`.
-
-The account also states its own id, the row that the persons-seed binds. An
-address that no account claims states no id.
 """
 
 from __future__ import annotations
@@ -124,7 +121,7 @@ def test_gitlab_publishes_its_account_claims_and_infers_none_from_commits(
     connector_path: ConnectorPath, instance_cfg: InstanceConfig, tenant: str, run_tag: str
 ) -> None:
     """The account's own id, address and name arrive; the address on a commit its merge
-    request carries does not, and stays an id-less account of its own."""
+    request carries does not, and the account it gets states no id."""
     envelope = Envelope(tenant, run_tag)
     account_id = _account_id(run_tag)
     published = f"author.{run_tag}@example.com"
@@ -144,7 +141,7 @@ def test_gitlab_publishes_its_account_claims_and_infers_none_from_commits(
         ("display_name", display_name),
         ("email", published),
         ("id", str(account_id)),
-    ], "the persons-seed binds an account only through its id row, matched on its own e-mail"
+    ], "the persons-seed binds an account only through its id row"
 
     inferred = clickhouse.query(
         instance_cfg,
