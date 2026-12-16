@@ -25,39 +25,20 @@
 -- author of a request and the author of a commit it carries are different
 -- identities. The claim is append-only, so a wrong one could not be withdrawn.
 --
--- INVARIANT: only a `gitlab` account states a `value_type='id'` row. The
--- persons-seed binds or mints a person only for an account with that row.
--- An id row on a `gitlab-commit-email` account would mint a person for an
--- address.
+-- INVARIANT: this model states no `value_type='id'` row. Its rows are newer than
+-- the DELETE of gitlab__account_identity_inputs, so an id row here reopens the id
+-- of a bot or an inactive user. On a `gitlab-commit-email` account, an id row
+-- mints a person for an address.
+--
+-- INVARIANT: this model runs after gitlab__account_identity_inputs. Both models
+-- share one silver watermark, so a row of this model that reaches silver first
+-- makes silver drop the older id rows.
+-- depends_on: {{ ref('gitlab__account_identity_inputs') }}
 --
 -- Column order matches the macro's output — silver.identity_inputs is a
 -- positional UNION ALL, and check-field-parity.py audits the shape.
 
-WITH accounts AS (
-    SELECT insight_tenant_id, insight_source_id, account_id
-    FROM {{ ref('gitlab__account_emails') }}
-
-    UNION ALL
-
-    SELECT insight_tenant_id, insight_source_id, account_id
-    FROM {{ ref('gitlab__account_names') }}
-),
-
-observations AS (
-    SELECT DISTINCT
-        {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
-        toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, '')))) AS insight_source_id,
-        'gitlab' AS insight_source_type,
-        account_id AS source_account_id,
-        'id' AS value_type,
-        account_id AS value,
-        'gitlab.entity_id' AS value_field_name,
-        'UPSERT' AS operation_type,
-        now64(3) AS _synced_at
-    FROM accounts
-
-    UNION ALL
-
+WITH observations AS (
     SELECT
         {{ tenant_uuid('insight_tenant_id') }} AS insight_tenant_id,
         toUUID(UUIDNumToString(sipHash128(coalesce(insight_source_id, '')))) AS insight_source_id,
