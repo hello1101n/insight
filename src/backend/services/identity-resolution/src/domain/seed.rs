@@ -220,17 +220,19 @@ pub(crate) fn address_claims<'a>(
 }
 
 #[must_use]
+pub(crate) fn group_key(current: Option<&str>) -> Option<NormalizedEmail> {
+    current
+        .map(casefold_email)
+        .filter(|e| !e.as_str().trim().is_empty())
+}
+
+#[must_use]
 pub fn group_by_email(profiles: Vec<SeedProfile>) -> Vec<ProfileGroup> {
     let mut by_email: HashMap<NormalizedEmail, Vec<SeedProfile>> = HashMap::new();
     let mut singletons: Vec<ProfileGroup> = Vec::new();
 
     for profile in profiles {
-        match profile
-            .latest_email
-            .as_deref()
-            .map(casefold_email)
-            .filter(|e| !e.as_str().trim().is_empty())
-        {
+        match group_key(profile.latest_email.as_deref()) {
             Some(email) => by_email.entry(email).or_default().push(profile),
             None => singletons.push(ProfileGroup {
                 profiles: vec![profile],

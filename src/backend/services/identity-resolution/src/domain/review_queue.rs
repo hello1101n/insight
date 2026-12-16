@@ -6,7 +6,7 @@ use super::provenance::Provenance;
 use super::resolution::EXCLUDED_PERSON;
 use super::seed::{
     AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_claim,
-    casefold_email,
+    casefold_email, group_key,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,8 +277,7 @@ fn has_matchable_evidence(account: &EvidenceAccount) -> bool {
     !account.emails.is_empty()
 }
 
-// INVARIANT: these are the groups of `seed::group_by_email`. The seed decides the unbound
-// accounts of a group together, from every address that they carry.
+// INVARIANT: this groups the same unbound accounts as `seed::group_by_email`, closed ones included.
 fn unbound_groups<'a>(
     evidence: &'a [EvidenceAccount],
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
@@ -288,11 +287,8 @@ fn unbound_groups<'a>(
         if bindings.contains_key(&account.account) {
             continue;
         }
-        if let Some(current) = account.email.as_deref() {
-            groups
-                .entry(casefold_email(current))
-                .or_default()
-                .extend(&account.emails);
+        if let Some(key) = group_key(account.email.as_deref()) {
+            groups.entry(key).or_default().extend(&account.emails);
         }
     }
     groups
@@ -303,10 +299,7 @@ fn group_claim(
     groups: &HashMap<NormalizedEmail, Vec<&NormalizedEmail>>,
     claims: &HashMap<NormalizedEmail, AddressClaim>,
 ) -> Option<AddressClaim> {
-    let group = account
-        .email
-        .as_deref()
-        .and_then(|current| groups.get(&casefold_email(current)));
+    let group = group_key(account.email.as_deref()).and_then(|key| groups.get(&key));
     match group {
         Some(addresses) => carried_claim(addresses.iter().copied(), claims),
         None => carried_claim(&account.emails, claims),
