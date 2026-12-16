@@ -75,6 +75,12 @@ Reconcile logs a WARN for every other Secret without a valid label and does not
 apply it. That Secret can be of any tenant. So in that run, no tenant removes an
 instance of its connector.
 
+The `insight.cyberfabric.com/connector` and `insight.cyberfabric.com/source-id`
+annotations of a Secret must be slugs: 1 to 64 lowercase letters, digits and
+hyphens, with no hyphen at the start or the end. Reconcile skips a Secret with
+another connector value. It holds a Secret with another source id in the same
+way as a Secret without a valid label.
+
 Two Secrets of one tenant can claim the same instance. Reconcile then logs an
 ERROR that names the Secrets and does not reconcile that tenant in that run.
 The other tenants continue.

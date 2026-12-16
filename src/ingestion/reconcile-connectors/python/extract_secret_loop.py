@@ -11,7 +11,9 @@ Stdout: TSV `connector\tsource_id\tsecret_name\tcfg_hash\ttenant` per
         label takes `--legacy-tenant`, which the caller gives only for the app
         namespace. A secret with a bad label, or with no label and no legacy
         tenant, emits a WARN and its row with the cfg_hash and the tenant
-        empty: the caller must not read its connector as removed.
+        empty: the caller must not read its connector as removed. A secret
+        with a bad source id emits that row with the source id empty too.
+        A connector or source id that is not a slug is never printed.
         Each CONNECTOR=OWNER pair (a descriptor's `secret.from_connector`)
         repeats every OWNER row under CONNECTOR: the connector runs one
         instance per OWNER Secret, on the same credentials.
@@ -29,6 +31,7 @@ matching `compute_cfg_hash.py` byte-for-byte (keys sorted, base64 verbatim).
 
 import hashlib
 import json
+import re
 import sys
 from typing import Any
 
@@ -40,6 +43,15 @@ import tenant_id
 #: its Airbyte source carries.
 DEFAULT_SOURCE_ID = "main"
 TENANT_LABEL = "insight.cyberfabric.com/tenant"
+CONNECTOR_ANNOTATION = "insight.cyberfabric.com/connector"
+SOURCE_ID_ANNOTATION = "insight.cyberfabric.com/source-id"
+#: INVARIANT: the rule of `Slug::parse` in the connectors service. A value
+#: outside it can split the TSV row and name another tenant.
+SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+
+
+def _slug(value: object) -> bool:
+    return isinstance(value, str) and SLUG.fullmatch(value) is not None
 
 
 def _canonical_cfg_hash(secret_data: dict[str, Any]) -> str:
@@ -70,9 +82,12 @@ def main() -> int:
         md = item.get("metadata", {}) or {}
         name: str = md.get("name", "")
         annotations: dict[str, Any] = md.get("annotations", {}) or {}
-        connector = annotations.get("insight.cyberfabric.com/connector")
+        connector = annotations.get(CONNECTOR_ANNOTATION)
         if not connector:
             sys.stderr.write(f"WARN: secret {name} missing connector annotation, skip\n")
+            continue
+        if not _slug(connector):
+            sys.stderr.write(f"WARN: secret {name} has an invalid {CONNECTOR_ANNOTATION} annotation, skip\n")
             continue
         labels: dict[str, Any] = md.get("labels", {}) or {}
         label = labels.get(TENANT_LABEL)
@@ -80,8 +95,13 @@ def main() -> int:
             tenant = legacy_tenant or None
         else:
             tenant = tenant_id.canonical(label) if isinstance(label, str) else None
-        source_id = annotations.get("insight.cyberfabric.com/source-id") or DEFAULT_SOURCE_ID
-        if tenant is None:
+        source_id = annotations.get(SOURCE_ID_ANNOTATION) or DEFAULT_SOURCE_ID
+        if not _slug(source_id):
+            sys.stderr.write(
+                f"WARN: secret {name} has an invalid {SOURCE_ID_ANNOTATION} annotation. Reconcile does not apply it.\n"
+            )
+            source_id = tenant = cfg_hash = ""
+        elif tenant is None:
             sys.stderr.write(f"WARN: secret {name} has no valid {TENANT_LABEL} label. Reconcile does not apply it.\n")
             tenant = cfg_hash = ""
         else:

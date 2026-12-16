@@ -2156,7 +2156,7 @@ reconcile_run() {
     return 2
   fi
 
-  # INVARIANT: a Secret without a valid tenant label can be of any tenant. No
+  # INVARIANT: a Secret without a valid tenant label or source id can be of any tenant. No
   # tenant removes an instance of its connector in this tick. Else the tenant
   # of the Secret removes the instance that the Secret configures.
   _RECONCILE_HELD=""
@@ -2164,7 +2164,7 @@ reconcile_run() {
   while IFS=$'\t' read -r held_connector held_secret; do
     [[ -n "${held_connector}" ]] || continue
     _RECONCILE_HELD+="|${held_connector}|"
-    log_line WARN "Secret ${held_secret} has no valid tenant label. No tenant removes an instance of ${held_connector} in this tick."
+    log_line WARN "Secret ${held_secret} has no valid tenant label or source-id annotation. No tenant removes an instance of ${held_connector} in this tick."
   done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && $11 == "" { print $1 "\t" $9 }')
 
   if [[ -z "${opt_tenant}" && -n "${opt_source_id}" ]]; then

@@ -153,6 +153,26 @@ class TestASecretIsReadIntoAnInstance:
         assert result.returncode == 0, result.stderr
         assert result.stdout.split("\t")[1] == "main"
 
+    @pytest.mark.parametrize(
+        "source_id",
+        [f"x\tinsight-jira\tforged\t{NEIGHBOUR}", "x\nother", 'x"', "Main", "-main", "a" * 65],
+        ids=["tab", "newline", "quote", "upper-case", "leading-dash", "too-long"],
+    )
+    def test_a_secret_with_an_invalid_source_id_is_held_without_its_value(self, source_id: str) -> None:
+        result = run_extract([a_secret("insight-jira", {**JIRA, "insight.cyberfabric.com/source-id": source_id})])
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "jira\t\tinsight-jira\t\t\n", f"should hold: {source_id!r}"
+        assert "WARN: secret insight-jira has an invalid insight.cyberfabric.com/source-id annotation" in result.stderr
+
+    @pytest.mark.parametrize("connector", ["jira\tx", "jira\n", "Jira"], ids=["tab", "newline", "upper-case"])
+    def test_a_secret_with_an_invalid_connector_is_skipped_with_a_warning(self, connector: str) -> None:
+        result = run_extract([a_secret("insight-jira", {"insight.cyberfabric.com/connector": connector})])
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "", f"should skip: {connector!r}"
+        assert "WARN: secret insight-jira has an invalid insight.cyberfabric.com/connector annotation" in result.stderr
+
     def test_a_secret_naming_no_connector_is_skipped_with_a_warning(self) -> None:
         """It names nothing this loop manages, so there is nothing to place it
         against — and no connector loses anything by its absence."""

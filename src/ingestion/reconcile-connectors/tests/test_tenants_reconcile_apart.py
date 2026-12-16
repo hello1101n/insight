@@ -463,7 +463,7 @@ def test_a_secret_without_a_valid_tenant_keeps_the_instances_of_its_connector(
     assert result.returncode == 0, result.stderr
     assert f"jira-{seeded}-{TENANT}" in install.sources()
     assert cron_workflow_name("jira", TENANT, seeded) in install.schedules()
-    assert "WARN Secret jira-bad has no valid tenant label." in result.stderr
+    assert "WARN Secret jira-bad has no valid tenant label or source-id annotation." in result.stderr
 
 
 def test_one_uuid_in_two_spellings_is_one_tenant(install: Install) -> None:
@@ -638,3 +638,13 @@ def test_a_cronworkflow_name_that_two_tenants_render_stays_with_the_tenant_that_
     assert install.schedules() == {"jira-0000000000-sync": NEIGHBOUR}
     refusal = f"CronWorkflow jira-0000000000-sync belongs to tenant {NEIGHBOUR}."
     assert all(refusal in result.stderr for result in results), results[-1].stderr
+
+
+def test_a_source_id_annotation_cannot_name_another_tenant(install: Install) -> None:
+    install.with_secrets(secret("jira-a", TENANT, f"x\tjira-a\tforged\t{NEIGHBOUR}"))
+
+    result = install.reconcile()
+
+    assert NEIGHBOUR not in install.sources().values(), result.stderr
+    assert NEIGHBOUR not in install.schedules().values(), result.stderr
+    assert "WARN Secret jira-a has no valid tenant label or source-id annotation." in result.stderr
