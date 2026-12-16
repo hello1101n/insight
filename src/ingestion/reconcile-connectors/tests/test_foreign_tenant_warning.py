@@ -79,3 +79,23 @@ def test_a_delete_leaves_a_cronworkflow_of_another_tenant_and_prints_nothing(own
     assert result.returncode == 0, result.stderr
     assert result.stdout == "", f"callers read output as a delete: {result.stdout!r}"
     assert result.stderr == ""
+
+
+def test_the_warning_names_the_tenant_of_the_cronworkflow_for_that_line_only() -> None:
+    script = f"""
+    set -uo pipefail
+    export INSIGHT_NAMESPACE=insight INSIGHT_TENANT_ID=example-tenant
+    source "{ROOT}/lib/argo.sh"
+    log_line() {{ printf '%s|%s\\n' "${{INSIGHT_TENANT_ID:-}}" "$*"; }}
+    kubectl() {{ printf 'jira-a-sync\\tformer\\n'; }}
+    argo_warn_foreign_tenant_cronworkflows example-tenant
+    printf 'after=%s\\n' "$INSIGHT_TENANT_ID"
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "former|WARN CronWorkflow jira-a-sync has tenant 'former', and no connector Secret names this tenant. "
+        'It continues to sync. Reconcile does not change it; see README "Tenants".',
+        "after=example-tenant",
+    ]

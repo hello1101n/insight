@@ -648,3 +648,20 @@ def test_a_source_id_annotation_cannot_name_another_tenant(install: Install) -> 
     assert NEIGHBOUR not in install.sources().values(), result.stderr
     assert NEIGHBOUR not in install.schedules().values(), result.stderr
     assert "WARN Secret jira-a has no valid tenant label or source-id annotation." in result.stderr
+
+
+def test_a_line_about_one_tenant_names_that_tenant_in_its_tenant_id(install: Install) -> None:
+    install.with_secrets(
+        secret("jira-a", NEIGHBOUR), secret("jira-b", NEIGHBOUR), secret("jira-bad", "not-a-uuid", "second")
+    )
+    stamped = 'log_line() { printf "tenant_id=%s %s\\n" "${INSIGHT_TENANT_ID:-}" "$*" >&2; }'
+
+    full = install.reconcile(stubs=stamped)
+    scoped = install.reconcile("", "", FORMER, stubs=stamped)
+
+    def line(result: subprocess.CompletedProcess[str], text: str) -> str:
+        return next(each for each in result.stderr.splitlines() if text in each)
+
+    assert line(full, "claim instance jira/main").startswith(f"tenant_id={NEIGHBOUR} ")
+    assert line(full, "Secret jira-bad has no valid").startswith("tenant_id= ")
+    assert line(scoped, "no connector Secret names this tenant").startswith(f"tenant_id={FORMER} ")

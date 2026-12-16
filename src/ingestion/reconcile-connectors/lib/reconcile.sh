@@ -2164,7 +2164,7 @@ reconcile_run() {
   while IFS=$'\t' read -r held_connector held_secret; do
     [[ -n "${held_connector}" ]] || continue
     _RECONCILE_HELD+="|${held_connector}|"
-    log_line WARN "Secret ${held_secret} has no valid tenant label or source-id annotation. No tenant removes an instance of ${held_connector} in this tick."
+    INSIGHT_TENANT_ID="" log_line WARN "Secret ${held_secret} has no valid tenant label or source-id annotation. No tenant removes an instance of ${held_connector} in this tick."
   done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$1 != "" && $11 == "" { print $1 "\t" $9 }')
 
   if [[ -z "${opt_tenant}" && -n "${opt_source_id}" ]]; then
@@ -2180,14 +2180,14 @@ reconcile_run() {
     [[ -n "${claim_tenant}" ]] || continue
     held_tenants+="${claim_tenant} "
     [[ -z "${opt_tenant}" || "${claim_tenant}" == "${opt_tenant}" ]] || continue
-    log_line ERROR "Secrets ${claim_secrets//,/, } claim instance ${claim_connector}/${claim_source_id} of tenant ${claim_tenant}. Reconcile changes nothing for this tenant in this tick."
+    INSIGHT_TENANT_ID="${claim_tenant}" log_line ERROR "Secrets ${claim_secrets//,/, } claim instance ${claim_connector}/${claim_source_id} of tenant ${claim_tenant}. Reconcile changes nothing for this tenant in this tick."
     _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
   done < <(printf '%s\n' "${plan_tsv}" | awk -F'\t' '$9 != "" && $10 == "" && $11 != "" { print $11 "\t" $1 "\t" $8 "\t" $9 }')
   if [[ -n "${opt_tenant}" && " ${tenants[*]} " != *" ${opt_tenant} "* ]]; then
     if [[ -n "${opt_source_id}" ]]; then
       tenants+=("${opt_tenant}")
     else
-      log_line ERROR "tenant ${opt_tenant}: no connector Secret names this tenant; reconciled nothing"
+      INSIGHT_TENANT_ID="${opt_tenant}" log_line ERROR "tenant ${opt_tenant}: no connector Secret names this tenant; reconciled nothing"
       _RECONCILE_FAILED=$((_RECONCILE_FAILED + 1))
     fi
   fi
