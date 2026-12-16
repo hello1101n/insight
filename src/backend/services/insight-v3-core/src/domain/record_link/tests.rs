@@ -179,6 +179,13 @@ fn only_the_record_relations_in_their_own_databases_carry_links() {
             Some(RecordRelation::Issue),
         ),
         (Some("silver"), "task_issue_state", None),
+        (None, "task_status_entries", Some(RecordRelation::Issue)),
+        (
+            Some("insight"),
+            "task_status_entries",
+            Some(RecordRelation::Issue),
+        ),
+        (Some("silver"), "task_status_entries", None),
         (None, "class_git_commits", None),
         (Some("staging"), "class_git_commits", None),
         (Some("silver"), "class_git_ci_runs", None),

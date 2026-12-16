@@ -943,6 +943,17 @@ fn personal_records_over_a_linked_table_name_each_record_and_link_it() {
             "https://tracker.example.com/issue/EX-7",
         ),
         (
+            "insight.task_status_entries",
+            "issue",
+            "id_readable",
+            vec![
+                ("data_source", "youtrack"),
+                ("insight_source_id", "tracker-a"),
+                ("id_readable", "EX-8"),
+            ],
+            "https://tracker.example.com/issue/EX-8",
+        ),
+        (
             "silver.class_git_pull_requests",
             "pull_request",
             "pr_number",

@@ -33,7 +33,7 @@ struct Repository {
 #[derive(Debug, Clone, Copy)]
 struct Shape {
     home: Home,
-    table: &'static str,
+    tables: &'static [&'static str],
     kind: &'static str,
     source_id: &'static str,
     repository: Option<Repository>,
@@ -49,7 +49,7 @@ impl RecordRelation {
         match self {
             Self::Commit => Shape {
                 home: Home::Silver,
-                table: "class_git_commits",
+                tables: &["class_git_commits"],
                 kind: "commit",
                 source_id: "insight_source_id",
                 repository: Some(GIT_REPOSITORY),
@@ -57,7 +57,7 @@ impl RecordRelation {
             },
             Self::PullRequest => Shape {
                 home: Home::Silver,
-                table: "class_git_pull_requests",
+                tables: &["class_git_pull_requests"],
                 kind: "pull_request",
                 source_id: "insight_source_id",
                 repository: Some(GIT_REPOSITORY),
@@ -65,7 +65,7 @@ impl RecordRelation {
             },
             Self::Issue => Shape {
                 home: Home::Gold,
-                table: "task_issue_state",
+                tables: &["task_issue_state", "task_status_entries"],
                 kind: "issue",
                 source_id: "insight_source_id",
                 repository: None,
@@ -136,7 +136,7 @@ impl RecordLinks {
                 Home::Gold => self.gold_database.as_str(),
             };
 
-            shape.table == table && home == database
+            shape.tables.contains(&table) && home == database
         })
     }
 
