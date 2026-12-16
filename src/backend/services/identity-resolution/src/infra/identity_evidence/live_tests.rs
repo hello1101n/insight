@@ -345,12 +345,22 @@ async fn the_listing_decodes_every_open_account_in_label_order() -> R {
         })
         .collect();
     assert_eq!(decoded, LISTED, "the listing shows every open account");
-    assert!(
-        browsed
-            .accounts
-            .iter()
-            .all(|listed| listed.evidence.emails.is_empty() && !listed.evidence.is_closed),
-        "the listing reads no carried address and no closed account"
+    let read: BTreeMap<String, Reading> = browsed
+        .accounts
+        .iter()
+        .map(|listed| {
+            let e = &listed.evidence;
+            let reading = Reading::of(e.email.clone(), &e.emails, e.is_closed);
+            (e.account.account_id.clone(), reading)
+        })
+        .collect();
+    let open: BTreeMap<String, Reading> = expected_readings()
+        .into_iter()
+        .filter(|(_, reading)| !reading.closed)
+        .collect();
+    assert_eq!(
+        read, open,
+        "the listing reads the addresses that the queue reads, and no closed account"
     );
 
     let all = ["moved", "two-at-once", "lower", "upper", "silent"];

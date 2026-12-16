@@ -163,6 +163,38 @@ pub(crate) enum AddressClaim {
     Contested(Vec<Uuid>),
 }
 
+impl AddressClaim {
+    fn of(persons: BTreeSet<Uuid>) -> Option<Self> {
+        let persons: Vec<Uuid> = persons.into_iter().collect();
+        match persons.as_slice() {
+            [] => None,
+            [person] => Some(Self::Person(*person)),
+            _ => Some(Self::Contested(persons)),
+        }
+    }
+
+    fn persons(&self) -> &[Uuid] {
+        match self {
+            Self::Person(person) => std::slice::from_ref(person),
+            Self::Contested(persons) => persons,
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn carried_claim<'a>(
+    addresses: impl IntoIterator<Item = &'a NormalizedEmail>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
+) -> Option<AddressClaim> {
+    let persons = addresses
+        .into_iter()
+        .filter_map(|address| claims.get(address))
+        .flat_map(AddressClaim::persons)
+        .copied()
+        .collect();
+    AddressClaim::of(persons)
+}
+
 #[must_use]
 pub(crate) fn address_claims<'a>(
     accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
@@ -183,14 +215,7 @@ pub(crate) fn address_claims<'a>(
 
     carriers
         .into_iter()
-        .map(|(email, persons)| {
-            let persons: Vec<Uuid> = persons.into_iter().collect();
-            let claim = match persons.as_slice() {
-                [person] => AddressClaim::Person(*person),
-                _ => AddressClaim::Contested(persons),
-            };
-            (email.clone(), claim)
-        })
+        .filter_map(|(email, persons)| Some((email.clone(), AddressClaim::of(persons)?)))
         .collect()
 }
 
@@ -349,17 +374,12 @@ fn resolve_group(
         return;
     }
 
-    let email = unbound
-        .first()
-        .and_then(|p| p.latest_email.as_deref())
-        .map(casefold_email)
-        .filter(|e| !e.as_str().trim().is_empty());
-    let claim = match email.as_ref().and_then(|e| claims.get(e)) {
+    let claim = match carried_claim(unbound.iter().flat_map(|p| &p.emails), claims) {
         Some(AddressClaim::Contested(_)) => {
             resolve_contested(unbound, employee_ids, roster, out);
             return;
         }
-        Some(AddressClaim::Person(person)) => Some(Claim::Address(*person)),
+        Some(AddressClaim::Person(person)) => Some(Claim::Address(person)),
         None => employee_id_claim(&unbound, employee_ids, roster).map(Claim::EmployeeId),
     };
     let group = ProfileGroup { profiles: unbound };
@@ -384,7 +404,7 @@ fn resolve_group(
         return;
     }
 
-    if email.is_none() {
+    if group.profiles.iter().all(|p| p.emails.is_empty()) {
         record_addressless_group(group, roster, mint, out);
         return;
     }

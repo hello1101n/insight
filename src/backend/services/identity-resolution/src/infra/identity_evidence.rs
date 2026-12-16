@@ -109,7 +109,7 @@ const ORDER_LABEL_SQL: &str = "lowerUTF8(if(email != '', email, \
      if({COMPOSED} != '', {COMPOSED}, account_id)))))";
 
 const LIST_SQL: &str = r"
-    SELECT {COLUMNS}, CAST([] AS Array(String)) AS emails, {LABEL} AS order_label
+    SELECT {COLUMNS}, emails, {LABEL} AS order_label
     FROM ({FOLD})
     WHERE latest_op != 'DELETE'{SOURCES}{FILTER}{RESUME}
     ORDER BY order_label, source_type, source_id, account_id
