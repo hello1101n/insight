@@ -161,6 +161,8 @@ _argo_delete_cronworkflow_named() {
   local tenant="$1" name="$2" mode="${3:-}"
   local owner del_out running
   owner="$(_argo_cronworkflow_tenant "${name}")" || return 1
+  # INVARIANT: a skip prints nothing, because callers read any output as a
+  # delete. argo_warn_foreign_tenant_cronworkflows reports the object each tick.
   [[ -n "${owner}" && "${owner}" == "${tenant}" ]] || return 0
   if [[ "${mode}" == retire ]]; then
     # SAFETY: suspend before the read of its running Workflows, so that no

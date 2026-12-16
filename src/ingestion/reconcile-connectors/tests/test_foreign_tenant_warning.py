@@ -8,6 +8,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -54,3 +56,26 @@ def test_a_failed_listing_is_reported() -> None:
 
     assert result.returncode == 0
     assert result.stdout.startswith("WARN CronWorkflow listing for the tenant check failed")
+
+
+@pytest.mark.parametrize("owner", ["neighbour-tenant", ""], ids=["other-tenant", "no-tenant"])
+def test_a_delete_leaves_a_cronworkflow_of_another_tenant_and_prints_nothing(owner: str) -> None:
+    script = f"""
+    set -euo pipefail
+    export INSIGHT_NAMESPACE=insight
+    source "{ROOT}/lib/argo.sh"
+    log_line() {{ printf '%s\\n' "$*"; }}
+    kubectl() {{
+      case "$*" in
+        *' get cronworkflow.argoproj.io/'*) printf '{owner}' ;;
+        *) printf 'MUTATION %s\\n' "$*" ;;
+      esac
+    }}
+    _argo_delete_cronworkflow_named example-tenant jira-main-example-sync
+    _argo_delete_cronworkflow_named example-tenant jira-main-example-sync retire
+    """
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "", f"callers read output as a delete: {result.stdout!r}"
+    assert result.stderr == ""
