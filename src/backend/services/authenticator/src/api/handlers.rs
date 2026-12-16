@@ -1,4 +1,5 @@
 use anyhow::Context as _;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -10,12 +11,12 @@ use axum::response::{IntoResponse as _, Response};
 use axum_extra::extract::cookie::CookieJar;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use insight_audit::{Action, Actor, Event, Outcome, Target, TenantId};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::api::AppState;
 use crate::api::error::{OidcError, SessionError};
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 use crate::config::SiteRelativePath;
 use crate::cookie;
 use crate::identity::PersonResolution;
@@ -31,6 +32,7 @@ pub(super) const MAX_HOST_CHARS: usize = 255;
 const MAX_EMAIL_CHARS: usize = 254;
 
 pub(crate) static X_GATEWAY_JWT: HeaderName = HeaderName::from_static("x-gateway-jwt");
+pub(crate) static X_GATEWAY_TENANT: HeaderName = HeaderName::from_static("x-gateway-tenant");
 
 #[derive(Debug, Deserialize)]
 pub struct LoginParams {
@@ -47,7 +49,7 @@ pub async fn login(
 ) -> Response {
     let host = request_host(&headers);
     let Some(oidc) = state.oidc.for_host(&host) else {
-        return login_denied_unknown_host(&state, &headers, &host);
+        return login_denied_unknown_host(&host);
     };
 
     let return_to = match params.return_to.as_deref() {
@@ -286,20 +288,19 @@ pub async fn callback(
                 "login denied: no matching person in Identity"
             );
             let client = ClientInfo::from_headers(&headers);
-            state.audit.emit(AuditEvent {
-                action: AuditAction::Login,
-                outcome: AuditOutcome::Failure,
-                tenant_id: idp.identity.tenant_id.clone(),
-                actor_person_id: String::new(),
-                actor_ip: client.ip,
-                actor_user_agent: client.user_agent,
-                correlation_id: correlation_id(&headers),
-                resource_type: "session",
-                resource_id: String::new(),
-                details: serde_json::json!({
+            state.audit.emit_for(&idp.identity.tenant_id, |tenant| {
+                login_audit(
+                    tenant,
+                    Outcome::Failure,
+                    Actor::anonymous(),
+                    &client,
+                    &headers,
+                    "",
+                )
+                .details(serde_json::json!({
                     "reason": "unknown_person",
                     "idp_sub": idp.identity.sub,
-                }),
+                }))
             });
             return login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied);
         }
@@ -327,17 +328,22 @@ pub async fn callback(
                     "email": identity.email,
                 });
             }
-            state.audit.emit(AuditEvent {
-                action: AuditAction::Login,
-                outcome: AuditOutcome::Success,
-                tenant_id: identity.tenant_id.clone(),
-                actor_person_id: resolution.person_id.clone(),
-                actor_ip: client.ip,
-                actor_user_agent: client.user_agent,
-                correlation_id: correlation_id(&headers),
-                resource_type: "session",
-                resource_id: session_id,
-                details,
+            state.audit.emit_for(&identity.tenant_id, |tenant| {
+                let actor = Actor::person(&identity.person_id);
+                login_audit(
+                    tenant,
+                    Outcome::Success,
+                    actor,
+                    &client,
+                    &headers,
+                    &session_id,
+                )
+                .impersonator(identity.impersonator.as_ref().map(|real| {
+                    insight_audit::Impersonator {
+                        person_id: real.person_id.clone(),
+                    }
+                }))
+                .details(details)
             });
             let jar = jar.add(cookie::session_cookie(
                 &token,
@@ -366,11 +372,7 @@ pub(super) fn request_host(headers: &axum::http::HeaderMap) -> String {
         .to_owned()
 }
 
-fn login_denied_unknown_host(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-    host: &str,
-) -> Response {
+fn login_denied_unknown_host(host: &str) -> Response {
     let host = sanitize_for_log(host, MAX_HOST_CHARS);
     tracing::warn!(
         target: "audit",
@@ -378,19 +380,6 @@ fn login_denied_unknown_host(
         host,
         "login denied: request Host matches no configured issuer"
     );
-    let client = ClientInfo::from_headers(headers);
-    state.audit.emit(AuditEvent {
-        action: AuditAction::Login,
-        outcome: AuditOutcome::Failure,
-        tenant_id: String::new(),
-        actor_person_id: String::new(),
-        actor_ip: client.ip,
-        actor_user_agent: client.user_agent,
-        correlation_id: correlation_id(headers),
-        resource_type: "session",
-        resource_id: String::new(),
-        details: serde_json::json!({ "reason": "unknown_host", "host": host }),
-    });
     OidcError::permission_denied()
         .with_reason("unknown_host")
         .create()
@@ -413,21 +402,20 @@ fn login_denied_host_binding(
         "Login denied: the callback Host or its tenant does not match the sign-in."
     );
     let client = ClientInfo::from_headers(headers);
-    state.audit.emit(AuditEvent {
-        action: AuditAction::Login,
-        outcome: AuditOutcome::Failure,
-        tenant_id: idp.identity.tenant_id.clone(),
-        actor_person_id: String::new(),
-        actor_ip: client.ip,
-        actor_user_agent: client.user_agent,
-        correlation_id: correlation_id(headers),
-        resource_type: "session",
-        resource_id: String::new(),
-        details: serde_json::json!({
+    state.audit.emit_for(&idp.identity.tenant_id, |tenant| {
+        login_audit(
+            tenant,
+            Outcome::Failure,
+            Actor::anonymous(),
+            &client,
+            headers,
+            "",
+        )
+        .details(serde_json::json!({
             "reason": denial.reason(),
             "host": host,
             "idp_sub": idp.identity.sub,
-        }),
+        }))
     });
     login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
@@ -474,26 +462,44 @@ pub(crate) fn correlation_id(headers: &axum::http::HeaderMap) -> String {
         .to_owned()
 }
 
-fn session_audit(
-    action: AuditAction,
-    outcome: AuditOutcome,
+pub(super) fn login_audit(
+    tenant: TenantId,
+    outcome: Outcome,
+    actor: Actor,
+    client: &ClientInfo,
+    headers: &axum::http::HeaderMap,
+    session_id: &str,
+) -> Event {
+    Event::new(
+        tenant,
+        Action::Login,
+        outcome,
+        actor.from_client(&client.ip, &client.user_agent),
+        Target::new("session", session_id),
+    )
+    .request_id(&correlation_id(headers))
+}
+
+fn emit_session_audit(
+    state: &AppState,
+    action: Action,
     record: &SessionRecord,
     resource_id: &str,
-    correlation_id: String,
+    headers: &axum::http::HeaderMap,
     details: serde_json::Value,
-) -> AuditEvent {
-    AuditEvent {
-        action,
-        outcome,
-        tenant_id: record.tenant_id.clone(),
-        actor_person_id: record.person_id.clone(),
-        actor_ip: record.ip.clone(),
-        actor_user_agent: record.user_agent.clone(),
-        correlation_id,
-        resource_type: "session",
-        resource_id: resource_id.to_owned(),
-        details,
-    }
+) {
+    state.audit.emit_for(&record.tenant_id, |tenant| {
+        Event::new(
+            tenant,
+            action,
+            Outcome::Success,
+            Actor::person(&record.person_id).from_client(&record.ip, &record.user_agent),
+            Target::new("session", resource_id),
+        )
+        .impersonator(record.audit_impersonator())
+        .request_id(&correlation_id(headers))
+        .details(details)
+    });
 }
 
 pub(super) struct SessionIdentity {
@@ -603,20 +609,14 @@ fn deny_override(
     reason: &'static str,
     target_email: &str,
 ) -> Response {
-    state.audit.emit(AuditEvent {
-        action: AuditAction::Login,
-        outcome: AuditOutcome::Failure,
-        tenant_id: idp.identity.tenant_id.clone(),
-        actor_person_id: resolution.person_id.clone(),
-        actor_ip: client.ip.clone(),
-        actor_user_agent: client.user_agent.clone(),
-        correlation_id: correlation_id(headers),
-        resource_type: "session",
-        resource_id: String::new(),
-        details: serde_json::json!({
-            "reason": reason,
-            "override_email": target_email,
-        }),
+    state.audit.emit_for(&idp.identity.tenant_id, |tenant| {
+        let actor = Actor::person(&resolution.person_id);
+        login_audit(tenant, Outcome::Failure, actor, client, headers, "").details(
+            serde_json::json!({
+                "reason": reason,
+                "override_email": target_email,
+            }),
+        )
     });
     login_error_redirect(&state.cfg.default_return_to, LoginError::AccessDenied)
 }
@@ -679,6 +679,7 @@ pub(super) async fn mint_and_store_session(
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
+        act: identity.impersonator.as_ref().map(Impersonator::act_claim),
     };
     let jwt = state.keystore.sign(&claims)?;
 
@@ -775,10 +776,7 @@ pub async fn api_token_authz(
     let authorization = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    let correlation_id = headers
-        .get("x-correlation-id")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
+    let request_id = correlation_id(&headers);
 
     crate::api_tokens::exchange::respond(
         &crate::api_tokens::exchange::ExchangeEnv {
@@ -788,7 +786,7 @@ pub async fn api_token_authz(
             cfg: &state.cfg,
             resolver: state.resolver.as_ref(),
             audit: &state.audit,
-            correlation_id,
+            correlation_id: &request_id,
         },
         authorization,
         asked,
@@ -867,14 +865,14 @@ pub async fn authz(Extension(state): Extension<Arc<AppState>>, jar: CookieJar) -
     let cache_control = cache_control_for(exp, now, state.cfg.authz_cache_max_age_seconds);
     let bearer = format!("Bearer {jwt}");
 
-    build_response(
-        StatusCode::OK,
-        vec![
-            (X_GATEWAY_JWT.clone(), bearer),
-            (CACHE_CONTROL.clone(), cache_control),
-        ],
-        Body::empty(),
-    )
+    let mut headers = vec![
+        (X_GATEWAY_JWT.clone(), bearer),
+        (CACHE_CONTROL.clone(), cache_control),
+    ];
+    if let Some(tenant) = jwt_tenant(&jwt) {
+        headers.push((X_GATEWAY_TENANT.clone(), tenant.to_string()));
+    }
+    build_response(StatusCode::OK, headers, Body::empty())
 }
 
 async fn reissue_jwt(
@@ -897,6 +895,7 @@ async fn reissue_jwt(
         iat: now,
         exp,
         jti: Uuid::now_v7().to_string(),
+        act: record.impersonator.as_ref().map(Impersonator::act_claim),
     };
     let jwt = state.keystore.sign(&claims)?;
     let won = state
@@ -1077,14 +1076,14 @@ pub async fn refresh(
     }
 
     tracing::debug!(session_id = %session_id, expires_at = new_expires_at, "session refreshed (credential rotated)");
-    state.audit.emit(session_audit(
-        AuditAction::SessionRefresh,
-        AuditOutcome::Success,
+    emit_session_audit(
+        &state,
+        Action::SessionRefresh,
         &record,
         &session_id,
-        correlation_id(&headers),
+        &headers,
         serde_json::json!({ "expires_at": new_expires_at }),
-    ));
+    );
     refresh_ok(&state, jar, &new_token, new_expires_at, now)
 }
 
@@ -1136,14 +1135,14 @@ pub async fn logout(
     {
         let _ = state.sessions.revoke_session(&session_id).await;
         tracing::info!(session_id = %session_id, "logout: session revoked");
-        state.audit.emit(session_audit(
-            AuditAction::Logout,
-            AuditOutcome::Success,
+        emit_session_audit(
+            &state,
+            Action::Logout,
             &record,
             &session_id,
-            correlation_id(&headers),
+            &headers,
             serde_json::json!({}),
-        ));
+        );
         if !record.id_token.is_empty()
             && let Some(oidc) = state.oidc.for_stored_issuer(&record.idp_iss)
             && let Some(url) = oidc
@@ -1238,14 +1237,14 @@ pub async fn sessions_revoke_one(
         by = "self",
         "session revoked"
     );
-    state.audit.emit(session_audit(
-        AuditAction::SessionRevoke,
-        AuditOutcome::Success,
+    emit_session_audit(
+        &state,
+        Action::SessionRevoke,
         &record,
         &target_id,
-        correlation_id(&headers),
+        &headers,
         serde_json::json!({ "by": "self", "scope": "single" }),
-    ));
+    );
 
     let resp = json_ok(serde_json::json!({ "revoked": 1 }).to_string());
     if target_id == current_id {
@@ -1284,14 +1283,14 @@ pub async fn sessions_revoke_all(
         by = "self",
         "all sessions revoked"
     );
-    state.audit.emit(session_audit(
-        AuditAction::SessionRevoke,
-        AuditOutcome::Success,
+    emit_session_audit(
+        &state,
+        Action::SessionRevoke,
         &record,
-        &record.person_id.clone(),
-        correlation_id(&headers),
+        &record.person_id,
+        &headers,
         serde_json::json!({ "by": "self", "scope": "all", "revoked": revoked }),
-    ));
+    );
     let resp = json_ok(serde_json::json!({ "revoked": revoked }).to_string());
     (jar.add(cookie::clear_cookie()), resp).into_response()
 }
@@ -1337,22 +1336,22 @@ pub async fn admin_revoke_user_sessions(
                 subject_type = ctx.subject_type().unwrap_or(""),
                 "all sessions revoked (admin)"
             );
-            state.audit.emit(AuditEvent {
-                action: AuditAction::SessionRevoke,
-                outcome: AuditOutcome::Success,
-                tenant_id: ctx.subject_tenant_id().to_string(),
-                actor_person_id: ctx.subject_id().to_string(),
-                actor_ip: String::new(),
-                actor_user_agent: String::new(),
-                correlation_id: correlation_id(&headers),
-                resource_type: "session",
-                resource_id: person_id.to_string(),
-                details: serde_json::json!({
+            state.audit.emit_for(&ctx, |tenant| {
+                Event::new(
+                    tenant,
+                    Action::SessionRevoke,
+                    Outcome::Success,
+                    Actor::from_context(&ctx),
+                    Target::new("session", person_id.to_string()),
+                )
+                .impersonator(insight_audit::Impersonator::from_context(&ctx))
+                .request_id(&correlation_id(&headers))
+                .details(serde_json::json!({
                     "by": "admin",
                     "scope": "all",
                     "revoked": revoked,
                     "subject_type": ctx.subject_type().unwrap_or(""),
-                }),
+                }))
             });
             json_ok(serde_json::json!({ "revoked": revoked }).to_string())
         }
@@ -1461,28 +1460,25 @@ pub async fn back_channel_logout(
                 event = "back_channel_logout",
                 sid = claims.sid.as_deref().unwrap_or(""),
                 sub = claims.sub.as_deref().unwrap_or(""),
-                revoked,
+                revoked = revoked.values().sum::<u64>(),
                 "back-channel logout processed"
             );
-            state.audit.emit(AuditEvent {
-                action: AuditAction::BackChannelLogout,
-                outcome: AuditOutcome::Success,
-                tenant_id: String::new(),
-                actor_person_id: String::new(),
-                actor_ip: String::new(),
-                actor_user_agent: String::new(),
-                correlation_id: String::new(),
-                resource_type: "session",
-                resource_id: claims
-                    .sid
-                    .clone()
-                    .or(claims.sub.clone())
-                    .unwrap_or_default(),
-                details: serde_json::json!({
-                    "revoked": revoked,
-                    "sub_only_fallback": claims.sid.is_none(),
-                }),
-            });
+            let session = claims.sid.as_ref().or(claims.sub.as_ref());
+            for (tenant_id, count) in back_channel_audit_tenants(revoked, oidc.host_tenant()) {
+                state.audit.emit_for(&tenant_id, |tenant| {
+                    Event::new(
+                        tenant,
+                        Action::BackChannelLogout,
+                        Outcome::Success,
+                        Actor::idp(oidc.issuer()),
+                        Target::new("session", session.cloned().unwrap_or_default()),
+                    )
+                    .details(serde_json::json!({
+                        "revoked": count,
+                        "sub_only_fallback": claims.sid.is_none(),
+                    }))
+                });
+            }
             no_content_ok()
         }
         Err(e) => {
@@ -1498,12 +1494,30 @@ pub async fn back_channel_logout(
     }
 }
 
-async fn revoke_by_sid_index(state: &AppState, issuer: &str, idp_sid: &str) -> anyhow::Result<u64> {
+/// Revoked session count per tenant id.
+type RevokedByTenant = BTreeMap<String, u64>;
+
+/// One audit event per tenant that lost a session. A tenant-bound issuer that revoked nothing still reports with its tenant.
+fn back_channel_audit_tenants(
+    revoked: RevokedByTenant,
+    host_tenant: Option<Uuid>,
+) -> RevokedByTenant {
+    match host_tenant {
+        Some(tenant) if revoked.is_empty() => RevokedByTenant::from([(tenant.to_string(), 0)]),
+        Some(_) | None => revoked,
+    }
+}
+
+async fn revoke_by_sid_index(
+    state: &AppState,
+    issuer: &str,
+    idp_sid: &str,
+) -> anyhow::Result<RevokedByTenant> {
     let session_ids = state.sessions.sessions_by_idp_sid(issuer, idp_sid).await?;
-    let mut revoked = 0u64;
+    let mut revoked = RevokedByTenant::new();
     for sid in &session_ids {
-        if state.sessions.revoke_session(sid).await? {
-            revoked += 1;
+        if let Some(record) = state.sessions.take_session(sid).await? {
+            *revoked.entry(record.tenant_id).or_default() += 1;
         }
     }
     Ok(revoked)
@@ -1513,7 +1527,7 @@ async fn revoke_by_sub_fallback(
     state: &AppState,
     issuer: &str,
     idp_sub: &str,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<RevokedByTenant> {
     let session_ids = state.sessions.sessions_by_idp_sub(issuer, idp_sub).await?;
     let mut persons: Vec<(String, String)> = Vec::new();
     for sid in &session_ids {
@@ -1524,7 +1538,7 @@ async fn revoke_by_sub_fallback(
             }
         }
     }
-    let mut revoked = 0u64;
+    let mut revoked = RevokedByTenant::new();
     for (tenant_id, person_id) in &persons {
         tracing::warn!(
             target: "audit",
@@ -1535,10 +1549,11 @@ async fn revoke_by_sub_fallback(
             "back-channel logout_token carried no sid: revoking ALL sessions for this user in this tenant \
              (OIDC-compliant fallback — configure the IdP to emit sid to narrow the blast radius)"
         );
-        revoked += state
+        let count = state
             .sessions
             .revoke_user_sessions(tenant_id, person_id)
             .await?;
+        *revoked.entry(tenant_id.clone()).or_default() += count;
     }
     Ok(revoked)
 }
@@ -1640,6 +1655,11 @@ fn jitter_seconds(window: u64) -> i64 {
     }
     let w = i64::try_from(window).unwrap_or(0);
     rand::RngExt::random_range(&mut rand::rng(), -w..=w)
+}
+
+fn jwt_tenant(jwt: &str) -> Option<Uuid> {
+    let payload = crate::oidc::unverified_jwt_payload(jwt)?;
+    Uuid::parse_str(payload.get("tenant_id")?.as_str()?).ok()
 }
 
 fn jwt_exp(jwt: &str) -> Option<u64> {
@@ -1901,6 +1921,21 @@ mod tests {
         for _ in 0..200 {
             let at = refresh_at_for(&cfg, expires_at);
             assert!((expires_at - 150..=expires_at - 30).contains(&at), "{at}");
+        }
+    }
+
+    #[test]
+    fn jwt_tenant_reads_only_a_uuid_tenant_claim() {
+        let tenant = Uuid::from_u128(0xA);
+        let cases = [
+            (format!(r#"{{"tenant_id":"{tenant}"}}"#), Some(tenant)),
+            (r#"{"tenant_id":"not-a-uuid"}"#.to_owned(), None),
+            (r#"{"tenant_id":42}"#.to_owned(), None),
+            ("{}".to_owned(), None),
+        ];
+        for (payload, expected) in cases {
+            let token = format!("aGVhZGVy.{}.c2ln", B64.encode(payload.as_bytes()));
+            assert_eq!(jwt_tenant(&token), expected, "payload: {payload}");
         }
     }
 

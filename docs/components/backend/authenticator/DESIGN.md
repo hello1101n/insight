@@ -368,7 +368,7 @@ Does not call the OIDC provider. Does not authenticate requests by itself. Does 
 The gateway's `auth_request` target -- the session check and JWT injection behind one subrequest.
 
 ##### Responsibility scope
-`GET /internal/authz`: resolve `{asm}:token:<token>` to `session_id`, load session, read the linked JWT; under the reissue age, return it as-is; past it, rebuild claims from the session record, sign, `SET {asm}:jwt:{session_id} NX EX` (parallel requests converge on one canonical JWT), return the winner. Emit `X-Gateway-Jwt` and the `Cache-Control` header (`max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` on 200, `no-store` otherwise).
+`GET /internal/authz`: resolve `{asm}:token:<token>` to `session_id`, load session, read the linked JWT; under the reissue age, return it as-is; past it, rebuild claims from the session record, sign, `SET {asm}:jwt:{session_id} NX EX` (parallel requests converge on one canonical JWT), return the winner. Emit `X-Gateway-Jwt`, `X-Gateway-Tenant` (the `tenant_id` claim of that JWT, for the gateway access log only) and the `Cache-Control` header (`max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)` on 200, `no-store` otherwise).
 
 ##### Responsibility boundaries
 Never writes session state other than the JWT slot. Never sets cookies (the subrequest response's `Set-Cookie` would be discarded by nginx anyway). No correlation-id generation -- the response is cacheable; correlation ids are minted at the edge.
@@ -489,7 +489,9 @@ Every auth-relevant action lands on the audit topic with the same envelope and c
 Publish login OK/fail, refresh, logout, revoke (single/all/admin), back-channel logout, `invalid_grant` kills, service-token issuance, bootstrap-admin creation.
 
 ##### Responsibility boundaries
-Does not run audit policy or long-term retention -- the Audit Service does. **Interim note (no consumer yet):** the Audit Service (`cpt-insightspec-component-be-audit-service`, drain -> ClickHouse) is not yet built, so nothing consumes `insight.audit.events`. To bound the undrained topic's disk growth the emitter creates it with a short `retention.ms` (`authenticator.audit.retention_ms`, default **1 day**) -- events are deliberately aged out after that window (accepted data loss for now; the structured `target: "audit"` logs, shipped to Loki, are the interim trail). Publishing itself is non-blocking (bounded channel -> drop + `auth_audit_dropped_total`), so auth availability never depends on Redpanda. Drop the short retention once the consumer lands.
+Does not run audit policy or long-term retention -- the Audit Service does. **Interim note (no consumer yet):** the Audit Service (`cpt-insightspec-component-be-audit-service`, drain -> ClickHouse) is not yet built, so nothing consumes `insight.audit.events`. To bound the undrained topic's disk growth the emitter creates it with a short `retention.ms` (`authenticator.audit.retention_ms`, default **1 day**) -- events are deliberately aged out after that window (accepted data loss for now; the structured `target: "audit"` logs, shipped to Loki, are the interim trail). Drop the short retention once the consumer lands.
+
+The emitter is the shared crate `insight-audit`. The envelope, the action names, the tenant rule and the producer behavior are in [Audit events](../audit/AUDIT-EVENTS.md). Publishing is non-blocking: a bounded queue drops an event when it is full and counts it in `insight_audit_dropped_total{service="authenticator"}`. Thus auth availability never depends on Redpanda. A sign-in refused for an unknown `Host` has no tenant, so it stays in the structured log only.
 
 ##### Related components (by ID)
 - `cpt-insightspec-component-auth-controller`, `cpt-insightspec-component-auth-service-token-issuer`, `cpt-insightspec-component-auth-idp-refresher` -- callers.
@@ -520,7 +522,7 @@ Implements the API declared in [PRD section 7.1](./PRD.md#71-public-api-surface)
 | GET | `/.well-known/jwks.json` | main | none (public keys) | stable |
 | POST | `/internal/token` | token | RFC 7523 assertion | stable |
 
-Exchange response contract (the load-bearing part): `200` + `X-Gateway-Jwt: Bearer <jwt>` + `Cache-Control: max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)`; `401` (no/expired session) + `Cache-Control: no-store`; any other status is treated by the gateway as "authenticator unavailable" and fails closed.
+Exchange response contract (the load-bearing part): `200` + `X-Gateway-Jwt: Bearer <jwt>` + `X-Gateway-Tenant: <tenant_id claim>` + `Cache-Control: max-age = min(authz_cache_max_age, jwt_exp - now - 60 s)`; `401` (no/expired session) + `Cache-Control: no-store`; any other status is treated by the gateway as "authenticator unavailable" and fails closed.
 
 Personal API token scopes: a token holds one or more of `sql:read`, `v3:api`, `v3:mcp` and `v3:data-write`. The creator chooses them at creation, and they do not change later. A row from before the `scopes` column holds `sql:read` only. `GET /internal/api-token/authz` takes the scope that the route needs in its `scope` query parameter. A gateway exchange accepts `sql:read`, `v3:api` and `v3:data-write`, and an absent scope means `sql:read`. An exchange with `resource=/mcp/v3` accepts only `v3:mcp`. Any other pair gets 400. A token without the scope gets 403 with `Cache-Control: no-store`. An MCP token from a personal token that holds `v3:data-write` carries that scope after `mcp:author`; the `put_dataset` tool of insight-v3-core refuses a personal token without it. The gateway JWT of a personal token carries its scopes in the `scope` claim, space-separated. Downstream verifiers read their role checks from `roles`, so this claim grants nothing by itself. insight-v3-core reads it on `POST /v1/raw-data` and on `PUT` and `DELETE /v1/datasets/{name}`, and refuses a personal token without `v3:data-write` with 403.
 
@@ -878,6 +880,7 @@ Technical specification of `cpt-insightspec-contract-auth-gateway-jwt` ([PRD sec
 | `aud` | String | `internal-services` |
 | `iat` / `exp` | Int | `exp = iat + 60..300 s` (default TTL 300 s) |
 | `jti` | String | UUIDv7 |
+| `act` | Object, optional | RFC 8693 actor claim. Only a view-as session has it: `{ "sub": "<person id>" }` names the real person, and `sub` is the person the session acts as. Other tokens have no `act`. The claim mapper does not read it; audit emitters read it from the bearer token (`insight_audit::Impersonator::from_context`). |
 
 **SecurityContext alignment (load-bearing).** Downstream gears construct caller identity from claims via the `cf-gears-oidc-authn-plugin` claim mapper into `toolkit_security::SecurityContext`, configured by `claim_mapping`. The claims map 1:1: `sub` → `subject_id` (parsed as a UUID), `tenant_id` → `subject_tenant_id` (**required**), `sub_type` → `subject_type`, `roles` → `token_scopes`. `SecurityContext` is single-tenant by design, which now matches the token exactly: one signed `tenant_id`, no authority/selection split, no bespoke mapping layer.
 
@@ -923,7 +926,8 @@ Step-10 additions (all defaulted; the config struct mirrors them 1:1):
 | `authenticator.rate_limit.callback_burst` / `callback_per_minute` | `5` / `10` | Per-state `/auth/callback` token bucket. |
 | `authenticator.audit.brokers` | `""` | Redpanda bootstrap servers for audit events; empty = disabled (structured log only). |
 | `authenticator.audit.topic` | `insight.audit.events` | The platform audit topic. |
-| `authenticator.audit.retention_ms` | `86400000` (1 day) | `retention.ms` the emitter sets when it creates the topic — a disk bound while no consumer drains it (accepted data loss; see the Audit Emitter note). `0` = leave the cluster default. |
+| `authenticator.audit.retention_ms` | `86400000` (1 day) | `retention.ms` the emitter sets when it creates the topic — a disk bound while no consumer drains it (accepted data loss; see the Audit Emitter note). `0` = leave the cluster default. Umbrella value: `audit.topicRetentionMs`. |
+| `authenticator.audit.replication_factor` | `1` | Replication factor the emitter sets when it creates the topic. Must be 1 or more. Umbrella value: `audit.topicReplicationFactor`. |
 
 The config struct mirrors this table 1:1 and deserializes from the gear's config section with `APP__gears__authenticator__config__<field>` env overrides -- the layering the toolkit host already owns (and why the dash-free gear name matters).
 
