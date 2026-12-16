@@ -82,15 +82,17 @@ A generator reads every `descriptor.yaml` and its config spec (`connector.yaml` 
 
 Each connector entry holds:
 
-- `name`, `version`, area, title, link to its README, default schedule;
+- `name`, area, title, link to its README, default schedule;
 - `fields[]`: `key`, `title`, `description`, `type` (`string`, `integer`, `boolean`, `array`), `items` (`string` or `integer`, for an `array`), `required`, `secret`, `default`, `order`, `format` / `pattern`;
 - `ui_supported`: `false` when the portal cannot draw the form. Such a connector is shown, but only an operator can add it.
+
+An entry has no `version`. The release workflow bumps the descriptor version on main and does not regenerate the catalog.
 
 The generator leaves out the fields that reconcile adds by itself: `insight_tenant_id`, `insight_source_id` and the git-proxy fields.
 
 An `array` field is a list of strings or integers, for example the organizations of a GitHub instance. The Secret stores it as a JSON array string (`'["example-org"]'`), as reconcile reads it today. The portal shows it as a list input.
 
-`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`.
+`ui_supported` is `false` when the spec uses `oneOf`, nested objects or arrays of objects, or when the connector has `settings.fields`. It is also `false` when the spec uses a keyword that the generator does not map, for example `enum` or `if`. Keywords that only document a value, for example `examples` or `minLength`, do not change it.
 
 A connector that uses the Secret of another connector (`secret.from_connector`) is a **bundled connector**. The other connector is its **main connector**. A bundled connector has no Secret, no form and no catalog entry of its own:
 
@@ -134,7 +136,6 @@ classDiagram
     }
     class CatalogEntry {
         name
-        version
         fields[]
         ui_supported
     }
@@ -182,12 +183,12 @@ Only the sync CronWorkflow gets a new name. The Airbyte source and connection ke
 
 The new CronWorkflow name:
 
-- `key` = the first 10 hex characters of SHA-256 of `<tenant>/<connector>/<source_id>`.
+- `key` = the first 20 hex characters of SHA-256 of `<tenant>/<connector>/<source_id>`. A shorter key lets one tenant search for a `source_id` whose name matches an instance of another tenant.
 - CronWorkflow: `<connector>-<key>-sync`.
 - The full tenant, connector and `source_id` are in the CronWorkflow labels. A label value can have 63 characters, so a tenant UUID fits.
 - A reader finds the CronWorkflow of an instance by its labels, not by parsing the name.
 
-The longest connector name gives a name far below the Argo limit. The length of `source_id` does not change the name length. Reconcile still checks that no two instances of a tenant get one name, and refuses the second one.
+A connector name has at most 26 characters (`scripts/ci/connector_wiring.py`), so the name fits the Argo limit. The length of `source_id` does not change the name length. Reconcile still checks that no two instances of a tenant get one name, and refuses the second one.
 
 Kubernetes cannot rename an object. So reconcile adds today's CronWorkflow name shape to `_argo_superseded_names` (`argo.sh:124`). It then deletes the old CronWorkflow when it applies the new one. Without this, each instance has two sync jobs.
 
@@ -222,7 +223,7 @@ Rules:
 - The API computes the object names with the rule of section 5.5, from the same shared definition as reconcile. It refuses a `source_id` whose name is already in use in the tenant. So the API never accepts an instance that reconcile cannot schedule.
 - A tenant has at most 20 instances in version 1. The same limit applies to every tenant. `POST` above the limit answers 409. A configurable limit for each tenant is #4391.
 - Validation before a write: only fields from the catalog; required fields present; types, `pattern` and `format` correct.
-- The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator fails when a field key ends in `_url`, `_host` or `_server`, or has `format: uri`, and the descriptor does not list it. Fields that reconcile injects are not in the catalog.
+- The catalog marks each field that names a network address: `network: url` or `network: host`. The descriptor lists these fields (`egress_fields`). The generator fails when a field key ends in `_url`, `_host` or `_server`, or has `format: uri`, and the descriptor does not list it. A bare subdomain such as `zendesk_subdomain` is not a network field: the vendor domain is fixed. Fields that reconcile injects are not in the catalog.
 - On write the API checks a `network` field by its text only, as git-cli-proxy does (`engine/url.rs`): `https` for a URL, no IP literal in a private, loopback or link-local range, no host without a dot, no cluster-internal suffix. The API does no DNS lookup.
 - This check only gives the admin an early error. It does not stop DNS rebinding: a public name can resolve to an internal address at sync time. The real control is the egress NetworkPolicy of #4388. A hosted tenant does not add connectors before #4388 is done.
 - An instance of another tenant answers 404, the same as a missing one.
