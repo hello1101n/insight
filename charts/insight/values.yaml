@@ -802,9 +802,6 @@ analytics:
     credentialsSecret: insight-mcp-creds
     clickhouseUser: insight_mcp
     clickhousePasswordKey: clickhouse-password
-  sqlApi:
-    tokenSecret: insight-sql-api-creds
-    tokenKey: token
   # Explaining a metric with an LLM. Off everywhere until an operator turns it
   # on, and turning it on without `tokenEncryptionKey` stops the service at
   # boot rather than accepting keys it cannot seal.
@@ -871,12 +868,6 @@ insightV3Core:
     limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 256Mi}
   databaseName: insight_v3
   clickhouseReaderUsername: insight_v3_reader
-  # The raw-data ingest token. Operator-supplied like
-  # `analytics.sqlApi.tokenSecret` — create it before enabling the service
-  # (`openssl rand -hex 32`; under 32 bytes is refused at boot).
-  ingest:
-    tokenSecret: "insight-v3-core-token"
-    tokenKey: "token"
   existingSecret: "insight-v3-core-config"
   # Secret with the private key of the `insight-v3` service principal, which
   # scoring uses to get a service token. Operator-supplied, with the public key

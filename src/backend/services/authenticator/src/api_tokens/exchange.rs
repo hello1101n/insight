@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::api::has_admin_role;
 use super::scope::TokenScope;
 use super::{Owner, TokenHash, TokenHolder, presented_key_id, store};
-use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response, cache_control_for};
+use crate::api::handlers::{X_GATEWAY_JWT, X_GATEWAY_TENANT, build_response};
 use crate::config::{AuthenticatorConfig, IdpConfig};
 use crate::identity::PersonResolver;
 use crate::jwt::{GatewayClaims, KeyStore};
@@ -104,7 +104,6 @@ impl From<Rejected> for Refusal {
 
 struct Exchanged {
     jwt: String,
-    exp: u64,
     tenant_id: Uuid,
 }
 
@@ -120,14 +119,8 @@ pub(crate) async fn respond(
             vec![
                 (X_GATEWAY_JWT.clone(), format!("Bearer {}", exchanged.jwt)),
                 (X_GATEWAY_TENANT.clone(), exchanged.tenant_id.to_string()),
-                (
-                    CACHE_CONTROL.clone(),
-                    cache_control_for(
-                        exchanged.exp,
-                        seconds(now),
-                        env.cfg.authz_cache_max_age_seconds,
-                    ),
-                ),
+                // SAFETY: a revoked token must stop at its next request, so no cache may keep the grant.
+                (CACHE_CONTROL.clone(), "no-store".to_owned()),
             ],
             Body::empty(),
         ),
@@ -170,7 +163,6 @@ async fn exchange(
     }
 
     let claims = claims_for(env.cfg, &holder, asked.audience, seconds(now))?;
-    let exp = claims.exp;
     let tenant_id = claims.tenant_id;
     let jwt = env.keystore.sign(&claims).map_err(|error| {
         tracing::warn!(error = ?error, "API token exchange refused: JWT signing failed");
@@ -185,11 +177,7 @@ async fn exchange(
             mcp_token_audit(tenant, &holder, &claims, env.correlation_id)
         }),
     }
-    Ok(Exchanged {
-        jwt,
-        exp,
-        tenant_id,
-    })
+    Ok(Exchanged { jwt, tenant_id })
 }
 
 fn mcp_token_audit(

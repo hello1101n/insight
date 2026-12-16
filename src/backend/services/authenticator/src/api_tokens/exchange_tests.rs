@@ -552,16 +552,16 @@ async fn a_known_token_is_exchanged_for_a_gateway_jwt_with_the_decided_claims() 
 }
 
 #[tokio::test]
-async fn the_jwt_and_its_cache_never_outlive_the_token() -> R {
+async fn the_jwt_never_outlives_the_token_and_no_cache_keeps_the_grant() -> R {
     let keystore = keystore()?;
     let cfg = config();
     let ttl = Duration::seconds(i64::try_from(cfg.jwt_ttl_seconds)?);
 
     for (expires_in, expected, lifetime) in [
-        (Duration::days(30), "max-age=30", ttl),
+        (Duration::days(30), "no-store", ttl),
         (Duration::seconds(59), "no-store", Duration::seconds(59)),
         (Duration::seconds(60), "no-store", Duration::seconds(60)),
-        (Duration::seconds(75), "max-age=15", Duration::seconds(75)),
+        (Duration::seconds(75), "no-store", Duration::seconds(75)),
     ] {
         let db = MockDatabase::new(DatabaseBackend::MySql)
             .append_query_results([[row(now() + expires_in)]])
