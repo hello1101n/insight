@@ -366,7 +366,9 @@ class TestConfiguredMeansTheInstallHasIt:
 
         assert result.returncode == 0, result.stderr
         assert run(io.StringIO(result.stdout)) == 0
-        configured = [(row["connector"], row["tenant_id"]) for row in ledger_rows if row["event"] != "sweep.completed"]
+        configured = [
+            (row["connector"], row["insight_tenant_id"]) for row in ledger_rows if row["event"] != "sweep.completed"
+        ]
         assert configured == [("alpha", tenant) for tenant in tenants]
 
     def test_no_descriptor_carries_a_secret_and_the_set_is_empty(self) -> None:
