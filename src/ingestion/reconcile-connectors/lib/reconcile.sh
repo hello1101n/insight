@@ -2244,7 +2244,7 @@ _reconcile_isolated_tenant() {
   (
     [[ -z "${errexit}" ]] || set -e
     trap 'printf "%s %s %s %s\n" "${_RECONCILE_CHANGED}" "${_RECONCILE_NOOP}" "${_RECONCILE_FAILED}" "${_RECONCILE_SKIPPED}" > "${counts}"' EXIT
-    export RECONCILE_INSTALL_TENANT_ID="${INSIGHT_TENANT_ID:-}" INSIGHT_TENANT_ID="${tenant}" RECONCILE_LOG_TENANT="${tenant}"
+    export RECONCILE_INSTALL_TENANT_ID="${INSIGHT_TENANT_ID:-}" INSIGHT_TENANT_ID="${tenant}"
     _reconcile_tenant "$@"
   )
   rc=$?
