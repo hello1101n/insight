@@ -2255,42 +2255,128 @@ mod tests {
     }
 
     #[test]
-    fn unbound_accounts_that_share_their_newest_address_are_decided_together() {
+    fn a_group_of_unbound_accounts_links_only_when_each_names_the_same_person() {
+        const ACCOUNTS: [(&str, &str); 3] = [("gitlab", "G1"), ("jira", "J1"), ("slack", "S1")];
         let cases = [
             (
-                "another address of one account names a person",
-                [
+                "one account names a person, the others only share its newest address",
+                vec![
                     &["team@example.com", "ann@example.com"][..],
                     &["team@example.com"],
+                    &["team@example.com"],
                 ],
-                [linked(ANN), linked(ANN)],
+                vec![
+                    Decision::Contested,
+                    Decision::Contested,
+                    Decision::Contested,
+                ],
             ),
             (
-                "their other addresses name two persons",
-                [
+                "each account names the same person",
+                vec![
+                    &["team@example.com", "ann@example.com"][..],
+                    &["team@example.com", "ann@example.com"],
+                ],
+                vec![linked(ANN), linked(ANN)],
+            ),
+            (
+                "the accounts name two persons",
+                vec![
                     &["team@example.com", "ann@example.com"][..],
                     &["team@example.com", "bob@example.com"],
                 ],
-                [Decision::Contested, Decision::Contested],
+                vec![Decision::Contested, Decision::Contested],
             ),
             (
-                "no address names a person",
-                [
+                "one account is contested, the other names a person",
+                vec![
+                    &["team@example.com", "ann@example.com", "bob@example.com"][..],
+                    &["team@example.com", "ann@example.com"],
+                ],
+                vec![Decision::Contested, Decision::Contested],
+            ),
+            (
+                "no account names a person",
+                vec![
                     &["team@example.com", "old@example.com"][..],
                     &["team@example.com"],
                 ],
-                [first_mint(), first_mint()],
+                vec![first_mint(), first_mint()],
+            ),
+        ];
+
+        let decided: Vec<(&str, Vec<Decision>)> = cases
+            .iter()
+            .map(|(case, addresses, _)| {
+                let out = resolve_beside_ann_and_bob(
+                    ACCOUNTS
+                        .iter()
+                        .zip(addresses)
+                        .map(|((source, id), carried)| account_carrying(source, id, carried))
+                        .collect(),
+                );
+                let decisions = ACCOUNTS
+                    .iter()
+                    .take(addresses.len())
+                    .map(|(_, id)| decision_of(&out, id))
+                    .collect();
+                (*case, decisions)
+            })
+            .collect();
+
+        let expected: Vec<(&str, Vec<Decision>)> = cases
+            .into_iter()
+            .map(|(case, _, decisions)| (case, decisions))
+            .collect();
+        assert_eq!(decided, expected);
+    }
+
+    fn closed_account_on_team_address(account_id: &str, address_deleted: bool) -> SeedProfile {
+        let closed_at = epoch() + TimeDelta::days(30);
+        build_profiles(vec![
+            input(
+                "chat",
+                account_id,
+                BINDING_VALUE_TYPE,
+                account_id,
+                true,
+                closed_at,
+            ),
+            input(
+                "chat",
+                account_id,
+                "email",
+                "team@example.com",
+                address_deleted,
+                closed_at - TimeDelta::days(1),
+            ),
+        ])
+        .remove(0)
+    }
+
+    #[test]
+    fn a_closed_account_counts_in_the_agreement_of_its_group_only_by_an_address_it_carries() {
+        let cases = [
+            (
+                "it carries the shared address",
+                false,
+                [Decision::Contested, Decision::Contested],
+            ),
+            (
+                "its only address is deleted",
+                true,
+                [linked(ANN), linked(ANN)],
             ),
         ];
 
         let decided: Vec<(&str, [Decision; 2])> = cases
             .iter()
-            .map(|(case, [first, second], _)| {
+            .map(|(case, address_deleted, _)| {
                 let out = resolve_beside_ann_and_bob(vec![
-                    account_carrying("gitlab", "G1", first),
-                    account_carrying("jira", "J1", second),
+                    account_carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    closed_account_on_team_address("C1", *address_deleted),
                 ]);
-                (*case, [decision_of(&out, "G1"), decision_of(&out, "J1")])
+                (*case, [decision_of(&out, "G1"), decision_of(&out, "C1")])
             })
             .collect();
 

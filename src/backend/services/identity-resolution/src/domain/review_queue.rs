@@ -1193,23 +1193,66 @@ mod tests {
     }
 
     #[test]
-    fn unbound_accounts_that_share_their_current_address_are_queued_together() {
+    fn a_group_of_unbound_accounts_is_contested_unless_each_names_the_same_person() {
         let cases = [
             (
-                "another address of one account names a person",
-                [
+                "one account names a person, the others only share its current address",
+                vec![
                     carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    observed("jira", "J1", Some("team@example.com")),
                     without_source_id("gitlab-commit-email", "C1", Some("team@example.com")),
+                ],
+                (
+                    vec![contested(&[ANN]), contested(&[ANN]), contested(&[ANN])],
+                    3,
+                ),
+            ),
+            (
+                "each account names the same person",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    carrying("jira", "J1", &["team@example.com", "ann@example.com"]),
                 ],
                 (vec![Vec::new(), Vec::new()], 2),
             ),
             (
-                "their other addresses name two persons",
-                [
+                "the accounts name two persons",
+                vec![
                     carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
                     carrying("jira", "J1", &["team@example.com", "bob@example.com"]),
                 ],
                 (vec![contested(&[ANN, BOB]), contested(&[ANN, BOB])], 2),
+            ),
+            (
+                "one account is contested, the other names a person",
+                vec![
+                    carrying(
+                        "gitlab",
+                        "G1",
+                        &["team@example.com", "ann@example.com", "bob@example.com"],
+                    ),
+                    carrying("jira", "J1", &["team@example.com", "ann@example.com"]),
+                ],
+                (vec![contested(&[ANN, BOB]), contested(&[ANN, BOB])], 2),
+            ),
+            (
+                "a closed account only shares the current address",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "ann@example.com"]),
+                    EvidenceAccount {
+                        is_closed: true,
+                        ..observed("jira", "J1", Some("team@example.com"))
+                    },
+                ],
+                (vec![contested(&[ANN]), Vec::new()], 1),
+            ),
+            (
+                "no account names a person",
+                vec![
+                    carrying("gitlab", "G1", &["team@example.com", "old@example.com"]),
+                    carrying("jira", "J1", &["team@example.com"]),
+                ],
+                (vec![Vec::new(), Vec::new()], 2),
             ),
         ];
 
