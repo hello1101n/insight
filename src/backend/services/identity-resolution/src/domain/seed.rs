@@ -196,6 +196,27 @@ pub(crate) fn carried_claim<'a>(
 }
 
 #[must_use]
+pub(crate) fn group_claim<'a>(
+    members: impl IntoIterator<Item = &'a [NormalizedEmail]>,
+    claims: &HashMap<NormalizedEmail, AddressClaim>,
+) -> Option<AddressClaim> {
+    let mut persons = BTreeSet::new();
+    let mut a_member_names_nobody = false;
+    for addresses in members {
+        match carried_claim(addresses, claims) {
+            Some(claim) => persons.extend(claim.persons()),
+            None if addresses.is_empty() => {}
+            None => a_member_names_nobody = true,
+        }
+    }
+
+    if a_member_names_nobody && !persons.is_empty() {
+        return Some(AddressClaim::Contested(persons.into_iter().collect()));
+    }
+    AddressClaim::of(persons)
+}
+
+#[must_use]
 pub(crate) fn address_claims<'a>(
     accounts: impl IntoIterator<Item = (&'a SourceAccountKey, &'a [NormalizedEmail])>,
     known: &HashMap<SourceAccountKey, KnownBinding>,
@@ -376,7 +397,7 @@ fn resolve_group(
         return;
     }
 
-    let claim = match carried_claim(unbound.iter().flat_map(|p| &p.emails), claims) {
+    let claim = match group_claim(unbound.iter().map(|p| p.emails.as_slice()), claims) {
         Some(AddressClaim::Contested(_)) => {
             resolve_contested(unbound, employee_ids, roster, out);
             return;

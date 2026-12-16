@@ -6,7 +6,7 @@ use super::provenance::Provenance;
 use super::resolution::EXCLUDED_PERSON;
 use super::seed::{
     AddressClaim, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_claim,
-    casefold_email, group_key,
+    casefold_email, group_claim, group_key,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +150,7 @@ pub fn build(
                 items.push(item(ItemKind::NoEvidence, account, None, Vec::new()));
             }
             None => {
-                match group_claim(account, &groups, &claims) {
+                match unbound_claim(account, &groups, &claims) {
                     Some(AddressClaim::Contested(persons)) => {
                         rates.pending += 1;
                         items.push(item(ItemKind::Contested, account, None, persons));
@@ -277,31 +277,30 @@ fn has_matchable_evidence(account: &EvidenceAccount) -> bool {
     !account.emails.is_empty()
 }
 
-// INVARIANT: this groups the same unbound accounts as `seed::group_by_email`, closed ones included.
 fn unbound_groups<'a>(
     evidence: &'a [EvidenceAccount],
     bindings: &HashMap<SourceAccountKey, KnownBinding>,
-) -> HashMap<NormalizedEmail, Vec<&'a NormalizedEmail>> {
-    let mut groups: HashMap<NormalizedEmail, Vec<&NormalizedEmail>> = HashMap::new();
+) -> HashMap<NormalizedEmail, Vec<&'a [NormalizedEmail]>> {
+    let mut groups: HashMap<NormalizedEmail, Vec<&[NormalizedEmail]>> = HashMap::new();
     for account in evidence {
         if bindings.contains_key(&account.account) {
             continue;
         }
         if let Some(key) = group_key(account.email.as_deref()) {
-            groups.entry(key).or_default().extend(&account.emails);
+            groups.entry(key).or_default().push(&account.emails);
         }
     }
     groups
 }
 
-fn group_claim(
+fn unbound_claim(
     account: &EvidenceAccount,
-    groups: &HashMap<NormalizedEmail, Vec<&NormalizedEmail>>,
+    groups: &HashMap<NormalizedEmail, Vec<&[NormalizedEmail]>>,
     claims: &HashMap<NormalizedEmail, AddressClaim>,
 ) -> Option<AddressClaim> {
     let group = group_key(account.email.as_deref()).and_then(|key| groups.get(&key));
     match group {
-        Some(addresses) => carried_claim(addresses.iter().copied(), claims),
+        Some(members) => group_claim(members.iter().copied(), claims),
         None => carried_claim(&account.emails, claims),
     }
 }
