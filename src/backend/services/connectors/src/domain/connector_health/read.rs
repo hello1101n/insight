@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
-use insight_clickhouse::MissingRelation;
+use insight_clickhouse::{MissingRelation, Scoped, ScopedQuery};
 use serde::Deserialize;
 
 use super::model::{
     AppliedSchedule, ConnectorSummary, InstanceKey, LastSync, LedgerFacts, SyncStatus,
 };
-use super::name::{SourceId, TenantId};
+use super::name::SourceId;
 
 const TABLE: &str = "ingestion_history.sync_events";
 
@@ -112,7 +112,7 @@ static CONFIGURED_SET_SQL: LazyLock<String> = LazyLock::new(|| {
 static SYNC_HISTORY_SQL: LazyLock<String> = LazyLock::new(|| sync_history(""));
 
 static INSTANCE_HISTORY_SQL: LazyLock<String> =
-    LazyLock::new(|| sync_history(" AND tenant_id = ? AND source_id = ?"));
+    LazyLock::new(|| sync_history(" AND source_id = ?"));
 
 fn sync_history(scope: &str) -> String {
     format!(
@@ -219,27 +219,38 @@ impl ConnectorRow {
     }
 }
 
+// SAFETY: the sweep tick and its timing read `sweep.completed` rows unfiltered.
+// Those rows carry no tenant, so they hold no connector, sync or schedule. The
+// reads still spend the caller's quota, so one tenant cannot spend the others'.
 pub(crate) async fn read_health(
-    ch: &insight_clickhouse::Client,
-) -> Result<LedgerFacts, clickhouse::error::Error> {
-    let sealed = match ch
-        .system_query(&SEALED_TICK_SQL)
+    tenant: Scoped<'_>,
+) -> Result<LedgerFacts, insight_clickhouse::Error> {
+    let sealed = match tenant
+        .unfiltered(&SEALED_TICK_SQL)
         .fetch_optional::<SealedTickRow>()
         .await
     {
         Ok(row) => row,
         Err(error) if absent_ledger(&error) => return Ok(LedgerFacts::default()),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
 
+    let last_syncs = tenant.query(&LAST_SYNC_SQL)?.bind(SYNC_ROW_LIMIT);
+    let configured = sealed
+        .as_ref()
+        .map(|tick| {
+            tenant
+                .query(&CONFIGURED_SET_SQL)
+                .map(|query| query.bind(tick.tick_id.as_str()))
+        })
+        .transpose()?;
     let (interval, syncs, configured) = tokio::try_join!(
-        ch.system_query(&READ_INTERVAL_SQL)
+        tenant
+            .unfiltered(&READ_INTERVAL_SQL)
             .bind(INTERVAL_SAMPLE)
             .fetch_one::<IntervalRow>(),
-        ch.system_query(&LAST_SYNC_SQL)
-            .bind(SYNC_ROW_LIMIT)
-            .fetch_all::<SyncRow>(),
-        configured_set(ch, sealed.as_ref()),
+        last_syncs.fetch_all::<SyncRow>(),
+        configured_set(configured),
     )?;
 
     let has_history = sealed.is_some() || !syncs.is_empty();
@@ -254,37 +265,31 @@ pub(crate) async fn read_health(
 }
 
 async fn configured_set(
-    ch: &insight_clickhouse::Client,
-    sealed: Option<&SealedTickRow>,
+    query: Option<ScopedQuery>,
 ) -> Result<HashMap<InstanceKey, Option<AppliedSchedule>>, clickhouse::error::Error> {
-    let Some(tick) = sealed else {
+    let Some(query) = query else {
         return Ok(HashMap::new());
     };
-    let rows = ch
-        .system_query(&CONFIGURED_SET_SQL)
-        .bind(tick.tick_id.as_str())
-        .fetch_all::<ConnectorRow>()
-        .await?;
+    let rows = query.fetch_all::<ConnectorRow>().await?;
     Ok(rows.into_iter().map(ConnectorRow::into_entry).collect())
 }
 
 pub(crate) async fn read_syncs(
-    ch: &insight_clickhouse::Client,
+    tenant: Scoped<'_>,
     connector: &str,
-    scope: Option<&(TenantId, SourceId)>,
-) -> Result<Vec<LastSync>, clickhouse::error::Error> {
-    let query = match scope {
-        Some((tenant_id, source_id)) => ch
-            .system_query(&INSTANCE_HISTORY_SQL)
+    source: Option<&SourceId>,
+) -> Result<Vec<LastSync>, insight_clickhouse::Error> {
+    let query = match source {
+        Some(source) => tenant
+            .query(&INSTANCE_HISTORY_SQL)?
             .bind(connector)
-            .bind(tenant_id.as_str())
-            .bind(source_id.as_str()),
-        None => ch.system_query(&SYNC_HISTORY_SQL).bind(connector),
+            .bind(source.as_str()),
+        None => tenant.query(&SYNC_HISTORY_SQL)?.bind(connector),
     };
     let rows = match query.bind(HISTORY_WINDOW).fetch_all::<HistoryRow>().await {
         Ok(rows) => rows,
         Err(error) if absent_ledger(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     Ok(rows.into_iter().map(HistoryRow::into_sync).collect())
 }
@@ -361,12 +366,61 @@ pub(super) fn absent_ledger(error: &clickhouse::error::Error) -> bool {
 }
 
 #[cfg(test)]
+mod quota {
+    use insight_clickhouse::test_support::Capture;
+    use uuid::Uuid;
+
+    use super::read_health;
+
+    #[tokio::test]
+    async fn every_health_read_spends_the_caller_s_bucket() -> Result<(), Box<dyn std::error::Error>>
+    {
+        const NO_SEALED_TICK: &[u8] = &[];
+        let capture = Capture::answering(NO_SEALED_TICK).await?;
+        let ch = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            capture.url(),
+            "default",
+        ));
+        let tenants = [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)];
+
+        for tenant in tenants {
+            let ctx = toolkit_security::SecurityContext::builder()
+                .subject_id(Uuid::from_u128(1))
+                .subject_tenant_id(tenant)
+                .build()?;
+            let _ = read_health(ch.scoped(&ctx)?).await;
+        }
+
+        let keys: Vec<Option<String>> = capture
+            .received()
+            .iter()
+            .map(|query| query.pair("quota_key").map(str::to_owned))
+            .collect();
+        let [a, b] = tenants.map(|tenant| Some(tenant.to_string()));
+        assert!(
+            keys.len() >= 4,
+            "every read of both callers is sent: {keys:?}"
+        );
+        let split = keys
+            .iter()
+            .position(|key| *key == b)
+            .ok_or("the second caller reads")?;
+        assert!(keys[..split].iter().all(|key| *key == a), "{keys:?}");
+        assert!(keys[split..].iter().all(|key| *key == b), "{keys:?}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod guards {
     use super::*;
 
     const MIGRATION: &str = include_str!(
         "../../../../../../ingestion/scripts/migrations/20260827000000_connector-sync-history.sql"
     );
+    const GRAFANA_VALUES: &str =
+        include_str!("../../../../../../../deploy/gitops/system/grafana/values.yaml");
+    const SYNC_FAILED_RULE: &str = "uid: insight-connector-sync-failed";
 
     fn statements() -> [(&'static str, &'static str); 6] {
         [
@@ -442,14 +496,20 @@ mod guards {
     }
 
     #[test]
-    fn a_scoped_window_filters_on_both_halves_of_the_identity() {
-        let sql = normalised(&INSTANCE_HISTORY_SQL);
-        assert!(sql.contains("tenant_id = ?"), "{sql}");
-        assert!(sql.contains("source_id = ?"), "{sql}");
-        assert!(
-            !normalised(&SYNC_HISTORY_SQL).contains("tenant_id = ?"),
-            "the unscoped window must span every instance under the name"
-        );
+    fn every_read_of_tenant_rows_is_one_the_tenant_scope_can_bind() {
+        for (name, sql) in [
+            ("LAST_SYNC_SQL", LAST_SYNC_SQL.as_str()),
+            ("CONFIGURED_SET_SQL", CONFIGURED_SET_SQL.as_str()),
+            ("SYNC_HISTORY_SQL", SYNC_HISTORY_SQL.as_str()),
+            ("INSTANCE_HISTORY_SQL", INSTANCE_HISTORY_SQL.as_str()),
+        ] {
+            let checked = insight_clickhouse::check_scoped_read(sql);
+            assert!(checked.is_ok(), "{name} cannot be scoped: {checked:?}");
+            assert!(
+                !normalised(sql).contains("tenant_id = ?"),
+                "{name} must take its tenant from the scope, not from a bound value"
+            );
+        }
     }
 
     #[test]
@@ -679,6 +739,19 @@ mod guards {
                 "{name} can return an unbounded number of rows",
             );
         }
+    }
+
+    #[test]
+    fn the_sync_failed_alert_picks_the_newest_job_like_the_page() {
+        let rule = GRAFANA_VALUES
+            .split_once(SYNC_FAILED_RULE)
+            .map_or("", |(_, rule)| rule);
+        let rule = rule.split_once("- uid: ").map_or(rule, |(body, _)| body);
+        let expected = format!("argmax(status, {})", normalised(&ROW_ORDER));
+        assert!(
+            normalised(rule).contains(&expected),
+            "the sync-failed alert must order jobs as {expected}"
+        );
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub struct HostIdpConfig {
     #[serde(deserialize_with = "empty_as_none")]
     pub redirect_uri: Option<String>,
     pub tenant_id: Option<uuid::Uuid>,
+    /// The tenant is suspended (#4390): no sign-in and no token of it is accepted.
+    pub suspended: bool,
     // WORKAROUND: config Secrets of older installs still set this key; accepted and ignored.
     #[serde(rename = "default_tenant_id")]
     pub retired_default_tenant_id: Option<serde::de::IgnoredAny>,
@@ -121,6 +123,31 @@ impl IdpConfig {
         }
     }
 
+    /// Tenants of hosts with `suspended: true`.
+    pub fn suspended_tenants(&self) -> Vec<uuid::Uuid> {
+        let mut tenants: Vec<uuid::Uuid> = self
+            .hosts
+            .values()
+            .filter(|host| host.suspended)
+            .filter_map(|host| host.tenant_id)
+            .collect();
+        tenants.sort_unstable();
+        tenants.dedup();
+        tenants
+    }
+
+    pub fn is_suspended(&self, tenant: uuid::Uuid) -> bool {
+        self.hosts
+            .values()
+            .any(|host| host.suspended && host.tenant_id == Some(tenant))
+    }
+
+    /// A session or grant whose stored tenant is not a UUID is not refused here;
+    /// the other checks refuse it.
+    pub fn is_suspended_str(&self, tenant: &str) -> bool {
+        uuid::Uuid::parse_str(tenant).is_ok_and(|tenant| self.is_suspended(tenant))
+    }
+
     /// Retired keys this config still sets; the authenticator ignores their values.
     pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
         let host_sets_default_tenant_id = self
@@ -171,24 +198,6 @@ impl Default for ServiceTokensConfig {
             clock_skew_leeway_seconds: 30,
             public_key_dir: String::new(),
             services: HashMap::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AuditConfig {
-    pub brokers: String,
-    pub topic: String,
-    pub retention_ms: u64,
-}
-
-impl Default for AuditConfig {
-    fn default() -> Self {
-        Self {
-            brokers: String::new(),
-            topic: "insight.audit.events".to_owned(),
-            retention_ms: 86_400_000,
         }
     }
 }
@@ -264,7 +273,7 @@ pub struct AuthenticatorConfig {
     pub csrf_origins: Vec<String>,
     pub janitor_interval_seconds: u64,
     pub rate_limit: RateLimitConfig,
-    pub audit: AuditConfig,
+    pub audit: insight_audit::AuditConfig,
     pub backchannel_clock_skew_seconds: u64,
     pub backchannel_token_max_age_seconds: u64,
     pub admin_revoke_roles: Vec<String>,
@@ -389,7 +398,7 @@ impl Default for AuthenticatorConfig {
             csrf_origins: Vec::new(),
             janitor_interval_seconds: 30,
             rate_limit: RateLimitConfig::default(),
-            audit: AuditConfig::default(),
+            audit: insight_audit::AuditConfig::default(),
             backchannel_clock_skew_seconds: 60,
             backchannel_token_max_age_seconds: 300,
             admin_revoke_roles: vec!["session_admin".to_owned()],
@@ -1134,6 +1143,29 @@ hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "default_ten
                     .expect("csrf_origins parses");
             assert_eq!(cfg.csrf_origins, expected, "for {raw}");
         }
+    }
+
+    #[test]
+    fn only_the_tenant_of_a_suspended_host_is_suspended() {
+        let idp: IdpConfig = serde_yaml::from_str(
+            r#"
+hosts: '{"a.example": {"issuer_url": "https://kc.example/realms/a", "tenant_id": "00000000-0000-4000-8000-00000000000a", "suspended": true},
+         "b.example": {"issuer_url": "https://kc.example/realms/b", "tenant_id": "00000000-0000-4000-8000-00000000000b"}}'
+"#,
+        )
+        .expect("host map parses");
+        let (a, b) = (
+            uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_000a),
+            uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_000b),
+        );
+
+        assert_eq!(idp.suspended_tenants(), vec![a]);
+        assert!(idp.is_suspended(a));
+        assert!(!idp.is_suspended(b));
+        assert!(idp.is_suspended_str(&a.to_string()));
+        assert!(!idp.is_suspended_str(&b.to_string()));
+        assert!(!idp.is_suspended_str("not-a-uuid"));
+        assert!(IdpConfig::default().suspended_tenants().is_empty());
     }
 
     #[test]

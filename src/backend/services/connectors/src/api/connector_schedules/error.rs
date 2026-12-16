@@ -12,6 +12,12 @@ pub(super) fn admin_only() -> CanonicalError {
         .create()
 }
 
+pub(super) fn no_tenant() -> CanonicalError {
+    ConnectorScheduleError::permission_denied()
+        .with_reason("the caller has no tenant")
+        .create()
+}
+
 #[derive(Debug)]
 pub(super) struct ScheduleError {
     problem: Box<Problem>,
@@ -115,7 +121,8 @@ pub(super) fn domain_error(error: Error) -> ScheduleError {
             .with_detail(error.to_string())
             .create(),
         Error::Database(error) => unavailable(&error),
-        Error::SyncHistory(error) => unavailable(&error),
+        Error::SyncHistory(error) => crate::api::error::quota_refusal("connector schedule", &error)
+            .unwrap_or_else(|| unavailable(&error)),
         Error::StoredCrons(error) | Error::StoredResources(error) => unavailable(&error),
         Error::Cluster(error) => unavailable(&error),
         Error::Lock(error) => unavailable(&error),

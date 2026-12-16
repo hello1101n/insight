@@ -29,6 +29,8 @@ pub struct Settings {
     pub set_real_ip_from: Vec<String>,
     pub hsts: String,
     pub error_log_level: String,
+    pub tenant_rate_limit: u32,
+    pub tenant_rate_burst: u32,
 }
 
 impl Default for Settings {
@@ -47,6 +49,8 @@ impl Default for Settings {
             set_real_ip_from: Vec::new(),
             hsts: "max-age=31536000; includeSubDomains; preload".to_owned(),
             error_log_level: "info".to_owned(),
+            tenant_rate_limit: 0,
+            tenant_rate_burst: 0,
         }
     }
 }
@@ -262,6 +266,7 @@ fn emit_http_runtime(
         c,
         "    lua_shared_dict api_token_misses {API_TOKEN_MISSES_SIZE};"
     )?;
+    c.push_str("    lua_shared_dict tenant_requests 1m;\n");
     // local=on reads nameservers from /etc/resolv.conf -- one config for
     // in-cluster (kube-dns) and compose (docker DNS), no per-cluster address.
     c.push_str("    resolver local=on ipv6=off;\n");
@@ -287,6 +292,10 @@ fn emit_http_runtime(
         "            authz_read_timeout_ms = {},",
         settings.authz_read_timeout_ms
     )?;
+    let rate = settings.tenant_rate_limit;
+    let burst = settings.tenant_rate_burst;
+    writeln!(c, "            tenant_rate_limit = {rate},")?;
+    writeln!(c, "            tenant_rate_burst = {burst},")?;
     c.push_str("        })\n");
     c.push_str("    }\n\n");
 
@@ -295,13 +304,15 @@ fn emit_http_runtime(
     c.push_str("        '{'\n");
     c.push_str("            '\"time\":\"$time_iso8601\",'\n");
     c.push_str("            '\"remote_addr\":\"$remote_addr\",'\n");
+    c.push_str("            '\"host\":\"$host\",'\n");
     c.push_str("            '\"method\":\"$request_method\",'\n");
     c.push_str("            '\"uri\":\"$uri\",'\n");
     c.push_str("            '\"status\":$status,'\n");
     c.push_str("            '\"request_time\":$request_time,'\n");
     c.push_str("            '\"upstream_time\":\"$upstream_response_time\",'\n");
     c.push_str("            '\"upstream_addr\":\"$upstream_addr\",'\n");
-    c.push_str("            '\"correlation_id\":\"$correlation_id\"'\n");
+    c.push_str("            '\"correlation_id\":\"$correlation_id\",'\n");
+    c.push_str("            '\"tenant_id\":\"$tenant_id\"'\n");
     c.push_str("        '}';\n");
     c.push_str("    access_log /dev/stdout gateway_json;\n\n");
 
@@ -338,7 +349,9 @@ fn emit_server(
     writeln!(c, "        listen {};", settings.listen)?;
     c.push_str("        server_name _;\n\n");
     c.push_str("        # correlation id is written per request by the Lua exchange\n");
-    c.push_str("        set $correlation_id \"-\";\n\n");
+    c.push_str("        set $correlation_id \"-\";\n");
+    c.push_str("        # the tenant of a verified gateway JWT; empty on every other request\n");
+    c.push_str("        set $tenant_id \"\";\n\n");
     c.push_str("        # the gateway owns security headers regardless of ingress (G9/DD-GW-04)\n");
     writeln!(
         c,
@@ -495,6 +508,12 @@ fn emit_api_location(
     Ok(())
 }
 
+fn bearer_metadata(settings: &Settings, route: &ResolvedRoute) -> anyhow::Result<String> {
+    let url = mcp_resource_metadata_url(settings.mcp_public_url.as_deref(), &route.prefix)
+        .map_err(|error| anyhow::anyhow!("route '{}': {error}", route.prefix))?;
+    Ok(url.map_or_else(|| "nil".to_owned(), |url| format!("\"{url}\"")))
+}
+
 fn emit_api_location_block(
     c: &mut String,
     ctx: &LocationContext<'_>,
@@ -510,14 +529,24 @@ fn emit_api_location_block(
     } = ctx;
     writeln!(c, "        location {modifier}{}{suffix} {{", route.prefix)?;
     match route.auth {
+        Authentication::Session if route.api_tokens => {
+            c.push_str(
+                "            access_by_lua_block { require(\"gateway\").session_or_api_token() }\n",
+            );
+        }
         Authentication::Session => {
             c.push_str("            access_by_lua_block { require(\"gateway\").exchange() }\n");
         }
+        Authentication::Bearer if route.api_tokens => {
+            let metadata = bearer_metadata(settings, route)?;
+            writeln!(
+                c,
+                "            access_by_lua_block {{ require(\"gateway\").bearer_or_api_token({metadata}, \"{}\", \"{}\") }}",
+                route.mcp_scope, route.prefix
+            )?;
+        }
         Authentication::Bearer => {
-            let metadata =
-                mcp_resource_metadata_url(settings.mcp_public_url.as_deref(), &route.prefix)
-                    .map_err(|error| anyhow::anyhow!("route '{}': {error}", route.prefix))?
-                    .map_or_else(|| "nil".to_owned(), |url| format!("\"{url}\""));
+            let metadata = bearer_metadata(settings, route)?;
             writeln!(
                 c,
                 "            access_by_lua_block {{ require(\"gateway\").pass_bearer({metadata}, \"{}\") }}",

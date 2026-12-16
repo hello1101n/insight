@@ -5,6 +5,9 @@ use axum::Json;
 use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use insight_audit::{Action, Target};
+use insight_clickhouse::QuotaExceeded;
+use insight_log_context::correlation_id;
 use sea_orm::DbErr;
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -22,6 +25,9 @@ use crate::domain::metric_definitions::definition::CustomObservationSql;
 
 const OBSERVATION_CONTRACT_COLUMNS: &str = "insight_tenant_id, source_key, entity_type, entity_id, \
     metric_date, measure_key, observed_at, value, subject_key, dimensions";
+
+const AUDIT_TARGET: &str = "metric";
+const MAX_AUDITED_IMPORT_KEYS: usize = 50;
 
 const PROBE_MAX_EXECUTION_SECS: u32 = 5;
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -67,6 +73,13 @@ pub async fn create_custom_metric_handler(
     {
         WriteOutcome::Created => {
             let created = reload(&state, tenant_id, &graph.metric_key).await?;
+            state.audit.emit_request(
+                &ctx,
+                correlation_id(&headers),
+                Action::MetricCreated,
+                Target::new(AUDIT_TARGET, graph.metric_key.clone()),
+                serde_json::json!({ "source_key": graph.source_key }),
+            );
             Ok((StatusCode::CREATED, Json(created)))
         }
         WriteOutcome::AlreadyExists => Err(conflict(&graph.metric_key)),
@@ -94,6 +107,13 @@ pub async fn update_custom_metric_handler(
     {
         ReplaceOutcome::Replaced => {
             let updated = reload(&state, tenant_id, &metric_key).await?;
+            state.audit.emit_request(
+                &ctx,
+                correlation_id(&headers),
+                Action::MetricReplaced,
+                Target::new(AUDIT_TARGET, metric_key),
+                serde_json::json!({ "source_key": graph.source_key }),
+            );
             Ok(Json(updated))
         }
         ReplaceOutcome::NotFound => Err(not_found(&metric_key)),
@@ -105,13 +125,22 @@ pub async fn delete_custom_metric_handler(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Path(metric_key): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
+    require_admin(&state, &headers, admin_only).await?;
     let deleted = delete_custom_metric(&state.db, ctx.subject_tenant_id(), &metric_key)
         .await
         .map_err(db_error)?;
     if !deleted {
         return Err(not_found(&metric_key));
     }
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::MetricDeleted,
+        Target::new(AUDIT_TARGET, metric_key),
+        serde_json::json!({}),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -152,8 +181,30 @@ pub async fn import_custom_metrics_handler(
         .await
         .map_err(db_error)?;
     let imported = graphs.len() - skipped.len();
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::MetricsImported,
+        Target::new(AUDIT_TARGET, ""),
+        import_details(&graphs, &skipped),
+    );
 
     Ok(Json(ImportCustomMetricsResponse { imported, skipped }))
+}
+
+fn import_details(graphs: &[CustomMetric], skipped: &[String]) -> serde_json::Value {
+    let mut not_imported = skipped.iter().peekable();
+    let imported: Vec<&str> = graphs
+        .iter()
+        .map(|graph| graph.metric_key.as_str())
+        .filter(|key| not_imported.next_if(|skipped| skipped == key).is_none())
+        .collect();
+    serde_json::json!({
+        "imported": imported.len(),
+        "skipped": skipped.len(),
+        "metric_keys": imported.iter().take(MAX_AUDITED_IMPORT_KEYS).collect::<Vec<_>>(),
+        "metric_keys_truncated": imported.len() > MAX_AUDITED_IMPORT_KEYS,
+    })
 }
 
 async fn probe_observation_sql(
@@ -190,6 +241,12 @@ async fn probe_observation_sql(
     };
 
     let outcome = match tokio::time::timeout(PROBE_DEADLINE, run).await {
+        Ok(Err(error)) if let Some(quota) = QuotaExceeded::find(&error) => {
+            return Err(insight_http_retry_after::quota_refusal(
+                "custom metric probe",
+                quota.retry_after(),
+            ));
+        }
         Ok(result) => result.map_err(|error| error.to_string()),
         Err(_elapsed) => Err(format!("probe exceeded {PROBE_DEADLINE:?}")),
     };
@@ -261,6 +318,38 @@ fn source_conflict(source_key: &str) -> CanonicalError {
 fn db_error(error: DbErr) -> CanonicalError {
     tracing::error!(error = %error, "custom metric database operation failed");
     CanonicalError::internal("custom metric operation failed").create()
+}
+
+#[cfg(test)]
+mod probe_quota_tests {
+    use axum::http::StatusCode;
+    use insight_clickhouse::test_support::Capture;
+
+    use super::probe_observation_sql;
+
+    #[tokio::test]
+    async fn a_probe_the_tenant_quota_refused_answers_429_not_a_bad_source() -> anyhow::Result<()> {
+        let capture = Capture::refusing(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Code: 201. DB::Exception: Quota for user `presentation` for 60s has been exceeded",
+        )
+        .await?;
+        let ch = insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+            capture.url(),
+            "default",
+        ));
+
+        let refused = probe_observation_sql(
+            &ch,
+            &crate::domain::metric_results::test_ctx(uuid::Uuid::from_u128(0x0004_391a)),
+            "SELECT * FROM gold.example_observations",
+        )
+        .await;
+
+        let status = refused.err().map(|error| error.status_code());
+        anyhow::ensure!(status == Some(429), "got {status:?}");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

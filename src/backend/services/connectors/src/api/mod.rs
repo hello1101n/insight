@@ -14,11 +14,14 @@ use axum::{Extension, Router};
 use sea_orm::DatabaseConnection;
 use toolkit::api::{OpenApiInfo, OpenApiRegistry, OpenApiRegistryImpl, OperationBuilder};
 use toolkit_canonical_errors::CanonicalError;
+use toolkit_security::SecurityContext;
 
 use crate::domain::connector_health as connector_health_domain;
 use crate::infra::identity::IdentityClient;
 
 pub(crate) const ADMIN_ONLY: &str = "admin role required for this operation";
+pub(crate) const AUDIT_SERVICE: &str = "connectors";
+const AUDIT_TARGET: &str = "connector_instance";
 
 pub(crate) struct AppState {
     pub(crate) db: DatabaseConnection,
@@ -27,12 +30,31 @@ pub(crate) struct AppState {
     pub(crate) cluster: crate::infra::cluster::Cluster,
     pub(crate) schedule_slots: tokio::sync::Semaphore,
     pub(crate) ingestion_read_slots: tokio::sync::Semaphore,
+    pub(crate) audit: insight_audit::Emitter,
 }
 
 impl std::fmt::Debug for AppState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("AppState").finish_non_exhaustive()
     }
+}
+
+fn audit_instance(
+    state: &AppState,
+    ctx: &SecurityContext,
+    headers: &HeaderMap,
+    action: insight_audit::Action,
+    instance: (&str, &str),
+    details: serde_json::Value,
+) {
+    let (connector, source_id) = instance;
+    state.audit.emit_request(
+        ctx,
+        insight_log_context::correlation_id(headers),
+        action,
+        insight_audit::Target::new(AUDIT_TARGET, format!("{connector}/{source_id}")),
+        details,
+    );
 }
 
 pub(crate) async fn require_admin(
@@ -62,6 +84,9 @@ pub(crate) fn register_routes(
 ) -> Router {
     let api = build_operations(Router::new(), openapi)
         .layer(Extension(state))
+        .layer(axum::middleware::map_response(
+            insight_http_retry_after::retry_after_header,
+        ))
         .layer(insight_http_metrics::ServerMetricsLayer::new("connectors"))
         .layer(insight_log_context::LogContextLayer::new());
     host_router.merge(api)
@@ -70,12 +95,9 @@ pub(crate) fn register_routes(
 fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
     let mut router = router;
 
-    // Connector health: the operator's view of what the mover reports about
-    // every connector's syncs. Admin-gated inside the handler, like every other
-    // instance-wide read here.
     router = OperationBuilder::get("/v1/connector-health")
         .operation_id("analytics_api.connector_health.summary")
-        .summary("Recorded sync state of every connector")
+        .summary("Recorded sync state of every connector of the caller's tenant")
         .authenticated()
         .no_license_required()
         .json_response_with_schema::<connector_health_domain::ConnectorHealthResponse>(
@@ -94,17 +116,10 @@ fn build_operations(router: Router, openapi: &dyn OpenApiRegistry) -> Router {
         .no_license_required()
         .path_param("connector", "Connector name, as the descriptors spell it")
         .query_param_typed(
-            "tenant_id",
-            false,
-            "Tenant of one installation of the connector. Required alongside \
-             source_id; omit both to span every installation",
-            "string",
-        )
-        .query_param_typed(
             "source_id",
             false,
-            "Source id of one installation, as its Secret annotates it. \
-             Required alongside tenant_id",
+            "Source id of one installation in the caller's tenant, as its Secret \
+             annotates it. Omit it to span every installation in the tenant",
             "string",
         )
         .json_response_with_schema::<connector_health_domain::SyncHistoryResponse>(

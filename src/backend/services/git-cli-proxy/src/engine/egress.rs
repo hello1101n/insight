@@ -9,9 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
 
 use crate::engine::runner::HEAVY_OP_TIMEOUT;
-use crate::engine::url::{
-    is_allowlisted, is_allowlisted_address, is_public_address, permitted_host,
-};
+use crate::engine::url::{is_allowlisted, is_pod_or_metadata_address, permitted_host};
 
 const SOCKS_VERSION: u8 = 5;
 const NO_AUTHENTICATION: u8 = 0;
@@ -109,6 +107,7 @@ async fn relay<R: Resolve>(
     let dial_deadline = Instant::now() + DIAL_TIMEOUT;
     let resolving = resolve(&destination.host, resolver);
     let Ok(Ok(answer)) = tokio::time::timeout_at(dial_deadline, resolving).await else {
+        tracing::warn!(host = %destination.host, "the name of a git origin did not resolve");
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     let Some(addresses) = judge(&destination.host, answer, allowed) else {
@@ -122,6 +121,8 @@ async fn relay<R: Resolve>(
         .map(|address| SocketAddr::new(address, destination.port))
         .collect();
     let Some(origin) = dial(&targets, dial_deadline, TcpStream::connect).await else {
+        tracing::warn!(host = %destination.host, port = destination.port,
+            "no address of a git origin accepted a connection");
         return reply(&mut client, HOST_UNREACHABLE).await;
     };
     reply(&mut client, SUCCEEDED).await?;
@@ -177,11 +178,9 @@ fn judge(host: &str, resolved: Vec<IpAddr>, allowed: &[String]) -> Option<Vec<Ip
     if is_allowlisted(host, allowed) {
         return Some(resolved);
     }
-    let dialable =
-        |address: IpAddr| is_public_address(address) || is_allowlisted_address(address, allowed);
     let permitted = permitted_host(host, allowed)
         && !resolved.is_empty()
-        && resolved.iter().copied().all(dialable);
+        && !resolved.iter().copied().any(is_pod_or_metadata_address);
     permitted.then_some(resolved)
 }
 
@@ -250,7 +249,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::engine::runner::GitRunner;
+    use crate::engine::runner::{GitError, GitRunner};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -319,6 +318,13 @@ mod tests {
         Ok(port)
     }
 
+    async fn closed_port() -> io::Result<u16> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+        Ok(port)
+    }
+
     async fn open_relay(
         allowed: &[&str],
         resolver: impl Resolve,
@@ -376,46 +382,34 @@ mod tests {
                 false,
             ),
             (
-                "public name, metadata answer",
-                "metadata.example",
-                vec![ip("169.254.169.254")],
+                "public name, IPv6 link-local answer",
+                "link-local.example",
+                vec![ip("fe80::1")],
                 false,
             ),
             (
-                "public name, one private address among public ones",
-                "mixed.example",
-                vec![public, ip("10.0.0.5")],
+                "public name, unspecified answer",
+                "zero.example",
+                vec![ip("0.0.0.0")],
                 false,
             ),
             (
-                "public name, IPv4-mapped private answer",
+                "public name, IPv4-mapped loopback answer",
                 "mapped.example",
-                vec![ip("::ffff:10.0.0.1")],
+                vec![ip("::ffff:127.0.0.1")],
+                false,
+            ),
+            (
+                "public name, one loopback address among public ones",
+                "mixed.example",
+                vec![public, ip("127.0.0.1")],
                 false,
             ),
             ("public name, no answer", "empty.example", vec![], false),
             (
-                "public name, every answer an allowlisted address",
+                "public name, private-network answers beside a public one",
                 "git.self-hosted.example",
-                vec![ip("10.20.0.5"), ip("fd00::1")],
-                true,
-            ),
-            (
-                "public name, an allowlisted answer beside another private one",
-                "git.self-hosted.example",
-                vec![ip("10.20.0.5"), ip("10.20.0.6")],
-                false,
-            ),
-            (
-                "public name, an allowlisted answer beside a public one",
-                "git.self-hosted.example",
-                vec![ip("10.20.0.5"), public],
-                true,
-            ),
-            (
-                "public name, an allowlisted address answered IPv4-mapped",
-                "git.self-hosted.example",
-                vec![ip("::ffff:10.20.0.5")],
+                vec![ip("10.20.0.6"), ip("fd00::2"), public],
                 true,
             ),
             (
@@ -425,9 +419,9 @@ mod tests {
                 false,
             ),
             (
-                "allowlisted name in another case, private answer",
+                "allowlisted name in another case, loopback answer",
                 "GIT.corp.example.",
-                vec![ip("10.0.0.5")],
+                vec![ip("127.0.0.1")],
                 true,
             ),
             (
@@ -435,6 +429,12 @@ mod tests {
                 "fd00::1",
                 vec![ip("fd00::1")],
                 true,
+            ),
+            (
+                "private literal not allowlisted",
+                "10.20.0.6",
+                vec![ip("10.20.0.6")],
+                false,
             ),
             (
                 "loopback literal",
@@ -458,6 +458,50 @@ mod tests {
             Some(vec![public]),
             "the guard must dial exactly the addresses it judged"
         );
+    }
+
+    #[test]
+    fn a_git_server_on_a_private_network_needs_no_allowlist_entry() {
+        let refused: Vec<IpAddr> = [
+            "10.20.0.5",
+            "172.20.0.5",
+            "192.168.1.10",
+            "100.64.0.1",
+            "fd00::1",
+            "::ffff:10.20.0.5",
+        ]
+        .map(ip)
+        .into_iter()
+        .filter(|&address| judge("git.self-hosted.example", vec![address], &[]).is_none())
+        .collect();
+
+        assert!(
+            refused.is_empty(),
+            "self-hosted git servers live on private networks, so a name resolving there \
+             must be dialed with an empty allowlist; refused: {refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_resolving_to_a_cloud_metadata_service_is_never_dialed() {
+        let dialed: Vec<IpAddr> = [
+            "169.254.169.254",
+            "fd00:ec2::254",
+            "fd20:ce::254",
+            "100.100.100.200",
+            "::ffff:100.100.100.200",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::6464:64c8",
+            "64:ff9b:1::a9fe:a9fe",
+            "2002:a9fe:a9fe::",
+            "::a9fe:a9fe",
+        ]
+        .map(ip)
+        .into_iter()
+        .filter(|&address| judge("metadata.example", vec![address], &[]).is_some())
+        .collect();
+
+        assert!(dialed.is_empty(), "must be refused: {dialed:?}");
     }
 
     #[tokio::test]
@@ -511,6 +555,53 @@ mod tests {
             0,
             "git followed the redirect to a loopback address"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn git_reports_an_origin_it_cannot_reach_as_unreachable() -> R {
+        let (listening, _) = http_origin(NOT_FOUND.to_owned()).await?;
+        let closed = closed_port().await?;
+        let refusing = EgressGuard::start_with(
+            Vec::new(),
+            Stub(vec![("internal.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+        let allowing = EgressGuard::start_with(
+            vec!["git.allowed.example".to_owned()],
+            Stub(vec![("git.allowed.example", ip("127.0.0.1"))]),
+        )
+        .await?;
+
+        let cases = [
+            (
+                "refused by the guard",
+                GitRunner::guarded_by(&refusing),
+                format!("http://internal.example:{listening}/a.git"),
+            ),
+            (
+                "a name that does not resolve",
+                GitRunner::guarded_by(&allowing),
+                "http://unknown.example/a.git".to_owned(),
+            ),
+            (
+                "a closed port behind the guard",
+                GitRunner::guarded_by(&allowing),
+                format!("http://git.allowed.example:{closed}/a.git"),
+            ),
+            (
+                "a closed port without the guard",
+                GitRunner::new(),
+                format!("http://127.0.0.1:{closed}/a.git"),
+            ),
+        ];
+        for (label, runner, url) in cases {
+            let listed = runner.run(None, &["ls-remote", &url], None).await;
+            assert!(
+                matches!(listed, Err(GitError::OriginUnreachable(_))),
+                "{label}: {listed:?}"
+            );
+        }
         Ok(())
     }
 

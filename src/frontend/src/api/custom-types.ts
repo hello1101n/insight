@@ -8,7 +8,7 @@ interface WidgetBase {
   metric: string;
   title?: string;
   description?: string;
-  detail?: string;
+  detail?: string | string[] | null;
 }
 
 export type TableColumn =
@@ -414,6 +414,7 @@ export interface DrilldownColumn extends MetricEvidenceColumn {
   unit?: DurationUnit | null;
   exact: boolean;
   currency?: string;
+  day?: boolean;
 }
 
 export type DrilldownRow = Pick<MetricEvidenceRow, "values"> & {

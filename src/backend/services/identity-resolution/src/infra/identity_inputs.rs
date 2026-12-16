@@ -141,11 +141,44 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn a_seed_read_spends_no_tenant_s_quota() -> anyhow::Result<()> {
+        let capture = Capture::start().await?;
+        let reader =
+            ClickHouseIdentityInputsReader::connect(Config::new(capture.url(), "identity"));
+
+        for tenant in [Uuid::from_u128(0x0004_391a), Uuid::from_u128(0x0004_391b)] {
+            reader
+                .stream(&crate::domain::job_context::job_ctx(tenant)?)
+                .await?;
+        }
+
+        let received = capture.received();
+        assert_eq!(received.len(), 2);
+        assert!(
+            received
+                .iter()
+                .all(|query| query.pair("quota_key").is_none()),
+            "a job reads every row of its tenant at once; it must not fail on the tenant's quota"
+        );
+        Ok(())
+    }
+
     #[test]
     fn stream_sql_reads_one_tenant() {
         assert!(
             STREAM_SQL.contains("WHERE insight_tenant_id = toUUID(?)"),
             "a seed files every row it reads under its own tenant, so it must read only that tenant's rows"
+        );
+    }
+
+    #[test]
+    fn the_seed_reads_the_smallest_address_of_the_newest_sync_first() {
+        let sql = STREAM_SQL.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        assert!(
+            sql.contains("_synced_at DESC, value_type, value"),
+            "the review fold takes the address that this order reads first: {sql}"
         );
     }
 

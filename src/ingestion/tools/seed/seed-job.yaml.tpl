@@ -15,6 +15,7 @@
 #   SEED_MARIADB_HOST/_PORT/_USER
 #   SEED_IDENTITY_DB          database holding `persons`
 #   SEED_ANALYTICS_DB         database holding `metric_definitions`
+#   SEED_V3_DB                database for the v3 custom catalogue, empty to skip it
 #   SEED_CLICKHOUSE_HOST/_HTTP_PORT/_USER/_DATABASE
 #   SEED_CLICKHOUSE_CLUSTER_MODE/_CLUSTER_NAME
 #                             the stand's topology; "false" / "" is standalone
@@ -22,6 +23,7 @@
 #   SEED_DEV_USER_EMAIL       persona the dev-lead login resolves to
 #   SEED_IDP_SOURCE_TYPE      identity source_type the login rows are written under
 #   SEED_CROSS_TENANT         0 | 1 — write the second-tenant refusal fixture
+#   SEED_V3_CORE              true | false — the release runs insight-v3-core
 #   SEED_FORCE                0 | 1 — seed a tenant holding foreign person rows
 #   SEED_WINDOW_DAYS          activity-window length, empty for the seeder's own
 #   SEED_ANCHOR_DATE          last day of activity, empty for the seeder's own
@@ -92,6 +94,8 @@ spec:
             # database rather than one of their own.
             - name: MARIADB_ANALYTICS_DB
               value: "${SEED_ANALYTICS_DB}"
+            - name: MARIADB_V3_DB
+              value: "${SEED_V3_DB}"
             # ── ClickHouse ───────────────────────────────────────────────
             - name: CLICKHOUSE_HOST
               value: "${SEED_CLICKHOUSE_HOST}"
@@ -112,6 +116,8 @@ spec:
               value: "${SEED_CLICKHOUSE_CLUSTER_MODE}"
             - name: CLICKHOUSE_CLUSTER_NAME
               value: "${SEED_CLICKHOUSE_CLUSTER_NAME}"
+            - name: CLICKHOUSE_PROVISION_ACCESS
+              value: "false"
             # ── Seed semantics ───────────────────────────────────────────
             - name: TENANT_DEFAULT_ID
               value: "${SEED_TENANT_ID}"
@@ -124,12 +130,16 @@ spec:
             # tenant-mismatch guard.
             - name: SEED_CROSS_TENANT_FIXTURE
               value: "${SEED_CROSS_TENANT}"
+            - name: SEED_V3_CORE
+              value: "${SEED_V3_CORE}"
             # The chart gives the authenticator's token listener no ingress, so
             # no runner outside the cluster can exchange an assertion for a
             # service principal; the S2S tests skip on the capability rather
             # than fail against an address that answers nothing.
             - name: SEED_SERVICE_PRINCIPALS
               value: "false"
+            - name: SQL_API_ENABLED
+              value: "${SEED_SQL_API_ENABLED}"
             - name: SEED_FORCE
               value: "${SEED_FORCE}"
             # Empty means "whatever the seeder documents", which is a window

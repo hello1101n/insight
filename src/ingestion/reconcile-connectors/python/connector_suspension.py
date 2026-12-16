@@ -5,14 +5,15 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymysql
 from instance_resources import AIRBYTE_MANAGED, DEPLOYMENT_RESOURCES
 from read_connector_schedules import ScheduleReadError
-from schedule_database import connect
+from schedule_database import connect, install_tenant
 from schedule_lock import LOCK_TIMEOUT_SECS, cutover_lock, instance_lock
 
 MANAGED = "insight.cyberfabric.com/suspension-managed"
@@ -26,13 +27,23 @@ class Suspension:
     legacy: bool
     technical: bool
     choice: str
+    tenant: bool = False
 
     @property
     def effective(self) -> bool:
-        return self.manual or self.legacy or self.technical
+        return self.manual or self.legacy or self.technical or self.tenant
+
+    @property
+    def blocks_runs(self) -> bool:
+        return self.technical or self.tenant
 
 
-def read(connection: pymysql.Connection, connector: str, source_id: str) -> Suspension:
+def suspended_tenants(env: Mapping[str, str]) -> frozenset[bytes]:
+    """Tenants with tenants[].suspended in the chart (#4390): a JSON list of UUIDs."""
+    return frozenset(UUID(value).bytes for value in json.loads(env.get("INSIGHT_SUSPENDED_TENANTS") or "[]"))
+
+
+def read(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str) -> Suspension:
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT COALESCE(s.manual_paused, FALSE), COALESCE(s.legacy_paused, FALSE),
@@ -41,11 +52,12 @@ def read(connection: pymysql.Connection, connector: str, source_id: str) -> Susp
                  COALESCE(s.manual_revision, '0')
                FROM (SELECT 1 AS id) AS scope
                LEFT JOIN connector_cutover_pause p ON p.id = scope.id
-               LEFT JOIN connector_suspensions s ON s.connector = %s AND s.source_id = %s""",
-            (connector, source_id),
+               LEFT JOIN connector_suspensions s
+                 ON s.insight_tenant_id = %s AND s.connector = %s AND s.source_id = %s""",
+            (tenant, connector, source_id),
         )
         manual, legacy, technical, choice = cursor.fetchone()
-    return Suspension(bool(manual), bool(legacy), bool(technical), choice)
+    return Suspension(bool(manual), bool(legacy), bool(technical), choice, tenant in suspended_tenants(os.environ))
 
 
 def catalog_generation(connection: pymysql.Connection) -> str | None:
@@ -55,13 +67,15 @@ def catalog_generation(connection: pymysql.Connection) -> str | None:
     return row[0] if row else None
 
 
-def mark_catalog_ready(connection: pymysql.Connection, connector: str, source_id: str, generation: str) -> None:
+def mark_catalog_ready(
+    connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, generation: str
+) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
-            """INSERT INTO connector_suspensions (connector, source_id, catalog_generation)
-               SELECT %s, %s, generation FROM connector_cutover_pause WHERE id = 1 AND generation = %s
+            """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, catalog_generation)
+               SELECT %s, %s, %s, generation FROM connector_cutover_pause WHERE id = 1 AND generation = %s
                ON DUPLICATE KEY UPDATE catalog_generation = VALUES(catalog_generation)""",
-            (connector, source_id, generation),
+            (tenant, connector, source_id, generation),
         )
 
 
@@ -76,14 +90,14 @@ def cronworkflow(namespace: str, name: str) -> dict | None:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def remember_legacy(connection: pymysql.Connection, connector: str, source_id: str, job: dict) -> None:
+def remember_legacy(connection: pymysql.Connection, tenant: bytes, connector: str, source_id: str, job: dict) -> None:
     if not job["spec"].get("suspend") or job["metadata"].get("annotations", {}).get(MANAGED) == "true":
         return
     with connection.cursor() as cursor:
         cursor.execute(
-            """INSERT INTO connector_suspensions (connector, source_id, legacy_paused)
-               VALUES (%s, %s, TRUE) ON DUPLICATE KEY UPDATE legacy_paused = TRUE""",
-            (connector, source_id),
+            """INSERT INTO connector_suspensions (insight_tenant_id, connector, source_id, legacy_paused)
+               VALUES (%s, %s, %s, TRUE) ON DUPLICATE KEY UPDATE legacy_paused = TRUE""",
+            (tenant, connector, source_id),
         )
 
 
@@ -126,12 +140,17 @@ def patch(job: dict, suspended: bool, choice: str, manifest: dict | None = None)
 
 
 def sync(
-    connection: pymysql.Connection, connector: str, source_id: str, job: dict, manifest: dict | None = None
+    connection: pymysql.Connection,
+    tenant: bytes,
+    connector: str,
+    source_id: str,
+    job: dict,
+    manifest: dict | None = None,
 ) -> None:
     metadata = job["metadata"]
     for attempt in range(2):
-        remember_legacy(connection, connector, source_id, job)
-        state = read(connection, connector, source_id)
+        remember_legacy(connection, tenant, connector, source_id, job)
+        state = read(connection, tenant, connector, source_id)
         try:
             patch(job, state.effective, state.choice, manifest)
             return
@@ -163,7 +182,7 @@ def set_phase(connection: pymysql.Connection, command: Literal["start", "catalog
 
 
 def apply_cutover(
-    connection: pymysql.Connection, namespace: str, name: str, *, starting: bool, was_suspended: bool
+    connection: pymysql.Connection, tenant: bytes, namespace: str, name: str, *, starting: bool, was_suspended: bool
 ) -> None:
     job = cronworkflow(namespace, name)
     if job is None:
@@ -175,11 +194,11 @@ def apply_cutover(
         patch(job, starting or was_suspended, "0")
         return
 
-    with instance_lock(connection, connector, source_id):
+    with instance_lock(connection, tenant, connector, source_id):
         job = cronworkflow(namespace, name)
         if job is None:
             return
-        sync(connection, connector, source_id, job)
+        sync(connection, tenant, connector, source_id, job)
 
 
 def main() -> int:
@@ -196,6 +215,7 @@ def main() -> int:
                     parser.error("suspend and restore require --namespace and --name")
                 apply_cutover(
                     connection,
+                    install_tenant(os.environ),
                     args.namespace,
                     args.name,
                     starting=args.command == "suspend",

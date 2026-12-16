@@ -103,6 +103,40 @@ fn api_token_exchange_url_can_point_elsewhere() {
 }
 
 #[test]
+fn tenant_rate_limit_reaches_the_lua_runtime_with_its_dict() {
+    let routes =
+        "version: 1\nroutes:\n  - prefix: /api/analytics\n    upstream: http://analytics:8081\n";
+    let cases = [
+        (Settings::default(), 0, 0),
+        (
+            Settings {
+                tenant_rate_limit: 7,
+                tenant_rate_burst: 3,
+                ..Settings::default()
+            },
+            7,
+            3,
+        ),
+    ];
+    for (settings, rate, burst) in cases {
+        let conf = generate(routes, &settings).unwrap();
+        assert_eq!(
+            conf.matches("lua_shared_dict tenant_requests 1m;").count(),
+            1,
+            "rate {rate}: the limiter needs its shared dict"
+        );
+        assert!(
+            conf.contains(&format!("tenant_rate_limit = {rate},")),
+            "rate {rate} must reach gateway.init"
+        );
+        assert!(
+            conf.contains(&format!("tenant_rate_burst = {burst},")),
+            "burst {burst} must reach gateway.init"
+        );
+    }
+}
+
+#[test]
 fn api_token_is_refused_on_any_other_prefix() {
     for prefix in ["/api/core", "/api/sql/query/x", "/api/sql", "/mcp"] {
         let routes = format!(
@@ -112,6 +146,40 @@ fn api_token_is_refused_on_any_other_prefix() {
             .unwrap_err()
             .to_string();
         assert!(err.contains("/api/sql/query"), "{prefix}: {err}");
+    }
+}
+
+#[test]
+fn a_v3_route_with_api_tokens_also_takes_a_personal_token() {
+    let routes = "version: 1\nroutes:\n  - prefix: /api/v3\n    upstream: http://core:8086\n    strip_prefix: true\n    api_tokens: true\n  - prefix: /mcp/v3\n    upstream: http://core:8087\n    auth: bearer\n    mcp_scope: mcp:author\n    api_tokens: true\n";
+    let conf = generate(routes, &Settings::default()).unwrap();
+
+    assert!(conf.contains("access_by_lua_block { require(\"gateway\").session_or_api_token() }"));
+    assert!(!conf.contains("require(\"gateway\").exchange()"));
+    assert!(conf.contains(
+        "access_by_lua_block { require(\"gateway\").bearer_or_api_token(nil, \"mcp:author\", \"/mcp/v3\") }"
+    ));
+}
+
+#[test]
+fn api_tokens_are_refused_on_routes_outside_the_allowlist() {
+    let cases = [
+        ("/api/analytics", "session"),
+        ("/api/core", "instance_token"),
+        ("/api/sql/query", "api_token"),
+        ("/mcp", "bearer"),
+        ("/mcp/v3", "session"),
+    ];
+    for (prefix, auth) in cases {
+        let routes = format!(
+            "version: 1\nroutes:\n  - prefix: {prefix}\n    upstream: http://core:8086\n    auth: {auth}\n    api_tokens: true\n"
+        );
+        let result = generate(&routes, &Settings::default());
+        let err = result.expect_err(&format!("should reject api_tokens on {prefix} ({auth})"));
+        assert!(
+            err.to_string().contains("api_tokens"),
+            "{prefix} ({auth}): {err}"
+        );
     }
 }
 

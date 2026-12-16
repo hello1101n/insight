@@ -5,6 +5,7 @@ use axum::extract::{Extension, Path, Query};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
+use insight_audit::{Action, Actor, Event, Outcome, Target, TenantId};
 use sea_orm::{DatabaseConnection, DbErr};
 use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
@@ -16,12 +17,12 @@ use toolkit_security::crypto::CryptoError;
 use uuid::Uuid;
 
 use super::entity::api_tokens;
+use super::scope::{TokenScope, TokenScopes};
 use super::store::{self, NewToken, Page, Revoked};
 use super::{Owner, PageCursor, RevokeReason, TokenLabel, TokenLifetime, mint};
 use crate::api::AppState;
 use crate::api::error::ApiTokenError;
 use crate::api::handlers::correlation_id;
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +30,8 @@ pub struct ApiTokenRequest {
     pub label: String,
     #[schema(minimum = 1, maximum = 365)]
     pub lifetime_days: i64,
+    #[schema(value_type = Vec<TokenScope>, min_items = 1)]
+    pub scopes: Vec<String>,
 }
 impl toolkit::api::api_dto::RequestApiDto for ApiTokenRequest {}
 
@@ -46,6 +49,8 @@ pub struct CreatedApiToken {
     pub token: String,
     pub label: String,
     pub hint: String,
+    #[schema(value_type = Vec<TokenScope>)]
+    pub scopes: Vec<String>,
     pub created_at: String,
     pub expires_at: String,
 }
@@ -58,6 +63,7 @@ impl std::fmt::Debug for CreatedApiToken {
             .field("token_id", &self.token_id)
             .field("label", &self.label)
             .field("hint", &self.hint)
+            .field("scopes", &self.scopes)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -69,6 +75,8 @@ pub struct ApiTokenEntry {
     pub token_id: String,
     pub label: String,
     pub hint: String,
+    #[schema(value_type = Vec<TokenScope>)]
+    pub scopes: Vec<String>,
     pub created_at: String,
     pub expires_at: String,
 }
@@ -122,6 +130,8 @@ pub async fn create_api_token(
         .map_err(|rejected| violation("label", &rejected.to_string()))?;
     let lifetime = TokenLifetime::parse(req.lifetime_days)
         .map_err(|rejected| violation("lifetime_days", &rejected.to_string()))?;
+    let scopes = TokenScopes::parse(&req.scopes)
+        .map_err(|rejected| violation("scopes", &rejected.to_string()))?;
 
     let minted = tokio::task::spawn_blocking(mint)
         .await
@@ -137,6 +147,7 @@ pub async fn create_api_token(
         owner: owner(&ctx),
         label: &label,
         hint: &minted.hint,
+        scopes: &scopes,
         hash: &minted.hash,
         created_at,
         expires_at,
@@ -149,9 +160,9 @@ pub async fn create_api_token(
         &state,
         &ctx,
         &headers,
-        AuditAction::ApiTokenCreated,
+        Action::ApiTokenCreated,
         minted.token_id,
-        serde_json::json!({}),
+        serde_json::json!({ "scopes": scope_names(&scopes) }),
     );
 
     Ok((
@@ -161,6 +172,7 @@ pub async fn create_api_token(
             token: minted.token.expose_secret().to_owned(),
             label: label.as_str().to_owned(),
             hint: minted.hint,
+            scopes: scope_names(&scopes),
             created_at: timestamp(created_at),
             expires_at: timestamp(expires_at),
         }),
@@ -188,7 +200,7 @@ pub async fn revoke_api_token(
         &state,
         &ctx,
         &headers,
-        AuditAction::ApiTokenRevoked,
+        Action::ApiTokenRevoked,
         token_id,
         details,
     );
@@ -237,7 +249,7 @@ fn record(
     state: &AppState,
     ctx: &SecurityContext,
     headers: &HeaderMap,
-    action: AuditAction,
+    action: Action,
     token_id: Uuid,
     details: serde_json::Value,
 ) {
@@ -248,30 +260,29 @@ fn record(
         person_id = %ctx.subject_id(),
         "personal API token changed"
     );
-    state
-        .audit
-        .emit(token_audit(action, ctx, token_id, details, headers));
+    state.audit.emit_for(ctx, |tenant| {
+        token_audit(tenant, action, ctx, token_id, details, headers)
+    });
 }
 
 fn token_audit(
-    action: AuditAction,
+    tenant: TenantId,
+    action: Action,
     ctx: &SecurityContext,
     token_id: Uuid,
     details: serde_json::Value,
     headers: &HeaderMap,
-) -> AuditEvent {
-    AuditEvent {
+) -> Event {
+    Event::new(
+        tenant,
         action,
-        outcome: AuditOutcome::Success,
-        tenant_id: ctx.subject_tenant_id().to_string(),
-        actor_person_id: ctx.subject_id().to_string(),
-        actor_ip: String::new(),
-        actor_user_agent: String::new(),
-        correlation_id: correlation_id(headers),
-        resource_type: "api_token",
-        resource_id: token_id.to_string(),
-        details,
-    }
+        Outcome::Success,
+        Actor::from_context(ctx),
+        Target::new("api_token", token_id.to_string()),
+    )
+    .impersonator(insight_audit::Impersonator::from_context(ctx))
+    .request_id(&correlation_id(headers))
+    .details(details)
 }
 
 async fn authorize<'a>(
@@ -312,9 +323,14 @@ fn entry(row: api_tokens::Model) -> ApiTokenEntry {
         token_id: row.id.to_string(),
         label: row.label,
         hint: row.hint,
+        scopes: scope_names(&TokenScopes::from_column(&row.scopes)),
         created_at: timestamp(row.created_at),
         expires_at: timestamp(row.expires_at),
     }
+}
+
+fn scope_names(scopes: &TokenScopes) -> Vec<String> {
+    scopes.names().map(str::to_owned).collect()
 }
 
 fn timestamp(at: DateTime<Utc>) -> String {
@@ -357,37 +373,55 @@ mod tests {
     use toolkit_security::SecurityContext;
     use uuid::Uuid;
 
-    use super::{AuditAction, AuditOutcome, CreatedApiToken, token_audit};
+    use insight_audit::{Action, Outcome, SubjectType, TenantId};
+
+    use super::{CreatedApiToken, token_audit};
 
     #[test]
     fn a_token_audit_event_names_the_token_the_owner_and_the_tenant()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (tenant, admin, token_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-        let ctx = SecurityContext::builder()
-            .subject_id(admin)
-            .subject_type("user")
-            .subject_tenant_id(tenant)
-            .build()?;
         let mut headers = HeaderMap::new();
         headers.insert("x-correlation-id", HeaderValue::from_static("corr-7"));
-
         let details = json!({ "reason": "superseded" });
-        let event = token_audit(
-            AuditAction::ApiTokenRevoked,
-            &ctx,
-            token_id,
-            details.clone(),
-            &headers,
-        );
 
-        assert_eq!(event.action, AuditAction::ApiTokenRevoked);
-        assert_eq!(event.outcome, AuditOutcome::Success);
-        assert_eq!(event.tenant_id, tenant.to_string());
-        assert_eq!(event.actor_person_id, admin.to_string());
-        assert_eq!(event.correlation_id, "corr-7");
-        assert_eq!(event.resource_type, "api_token");
-        assert_eq!(event.resource_id, token_id.to_string());
-        assert_eq!(event.details, details);
+        let mut tenants_seen = Vec::new();
+        for _ in 0..2 {
+            let (tenant, owner, token_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+            let ctx = SecurityContext::builder()
+                .subject_id(owner)
+                .subject_type("user")
+                .subject_tenant_id(tenant)
+                .build()?;
+
+            let event = token_audit(
+                TenantId::try_from(&ctx)?,
+                Action::ApiTokenRevoked,
+                &ctx,
+                token_id,
+                details.clone(),
+                &headers,
+            )
+            .into_envelope("authenticator", Uuid::now_v7(), chrono::Utc::now());
+
+            assert_eq!(event.action, Action::ApiTokenRevoked);
+            assert_eq!(event.outcome, Outcome::Success);
+            assert_eq!(
+                event.tenant_id.as_uuid(),
+                tenant,
+                "the event keeps its own tenant"
+            );
+            assert_eq!(event.actor.subject_type, SubjectType::Person);
+            assert_eq!(event.actor.id, owner.to_string());
+            assert_eq!(event.request_id, "corr-7");
+            assert_eq!(event.target.target_type, "api_token");
+            assert_eq!(event.target.id, token_id.to_string());
+            assert_eq!(event.details, details);
+            tenants_seen.push(event.tenant_id);
+        }
+        assert_ne!(
+            tenants_seen[0], tenants_seen[1],
+            "two callers of two tenants never share an event tenant"
+        );
         Ok(())
     }
 
@@ -398,6 +432,7 @@ mod tests {
             token: "iapi_synthetic-token-never-printed".to_owned(),
             label: "laptop".to_owned(),
             hint: "iapi_v1_0123ab******nted".to_owned(),
+            scopes: vec!["v3:api".to_owned()],
             created_at: "2026-11-12T10:00:00Z".to_owned(),
             expires_at: "2027-11-12T10:00:00Z".to_owned(),
         };

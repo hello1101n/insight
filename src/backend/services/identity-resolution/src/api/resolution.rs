@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::Extension;
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
+use insight_audit::{Action, Outcome};
 use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
@@ -11,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use super::audit;
 use super::canonical_json::CanonicalJson;
 use super::comma_list::{self, CommaListError, ListSpec};
 use super::error::CorrectionError;
@@ -19,11 +22,16 @@ use super::listing::{self, CursorKind, PageLimit};
 use super::source_set::SourceSet;
 use crate::domain::person_card::{self, PersonCard};
 use crate::domain::resolution::{self, BindTarget, EXCLUDED_PERSON, Target, Verb};
-use crate::domain::review_queue::{self, EvidenceAccount, KindFilter, QueueItem, Review};
-use crate::domain::seed::{Author, KnownBinding, SourceAccountKey};
-use crate::infra::db::{ops_repo, persons_repo, resolution_repo, seed_repo};
+use crate::domain::review_queue::{
+    self, EvidenceAccount, EvidenceReach, KindFilter, QueueItem, Review,
+};
+use crate::domain::seed::{
+    Author, KnownBinding, NormalizedEmail, SourceAccountKey, address_claims, carried_address,
+};
+use crate::infra::db::{ops_repo, persons_repo, resolution_repo};
 use crate::infra::identity_evidence::{
-    AccountEvidence, AfterAccount, ClickHouseEvidenceReader, EvidenceSnapshot, ListedAccount,
+    AccountEvidence, AfterAccount, CarrierRead, ClickHouseEvidenceReader, EvidenceSnapshot,
+    ListedAccount,
 };
 
 const DEFAULT_ACCOUNT_SEARCH_LIMIT: u64 = 20;
@@ -131,6 +139,7 @@ pub async fn bind(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<BindRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -160,11 +169,13 @@ pub async fn bind(
     let response = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Bind,
             target_person_id: req.bindings[0].person_id,
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -177,6 +188,7 @@ pub async fn merge(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<MergeRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -205,11 +217,13 @@ pub async fn merge(
     let outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Merge,
             target_person_id: req.target_person_id,
+            source_person_id: Some(req.source_person_id),
             comment: &req.comment,
         },
     )
@@ -222,6 +236,7 @@ pub async fn detach(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -237,11 +252,13 @@ pub async fn detach(
     let mut outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Detach,
             target_person_id: new_person_id,
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -258,6 +275,7 @@ pub async fn exclude(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
     Extension(operator): Extension<Operator>,
+    headers: HeaderMap,
     CanonicalJson(req): CanonicalJson<AccountRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
     reject_long_comment(&req.comment)?;
@@ -273,11 +291,13 @@ pub async fn exclude(
     let outcome = apply_correction(
         &state,
         &ctx,
+        &headers,
         operator.person_id(),
         targets,
         Decision {
             verb: Verb::Exclude,
             target_person_id: excluded.person_id(),
+            source_person_id: None,
             comment: &req.comment,
         },
     )
@@ -289,12 +309,14 @@ pub async fn exclude(
 struct Decision<'a> {
     verb: Verb,
     target_person_id: Uuid,
+    source_person_id: Option<Uuid>,
     comment: &'a str,
 }
 
 async fn apply_correction(
     state: &AppState,
     ctx: &SecurityContext,
+    headers: &HeaderMap,
     operator: Uuid,
     targets: Vec<Target>,
     decision: Decision<'_>,
@@ -302,6 +324,7 @@ async fn apply_correction(
     let Decision {
         verb,
         target_person_id,
+        source_person_id,
         comment,
     } = decision;
 
@@ -347,7 +370,7 @@ async fn apply_correction(
         })
         .collect();
 
-    journal(
+    let operation_id = journal(
         state,
         ctx,
         operator,
@@ -357,6 +380,15 @@ async fn apply_correction(
         &items,
     )
     .await;
+    audit::record_outcome(
+        state,
+        ctx,
+        headers,
+        audit_action(verb),
+        correction_outcome(&items),
+        (audit::PERSON, target_person_id),
+        correction_details(&items, operation_id, source_person_id),
+    );
 
     let applied = count_items(&items, OUTCOME_APPLIED);
     if applied > 0 {
@@ -388,6 +420,57 @@ async fn publish_correction(config: &crate::config::GearConfig) {
             "publishing the correction failed; the resolver snapshot is stale until the next publish"
         ),
     }
+}
+
+fn audit_action(verb: Verb) -> Action {
+    match verb {
+        Verb::Bind => Action::IdentityBound,
+        Verb::Merge => Action::IdentityMerged,
+        Verb::Detach => Action::IdentityDetached,
+        Verb::Exclude => Action::IdentityExcluded,
+    }
+}
+
+fn correction_outcome(items: &[ItemResult]) -> Outcome {
+    let refused_only =
+        count_items(items, OUTCOME_APPLIED) == 0 && count_items(items, OUTCOME_REFUSED) > 0;
+    if refused_only {
+        Outcome::Failure
+    } else {
+        Outcome::Success
+    }
+}
+
+fn correction_details(
+    items: &[ItemResult],
+    operation_id: Option<Uuid>,
+    source_person_id: Option<Uuid>,
+) -> serde_json::Value {
+    let mut details = tally(items);
+    details["operation_id"] = serde_json::json!(operation_id);
+    details["accounts"] = items
+        .iter()
+        .map(|i| {
+            serde_json::json!({
+                "source": i.source,
+                "source_id": i.source_id,
+                "account_id": i.account_id,
+                "outcome": i.outcome,
+            })
+        })
+        .collect();
+    if let Some(source) = source_person_id {
+        details["source_person_id"] = serde_json::json!(source);
+    }
+    details
+}
+
+fn tally(items: &[ItemResult]) -> serde_json::Value {
+    serde_json::json!({
+        "applied": count_items(items, OUTCOME_APPLIED),
+        "already_decided": count_items(items, OUTCOME_ALREADY_DECIDED),
+        "refused": count_items(items, OUTCOME_REFUSED),
+    })
 }
 
 fn count_items(items: &[ItemResult], wanted: &str) -> usize {
@@ -459,12 +542,8 @@ async fn journal(
     target_person_id: Uuid,
     comment: &str,
     items: &[ItemResult],
-) {
-    let summary = serde_json::json!({
-        "applied": count_items(items, OUTCOME_APPLIED),
-        "already_decided": count_items(items, OUTCOME_ALREADY_DECIDED),
-        "refused": count_items(items, OUTCOME_REFUSED),
-    });
+) -> Option<Uuid> {
+    let summary = tally(items);
     let request = serde_json::json!({
         "verb": verb.reason_code(),
         "target_person_id": target_person_id,
@@ -495,7 +574,9 @@ async fn journal(
 
     if let Err(e) = journalled {
         tracing::error!(error = %e, "identity correction: journalling failed");
+        return None;
     }
+    Some(operation_id)
 }
 
 pub const RESOLUTION_OP: &str = "identity-correction";
@@ -606,6 +687,9 @@ fn invalid(field: &str, message: &str) -> CanonicalError {
 }
 
 fn internal(error: &anyhow::Error, message: &str) -> CanonicalError {
+    if let Some(refusal) = super::error::quota_refusal(message, error) {
+        return refusal;
+    }
     tracing::error!(error = %error, "{message}");
     CanonicalError::internal(message).create()
 }
@@ -729,6 +813,9 @@ pub struct AttentionResponse {
     /// only the first accounts of the tenant, not all of them. Consumers must
     /// not present these numbers as tenant-wide. (The binding read cannot be a
     /// prefix — a partial one would misclassify, so it fails the request.)
+    /// A second claimant of an address can be beyond the cap. The queue then
+    /// lists an unbound account as `contested` when one person claims its
+    /// address, with that person as the only candidate.
     pub truncated: bool,
     /// `limit` cut the item list — more accounts await a decision than are
     /// listed here. Distinct from `truncated`: the rates stay whole-tenant,
@@ -870,8 +957,9 @@ pub struct AccountMatchResponse {
     /// The person holding it, hydrated. Absent means nobody holds it yet —
     /// except when `excluded` is set, which is a different fact entirely.
     pub person: Option<PersonSummaryResponse>,
-    /// The person an unbound account's address resolves to. Present only
-    /// when the account has no binding.
+    /// The person that the address of an unbound account names, by the rule
+    /// that the seed links with. Absent when the account has a binding or
+    /// when the address is contested.
     pub address_holder: Option<PersonSummaryResponse>,
     /// The account is deliberately excluded from person metrics (a bot, CI, a
     /// service account). Without this an exclusion — an operator's recorded
@@ -887,6 +975,9 @@ pub struct AccountSearchResponse {
     /// Pass back as `?cursor=` for the next page; absent on the last one. Only
     /// valid for the query that issued it — narrowing `q` starts over.
     pub next_cursor: Option<String>,
+    /// The page could not read every account that carries its addresses. No
+    /// item of this page names an `address_holder`, also where one exists.
+    pub address_holders_withheld: bool,
 }
 impl toolkit::api::api_dto::ResponseApiDto for AccountSearchResponse {}
 
@@ -955,20 +1046,9 @@ pub async fn search_accounts(
         .await
         .map_err(|e| internal(&e, "failed to read current bindings"))?;
 
-    let claimed = seed_repo::latest_email_to_person(&state.db, &ctx)
-        .await
-        .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
-    let holders: HashMap<SourceAccountKey, Uuid> = found
-        .iter()
-        .filter_map(|account| {
-            let holder = review_queue::address_holder(
-                account.email.as_deref(),
-                bindings.get(&account.account),
-                &claimed,
-            )?;
-            Some((account.account.clone(), holder))
-        })
-        .collect();
+    let holders = address_holders(&state, &ctx, &reader, &found, &bindings).await?;
+    let address_holders_withheld = holders.is_none();
+    let holders = holders.unwrap_or_default();
 
     let person_ids: Vec<Uuid> = bindings
         .values()
@@ -1007,7 +1087,57 @@ pub async fn search_accounts(
         })
         .collect();
 
-    Ok(Json(AccountSearchResponse { items, next_cursor }))
+    Ok(Json(AccountSearchResponse {
+        items,
+        next_cursor,
+        address_holders_withheld,
+    }))
+}
+
+async fn address_holders(
+    state: &AppState,
+    ctx: &SecurityContext,
+    reader: &ClickHouseEvidenceReader,
+    found: &[AccountEvidence],
+    bindings: &HashMap<SourceAccountKey, KnownBinding>,
+) -> Result<Option<HashMap<SourceAccountKey, Uuid>>, CanonicalError> {
+    let addresses: Vec<NormalizedEmail> = found
+        .iter()
+        .filter(|account| !bindings.contains_key(&account.account))
+        .filter_map(|account| account.email.as_deref().and_then(carried_address))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let read = reader
+        .address_carriers(&addresses)
+        .await
+        .map_err(|e| internal(&e, "failed to read the accounts that carry the addresses"))?;
+    let CarrierRead::Complete(carriers) = read else {
+        return Ok(None);
+    };
+
+    let carrier_keys: Vec<SourceAccountKey> = carriers.iter().map(|c| c.account.clone()).collect();
+    let carrier_bindings = resolution_repo::current_bindings(&state.db, ctx, &carrier_keys)
+        .await
+        .map_err(|e| internal(&e, "failed to read the bindings of the address carriers"))?;
+    let claims = address_claims(
+        carriers.iter().map(|c| (&c.account, c.emails.as_slice())),
+        &carrier_bindings,
+    );
+
+    let holders = found
+        .iter()
+        .filter_map(|account| {
+            let holder = review_queue::address_holder(
+                account.email.as_deref(),
+                bindings.get(&account.account),
+                &claims,
+            )?;
+            Some((account.account.clone(), holder))
+        })
+        .collect();
+
+    Ok(Some(holders))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1318,6 +1448,11 @@ async fn build_review(
         return Err(bindings_beyond_ceiling());
     }
     let truncated = evidence.truncated;
+    let reach = if truncated {
+        EvidenceReach::Prefix
+    } else {
+        EvidenceReach::Whole
+    };
 
     let observed = evidence
         .accounts
@@ -1325,6 +1460,7 @@ async fn build_review(
         .map(|e| EvidenceAccount {
             account: e.account,
             email: e.email,
+            emails: e.emails,
             username: e.username,
             description: e.description,
             is_closed: e.is_closed,
@@ -1332,12 +1468,8 @@ async fn build_review(
         })
         .collect();
 
-    let claimed_addresses = seed_repo::latest_email_to_person(&state.db, ctx)
-        .await
-        .map_err(|e| internal(&e, "failed to read claimed addresses"))?;
-
     Ok((
-        review_queue::build(observed, &bindings.by_account, &claimed_addresses),
+        review_queue::build(observed, reach, &bindings.by_account),
         truncated,
     ))
 }
@@ -1396,6 +1528,69 @@ mod tests {
             bound_to: None,
             candidates: Vec::new(),
         }
+    }
+
+    fn item(account_id: &str, outcome: &str) -> ItemResult {
+        ItemResult {
+            source: "src".to_owned(),
+            source_id: Uuid::from_u128(1),
+            account_id: account_id.to_owned(),
+            outcome: outcome.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_correction_fails_only_when_every_written_row_was_refused() {
+        for (case, outcomes, expected) in [
+            (
+                "all refused",
+                vec![OUTCOME_REFUSED, OUTCOME_REFUSED],
+                Outcome::Failure,
+            ),
+            (
+                "refused and decided",
+                vec![OUTCOME_REFUSED, OUTCOME_ALREADY_DECIDED],
+                Outcome::Failure,
+            ),
+            (
+                "one applied",
+                vec![OUTCOME_APPLIED, OUTCOME_REFUSED],
+                Outcome::Success,
+            ),
+            (
+                "nothing to change",
+                vec![OUTCOME_ALREADY_DECIDED],
+                Outcome::Success,
+            ),
+        ] {
+            let items: Vec<_> = outcomes.iter().map(|o| item("a-1", o)).collect();
+            assert_eq!(correction_outcome(&items), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn correction_details_name_each_account_and_the_merge_source() {
+        let source = Uuid::from_u128(7);
+        let operation = Uuid::from_u128(9);
+        let items = [item("a-1", OUTCOME_APPLIED), item("a-2", OUTCOME_REFUSED)];
+
+        let merge = correction_details(&items, Some(operation), Some(source));
+        assert_eq!(merge["source_person_id"], serde_json::json!(source));
+        assert_eq!(merge["operation_id"], serde_json::json!(operation));
+        assert_eq!(merge["applied"], 1);
+        assert_eq!(merge["refused"], 1);
+        assert_eq!(
+            merge["accounts"],
+            serde_json::json!([
+                {"source": "src", "source_id": Uuid::from_u128(1), "account_id": "a-1", "outcome": OUTCOME_APPLIED},
+                {"source": "src", "source_id": Uuid::from_u128(1), "account_id": "a-2", "outcome": OUTCOME_REFUSED},
+            ])
+        );
+
+        let unjournalled = correction_details(&items, None, None);
+        assert!(unjournalled.get("source_person_id").is_none());
+        assert!(unjournalled["operation_id"].is_null());
+        assert_eq!(unjournalled["accounts"].as_array().map(Vec::len), Some(2));
     }
 
     fn ids(items: &[QueueItem]) -> Vec<&str> {

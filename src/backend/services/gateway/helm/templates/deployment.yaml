@@ -29,9 +29,11 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: gateway
           image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -51,6 +53,10 @@ spec:
             - name: GATEWAY_SET_REAL_IP_FROM
               value: {{ join "," . | quote }}
             {{- end }}
+            - name: GATEWAY_TENANT_RATE_LIMIT
+              value: {{ int .Values.gateway.tenantRateLimit.requestsPerSecond | quote }}
+            - name: GATEWAY_TENANT_RATE_BURST
+              value: {{ int .Values.gateway.tenantRateLimit.burst | quote }}
             {{- with .Values.gateway.jwtCacheSize }}
             - name: GATEWAY_JWT_CACHE_SIZE
               value: {{ . | quote }}

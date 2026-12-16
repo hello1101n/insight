@@ -23,7 +23,7 @@ const ENV_VAR: &str = "INTEGRATION_TESTS_MARIADB_URL";
 const CALLER: Uuid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_00a1);
 const TOKEN: &str = "sk-ant-api03-live-test-token-wxyz";
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 async fn connect_or_skip() -> Result<Option<DatabaseConnection>, Box<dyn std::error::Error>> {
     let Ok(url) = std::env::var(ENV_VAR) else {
@@ -104,6 +104,7 @@ fn app_as(db: DatabaseConnection, tenant: Uuid, person: Uuid, config: GearConfig
         )),
         config,
         external_links: insight_external_sources::ExternalSourceRegistry::default(),
+        audit: insight_audit::Emitter::disabled("analytics"),
     });
 
     let openapi = OpenApiRegistryImpl::new();
@@ -164,3 +165,4 @@ mod credentials;
 mod explain;
 mod gating;
 mod settings;
+mod tenants;

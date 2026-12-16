@@ -2,14 +2,21 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use uuid::Uuid;
 
 use super::dto::{ScheduleResponse, SuspensionState};
-use super::{Error, Instance, apply};
+use super::{Error, Instance, Tenant, apply};
+use crate::infra::cluster::Cluster;
 
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each pause has its own source and is reported on its own."
+)]
 pub(super) struct Suspension {
     manual: bool,
     revision: Option<String>,
     legacy: bool,
     technical: bool,
+    /// `tenants[].suspended` in the chart (#4390).
+    tenant: bool,
 }
 
 impl Suspension {
@@ -31,7 +38,7 @@ impl Suspension {
     }
 
     pub(super) fn expected(&self) -> bool {
-        self.manual || self.legacy || self.technical
+        self.manual || self.legacy || self.technical || self.tenant
     }
 
     pub(super) fn take_legacy(&mut self, observed: &apply::Observation) {
@@ -43,18 +50,25 @@ impl Suspension {
         if let Some(live) = &mut response.live {
             live.suspension_etag = Some(etag.clone());
         }
-        response.suspension = Some(SuspensionState {
+        response.suspension = Some(self.state(etag, pending));
+    }
+
+    fn state(&self, etag: String, pending: bool) -> SuspensionState {
+        SuspensionState {
             manual: self.manual,
             technical: self.technical,
+            tenant: self.tenant,
             legacy: self.legacy,
             etag,
             pending,
-        });
+        }
     }
 }
 
 pub(super) async fn read(
     db: &DatabaseConnection,
+    cluster: &Cluster,
+    tenant: Tenant,
     instance: &Instance,
 ) -> Result<Suspension, Error> {
     let row = db
@@ -69,8 +83,10 @@ pub(super) async fn read(
                      AS UNSIGNED) AS technical
              FROM (SELECT 1 AS id) AS scope
              LEFT JOIN connector_cutover_pause p ON p.id = scope.id
-             LEFT JOIN connector_suspensions s ON s.connector = ? AND s.source_id = ?",
+             LEFT JOIN connector_suspensions s
+                 ON s.insight_tenant_id = ? AND s.connector = ? AND s.source_id = ?",
             [
+                tenant.id().into(),
                 instance.connector.as_str().into(),
                 instance.source_id.as_str().into(),
             ],
@@ -82,11 +98,13 @@ pub(super) async fn read(
         revision: row.try_get("", "revision")?,
         legacy: row.try_get::<u64>("", "legacy")? != 0,
         technical: row.try_get::<u64>("", "technical")? != 0,
+        tenant: cluster.suspended_tenants.contains(&tenant.id()),
     })
 }
 
 pub(super) async fn save(
     db: &DatabaseConnection,
+    tenant: Tenant,
     instance: &Instance,
     state: &mut Suspension,
     manual: bool,
@@ -97,11 +115,12 @@ pub(super) async fn save(
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
         "INSERT INTO connector_suspensions
-             (connector, source_id, manual_paused, manual_revision, legacy_paused)
-         VALUES (?, ?, ?, ?, ?)
+             (insight_tenant_id, connector, source_id, manual_paused, manual_revision, legacy_paused)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE manual_paused = VALUES(manual_paused),
              manual_revision = VALUES(manual_revision), legacy_paused = VALUES(legacy_paused)",
         [
+            tenant.id().into(),
             instance.connector.as_str().into(),
             instance.source_id.as_str().into(),
             manual.into(),
@@ -112,4 +131,24 @@ pub(super) async fn save(
     .await?;
     state.manual = manual;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_suspended_tenant_pauses_the_schedule_and_is_reported_apart_from_a_cutover() {
+        for (tenant, technical) in [(true, false), (false, true), (false, false)] {
+            let suspension = Suspension {
+                technical,
+                tenant,
+                ..Suspension::default()
+            };
+            let state = suspension.state(suspension.etag(), false);
+
+            assert_eq!(suspension.expected(), tenant || technical);
+            assert_eq!((state.tenant, state.technical), (tenant, technical));
+        }
+    }
 }

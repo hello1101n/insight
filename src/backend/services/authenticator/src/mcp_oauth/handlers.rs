@@ -10,18 +10,20 @@ use axum::response::{IntoResponse as _, Response};
 use axum_extra::extract::cookie::CookieJar;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use insight_audit::{Action, Actor, Event, Outcome, Target};
 use serde_json::json;
 use toolkit_security::crypto::{CryptoError, constant_time_eq, hash::Sha256, rng};
 use url::Url;
 use uuid::Uuid;
 
 use crate::api::AppState;
-use crate::audit::{AuditAction, AuditEvent, AuditOutcome};
+use crate::api::handlers::correlation_id;
 use crate::cookie;
-use crate::jwt::{GatewayClaims, signable_tenant};
+use crate::jwt::signable_tenant;
 use crate::ratelimit::BucketSpec;
 use crate::session::SessionRecord;
 
+use super::claims::{McpAccess, mcp_access_claims};
 use super::store::McpOAuthStoreError;
 use super::types::{
     AuthorizationCodeGrant, AuthorizationDecision, AuthorizeQuery, ClientRegistrationRequest,
@@ -31,6 +33,7 @@ use super::types::{
     validated_registration,
 };
 
+const USER_SUB_TYPE: &str = "user";
 // INVARIANT: pending clients are uncapped; only REGISTRATION_RATE_LIMIT x this TTL bounds how many exist.
 const PENDING_CLIENT_TTL_SECONDS: u64 = 24 * 60 * 60;
 const ACTIVE_CLIENT_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
@@ -217,8 +220,8 @@ pub async fn decide(
     if decision.decision != "approve" {
         audit(
             &state,
-            AuditAction::McpAuthorization,
-            AuditOutcome::Failure,
+            Action::McpAuthorization,
+            Outcome::Failure,
             &record,
             &session_id,
             &headers,
@@ -265,8 +268,8 @@ pub async fn decide(
 
     audit(
         &state,
-        AuditAction::McpAuthorization,
-        AuditOutcome::Success,
+        Action::McpAuthorization,
+        Outcome::Success,
         &record,
         &session_id,
         &headers,
@@ -590,6 +593,19 @@ async fn exchange_refresh(
     if grant.remaining_seconds(now_secs()).is_none() {
         return invalid_grant();
     }
+    if state.cfg.idp.is_suspended(grant.tenant_id) {
+        tracing::warn!(
+            target: "audit",
+            event = "mcp_refresh_denied_tenant_suspended",
+            grant_id = %grant.grant_id,
+            tenant_id = %grant.tenant_id,
+            "MCP refresh refused and the grant deleted: the tenant is suspended"
+        );
+        if let Err(error) = state.mcp_oauth.delete_refresh(&old_hash).await {
+            tracing::error!(error = %error, "could not delete an MCP refresh grant of a suspended tenant");
+        }
+        return invalid_grant();
+    }
     match state
         .resolver
         .active_roles(&grant.person_id, &grant.tenant_id.to_string())
@@ -654,7 +670,7 @@ async fn issue_initial_tokens(
         headers,
         &refresh_grant,
         refresh_token,
-        AuditAction::McpTokenIssued,
+        Action::McpTokenIssued,
     )
 }
 
@@ -682,7 +698,7 @@ async fn issue_rotated_tokens(
             headers,
             grant,
             refresh_token,
-            AuditAction::McpTokenRefreshed,
+            Action::McpTokenRefreshed,
         ),
         Ok(false) => invalid_grant(),
         Err(error) => {
@@ -697,30 +713,27 @@ fn token_response(
     headers: &HeaderMap,
     grant: &RefreshGrant,
     refresh_token: String,
-    action: AuditAction,
+    action: Action,
 ) -> Response {
     let now = now_secs();
-    let expires_in = state
-        .cfg
-        .mcp_oauth
-        .access_token_ttl_seconds
-        .min(grant.expires_at.saturating_sub(now));
-    if expires_in == 0 {
-        return invalid_grant();
-    }
-    let claims = GatewayClaims {
-        sub: grant.person_id.clone(),
+    let access = McpAccess {
+        person_id: &grant.person_id,
         tenant_id: grant.tenant_id,
-        roles: vec![crate::identity::ADMIN_ROLE.to_owned()],
-        sub_type: "user".to_owned(),
-        sid: grant.grant_id.clone(),
-        iss: public_origin(state),
-        aud: grant.resource.clone(),
-        scope: Some(grant.scope.clone()),
-        iat: now,
-        exp: now + expires_in,
-        jti: Uuid::now_v7().to_string(),
+        sub_type: USER_SUB_TYPE,
+        sid: &grant.grant_id,
+        resource: &grant.resource,
+        scope: &grant.scope,
     };
+    let Some(claims) = mcp_access_claims(
+        &access,
+        &public_origin(state),
+        state.cfg.mcp_oauth.access_token_ttl_seconds,
+        now,
+        grant.expires_at,
+    ) else {
+        return invalid_grant();
+    };
+    let expires_in = claims.exp - now;
     let access_token = match state.keystore.sign(&claims) {
         Ok(token) => token,
         Err(error) => {
@@ -729,25 +742,17 @@ fn token_response(
         }
     };
 
-    state.audit.emit(AuditEvent {
-        action,
-        outcome: AuditOutcome::Success,
-        tenant_id: grant.tenant_id.to_string(),
-        actor_person_id: grant.person_id.clone(),
-        actor_ip: String::new(),
-        actor_user_agent: headers
-            .get("user-agent")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        correlation_id: headers
-            .get("x-correlation-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        resource_type: "mcp_connection",
-        resource_id: grant.grant_id.clone(),
-        details: json!({"client_id": grant.client_id}),
+    state.audit.emit_for(grant.tenant_id, |tenant| {
+        let user_agent = header_text(headers, "user-agent");
+        Event::new(
+            tenant,
+            action,
+            Outcome::Success,
+            Actor::person(&grant.person_id).from_client("", user_agent),
+            Target::new("mcp_connection", &grant.grant_id),
+        )
+        .request_id(&correlation_id(headers))
+        .details(json!({"client_id": grant.client_id}))
     });
     json_response(
         StatusCode::OK,
@@ -796,7 +801,10 @@ async fn browser_session(state: &AppState, jar: &CookieJar) -> Option<(String, S
             return None;
         }
     };
-    if record.has_expired(now_secs()) || record.impersonator.is_some() {
+    if record.has_expired(now_secs())
+        || record.impersonator.is_some()
+        || state.cfg.idp.is_suspended_str(&record.tenant_id)
+    {
         return None;
     }
     Some((session_id, record))
@@ -813,6 +821,7 @@ async fn active_admin_session(state: &AppState, session_id: &str) -> Option<Sess
     };
     if record.has_expired(now_secs())
         || record.impersonator.is_some()
+        || state.cfg.idp.is_suspended_str(&record.tenant_id)
         || !fresh_admin(state, &record).await
     {
         return None;
@@ -1121,29 +1130,32 @@ fn html_escape(value: &str) -> String {
 
 fn audit(
     state: &AppState,
-    action: AuditAction,
-    outcome: AuditOutcome,
+    action: Action,
+    outcome: Outcome,
     record: &SessionRecord,
     resource_id: &str,
     headers: &HeaderMap,
     details: serde_json::Value,
 ) {
-    state.audit.emit(AuditEvent {
-        action,
-        outcome,
-        tenant_id: record.tenant_id.clone(),
-        actor_person_id: record.person_id.clone(),
-        actor_ip: record.ip.clone(),
-        actor_user_agent: record.user_agent.clone(),
-        correlation_id: headers
-            .get("x-correlation-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned(),
-        resource_type: "mcp_connection",
-        resource_id: resource_id.to_owned(),
-        details,
+    state.audit.emit_for(&record.tenant_id, |tenant| {
+        Event::new(
+            tenant,
+            action,
+            outcome,
+            Actor::person(&record.person_id).from_client(&record.ip, &record.user_agent),
+            Target::new("mcp_connection", resource_id),
+        )
+        .impersonator(record.audit_impersonator())
+        .request_id(&correlation_id(headers))
+        .details(details)
     });
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

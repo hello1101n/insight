@@ -10,6 +10,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::DateTime;
+use insight_audit::{Action, Emitter};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use toolkit::api::OpenApiRegistryImpl;
@@ -19,8 +20,8 @@ use uuid::Uuid;
 
 use super::{MAX_LIFETIME_DAYS, Owner, store};
 use crate::api::AppState;
-use crate::audit::{AuditAction, AuditEmitter};
 use crate::config::AuthenticatorConfig;
+use crate::gear::AUDIT_SERVICE;
 use crate::migration::api_token_schema;
 
 const REDIS_VAR: &str = "INTEGRATION_TESTS_REDIS_URL";
@@ -116,7 +117,7 @@ pub(crate) async fn app(
     identity_url: &str,
     tokens_db: Option<DatabaseConnection>,
     tenant: Uuid,
-    audit: AuditEmitter,
+    audit: Emitter,
 ) -> Result<Router, Box<dyn Error>> {
     app_for(redis_url, identity_url, tokens_db, (tenant, ADMIN), audit).await
 }
@@ -126,7 +127,7 @@ pub(crate) async fn app_for(
     identity_url: &str,
     tokens_db: Option<DatabaseConnection>,
     caller: (Uuid, Uuid),
-    audit: AuditEmitter,
+    audit: Emitter,
 ) -> Result<Router, Box<dyn Error>> {
     let cfg = AuthenticatorConfig::default();
     let state = AppState::for_test(redis_url, identity_url, cfg, audit, tokens_db).await?;
@@ -162,11 +163,11 @@ pub(crate) async fn body_json(response: Response) -> Result<Value, Box<dyn Error
 }
 
 pub(crate) fn create_body(label: &str) -> Value {
-    json!({"label": label, "lifetime_days": 30})
+    json!({"label": label, "lifetime_days": 30, "scopes": ["v3:api", "v3:mcp"]})
 }
 
 fn lifetime_body(days: i64) -> Value {
-    json!({"label": "laptop", "lifetime_days": days})
+    json!({"label": "laptop", "lifetime_days": days, "scopes": ["v3:api"]})
 }
 
 fn revoke_body(reason: &str) -> Value {
@@ -230,12 +231,21 @@ async fn a_refused_request_stores_no_token() -> R {
     let long = create_body(&"x".repeat(api_token_schema::LABEL_CHARS + 1));
     let no_days = lifetime_body(0);
     let over_max = lifetime_body(MAX_LIFETIME_DAYS + 1);
-    let without_days = json!({"label": "laptop"});
-    let with_person =
-        json!({"label": "laptop", "lifetime_days": 30, "person_id": OTHER_ADMIN.to_string()});
+    let without_days = json!({"label": "laptop", "scopes": ["v3:api"]});
+    let without_scopes = json!({"label": "laptop", "lifetime_days": 30});
+    let no_scopes = json!({"label": "laptop", "lifetime_days": 30, "scopes": []});
+    let unknown_scope =
+        json!({"label": "laptop", "lifetime_days": 30, "scopes": ["v3:api", "admin"]});
+    let with_person = json!({
+        "label": "laptop",
+        "lifetime_days": 30,
+        "scopes": ["v3:api"],
+        "person_id": OTHER_ADMIN.to_string()
+    });
     let (forbidden, invalid) = (StatusCode::FORBIDDEN, StatusCode::BAD_REQUEST);
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let (label, days) = (Some("label"), Some("lifetime_days"));
+    let scopes = Some("scopes");
 
     let cases = [
         (member, list()?, forbidden, None),
@@ -248,6 +258,9 @@ async fn a_refused_request_stores_no_token() -> R {
         (admin, post(&no_days)?, invalid, days),
         (admin, post(&over_max)?, invalid, days),
         (admin, post(&without_days)?, unprocessable, None),
+        (admin, post(&without_scopes)?, unprocessable, None),
+        (admin, post(&no_scopes)?, invalid, scopes),
+        (admin, post(&unknown_scope)?, invalid, scopes),
         (admin, post(&with_person)?, unprocessable, None),
         (admin, query("cursor=%21%21")?, invalid, Some("cursor")),
         (admin, query("limit=0")?, invalid, Some("limit")),
@@ -269,7 +282,7 @@ async fn a_refused_request_stores_no_token() -> R {
             &identity,
             Some(env.db.clone()),
             tenant,
-            AuditEmitter::disabled(),
+            Emitter::disabled(AUDIT_SERVICE),
         )
         .await?;
         let route = format!("{} {}", request.method(), request.uri());
@@ -294,7 +307,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     };
     let identity = spawn_identity(StubSpec::default()).await?;
     let tenant = Uuid::now_v7();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
     let app = app(
         &env.redis_url,
         &identity,
@@ -314,6 +327,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     let token_id = str_of(&created, "token_id").to_owned();
     assert!(token.starts_with("iapi_v1_"), "created: {created}");
     assert_eq!(created["label"], json!("laptop"));
+    assert_eq!(created["scopes"], json!(["v3:api", "v3:mcp"]));
     assert_eq!(
         created["hint"],
         json!(format!(
@@ -344,6 +358,7 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
     assert_eq!(listed["page_info"]["next_cursor"], Value::Null);
     assert_eq!(listed["page_info"]["limit"], json!(gears_max_top()));
     assert_eq!(read["hint"], created["hint"]);
+    assert_eq!(read["scopes"], created["scopes"]);
     assert!(
         !listed.to_string().contains(&token),
         "a list must never carry the token: {listed}"
@@ -353,10 +368,16 @@ async fn an_admin_creates_lists_and_reads_an_own_token() -> R {
         "a read must never carry the token: {read}"
     );
 
-    let event = events.try_recv()?;
+    let record = events.try_recv()?;
+    let event = record.envelope()?;
     assert_eq!(
-        (event.action, event.resource_id),
-        (AuditAction::ApiTokenCreated, token_id)
+        (event.action, event.target.id),
+        (Action::ApiTokenCreated, token_id)
+    );
+    assert_eq!(
+        (record.key, event.tenant_id.as_uuid()),
+        (tenant.to_string(), tenant),
+        "the event carries the tenant of the caller"
     );
     Ok(())
 }
@@ -369,7 +390,7 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
     };
     let identity = spawn_identity(StubSpec::default()).await?;
     let tenant = Uuid::now_v7();
-    let (audit, mut events) = AuditEmitter::recording();
+    let (audit, mut events) = Emitter::recording(AUDIT_SERVICE);
     let app = app(
         &env.redis_url,
         &identity,
@@ -421,13 +442,12 @@ async fn a_revoked_token_is_deleted_at_once_and_frees_its_label() -> R {
         "a revoked token frees its label"
     );
 
-    for action in [AuditAction::ApiTokenCreated, AuditAction::ApiTokenRevoked] {
-        let event = events.try_recv()?;
-        assert_eq!(
-            (event.action, event.resource_id),
-            (action, token_id.clone())
-        );
-        if action == AuditAction::ApiTokenRevoked {
+    for action in [Action::ApiTokenCreated, Action::ApiTokenRevoked] {
+        let record = events.try_recv()?;
+        let event = record.envelope()?;
+        assert_eq!((event.action, event.target.id), (action, token_id.clone()));
+        assert_eq!(record.key, tenant.to_string());
+        if action == Action::ApiTokenRevoked {
             assert_eq!(event.details, json!({"reason": "key_compromise"}));
         }
     }
@@ -448,7 +468,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
         &identity,
         Some(env.db.clone()),
         tenant,
-        AuditEmitter::disabled(),
+        Emitter::disabled(AUDIT_SERVICE),
     )
     .await?;
     let (_, created) = answer_json(
@@ -464,7 +484,7 @@ async fn an_admin_never_sees_or_revokes_a_token_of_another_admin() -> R {
             &identity,
             Some(env.db.clone()),
             caller,
-            AuditEmitter::disabled(),
+            Emitter::disabled(AUDIT_SERVICE),
         )
         .await?;
 
@@ -503,7 +523,7 @@ async fn the_list_pages_newest_first_and_the_cursor_continues_it() -> R {
         &identity,
         Some(env.db.clone()),
         tenant,
-        AuditEmitter::disabled(),
+        Emitter::disabled(AUDIT_SERVICE),
     )
     .await?;
     let mut created = Vec::new();

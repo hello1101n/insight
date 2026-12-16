@@ -1,6 +1,8 @@
 pub(crate) mod capacity;
 
+use std::collections::HashSet;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
@@ -52,8 +54,9 @@ pub(crate) struct Cluster {
     pub(crate) airbyte_reader: crate::config::AirbyteReader,
     call_timeout: Duration,
     pub(crate) namespace: String,
-    pub(crate) tenant_id: String,
     pub(crate) reconcile_workflow_name: String,
+    /// Tenants with `tenants[].suspended` in the chart (#4390): their schedules stay paused.
+    pub(crate) suspended_tenants: Arc<HashSet<uuid::Uuid>>,
 }
 
 impl Cluster {
@@ -68,12 +71,12 @@ impl Cluster {
             airbyte_reader: crate::config::AirbyteReader::default(),
             call_timeout: CALL_TIMEOUT,
             namespace: String::new(),
-            tenant_id: String::new(),
             reconcile_workflow_name: String::new(),
+            suspended_tenants: Arc::default(),
         }
     }
 
-    pub(crate) fn new(client: Client, namespace: &str, tenant_id: &str) -> Self {
+    pub(crate) fn new(client: Client, namespace: &str) -> Self {
         let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
             "argoproj.io",
             "v1alpha1",
@@ -83,7 +86,6 @@ impl Cluster {
             client: Some(client.clone()),
             api: Some(Api::namespaced_with(client, namespace, &resource)),
             namespace: namespace.to_owned(),
-            tenant_id: tenant_id.to_owned(),
             ..Self::disabled()
         }
     }

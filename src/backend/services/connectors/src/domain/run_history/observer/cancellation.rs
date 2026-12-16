@@ -338,8 +338,7 @@ mod tests {
             }));
         let server = tokio::spawn(async move { axum::serve(listener, routes).await });
         let config = kube::Config::new(url.parse()?);
-        let mut cluster =
-            Cluster::new(kube::Client::try_from(config)?, "example", "example-tenant");
+        let mut cluster = Cluster::new(kube::Client::try_from(config)?, "example");
         cluster.airbyte_namespace = "example".into();
         cluster.airbyte_reader = crate::config::AirbyteReader {
             url,
@@ -357,6 +356,7 @@ mod tests {
             cluster,
             schedule_slots: tokio::sync::Semaphore::new(1),
             ingestion_read_slots: tokio::sync::Semaphore::new(1),
+            audit: insight_audit::Emitter::disabled("connectors"),
         };
         let api = super::super::workflow_api(&state.cluster).context("missing workflow API")?;
         let http = insight_http_client::client_builder()?.build()?;

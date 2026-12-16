@@ -180,6 +180,12 @@ struct NoTable {
 }
 
 fn parts(caller: Option<&str>) -> Extension<Parts> {
+    let Extension(mut parts) = parts_without_data_write(caller);
+    parts.extensions.insert(super::super::auth::McpDataWrite);
+    Extension(parts)
+}
+
+fn parts_without_data_write(caller: Option<&str>) -> Extension<Parts> {
     let Ok(request) = axum::http::Request::builder().body(()) else {
         panic!("an empty request builds");
     };
@@ -348,6 +354,29 @@ fn put_widget_tells_a_client_the_options_of_a_chart_and_a_stat() {
 }
 
 #[test]
+fn put_widget_tells_a_client_how_to_list_the_records_behind_a_mark() {
+    let tools = CustomSurfaces::tool_router().list_all();
+    let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
+        panic!("put_widget is a tool");
+    };
+    let description = put_widget.description.as_deref().unwrap_or_default();
+
+    assert!(
+        description.contains("\"detail\": [\"<metric id>\", \"<metric id>\"]"),
+        "{description}"
+    );
+    for told in [
+        "up to 4 plain metrics",
+        "the same columns in the same order, of the same kind and with the same `percent`, `exact`, `unit` and currency",
+    ] {
+        assert!(
+            description.contains(told),
+            "should tell {told:?}: {description}"
+        );
+    }
+}
+
+#[test]
 fn put_widget_tells_a_client_every_kind_of_widget() {
     let tools = CustomSurfaces::tool_router().list_all();
     let Some(put_widget) = tools.iter().find(|tool| tool.name == "put_widget") else {
@@ -393,6 +422,62 @@ fn put_widget_tells_a_client_how_to_draw_several_columns_and_the_period_before()
     ] {
         assert!(description.contains(option), "{option}: {description}");
     }
+}
+
+#[test]
+fn make_metric_personal_tells_a_client_how_to_name_the_record_columns() {
+    let tools = CustomSurfaces::personal_tool_router().list_all();
+    let Some(tool) = tools
+        .iter()
+        .find(|tool| tool.name == "make_metric_personal")
+    else {
+        panic!("make_metric_personal is a tool");
+    };
+    let description = tool.description.as_deref().unwrap_or_default();
+
+    assert!(description.contains("`record_columns`"), "{description}");
+    assert!(
+        description.contains(
+            "{\"key\": \"title\", \"column\": \"summary\", \"type\": \"string\", \"label\": \"Title\"}"
+        ),
+        "{description}"
+    );
+    assert!(description.contains("\"Ref\""), "{description}");
+    assert!(description.contains("\"Date\""), "{description}");
+    assert!(
+        description.contains("not `time`, not `ref`"),
+        "{description}"
+    );
+    assert!(
+        description.contains("An empty list [] shows only the reference and the date."),
+        "{description}"
+    );
+
+    let schema = Value::Object((*tool.input_schema).clone());
+    let record = &schema["$defs"]["RecordColumn"];
+    assert_eq!(
+        schema["$defs"]["PersonalSettings"]["properties"]["record_columns"]["items"]["$ref"],
+        json!("#/$defs/RecordColumn"),
+        "{schema}"
+    );
+    assert_eq!(
+        record["required"],
+        json!(["key", "type", "label"]),
+        "{schema}"
+    );
+    assert_eq!(
+        record["properties"]["label"]["type"],
+        json!("string"),
+        "{schema}"
+    );
+    for source in ["column", "field"] {
+        assert_eq!(
+            record["properties"][source]["type"],
+            json!(["string", "null"]),
+            "{schema}"
+        );
+    }
+    assert_eq!(record["additionalProperties"], json!(false), "{schema}");
 }
 
 #[test]
@@ -1473,6 +1558,21 @@ async fn a_declaration_no_verified_caller_stands_behind_is_refused() {
 }
 
 #[tokio::test]
+async fn a_personal_token_without_the_data_write_scope_declares_no_dataset() {
+    let surfaces = surfaces();
+
+    assert_refused(
+        &surfaces
+            .put_dataset(
+                parts_without_data_write(Some(ADMIN)),
+                declaring("reviews", reviews()),
+            )
+            .await,
+        "v3:data-write",
+    );
+}
+
+#[tokio::test]
 async fn a_table_listing_can_be_narrowed_to_one_database() {
     let result = surfaces_over_a_warehouse()
         .list_tables(Parameters(TablesRequest {
@@ -2277,6 +2377,7 @@ fn lines_settings() -> PersonalSettings {
         format: MetricFormat::Number,
         direction: Direction::HigherIsBetter,
         description: "Lines merged in the period".to_owned(),
+        record_columns: None,
     }
 }
 

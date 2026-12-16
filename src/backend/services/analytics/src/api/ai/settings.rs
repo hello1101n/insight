@@ -5,6 +5,8 @@ use axum::extract::Extension;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use chrono::Utc;
+use insight_audit::{Action, Target};
+use insight_log_context::correlation_id;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{EntityTrait, Set};
 use toolkit_canonical_errors::CanonicalError;
@@ -18,11 +20,13 @@ use crate::domain::ai::dto::{AiSettingsResponse, Prose, PutSettingsRequest};
 use crate::domain::ai::prompt::DEFAULT_SYSTEM_PROMPT;
 use crate::infra::db::entities::ai_settings;
 
+const AUDIT_TARGET: &str = "ai_settings";
+
 pub async fn get_settings(
     Extension(state): Extension<Arc<AppState>>,
     Extension(ctx): Extension<SecurityContext>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
 
     let stored = load(&state, ctx.subject_tenant_id()).await?;
 
@@ -35,7 +39,7 @@ pub async fn put_settings(
     headers: HeaderMap,
     Json(req): Json<PutSettingsRequest>,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     require_admin(&state, &headers, admin_only_prompt).await?;
 
     let prompt = Prose::parse(&req.system_prompt).map_err(|rejected| {
@@ -70,6 +74,13 @@ pub async fn put_settings(
         .exec(&state.db)
         .await
         .map_err(|e| write_error(&e, "system prompt save"))?;
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::AiSettingsSaved,
+        Target::new(AUDIT_TARGET, tenant.to_string()),
+        serde_json::json!({ "system_prompt_chars": stored.chars().count() }),
+    );
 
     Ok(Json(AiSettingsResponse {
         system_prompt: stored,
@@ -82,13 +93,21 @@ pub async fn reset_settings(
     Extension(ctx): Extension<SecurityContext>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, CanonicalError> {
-    ensure_enabled(&state)?;
+    ensure_enabled(&state, &ctx)?;
     require_admin(&state, &headers, admin_only_prompt).await?;
 
-    ai_settings::Entity::delete_by_id(ctx.subject_tenant_id())
+    let tenant = ctx.subject_tenant_id();
+    ai_settings::Entity::delete_by_id(tenant)
         .exec(&state.db)
         .await
         .map_err(|e| write_error(&e, "system prompt reset"))?;
+    state.audit.emit_request(
+        &ctx,
+        correlation_id(&headers),
+        Action::AiSettingsDeleted,
+        Target::new(AUDIT_TARGET, tenant.to_string()),
+        serde_json::json!({}),
+    );
 
     Ok(StatusCode::NO_CONTENT)
 }

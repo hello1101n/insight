@@ -822,7 +822,7 @@ YML
       case "$FRONTEND_MODE" in
         dev)   FRONTEND_INTERNAL_PORT=5173 ;;  # vite
         built) FRONTEND_INTERNAL_PORT=8080 ;;  # the mounted template declares `listen 8080`
-        ghcr)  FRONTEND_INTERNAL_PORT=8080 ;;  # published image, runs as uid 101
+        ghcr)  FRONTEND_INTERNAL_PORT=8080 ;;  # published image; its user is in src/frontend/Dockerfile
       esac
       export FRONTEND_INTERNAL_PORT
     fi
@@ -1754,7 +1754,7 @@ TEST_STAND_READY_INTERVAL=5
 
 cmd_test_stand_help() {
   cat <<'EOF'
-usage: dev-compose.sh test-stand <up|minimal|env|seed|test|down> [args]
+usage: dev-compose.sh test-stand <up|minimal|env|seed|test|down|pinned-charts> [args]
 
 The stack in test configuration: real Keycloak login and a readiness gate
 that waits for dbt-built gold data rather than for containers to report
@@ -1799,6 +1799,8 @@ instead, which is CI's mode.
           generators do not run, so nothing is seeded that such a run would
           immediately delete. Takes up's build flags.
   env     Write this instance's env file and stop. Takes up's build flags.
+  pinned-charts
+          Print each chart whose appVersion --pinned pulls, one per line.
           Nothing is started, pulled or seeded — use it to see the ports,
           paths and callback an instance resolves to.
   seed    Re-seed the running stand (default target: all).
@@ -1852,8 +1854,10 @@ test_stand_pinned_image() {
   printf 'ghcr.io/hello1101n/insight-%s:%s' "$name" "$version"
 }
 
+TEST_STAND_FRONTEND_CHART=src/frontend/helm/Chart.yaml
+
 test_stand_frontend_image() {
-  test_stand_pinned_image src/frontend/helm/Chart.yaml frontend
+  test_stand_pinned_image "$TEST_STAND_FRONTEND_CHART" frontend
 }
 
 # The backend services the stand runs from published images rather than from
@@ -2085,7 +2089,8 @@ test_stand_write_env() {
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
-  if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+  # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
+  if [[ "${MCP_ENABLED:-true}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" MCP_ENABLED "true"
     update_env_var "$TEST_STAND_ENV_FILE" MCP_PUBLIC_URL "$(test_stand_origin)"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
@@ -2369,6 +2374,9 @@ test_stand_test_in_image() {
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
+  local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
+  [[ -n "$sql_api_token" ]] || sql_api_token="$(env_file_value "$TEST_STAND_ENV_FILE" SQL_API_TOKEN)"
+  [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the
@@ -2395,6 +2403,7 @@ test_stand_test_in_image() {
   done
 
   echo "=== running the suite in ${image} (namespace: ${TEST_STAND_GATEWAY_CONTAINER}) ==="
+  INSIGHT_SQL_API_TOKEN="$sql_api_token" \
   docker run "${run_args[@]}" "$image" sh -ceu '
     python -m pip install --user --no-cache-dir "uv==0.12.0"
     export PATH="$HOME/.local/bin:$PATH"
@@ -2483,6 +2492,15 @@ cmd_test_stand() {
       done
       test_stand_resolve_build_modes
       test_stand_prepare_env "$TEST_STAND_BUILD_FRONTEND"
+      ;;
+
+    pinned-charts)
+      printf '%s\n' "$TEST_STAND_FRONTEND_CHART"
+      local pinned chart
+      for pinned in "${TEST_STAND_PINNED_BACKENDS[@]}"; do
+        IFS='|' read -r _ chart _ <<<"$pinned"
+        printf '%s\n' "$chart"
+      done
       ;;
 
     minimal)

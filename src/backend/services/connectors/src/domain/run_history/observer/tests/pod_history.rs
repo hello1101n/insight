@@ -79,7 +79,7 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
     assert_eq!(pending.status, "queued");
     assert_eq!(failed.reason.as_deref(), Some("pod_oom"));
 
-    let mut cluster = crate::infra::cluster::Cluster::new(client, "example", "example-tenant");
+    let mut cluster = crate::infra::cluster::Cluster::new(client, "example");
     cluster.airbyte_namespace = "example-airbyte".into();
     let app = AppState {
         db: sea_orm::MockDatabase::new(sea_orm::DbBackend::MySql).into_connection(),
@@ -88,6 +88,7 @@ async fn pods_report_placement_and_previous_container_oom() -> Result<()> {
         identity: crate::infra::identity::IdentityClient::new(&url)?,
         schedule_slots: tokio::sync::Semaphore::new(1),
         ingestion_read_slots: tokio::sync::Semaphore::new(4),
+        audit: insight_audit::Emitter::disabled("connectors"),
     };
     let mut bronze = StageSnapshot::new("bronze", 1, at(1));
     bronze.job = Some(42);
@@ -122,14 +123,9 @@ async fn argo_retry_numbers_a_rerun_of_the_same_stage_node() -> Result<()> {
         store::save(&db, &stand, &run, observed).await?;
     }
 
-    let runs = crate::domain::run_history::history::runs(
-        &db,
-        &stand,
-        "jira",
-        Some("tenant"),
-        Some("example"),
-    )
-    .await?;
+    let runs =
+        crate::domain::run_history::history::runs(&db, &stand, "jira", "tenant", Some("example"))
+            .await?;
     assert_eq!(runs.len(), 1);
     let attempts: Vec<_> = runs[0]
         .stages
