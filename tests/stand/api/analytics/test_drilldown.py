@@ -74,7 +74,6 @@ from ..schemas.analytics import (
 from . import query_window
 from .drilldown_matrix import (
     EMPTY_EVIDENCE_METRIC,
-    EVIDENCE_BLOCKED,
     EXPORT_SHAPES,
     MATRIX,
     EntityKind,
@@ -95,7 +94,7 @@ _PAGE_LIMIT = 250
 #: Pages the sweep will walk before it stops asking. Reconciliation needs every
 #: row, so a metric that exceeds this budget is reported as unreconciled rather
 #: than reconciled against a prefix.
-_PAGE_BUDGET = 40
+_PAGE_BUDGET = 64
 
 #: At limit=1 the walk costs one round trip per evidence row, so this stays small.
 _SINGLE_ROW_PAGE_BUDGET = 4
@@ -159,19 +158,6 @@ def drilldown_capabilities(
     metrics = response.parse(MetricDefinitionListResponse).metrics
     assert metrics, "no metric definitions — did the migrations run?"
     return {metric.metric_key: metric.drilldown for metric in metrics if metric.is_enabled}
-
-
-_EVIDENCE_BLOCKED_REASON = (
-    "#2989: the CI source's evidence relation is marked unhealthy, so the endpoint refuses "
-    "the drilldown and the catalogue withholds the capability"
-)
-
-
-def _marks_for(expectation: Expectation) -> tuple[pytest.MarkDecorator, ...]:
-    """A metric the product refuses evidence for is a strict xfail, not a pass."""
-    if expectation.metric_key not in EVIDENCE_BLOCKED:
-        return ()
-    return (pytest.mark.xfail(strict=True, reason=_EVIDENCE_BLOCKED_REASON),)
 
 
 def _entity_body(manifest: Manifest, entity: EntityKind, entity_id: str | None) -> JsonValue:
@@ -860,7 +846,7 @@ def test_advertised_capability_matches_what_the_endpoint_serves(
 @pytest.mark.requires_seed("dev_lead")
 @pytest.mark.parametrize(
     "expectation",
-    [pytest.param(expectation, marks=_marks_for(expectation)) for expectation in MATRIX],
+    MATRIX,
     ids=[expectation.metric_key for expectation in MATRIX],
 )
 @pytest.mark.reliability
@@ -893,10 +879,13 @@ def test_drilldown_reconciles_with_the_metric_value(
         limit=_PAGE_LIMIT,
         entity=expectation.entity,
     )
-    if expectation.metric_key in EVIDENCE_BLOCKED:
+    if expectation.source == "ci":
         assert probe.status_code == 200, (
             f"{expectation.metric_key}: evidence exists but the endpoint refused it — "
             f"{probe.status_code}: {probe.text[:300]}"
+        )
+        assert drilldown_capabilities.get(expectation.metric_key) is not None, (
+            f"The catalogue does not offer drilldown for {expectation.metric_key}"
         )
     if probe.status_code != 200:
         _assert_evidence_unavailable(
