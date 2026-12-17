@@ -635,12 +635,17 @@ describe("ScoringScreen", () => {
       raw: null,
       median: null,
     };
+    mocks.definitions["git.review_wait_share"] = {
+      ...mocks.definitions["git.review_wait_share"]!,
+      drilldown: { granularity: ["event"] },
+    };
     mocks.detail = loaded(missing);
-    render(<ScoringScreen person={MANAGER} />);
+    withEvidence();
 
     await user.click(screen.getByRole("button", { name: /Flow/ }));
     const value = within(screen.getByTestId("scoring-metric-row")).getByText("0");
     expect(value).toHaveClass("bg-amber-100");
+    expect(screen.queryByRole("button", { name: /^Records behind/ })).not.toBeInTheDocument();
     expect(screen.getByTestId("scoring-metric-weight")).toHaveTextContent(/^100% of pillar$/);
   });
 
@@ -1739,7 +1744,7 @@ describe("ScoringScreen", () => {
             label: "PR merge rate",
             raw: 0,
             better: "more",
-            percentile: 20,
+            percentile: 0,
             applicable: true,
             share: 100,
             no_value: "not_applicable",

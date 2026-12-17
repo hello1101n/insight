@@ -435,7 +435,7 @@ function MetricValue({
 
   if (absent) return <NaValue className={className} />;
 
-  const open = openRecords();
+  const open = missing ? null : openRecords();
 
   function openRecords(): (() => void) | null {
     if (source?.kind === "personal") {
