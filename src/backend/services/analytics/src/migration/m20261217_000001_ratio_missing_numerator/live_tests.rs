@@ -61,7 +61,7 @@ async fn upgrade(db: &DatabaseConnection) -> R {
         row.try_get::<String>("", "column_type")?,
         "enum('null','zero')"
     );
-    assert_eq!(row.try_get::<String>("", "column_default")?, "null");
+    assert_eq!(row.try_get::<String>("", "column_default")?, "'null'");
     Ok(())
 }
 
