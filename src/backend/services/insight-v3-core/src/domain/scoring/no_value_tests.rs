@@ -786,32 +786,3 @@ fn a_missing_metric_rule_refuses_the_score() {
     };
     assert!(matches!(error, ScoreError::MissingMetricRule(_)));
 }
-
-#[test]
-fn the_preset_rule_matches_every_built_in_metric_of_the_default_formulas() {
-    use super::super::calculate::preset_builtin_rule;
-    use super::super::{MetricSource, default_formula, manager_formula};
-
-    for formula in [default_formula(), manager_formula()] {
-        for pillar in &formula.pillars {
-            for metric in &pillar.metrics {
-                let MetricSource::Builtin { metric_key } = &metric.source else {
-                    continue;
-                };
-                let expected = match metric_key.as_str() {
-                    "git.default_branch_merge_rate" | "tasks.reopen_rate" => NoValue::NotApplicable,
-                    "tasks.closed_task"
-                    | "tasks.bugs_fixed"
-                    | "git.default_branch_prs_merged"
-                    | "tasks.stale_in_progress"
-                    | "git.reviews_performed"
-                    | "git.pr_comments_on_others"
-                    | "tasks.logged_hours"
-                    | "ai.active_days" => NoValue::Zero,
-                    other => panic!("a new formula metric needs a preset rule: {other}"),
-                };
-                assert_eq!(preset_builtin_rule(metric_key), expected, "{metric_key}");
-            }
-        }
-    }
-}

@@ -1443,8 +1443,6 @@ fn ratio_denominator_expr_over(
     }
 }
 
-// INVARIANT: MissingNumerator::Null keeps sumIfOrNull.
-// Zero replaces a missing numerator only when the denominator has rows.
 fn ratio_value_sql(
     scale: f64,
     numerator: &str,

@@ -269,8 +269,6 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
 ) -> None:
     operator = session_for("admin_operator")
     admin = scoring_admin(operator)
-    # The lead's reports all closed a task. Reopen rate is 0 for them.
-    # The org view has an IC with no close. That IC is the missing rate.
     viewer = session_for("ceo")
     _publish(operator)
     person = _person_with_no_close(viewer)

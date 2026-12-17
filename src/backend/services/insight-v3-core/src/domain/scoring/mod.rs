@@ -110,6 +110,7 @@ pub(crate) enum MetricSource {
 pub(crate) struct PresetReadings {
     pub(crate) now: Vec<InputPerson>,
     pub(crate) prior: Vec<InputPerson>,
+    pub(crate) not_applicable: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

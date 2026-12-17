@@ -88,13 +88,6 @@ fn default_applicable() -> bool {
     true
 }
 
-pub(crate) fn preset_builtin_rule(metric_key: &str) -> NoValue {
-    match metric_key {
-        "git.default_branch_merge_rate" | "tasks.reopen_rate" => NoValue::NotApplicable,
-        _ => NoValue::Zero,
-    }
-}
-
 pub(crate) fn personal_no_value(calculation: crate::domain::personal::Calculation) -> NoValue {
     use crate::domain::personal::Calculation;
     match calculation {
@@ -414,7 +407,10 @@ fn finish_person(formula: &Formula, drafts: Vec<PillarDraft>) -> Scored {
         .map(|draft| u32::from(draft.weight))
         .sum();
     if scoring_weight == 0 {
-        let pillars = drafts.into_iter().map(pillar_without_score).collect();
+        let pillars = drafts
+            .into_iter()
+            .map(|draft| scored_pillar(formula, draft, None, 0))
+            .collect();
         return Scored {
             score: 0,
             no_data: true,
@@ -455,20 +451,6 @@ fn finish_person(formula: &Formula, drafts: Vec<PillarDraft>) -> Scored {
     }
 }
 
-fn pillar_without_score(draft: PillarDraft) -> PillarScore {
-    PillarScore {
-        id: draft.id,
-        name: draft.name,
-        weight: draft.weight,
-        points: 0,
-        level: 0,
-        band: None,
-        metrics: draft.metrics,
-        applicable: false,
-        share: None,
-    }
-}
-
 fn scored_pillar(
     formula: &Formula,
     draft: PillarDraft,
@@ -504,7 +486,8 @@ fn reading(
         .filter(|value| value.is_finite());
     match (raw, rule) {
         (None, NoValue::Zero) => Some(0.0),
-        (other, _) => other,
+        (None, NoValue::NotApplicable) => None,
+        (Some(value), NoValue::Zero | NoValue::NotApplicable) => Some(value),
     }
 }
 

@@ -19,13 +19,12 @@ use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::access::{Caller, PersonId};
 use crate::domain::definition::DefinitionId;
-use crate::domain::personal::Calculation;
 use crate::domain::personal::values::ShareError;
 use crate::domain::personal::values::{Asked, Team};
 use crate::domain::query::time_window::{Window, WindowRequest, canonical_date};
 use crate::domain::scoring::assemble::{RawValue, RosterPerson, assemble_by_role, roster_of};
 use crate::domain::scoring::calculate::{
-    PersonReport, Report, no_value_from_builtin, preset_builtin_rule, view_for,
+    PersonReport, Report, no_value_from_builtin, personal_no_value, view_for,
 };
 use crate::domain::scoring::publish::{
     PlannedRun, PreparedRun, ReportChoice, main_role_id, select_report,
@@ -388,7 +387,6 @@ struct RunInputs {
     existing: Vec<PersonRole>,
     run_published: bool,
     fields: HashMap<String, String>,
-    rules: HashMap<Uuid, HashMap<String, NoValue>>,
 }
 
 async fn read_run(
@@ -416,7 +414,6 @@ async fn read_run(
         .map_err(|error| store_error(&error))?;
     let fields = role_fields(state, caller, &readings.roster, &rule).await?;
 
-    let resolved = readings.rules.clone();
     Ok(RunInputs {
         window,
         roles,
@@ -425,7 +422,6 @@ async fn read_run(
         existing,
         run_published,
         fields,
-        rules: resolved,
     })
 }
 
@@ -493,7 +489,7 @@ fn prepare(inputs: &RunInputs, today: chrono::NaiveDate) -> Result<PlannedRun, C
         existing: &inputs.existing,
         on: today,
         run_published: inputs.run_published,
-        rules: &inputs.rules,
+        rules: &inputs.readings.rules,
     })
     .map_err(|error| ScoringApiError::invalid_field("rule", error.to_string()))
 }
@@ -596,7 +592,7 @@ async fn cohort(
         .filter_map(|role| role.formula.as_ref().map(|formula| (role.id, formula)))
         .collect();
     if let Some(preset) = state.preset_scores() {
-        let (builtin, personal) = preset_tables(&formulas);
+        let (builtin, personal) = preset_tables(&formulas, &preset.not_applicable);
         return Ok(Cohort {
             roster: preset
                 .now
@@ -1013,13 +1009,7 @@ async fn read_builtin(
                 metric_key = failure.metric_key,
                 "calculation read of a built-in metric stopped the run"
             );
-            ScoringApiError::invalid_field(
-                "config",
-                format!(
-                    "the run cannot read the calculation of metric `{}`",
-                    failure.metric_key
-                ),
-            )
+            unread_calculation(&failure.metric_key)
         })?);
     }
     Ok(FactorRead { values, rules })
@@ -1071,6 +1061,13 @@ fn computations_of(
     Ok(rules)
 }
 
+fn unread_calculation(metric: &str) -> CanonicalError {
+    ScoringApiError::invalid_field(
+        "config",
+        format!("the run cannot read the calculation of metric `{metric}`"),
+    )
+}
+
 fn missing_calculation(key: &str) -> ViewFailure {
     ViewFailure {
         metric_key: key.to_owned(),
@@ -1111,20 +1108,20 @@ fn source_rule(
         MetricSource::Builtin { metric_key } => builtin.get(metric_key).copied(),
         MetricSource::Personal { metric_id } => personal.get(metric_id).copied(),
     };
-    found.ok_or_else(|| {
-        ScoringApiError::invalid_field(
-            "config",
-            format!(
-                "the run cannot read the calculation of metric `{}`",
-                metric.label
-            ),
-        )
-    })
+    found.ok_or_else(|| unread_calculation(&metric.label))
 }
 
 fn preset_tables(
     formulas: &[(Uuid, &Formula)],
+    not_applicable: &HashSet<String>,
 ) -> (HashMap<String, NoValue>, HashMap<String, NoValue>) {
+    let rule = |source: &str| {
+        if not_applicable.contains(source) {
+            NoValue::NotApplicable
+        } else {
+            NoValue::Zero
+        }
+    };
     let mut builtin = HashMap::new();
     let mut personal = HashMap::new();
     for (_, formula) in formulas {
@@ -1132,20 +1129,16 @@ fn preset_tables(
             for metric in &pillar.metrics {
                 match &metric.source {
                     MetricSource::Builtin { metric_key } => {
-                        builtin.insert(metric_key.clone(), preset_builtin_rule(metric_key));
+                        builtin.insert(metric_key.clone(), rule(metric_key));
                     }
                     MetricSource::Personal { metric_id } => {
-                        personal.insert(metric_id.clone(), NoValue::Zero);
+                        personal.insert(metric_id.clone(), rule(metric_id));
                     }
                 }
             }
         }
     }
     (builtin, personal)
-}
-
-fn personal_rule(calculation: Calculation) -> NoValue {
-    crate::domain::scoring::calculate::personal_no_value(calculation)
 }
 
 fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
@@ -1280,15 +1273,9 @@ async fn read_personal(
                 metric_id = %metric.id,
                 "calculation read of a personal metric stopped the run"
             );
-            ScoringApiError::invalid_field(
-                "config",
-                format!(
-                    "the run cannot read the calculation of metric `{}`",
-                    metric.id
-                ),
-            )
+            unread_calculation(&metric.id)
         })?;
-        rules.insert(metric.id.clone(), personal_rule(calculation));
+        rules.insert(metric.id.clone(), personal_no_value(calculation));
         let read = personal
             .values(metric, &asked)
             .await
@@ -2085,6 +2072,7 @@ mod tests {
             Catalog::fixed(Vec::new()),
         )
         .with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![
                 input(MANAGER, 1.0),
                 input(REPORT, 2.0),
@@ -2148,6 +2136,7 @@ mod tests {
             ]
         };
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(),
             prior: readings(),
         });
@@ -3198,6 +3187,7 @@ mod tests {
             ]
         };
         let state = Arc::new(state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(2.0),
             prior: readings(1.0),
         }));
@@ -3262,6 +3252,7 @@ mod tests {
                 .with_scoring_today(day("2026-12-03"))
                 .with_scoring_window_days(30)
                 .with_preset_scores(PresetReadings {
+                    not_applicable: rates(),
                     now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
                     prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
                 }),
@@ -3290,12 +3281,14 @@ mod tests {
     #[tokio::test]
     async fn a_person_new_in_a_later_run_has_no_previous_score() {
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![engineer(MANAGER, 2.0), engineer(REPORT, 3.0)],
             prior: vec![engineer(MANAGER, 1.0), engineer(REPORT, 1.0)],
         });
         let first = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
         assert!(first.is_ok(), "{first:?}");
         let state = state.with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![
                 engineer(MANAGER, 2.0),
                 engineer(REPORT, 3.0),
@@ -3341,6 +3334,7 @@ mod tests {
             ]
         };
         let state = state().with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: readings(2.0),
             prior: readings(1.0),
         });
@@ -3399,8 +3393,16 @@ mod tests {
         );
     }
 
+    fn rates() -> std::collections::HashSet<String> {
+        ["git.default_branch_merge_rate", "tasks.reopen_rate"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn readings_of(people: &[&str]) -> PresetReadings {
         PresetReadings {
+            not_applicable: rates(),
             now: people.iter().map(|person| engineer(person, 2.0)).collect(),
             prior: people.iter().map(|person| engineer(person, 1.0)).collect(),
         }
@@ -4228,22 +4230,22 @@ mod tests {
         use crate::domain::personal::Calculation;
         use crate::domain::scoring::NoValue;
 
-        assert_eq!(super::personal_rule(Calculation::Count), NoValue::Zero);
-        assert_eq!(super::personal_rule(Calculation::Sum), NoValue::Zero);
+        assert_eq!(super::personal_no_value(Calculation::Count), NoValue::Zero);
+        assert_eq!(super::personal_no_value(Calculation::Sum), NoValue::Zero);
         assert_eq!(
-            super::personal_rule(Calculation::CountDistinct),
+            super::personal_no_value(Calculation::CountDistinct),
             NoValue::Zero
         );
         assert_eq!(
-            super::personal_rule(Calculation::Avg),
+            super::personal_no_value(Calculation::Avg),
             NoValue::NotApplicable
         );
         assert_eq!(
-            super::personal_rule(Calculation::Ratio),
+            super::personal_no_value(Calculation::Ratio),
             NoValue::NotApplicable
         );
         assert_eq!(
-            super::personal_rule(Calculation::Percent),
+            super::personal_no_value(Calculation::Percent),
             NoValue::NotApplicable
         );
     }
@@ -4470,6 +4472,7 @@ mod tests {
             Catalog::fixed(Vec::new()),
         )
         .with_preset_scores(PresetReadings {
+            not_applicable: rates(),
             now: vec![input(MANAGER, 1.0), input(REPORT, 2.0)],
             prior: Vec::new(),
         })
