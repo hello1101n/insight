@@ -4,12 +4,27 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - src/ingestion/connectors/ai/**
+      - src/ingestion/connectors/collaboration/**
+      - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/wiki/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
+      - src/ingestion/silver/ai/**
+      - src/ingestion/silver/collaboration/**
+      - src/ingestion/silver/hr/**
       - src/ingestion/silver/wiki/**
+      - src/ingestion/gold/ai_metric_evidence.sql
+      - src/ingestion/gold/ai_metric_observations.sql
+      - src/ingestion/gold/ai_cost_metric_evidence.sql
+      - src/ingestion/gold/ai_cost_metric_observations.sql
+      - src/ingestion/gold/collab_metric_evidence.sql
+      - src/ingestion/gold/collab_metric_observations.sql
       - src/ingestion/gold/wiki_metric_evidence.sql
       - src/ingestion/gold/wiki_metric_observations.sql
+      - src/ingestion/dbt/identity/seed_identity_inputs_from_cursor.sql
       - src/ingestion/dbt/macros/**
+      - src/ingestion/dbt/tests/ai/transform/**
+      - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/wiki/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/bronze.py
@@ -21,12 +36,27 @@ on:
   push:
     branches: [main]
     paths:
+      - src/ingestion/connectors/ai/**
+      - src/ingestion/connectors/collaboration/**
+      - src/ingestion/connectors/hr-directory/bamboohr/**
       - src/ingestion/connectors/wiki/**
       - src/ingestion/connectors/task-tracking/jira/connector.yaml
+      - src/ingestion/silver/ai/**
+      - src/ingestion/silver/collaboration/**
+      - src/ingestion/silver/hr/**
       - src/ingestion/silver/wiki/**
+      - src/ingestion/gold/ai_metric_evidence.sql
+      - src/ingestion/gold/ai_metric_observations.sql
+      - src/ingestion/gold/ai_cost_metric_evidence.sql
+      - src/ingestion/gold/ai_cost_metric_observations.sql
+      - src/ingestion/gold/collab_metric_evidence.sql
+      - src/ingestion/gold/collab_metric_observations.sql
       - src/ingestion/gold/wiki_metric_evidence.sql
       - src/ingestion/gold/wiki_metric_observations.sql
+      - src/ingestion/dbt/identity/seed_identity_inputs_from_cursor.sql
       - src/ingestion/dbt/macros/**
+      - src/ingestion/dbt/tests/ai/transform/**
+      - src/ingestion/dbt/tests/collaboration/transform/**
       - src/ingestion/dbt/tests/wiki/transform/**
       - src/ingestion/dbt/tests/two_tenants.py
       - src/ingestion/dbt/tests/bronze.py
@@ -52,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [wiki]
+        suite: [ai, collaboration, wiki]
     env:
       CLICKHOUSE_CONTAINER: two-tenant-transform-clickhouse
       CLICKHOUSE_USER: insight
