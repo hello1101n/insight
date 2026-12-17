@@ -36,7 +36,7 @@ scoring_admin = _admin.scoring_admin
 pytestmark = [
     pytest.mark.reliability,
     pytest.mark.requires_v3_core,
-    pytest.mark.requires_seed("admin_operator", "dev_lead", "development_ic"),
+    pytest.mark.requires_seed("admin_operator", "ceo", "dev_lead", "development_ic"),
 ]
 
 RUNS = v3_path("/v1/scoring/runs")
@@ -269,9 +269,11 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
 ) -> None:
     operator = session_for("admin_operator")
     admin = scoring_admin(operator)
-    lead = session_for("dev_lead")
+    # The lead's reports all closed a task. Reopen rate is 0 for them.
+    # The org view has an IC with no close. That IC is the missing rate.
+    viewer = session_for("ceo")
     _publish(operator)
-    person = _person_with_no_close(lead)
+    person = _person_with_no_close(viewer)
     ic = admin.role_id("IC")
     manager = admin.role_id("Manager")
     originals = {ic: _formula(operator, ic), manager: _formula(operator, manager)}
@@ -280,16 +282,16 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
     try:
         _save(operator, ic, _flow_and_rates(originals[ic]))
         _publish(operator)
-        page = browser_page_for("dev_lead")
-        _open_profile(page, lead, person["name"])
+        page = browser_page_for("ceo")
+        _open_profile(page, viewer, person["name"])
         page.get_by_role("button", name=re.compile(r"Rates")).click()
-        page.get_by_role("button", name="n/a").click()
-        expect(page.get_by_text(_NA_TOOLTIP)).to_be_visible()
+        page.get_by_role("button", name="n/a", exact=True).click()
+        expect(page.locator("p").filter(has_text=_NA_TOOLTIP)).to_be_visible()
         expect(page.get_by_text("(was 50%)").first).to_be_visible()
         expect(page.get_by_role("button", name="n/a · no metric gives a score")).to_be_visible()
         page.get_by_role("button", name="How it was calculated").click()
         expect(page.get_by_text("0 · no points")).to_be_visible()
-        expect(page.get_by_text(re.compile(r": n/a"))).to_be_visible()
+        expect(page.get_by_text("Tasks reopened: n/a")).to_be_visible()
 
         admin.call(
             "add_person_additional_role",
@@ -300,15 +302,16 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
         _save(operator, manager, _only_reopened(originals[manager]))
         _publish(operator)
 
-        _open_profile(page, lead, person["name"])
+        _open_profile(page, viewer, person["name"])
         expect(page.get_by_text("No data").first).to_be_visible()
         expect(page.get_by_text("Not scored")).to_have_count(0)
         expect(
             page.get_by_role("button", name="Open the Manager role profile. No data")
         ).to_contain_text("Manager · No data")
-        PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
-        expect(page.get_by_role("cell", name="No data").first).to_be_visible()
-        expect(page.get_by_role("cell", name="n/a").first).to_be_visible()
+        PortalShell(page).go(f"/people/{viewer.person.uuid}/team/score?role={ic}")
+        row = page.get_by_role("row").filter(has_text=person["name"])
+        expect(row.get_by_role("cell", name="No data")).to_be_visible()
+        expect(row.get_by_role("cell", name="n/a", exact=True)).to_be_visible()
     finally:
         if added_manager:
             admin.drop_additional_role(person["person_id"], manager)
