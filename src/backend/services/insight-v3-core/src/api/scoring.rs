@@ -2197,7 +2197,10 @@ mod tests {
         .await;
         assert_eq!(shown, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["person_id"], REPORT);
-        assert_eq!(detail["scored"], 3, "{detail}");
+        assert_eq!(
+            detail["scored"], 4,
+            "the profile counts the whole role: {detail}"
+        );
         assert_eq!(detail["person"]["rank"], 2, "{detail}");
         assert!(
             detail["person"]["change"]["from_peers"].is_null(),
