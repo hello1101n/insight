@@ -234,6 +234,7 @@ sequenceDiagram
     IDP-->>KC: user identity (any tenant claim is ignored)
     KC-->>B: Keycloak token, tenant = acme pinned in the realm acme
     B->>GW: request with session cookie (bound to the host)
+    GW->>GW: authz: the Host and the session tenant must match
     GW->>SVC: request + tenant from the session
     SVC->>SR: SQL text + SecurityContext
     SR->>CH: SQL + a tenant filter for each table
@@ -304,6 +305,9 @@ One chart value cannot serve many tenants. Each component that reads it needs a 
 - **Keycloak is a broker.** It holds no passwords of its own, but it keeps a user for each brokered sign-in. The tenant in the token always comes from the mapper of the realm, never from what the provider sends.
 - **One person in several tenants is two Keycloak users.** The same GitHub account signs in at `a.insight.example` and at `b.insight.example`. These are two realms, two Keycloak users, two sessions and two tokens, each with its own tenant. The tenant of each user does not change.
 - **The host and the tenant must match.** The authenticator maps each host to the realm and the tenant of that host. It refuses a host that is not in the map, and a token whose tenant is not the tenant of the host. Done ([#4456](https://github.com/constructorfabric/insight/issues/4456)).
+  - The gateway sends the Host of each request to the session exchange (`/internal/authz`) and to the API token exchange. The authenticator refuses a session or an API token whose tenant is not the tenant of the Host with 401. The gateway keys its grant caches by Host and session (or token) ([#4424](https://github.com/constructorfabric/insight/issues/4424), [#523](https://github.com/hello1101n/insight/pull/523)). Done.
+  - MCP OAuth is per host. The metadata, the authorization endpoints and the token `aud` use the origin of the request Host. The consent and the token endpoints refuse a session or a grant of another tenant. Analytics and v3-core accept an MCP token only when its `aud` is the resource on the Host of the request. The token `iss` stays the one install issuer ([#4424](https://github.com/constructorfabric/insight/issues/4424), [#523](https://github.com/hello1101n/insight/pull/523)). Done.
+  - Service tokens have no Host. Their tenant allowlist stays as it is ([#4417](https://github.com/constructorfabric/insight/issues/4417)).
 - **Each identity provider has its own source type.** A tenant with Entra and GitHub finds the same person through each of them. Keycloak puts the alias of the identity provider into the token, and the authenticator maps the alias to a source type and an external-ID claim. It refuses an alias that is not in the map ([#4457](https://github.com/constructorfabric/insight/issues/4457)). Done: `authenticator.oidc.brokeredIdps`, later part of `tenants:`.
 - **DNS and TLS are set once per install, not per tenant.** A wildcard DNS record and a wildcard certificate (`*.insight.example`) cover all subdomains. A new tenant needs its realm and its redirect URIs in Keycloak.
 
