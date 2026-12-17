@@ -38,10 +38,10 @@
 ##    only entrance to the cluster internals; the other services are
 ##    reachable only through it. This matches the Constructor Platform
 ##    integration contract.
-##    `global.insightV3Core.deploy` is OPTIONAL and off by default: the service
-##    cannot boot until its instance's ingest token is sealed, so an instance
-##    opts in once that exists. The switch also drops the gateway's three v3
-##    routes.
+##    `global.insightV3Core.deploy` is OPTIONAL and off by default: an instance
+##    opts in. The service reads the `insight-v3-core-config` Secret, which the
+##    chart renders or the instance supplies. The switch also drops the
+##    gateway's two v3 routes, `/api/v3` and `/mcp/v3`.
 ##    Identity Resolution (`identityResolution`) is OPTIONAL (deploy-flag,
 ##    off by default) — it is the Rust persons-store service that owns the
 ##    `identity` MariaDB database (per ADR-0006), reads observation history
