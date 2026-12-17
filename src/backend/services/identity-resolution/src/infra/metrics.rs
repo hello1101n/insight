@@ -47,7 +47,6 @@ impl RunOutcome {
 pub(crate) enum DbQuery {
     KnownAccountBindings,
     RosterEmployeeIds,
-    JournalEmails,
     Apply,
 }
 
@@ -56,7 +55,6 @@ impl DbQuery {
         match self {
             Self::KnownAccountBindings => "known_account_bindings",
             Self::RosterEmployeeIds => "roster_employee_ids",
-            Self::JournalEmails => "journal_emails",
             Self::Apply => "apply",
         }
     }
