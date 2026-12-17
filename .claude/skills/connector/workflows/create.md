@@ -254,8 +254,6 @@ The generator also fails when a config field names a credential and the spec
 does not mark it `airbyte_secret: true`. A key names a credential when one of
 its whole words is `token`, `secret`, `password`, `passwd`, `key` or `apikey`.
 The portal then shows the field as a secret, and the API never returns its value.
-Put the mark on the field itself, at the top level or inside one option of a
-`oneOf`. Reconcile reads the mark only there.
 
 #### 3.3 K8s Secret example — `src/ingestion/secrets/connectors/<name>.yaml.example`
 

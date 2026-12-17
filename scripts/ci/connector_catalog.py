@@ -15,9 +15,9 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, ValidationError
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/ingestion/reconcile-connectors/python"))
+sys.path.append(str(Path(__file__).resolve().parents[2] / "src/ingestion/reconcile-connectors/python"))
 
-from connector_settings import PLATFORM_FIELDS
+from compose_source_config import PLATFORM_FIELDS
 from git_proxy_injection import GIT_PROXY_FIELDS
 
 if TYPE_CHECKING:
