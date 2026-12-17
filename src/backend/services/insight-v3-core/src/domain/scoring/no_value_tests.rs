@@ -786,3 +786,38 @@ fn a_missing_metric_rule_refuses_the_score() {
     };
     assert!(matches!(error, ScoreError::MissingMetricRule(_)));
 }
+
+#[test]
+fn a_rate_nobody_had_in_the_earlier_window_moves_no_score_to_the_person() {
+    let formula = formula_of(vec![super::pillar(
+        "only",
+        100,
+        vec![
+            entry(STORIES, Better::More, 50, None),
+            entry(MERGE_RATE, Better::More, 50, None),
+        ],
+    )]);
+    let mut rules = fill_rules(&formula, NoValue::Zero);
+    rules.insert(MERGE_RATE.to_owned(), NoValue::NotApplicable);
+    let now = vec![
+        person("ada", &[(STORIES, 10.0), (MERGE_RATE, 5.0)]),
+        person("bea", &[(STORIES, 20.0), (MERGE_RATE, 9.0)]),
+    ];
+    let prior = vec![
+        person("ada", &[(STORIES, 10.0)]),
+        person("bea", &[(STORIES, 20.0)]),
+    ];
+
+    let report = must_score(&formula, &now, &prior, &HashSet::new(), &rules);
+
+    for id in ["ada", "bea"] {
+        let Some(change) = row(&report, id).change.as_ref() else {
+            panic!("{id} has a change");
+        };
+        assert_eq!(
+            (change.total, change.from_this_person, change.from_peers),
+            (0, Some(0), Some(0)),
+            "{id}: {change:?}"
+        );
+    }
+}
