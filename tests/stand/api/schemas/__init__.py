@@ -88,7 +88,12 @@ from .common import (
     ListResponse,
     ProblemDocument,
 )
-from .connectors import ConnectorHealthResponse, IngestionIntensityResponse, SyncHistoryResponse
+from .connectors import (
+    ConnectorCatalog,
+    ConnectorHealthResponse,
+    IngestionIntensityResponse,
+    SyncHistoryResponse,
+)
 from .identity import (
     AccountBindingResponse,
     AccountSearchResponse,
@@ -156,6 +161,7 @@ __all__: Sequence[str] = (
     "AttentionResponse",
     "BatchProfilesResponse",
     "BreakdownView",
+    "ConnectorCatalog",
     "ConnectorHealthResponse",
     "CorrectionResponse",
     "CreatedApiToken",
