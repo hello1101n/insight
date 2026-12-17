@@ -72,8 +72,8 @@ token, never the token.
 The default and the maximum page size is the gears `max_top`, 1000.
 
 A token stops working when it expires, when its owner revokes it, or when its
-owner loses the admin role. A revoke deletes the token at once, and the next
-request with it gets 401. An expired token stays in the list until its owner revokes it.
+owner loses the admin role. A revoke deletes the token at once. The gateway can keep
+the last grant of the token for 5 seconds, so a request with it gets 401 within 5 seconds. An expired token stays in the list until its owner revokes it.
 Two tokens of one admin can have the same name.
 
 ## Query

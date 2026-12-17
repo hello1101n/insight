@@ -383,7 +383,7 @@ Every generated `auth: session` location gets the following block. Explicit non-
 - A request without an `iapi_` bearer gets 401 with `reason` `INVALID_API_TOKEN`. The request does not reach the upstream.
 - A bearer outside the `iapi_v1_<key id>.<secret>` format gets 401 without an exchange.
 
-The exchange result is cached in `api_token_cache` under the key id and the SHA-256 of the token, for the `Cache-Control` max-age. The gateway never caches a 401. Each client address may start 10 lookups per second, burst 20, in `api_token_misses`; more answer 429. The mode does not use the session exchange or advertise MCP OAuth. Its Lua handler removes all cookies and replaces the correlation and forwarding context. Operator header stripping, proxy timeouts, and response handling still apply.
+The exchange result is cached in `api_token_cache` under the key id and the SHA-256 of the token, for the `Cache-Control` max-age. The authenticator sends a max-age of 5 seconds or less, so a revoked token stops within 5 seconds. The gateway never caches a 401. Each client address may start 10 lookups per second, burst 20, in `api_token_misses`; more answer 429. The mode does not use the session exchange or advertise MCP OAuth. Its Lua handler removes all cookies and replaces the correlation and forwarding context. Operator header stripping, proxy timeouts, and response handling still apply.
 
 `api_tokens: true` adds the same exchange to two v3 routes. Other requests on these routes keep their own mode:
 

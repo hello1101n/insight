@@ -847,7 +847,7 @@
     },
     "revoke": {
       "title": "Revoke “{{label}}”?",
-      "description": "Insight deletes {{hint}}. Scripts that use it stop working at once. You cannot undo this.",
+      "description": "Insight deletes {{hint}}. Scripts that use it stop working within 5 seconds. You cannot undo this.",
       "confirm": "Revoke",
       "cancel": "Cancel",
       "failed": "The token could not be revoked"

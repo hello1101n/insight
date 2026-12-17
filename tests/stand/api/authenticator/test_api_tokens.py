@@ -10,8 +10,8 @@
 A personal token is a bearer credential for the SQL API and the v3 API that outlives the
 session that made it. Each token reaches only the surfaces its scopes name.
 The deployed path matters twice: the admin gate reads the
-identity role through the gateway JWT, and a revoke must stop the next request
-through a real gateway. A regression here either hands a
+identity role through the gateway JWT, and a revoke must stop the token within the grant
+cache of a real gateway. A regression here either hands a
 token to a caller without the admin role or leaves a revoked token working.
 
 Every token belongs to its creator. No request names a holder, so the tokens in
@@ -35,6 +35,7 @@ from insight_stand import (
     PersonaSession,
     authenticator_path,
     v3_path,
+    wait_until,
 )
 from pydantic import BaseModel
 
@@ -50,6 +51,8 @@ from ..schemas import (
 
 TOKENS: Final[str] = authenticator_path("/v1/api-tokens")
 SQL_QUERY: Final[str] = "/api/sql/query"
+# INVARIANT: the gateway keeps a grant at most 5 s (GRANT_CACHE_MAX_AGE_SECS); the rest covers one slow poll.
+REVOCATION_DEADLINE_S: Final[float] = 10.0
 READ_ONLY_QUERY: Final[str] = "SELECT 1 AS one"
 MAX_PAGES: Final[int] = 200
 TOKEN_SHAPE: Final[re.Pattern[str]] = re.compile(r"iapi_v1_([0-9a-f]{32})\.[A-Za-z0-9_-]{43}")
@@ -425,7 +428,7 @@ def test_a_personal_token_reads_the_sql_api(
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.requires_sql_api
 @pytest.mark.security
-def test_a_revoked_token_gets_401_on_the_next_request(
+def test_a_revoked_token_gets_401_within_the_grant_cache(
     admin_operator_session: PersonaSession,
     api_client: ApiClient,
     personal_token: PersonalToken,
@@ -435,7 +438,12 @@ def test_a_revoked_token_gets_401_on_the_next_request(
     revoked = _revoke(admin_operator_session.client, personal_token.token_id)
     assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
-    assert _query(api_client, personal_token.token) == 401
+    wait_until(
+        lambda: _query(api_client, personal_token.token) == 401,
+        timeout_s=REVOCATION_DEADLINE_S,
+        interval_s=1.0,
+        description="the revoked personal token to get 401",
+    )
 
 
 @pytest.mark.security
@@ -497,7 +505,7 @@ def test_a_personal_token_sees_the_v3_boards_its_owner_sees(
 @pytest.mark.requires_v3_core
 @pytest.mark.requires_seed("admin_operator")
 @pytest.mark.security
-def test_a_revoked_token_loses_the_v3_api_on_the_next_request(
+def test_a_revoked_token_loses_the_v3_api_within_the_grant_cache(
     admin_operator_session: PersonaSession, api_client: ApiClient, owned_token: PersonalToken
 ) -> None:
     assert _v3_boards(api_client, owned_token.token).status_code == 200
@@ -505,7 +513,12 @@ def test_a_revoked_token_loses_the_v3_api_on_the_next_request(
     revoked = _revoke(admin_operator_session.client, owned_token.token_id)
     assert revoked.status_code == 204, f"revoke: {revoked.status_code} {revoked.text[:300]}"
 
-    assert _v3_boards(api_client, owned_token.token).status_code == 401
+    wait_until(
+        lambda: _v3_boards(api_client, owned_token.token).status_code == 401,
+        timeout_s=REVOCATION_DEADLINE_S,
+        interval_s=1.0,
+        description="the revoked personal token to lose the v3 API",
+    )
 
 
 @pytest.mark.requires_v3_core

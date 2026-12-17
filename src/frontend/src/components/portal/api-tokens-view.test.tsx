@@ -489,7 +489,7 @@ describe("ApiTokensView", () => {
     ).toBeInTheDocument();
   });
 
-  it("revokes a token at once when the admin confirms", async () => {
+  it("revokes a token when the admin confirms", async () => {
     const user = userEvent.setup();
     list.mockResolvedValueOnce(page([entry()])).mockResolvedValue(page([]));
     revoke.mockResolvedValue(undefined);
@@ -504,7 +504,7 @@ describe("ApiTokensView", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(
-      within(dialog).getByText(/stop working at once/)
+      within(dialog).getByText(/stop working within 5 seconds/)
     ).toBeInTheDocument();
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
