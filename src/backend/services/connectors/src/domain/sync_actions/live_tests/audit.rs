@@ -46,9 +46,9 @@ async fn ended(db: &DatabaseConnection, runs: &Workflows, tenant: &str) -> anyho
     runs.insert(name.clone(), workflow);
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::MySql,
-        "INSERT INTO ingestion_runs(sync_id,stand,tenant,connector,source_id,workflow_name,started_at,execution)
+        "INSERT INTO ingestion_runs(sync_id,stand,insight_tenant_id,connector,source_id,workflow_name,started_at,execution)
          VALUES (?,'example',?,'example','main',?,'2026-01-15 12:00:00','2026-01-15 12:00:00')",
-        [run.to_string().into(), tenant.into(), name.into()],
+        [run.to_string().into(), Uuid::parse_str(tenant)?.into(), name.into()],
     ))
     .await?;
     Ok(run)
@@ -104,6 +104,7 @@ async fn each_sync_action_emits_one_event_in_the_caller_tenant_only() -> anyhow:
             db: db.clone(),
             audit,
         }),
+        Arc::new(crate::domain::connector_catalog::load(false)?),
     );
     let view_as_a = audited_caller(Uuid::parse_str(TENANT_A)?, PERSON_A, Some("admin-x"))?;
     let own_b = audited_caller(Uuid::parse_str(TENANT_B)?, PERSON_B, None)?;

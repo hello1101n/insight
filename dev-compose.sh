@@ -788,11 +788,6 @@ YML
   export AUTHENTICATOR_OIDC_ISSUER="${AUTHENTICATOR_OIDC_ISSUER:-${kc_base}/realms/insight}"
   export OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-insight-authenticator}"
   export OIDC_CLIENT_SECRET="${OIDC_CLIENT_SECRET:-insight-authenticator-dev-secret}"
-  # The login-bootstrap resolve is scoped to idp.source_type: keycloak_realm
-  # sets each realm user's id to their OWN roster uuid, so sub IS that uuid and
-  # must be seeded/looked-up under the `keycloak` source_type (see
-  # src/ingestion/tools/seed/profiles.py::get_login_id_pairs).
-  export AUTHENTICATOR_IDP_SOURCE_TYPE="keycloak"
   echo "authenticator issuer → ${AUTHENTICATOR_OIDC_ISSUER}"
 
   # AUTH_DISABLED is a separate, blunter bypass; if it's on, real login is
@@ -1345,7 +1340,7 @@ seed_connector_schedules() {
     return 1
   }
   {
-    printf "ALTER TABLE ingestion_history.sync_events UPDATE tenant_id = '%s' WHERE tick_id = 'stand-scratch-connector-schedules' AND tenant_id = 'example-tenant' SETTINGS mutations_sync = 1;\n" "$tenant"
+    printf "ALTER TABLE ingestion_history.sync_events UPDATE insight_tenant_id = '%s' WHERE tick_id = 'stand-scratch-connector-schedules' AND insight_tenant_id = 'example-tenant' SETTINGS mutations_sync = 1;\n" "$tenant"
     sed "s/'example-tenant'/'${tenant}'/g" "$ROOT_DIR/tests/stand/fixtures/connector-schedules.sql"
   } | docker exec -i "${COMPOSE_PROJECT_NAME}-clickhouse" clickhouse-client \
     -u "$user" --password "$password" --multiquery
@@ -2086,7 +2081,6 @@ test_stand_write_env() {
   update_env_var "$TEST_STAND_ENV_FILE" ANALYTICS_PERIODIC_VALIDATION_ENABLED "false"
   if [[ "${SQL_API_ENABLED:-false}" == "true" ]]; then
     update_env_var "$TEST_STAND_ENV_FILE" SQL_API_ENABLED "true"
-    update_env_var "$TEST_STAND_ENV_FILE" SQL_API_TOKEN "${SQL_API_TOKEN:?SQL_API_TOKEN is required with SQL_API_ENABLED=true}"
     update_env_var "$TEST_STAND_ENV_FILE" CLICKHOUSE_MCP_PASSWORD "${CLICKHOUSE_MCP_PASSWORD:-$(openssl rand -hex 16)}"
   fi
   # INVARIANT: on by default; the scoring tests read the v3 MCP discovery path.
@@ -2374,9 +2368,6 @@ test_stand_test_in_image() {
   [[ -n "${INSIGHT_STAND_PERSONA_PASSWORD:-}" ]] && run_args+=(-e INSIGHT_STAND_PERSONA_PASSWORD)
   # A personal API token makes the UI journeys sign in at /auth/token-login.
   [[ -n "${INSIGHT_STAND_LOGIN_TOKEN:-}" ]] && run_args+=(-e INSIGHT_STAND_LOGIN_TOKEN)
-  local sql_api_token="${INSIGHT_SQL_API_TOKEN:-}"
-  [[ -n "$sql_api_token" ]] || sql_api_token="$(env_file_value "$TEST_STAND_ENV_FILE" SQL_API_TOKEN)"
-  [[ -n "$sql_api_token" ]] && run_args+=(-e INSIGHT_SQL_API_TOKEN)
 
   # Service-principal tests need the `testclient` private key to sign their
   # assertion with, and two IN-NETWORK addresses: this runner shares the
@@ -2403,7 +2394,6 @@ test_stand_test_in_image() {
   done
 
   echo "=== running the suite in ${image} (namespace: ${TEST_STAND_GATEWAY_CONTAINER}) ==="
-  INSIGHT_SQL_API_TOKEN="$sql_api_token" \
   docker run "${run_args[@]}" "$image" sh -ceu '
     python -m pip install --user --no-cache-dir "uv==0.12.0"
     export PATH="$HOME/.local/bin:$PATH"
