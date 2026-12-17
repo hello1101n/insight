@@ -115,7 +115,18 @@ fn stories_role() -> Vec<super::super::InputPerson> {
 
 fn run(people: &[super::super::InputPerson]) -> Report {
     let formula = test_formula();
-    score_with_rules(&formula, people, &[], &HashSet::new(), &resolved(&formula))
+    must_score(&formula, people, &[], &HashSet::new(), &resolved(&formula))
+}
+
+fn must_score(
+    formula: &super::super::Formula,
+    now: &[super::super::InputPerson],
+    prior: &[super::super::InputPerson],
+    fresh: &HashSet<String>,
+    rules: &std::collections::HashMap<String, super::super::NoValue>,
+) -> Report {
+    score_with_rules(formula, now, prior, fresh, rules)
+        .unwrap_or_else(|error| panic!("the rules are complete: {error}"))
 }
 
 fn row<'a>(report: &'a Report, id: &str) -> &'a PersonReport {
@@ -220,7 +231,7 @@ fn scenario_07_a_stated_zero_wins_over_a_not_applicable_fallback() {
             )
         })
         .collect();
-    let report = score_with_rules(&formula, &stories_role(), &[], &HashSet::new(), &from_entry);
+    let report = must_score(&formula, &stories_role(), &[], &HashSet::new(), &from_entry);
     let chat = metric_of(row(&report, "p0"), CHAT);
     assert_eq!(chat.raw, Some(0.0));
     assert_eq!(chat.no_value, NoValue::Zero);
@@ -233,7 +244,7 @@ fn scenario_11_a_lone_person_at_0_does_not_score_100() {
         100,
         vec![entry(STORIES, Better::More, 100, None)],
     )]);
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &[person("ada", &[])],
         &[],
@@ -314,7 +325,7 @@ fn scenario_17_a_real_zero_merge_rate_keeps_its_share() {
     let rate = metric_of(row(&report, "p0"), MERGE_RATE);
     assert_eq!(rate.raw, Some(0.0));
     assert!(rate.applicable);
-    assert_ne!(rate.percentile.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(rate.percentile.to_bits(), 5.0_f64.to_bits());
     near(rate.share, 45.0);
 }
 
@@ -382,7 +393,7 @@ fn scenario_25_an_empty_pillar_gives_its_weight_to_the_others() {
         person.values.remove(STALE);
         person.values.remove(LOGGED);
     }
-    let report = score_with_rules(&formula, &people, &[], &HashSet::new(), &rules);
+    let report = must_score(&formula, &people, &[], &HashSet::new(), &rules);
     let person = row(&report, "p0");
     let flow = pillar_of(person, "flow");
     assert!(!flow.applicable);
@@ -402,7 +413,7 @@ fn scenario_26_no_scoring_pillar_is_no_data_and_leaves_the_rank() {
         vec![entry(MERGE_RATE, Better::More, 100, None)],
     )]);
     let people = vec![person("ada", &[]), person("bea", &[(MERGE_RATE, 40.0)])];
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &people,
         &[],
@@ -454,8 +465,8 @@ fn scenario_28_the_prior_window_fills_a_zero_the_same_way() {
         person("bea", &[(STORIES, 4.0)]),
     ];
     let rules = fill_rules(&formula, NoValue::Zero);
-    let from_gap = score_with_rules(&formula, &now, &gap, &HashSet::new(), &rules);
-    let from_zero = score_with_rules(&formula, &now, &zero, &HashSet::new(), &rules);
+    let from_gap = must_score(&formula, &now, &gap, &HashSet::new(), &rules);
+    let from_zero = must_score(&formula, &now, &zero, &HashSet::new(), &rules);
     assert_eq!(row(&from_gap, "ada").change, row(&from_zero, "ada").change);
 }
 
@@ -479,15 +490,19 @@ fn scenario_29_the_change_parts_sum_when_one_window_lacks_a_rate() {
         person("ada", &[(STORIES, 1.0)]),
         person("bea", &[(STORIES, 3.0), (MERGE_RATE, 10.0)]),
     ];
-    let report = score_with_rules(&formula, &now, &prior, &HashSet::new(), &rules);
+    let report = must_score(&formula, &now, &prior, &HashSet::new(), &rules);
     let Some(change) = row(&report, "ada").change.as_ref() else {
         panic!("ada has a change");
     };
-    assert_eq!(
-        change.from_this_person.unwrap_or(0) + change.from_peers.unwrap_or(0),
-        change.total,
-        "{change:?}"
-    );
+    let from_this_person = change
+        .from_this_person
+        .unwrap_or_else(|| panic!("from this person is present: {change:?}"));
+    let from_peers = change
+        .from_peers
+        .unwrap_or_else(|| panic!("from the peers is present: {change:?}"));
+    assert_ne!(change.total, 0, "{change:?}");
+    assert_eq!(from_this_person + from_peers, change.total, "{change:?}");
+    assert_eq!((from_this_person, from_peers, change.total), (25, 0, 25));
 }
 
 #[test]
@@ -503,10 +518,10 @@ fn scenario_30_no_data_in_either_window_has_no_change() {
         person("bea", &[(MERGE_RATE, 20.0)]),
     ];
     let empty = vec![person("ada", &[]), person("bea", &[(MERGE_RATE, 20.0)])];
-    let current = score_with_rules(&formula, &empty, &valued, &HashSet::new(), &rules);
+    let current = must_score(&formula, &empty, &valued, &HashSet::new(), &rules);
     assert!(row(&current, "ada").no_data);
     assert!(row(&current, "ada").change.is_none());
-    let earlier = score_with_rules(&formula, &valued, &empty, &HashSet::new(), &rules);
+    let earlier = must_score(&formula, &valued, &empty, &HashSet::new(), &rules);
     assert!(row(&earlier, "ada").change.is_none());
 }
 
@@ -527,7 +542,7 @@ fn scenario_31_a_hidden_peer_hides_both_change_parts() {
         person("bea", &[(STORIES, 2.0)]),
         person("cam", &[(STORIES, 2.0)]),
     ];
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &now,
         &prior,
@@ -648,6 +663,128 @@ fn strip_new_fields(value: &mut serde_json::Value) {
             }
         }
     }
+}
+
+#[test]
+fn scenario_09_a_personal_count_is_zero_and_a_personal_ratio_is_not_applicable() {
+    use super::super::calculate::personal_no_value;
+    use crate::domain::personal::Calculation;
+
+    assert_eq!(personal_no_value(Calculation::Count), NoValue::Zero);
+    assert_eq!(personal_no_value(Calculation::Avg), NoValue::NotApplicable);
+    assert_eq!(
+        personal_no_value(Calculation::Ratio),
+        NoValue::NotApplicable
+    );
+    let count = MetricEntry {
+        source: MetricSource::Personal {
+            metric_id: "count-lines".to_owned(),
+        },
+        ..entry("count-lines", Better::More, 50, None)
+    };
+    let ratio = MetricEntry {
+        source: MetricSource::Personal {
+            metric_id: "ratio-lines".to_owned(),
+        },
+        ..entry("ratio-lines", Better::More, 50, None)
+    };
+    let formula = formula_of(vec![super::pillar("only", 100, vec![count, ratio])]);
+    let mut rules = HashMap::new();
+    rules.insert(
+        "count-lines".to_owned(),
+        personal_no_value(Calculation::Count),
+    );
+    rules.insert(
+        "ratio-lines".to_owned(),
+        personal_no_value(Calculation::Ratio),
+    );
+    let report = must_score(
+        &formula,
+        &[person("ada", &[])],
+        &[],
+        &HashSet::new(),
+        &rules,
+    );
+    let counted = metric_of(row(&report, "ada"), "count-lines");
+    let rated = metric_of(row(&report, "ada"), "ratio-lines");
+    assert_eq!(counted.raw, Some(0.0));
+    assert_eq!(counted.percentile.to_bits(), 0.0_f64.to_bits());
+    assert!(counted.applicable);
+    assert!(rated.raw.is_none());
+    assert!(!rated.applicable);
+    assert!(rated.share.is_none());
+}
+
+#[test]
+fn one_person_with_a_less_is_better_zero_scores_above_zero() {
+    let formula = formula_of(vec![super::pillar(
+        "only",
+        100,
+        vec![entry(STALE, Better::Less, 100, None)],
+    )]);
+    let report = must_score(
+        &formula,
+        &[person("ada", &[(STALE, 0.0)])],
+        &[],
+        &HashSet::new(),
+        &fill_rules(&formula, NoValue::Zero),
+    );
+    let stale = metric_of(row(&report, "ada"), STALE);
+    assert_eq!(stale.raw, Some(0.0));
+    assert_eq!(stale.percentile.to_bits(), 100.0_f64.to_bits());
+    assert_ne!(row(&report, "ada").score, Some(0));
+}
+
+#[test]
+fn a_person_with_no_data_does_not_hide_the_change_split() {
+    let formula = formula_of(vec![super::pillar(
+        "only",
+        100,
+        vec![entry(MERGE_RATE, Better::More, 100, None)],
+    )]);
+    let rules = fill_rules(&formula, NoValue::NotApplicable);
+    let now = vec![
+        person("ada", &[(MERGE_RATE, 10.0)]),
+        person("bea", &[(MERGE_RATE, 30.0)]),
+        person("cam", &[]),
+    ];
+    let prior = vec![
+        person("ada", &[(MERGE_RATE, 20.0)]),
+        person("bea", &[(MERGE_RATE, 20.0)]),
+        person("cam", &[]),
+    ];
+    let report = must_score(&formula, &now, &prior, &HashSet::new(), &rules);
+    assert!(row(&report, "cam").no_data);
+    assert!(!report.scored_peer_ids.iter().any(|id| id == "cam"));
+    assert!(!report.prior_scored_peer_ids.iter().any(|id| id == "cam"));
+    let visible = ["ada".to_owned(), "bea".to_owned()].into_iter().collect();
+    let viewed = super::super::calculate::view_for(&report, &visible);
+    let Some(change) = row(&viewed, "bea").change.as_ref() else {
+        panic!("bea has a change");
+    };
+    assert!(change.from_this_person.is_some(), "{change:?}");
+    assert!(change.from_peers.is_some(), "{change:?}");
+}
+
+#[test]
+fn a_missing_metric_rule_refuses_the_score() {
+    use super::super::calculate::ScoreError;
+
+    let formula = formula_of(vec![super::pillar(
+        "only",
+        100,
+        vec![entry(STORIES, Better::More, 100, None)],
+    )]);
+    let Err(error) = score_with_rules(
+        &formula,
+        &[person("ada", &[(STORIES, 1.0)])],
+        &[],
+        &HashSet::new(),
+        &HashMap::new(),
+    ) else {
+        panic!("a missing metric rule refuses the score");
+    };
+    assert!(matches!(error, ScoreError::MissingMetricRule(_)));
 }
 
 #[test]

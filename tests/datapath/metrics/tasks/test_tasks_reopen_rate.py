@@ -19,6 +19,7 @@ pytestmark = [pytest.mark.fixture, pytest.mark.shared_dataset]
 SPEC = "tasks_reopen_rate"
 
 ALICE = "alice@example.com"
+BOB = "bob@example.com"
 ERIN = "erin@example.com"
 
 
@@ -32,7 +33,7 @@ def test_tasks_reopen_rate(spec: SpecRun) -> None:
             "url": "/v1/metric-results",
             "method": "POST",
             "body": {
-                "entity": {"type": "person", "ids": [ALICE, ERIN]},
+                "entity": {"type": "person", "ids": [ALICE, BOB, ERIN]},
                 "period": {"from": "2026-03-20", "to": "2026-03-31"},
                 "metrics": [
                     {
@@ -50,6 +51,7 @@ def test_tasks_reopen_rate(spec: SpecRun) -> None:
     assert r.status == 200
 
     r.row("tasks.reopen_rate", "period", entity_id=ALICE).equals(value=0)
+    r.row("tasks.reopen_rate", "period", entity_id=BOB).equals(value=20)
     r.row("tasks.reopen_rate", "period", entity_id=ERIN).equals(value=80)
     r.row("tasks.reopen_rate", "peer", entity_id=ERIN).equals(
         target_value=80, p25=20, median=40, p75=60, min=0, max=80, n=5

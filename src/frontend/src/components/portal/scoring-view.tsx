@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronRight, Info } from "lucide-react";
@@ -335,7 +335,9 @@ export function ScoreDetailView({
         <section className="rounded-xl border p-5">
           <h2 className="font-medium">{t("scoring.score_pillars")}</h2>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            {t("scoring.score_pillars_help", { scored: detail.scored })}
+            {detail.scored === 0
+              ? t("scoring.score_made_of")
+              : t("scoring.score_pillars_help", { scored: detail.scored })}
           </p>
           <ul className="mt-3 divide-y">
             {subject.pillars.map((pillar) => (
@@ -346,7 +348,13 @@ export function ScoreDetailView({
                   className="flex w-full cursor-pointer items-center gap-3 py-3 text-left"
                   onClick={() => toggle(pillar.id)}
                 >
-                  <span className={cn("h-2.5 w-2.5 rounded-full", bandClass(detail.bands, pillar.band))} />
+                  <span
+                    data-testid="scoring-pillar-dot"
+                    className={cn(
+                      "h-2.5 w-2.5 rounded-full",
+                      pillarIsNa(pillar) ? "bg-muted" : bandClass(detail.bands, pillar.band),
+                    )}
+                  />
                   <span className="flex-1">
                     <span className="block text-xs text-muted-foreground">{pillarSummary(t, pillar)}</span>
                     <span className="font-medium">{pillar.name}</span>
@@ -420,11 +428,14 @@ function MetricValue({
   const { t } = useTranslation();
   const evidence = useMetricEvidenceOptional();
   const source = useSourceDefinition(metric);
-  const absent = metric.applicable === false;
+  const absent = !givesScore(metric);
   const missing = !absent && metric.raw == null;
   const text = absent ? t("scoring.na") : missing ? "0" : formatValue(metric.raw, metric.unit);
   const className = cn("tabular-nums", missing && "rounded bg-amber-100 px-1", absent ? "" : versusMedian(metric));
-  const open = missing ? null : openRecords();
+
+  if (absent) return <NaValue className={className} />;
+
+  const open = openRecords();
 
   function openRecords(): (() => void) | null {
     if (source?.kind === "personal") {
@@ -446,14 +457,6 @@ function MetricValue({
         activeMetricKey: metricKey,
         title: [label, personName, text, formatRange(range.from, range.to)].join(" · "),
       });
-  }
-
-  if (absent) {
-    return (
-      <span className={className} title={t("scoring.na_tooltip")}>
-        {text}
-      </span>
-    );
   }
 
   if (!open) return <span className={className}>{text}</span>;
@@ -532,7 +535,11 @@ function RoleButtons({
             key={role.id}
             type="button"
             variant="outline"
-            aria-label={t("scoring.open_role_profile", { name: role.name })}
+            aria-label={
+              role.no_data
+                ? t("scoring.open_role_profile_no_data", { name: role.name })
+                : t("scoring.open_role_profile", { name: role.name })
+            }
             onClick={() => onOpenRole?.(open)}
           >
             {roleButtonText(t, role, main)}
@@ -593,7 +600,9 @@ function ChangeBlock({ detail }: { detail: ScoreDetail }) {
               <tr key={pillar.id} className="border-t">
                 <td className="py-2">
                   {pillar.name}
-                  <span className="ml-2 text-muted-foreground">{pillar.weight}%</span>
+                  <span className="ml-2 text-muted-foreground">
+                    {pillarIsNa(pillar) ? t("scoring.na") : pillarShareLabel(t, pillar)}
+                  </span>
                 </td>
                 <td className="tabular-nums">{was?.was ?? "—"}</td>
                 <td className="tabular-nums">{pillar.points}</td>
@@ -852,7 +861,15 @@ function PillarScheme({ pillar }: { pillar: ScorePillar }) {
           {pillar.metrics.map((metric) => (
             <div key={metric.metric_id} className={SCHEME_BOX}>
               {metric.applicable === false ? (
-                <p>{t("scoring.formula.no_share")}</p>
+                <>
+                  <p>
+                    {t("scoring.formula.metric_value", {
+                      label: metric.label,
+                      value: t("scoring.na"),
+                    })}
+                  </p>
+                  <p data-testid="scoring-scheme-metric-line">{t("scoring.formula.no_share")}</p>
+                </>
               ) : (
                 <p className="flex items-center gap-1">
                   {t("scoring.formula.metric_value", {
@@ -920,10 +937,14 @@ function SchemeArrow() {
   return <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
 }
 
+function pillarIsNa(pillar: { applicable?: boolean }): boolean {
+  return pillar.applicable === false;
+}
+
 function pillarCell(row: ScoreRow, id: string): "na" | "missing" | number {
   const column = row.pillars.find((item) => item.id === id);
   if (!column) return "missing";
-  if (column.applicable === false) return "na";
+  if (pillarIsNa(column)) return "na";
   return column.points;
 }
 
@@ -946,12 +967,43 @@ function givesScore(metric: ScoreMetric): boolean {
   return metric.applicable !== false;
 }
 
+function NaValue({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  const describedBy = useId();
+  return (
+    <>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              aria-describedby={describedBy}
+              className={cn(
+                className,
+                "cursor-pointer underline decoration-dotted underline-offset-2",
+              )}
+            />
+          }
+        >
+          {t("scoring.na")}
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-72 p-3">
+          <PopoverDescription className={TEXT_BODY}>{t("scoring.na_tooltip")}</PopoverDescription>
+        </PopoverContent>
+      </Popover>
+      <span id={describedBy} className="sr-only">
+        {t("scoring.na_tooltip")}
+      </span>
+    </>
+  );
+}
+
 function pillarSummary(
   t: (key: string, values?: Record<string, unknown>) => string,
   pillar: ScorePillar,
 ): string {
   const scoring = pillar.metrics.filter(givesScore).length;
-  if (pillar.applicable === false || scoring === 0) return t("scoring.pillar_none");
+  if (pillarIsNa(pillar) || scoring === 0) return t("scoring.pillar_none");
   const share = pillar.share ?? pillar.weight;
   const shown = formatPercent(share);
   const was =
@@ -986,7 +1038,12 @@ function schemeLines(
     metric.better === "less" ? t("scoring.formula.lower_is_better") : t("scoring.formula.higher_is_better"),
     t("scoring.formula.ahead", { percentile: Math.round(metric.percentile ?? 0) }),
   ];
-  if (metric.raw === 0 && metric.better === "more" && metric.no_value !== "not_applicable") {
+  if (
+    metric.raw === 0 &&
+    metric.percentile === 0 &&
+    metric.better === "more" &&
+    metric.no_value !== "not_applicable"
+  ) {
     lines.push(t("scoring.formula.no_points"));
   }
   if (several && share != null) {
@@ -1061,8 +1118,23 @@ function numberOf(row: ScoreRow, key: SortKey): number | null {
   return null;
 }
 
+function pillarShareLabel(
+  t: (key: string, values?: Record<string, unknown>) => string,
+  pillar: ScorePillar,
+): string {
+  const share = pillar.share ?? pillar.weight;
+  const shown = formatPercent(share);
+  const was =
+    shown === formatPercent(pillar.weight)
+      ? ""
+      : ` ${t("scoring.was_percent", { weight: formatPercent(pillar.weight) })}`;
+  return `${shown}%${was}`;
+}
+
 function pointsOf(row: ScoreRow, id: string): number | null {
-  return row.pillars.find((pillar) => pillar.id === id)?.points ?? null;
+  const pillar = row.pillars.find((item) => item.id === id);
+  if (!pillar || pillarIsNa(pillar)) return null;
+  return pillar.points;
 }
 
 function signed(value: number | null): string {

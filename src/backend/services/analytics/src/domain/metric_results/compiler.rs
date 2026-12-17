@@ -1723,10 +1723,10 @@ fn ratio_sides_expr(def: &MetricDefinition) -> (String, Vec<String>) {
             ],
         ),
         // INVARIANT: the denominator predicate is the first placeholder. A missing
-        // numerator is 0 only when that denominator is positive.
+        // numerator is 0 only when that denominator is not 0, matching nullIf.
         MissingNumerator::Zero => (
             format!(
-                "if(toFloat64({denominator_expr}) > 0, ifNull({numerator_agg}, 0), {numerator_agg})"
+                "if(toFloat64({denominator_expr}) != 0, ifNull({numerator_agg}, 0), {numerator_agg})"
             ),
             vec![
                 denominator.measure_key.clone(),
@@ -3524,32 +3524,77 @@ mod tests {
         }
         assert!(
             ts.sql.contains(
-                "if(toFloat64(sumIf(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) > 0, ifNull(sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL), 0), sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) AS numerator"
+                "if(toFloat64(sumIf(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) != 0, ifNull(sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL), 0), sumIfOrNull(obs_src.value, obs_src.measure_key = ? AND obs_src.value IS NOT NULL)) AS numerator"
             ),
             "the numerator column is 0 only when the denominator has rows"
         );
     }
 
-    #[test]
-    fn reopen_rate_registry_value_reaches_the_compiled_query() {
-        let seed = crate::domain::metric_definitions::builtin::builtin_metrics()
+    fn reopen_rate_from_the_seed() -> MetricDefinition {
+        use crate::domain::metric_definitions::builtin::{SeedComputation, builtin_metrics};
+
+        let seed = builtin_metrics()
             .iter()
             .find(|metric| metric.metric_key == "tasks.reopen_rate")
             .unwrap_or_else(|| panic!("tasks.reopen_rate must be in the registry"));
-        assert_eq!(seed.computation.missing_numerator(), MissingNumerator::Zero);
-        let metric = ratio_with_zero_missing_numerator();
+        let SeedComputation::Ratio {
+            scale,
+            denominator_aggregation,
+            missing_numerator,
+        } = seed.computation
+        else {
+            panic!("tasks.reopen_rate must be a ratio");
+        };
+        let numerator = seed
+            .inputs
+            .iter()
+            .find(|item| item.input_role == MetricInputRole::Numerator)
+            .unwrap_or_else(|| panic!("the seed names a numerator"));
+        let denominator = seed
+            .inputs
+            .iter()
+            .find(|item| item.input_role == MetricInputRole::Denominator)
+            .unwrap_or_else(|| panic!("the seed names a denominator"));
+        let dimensions: Vec<&str> = seed.dimensions.iter().map(String::as_str).collect();
+        MetricDefinition {
+            transform: seed.transform,
+            base: base(dimensions),
+            spec: ComputationSpec::Ratio {
+                numerator: input(MetricInputRole::Numerator, &numerator.measure_key),
+                denominator: input(MetricInputRole::Denominator, &denominator.measure_key),
+                scale,
+                denominator_aggregation,
+                missing_numerator,
+            },
+        }
+    }
+
+    #[test]
+    fn reopen_rate_registry_value_reaches_the_compiled_query() {
+        let metric = reopen_rate_from_the_seed();
         let ComputationSpec::Ratio {
-            missing_numerator, ..
+            missing_numerator,
+            numerator,
+            denominator,
+            ..
         } = &metric.spec
         else {
-            panic!("fixture must be a ratio");
+            panic!("the seed must compile as a ratio");
         };
-        assert_eq!(*missing_numerator, seed.computation.missing_numerator());
+        assert_eq!(*missing_numerator, MissingNumerator::Zero);
         let query = compile_period_batch_query(&[&metric], &request(), &[]);
         assert!(query.sql.contains("ifNull(sumIfOrNull"));
         assert!(
             !query.sql.contains("100 * sumIfOrNull"),
             "the registry value must change the compiled ratio"
+        );
+        assert!(
+            query.params.contains(&numerator.measure_key),
+            "the seed numerator must reach the query"
+        );
+        assert!(
+            query.params.contains(&denominator.measure_key),
+            "the seed denominator must reach the query"
         );
     }
 

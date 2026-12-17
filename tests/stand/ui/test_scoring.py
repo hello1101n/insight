@@ -283,11 +283,13 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
         page = browser_page_for("dev_lead")
         _open_profile(page, lead, person["name"])
         page.get_by_role("button", name=re.compile(r"Rates")).click()
-        expect(page.get_by_title(_NA_TOOLTIP)).to_be_visible()
+        page.get_by_role("button", name="n/a").click()
+        expect(page.get_by_text(_NA_TOOLTIP)).to_be_visible()
         expect(page.get_by_text("(was 50%)").first).to_be_visible()
         expect(page.get_by_role("button", name="n/a · no metric gives a score")).to_be_visible()
         page.get_by_role("button", name="How it was calculated").click()
         expect(page.get_by_text("0 · no points")).to_be_visible()
+        expect(page.get_by_text(re.compile(r": n/a"))).to_be_visible()
 
         admin.call(
             "add_person_additional_role",
@@ -301,11 +303,12 @@ def test_the_profile_shows_a_missing_rate_a_zero_and_no_data(
         _open_profile(page, lead, person["name"])
         expect(page.get_by_text("No data").first).to_be_visible()
         expect(page.get_by_text("Not scored")).to_have_count(0)
-        expect(page.get_by_role("button", name="Open the Manager role profile")).to_contain_text(
-            "Manager · No data"
-        )
-        # This lead has no direct report, so the page stays on the profile.
-        # The list text is covered by the scoring view unit test.
+        expect(
+            page.get_by_role("button", name="Open the Manager role profile. No data")
+        ).to_contain_text("Manager · No data")
+        PortalShell(page).go(f"/people/{lead.person.uuid}/team/score")
+        expect(page.get_by_role("cell", name="No data").first).to_be_visible()
+        expect(page.get_by_role("cell", name="n/a").first).to_be_visible()
     finally:
         if added_manager:
             admin.drop_additional_role(person["person_id"], manager)

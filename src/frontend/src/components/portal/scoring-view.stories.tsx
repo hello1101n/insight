@@ -377,9 +377,10 @@ export const NotApplicableMetric: ListStory = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: /Delivery/ }));
-    const value = canvas.getByText("n/a");
-    await expect(value).toHaveAttribute(
-      "title",
+    const value = canvas.getByRole("button", { name: "n/a" });
+    const describedBy = value.getAttribute("aria-describedby");
+    await expect(describedBy).toBeTruthy();
+    await expect(canvasElement.querySelector(`[id="${describedBy}"]`)).toHaveTextContent(
       "Nothing to measure in this period. This metric gives no score. Its share goes to the other metrics of the pillar.",
     );
   },

@@ -1,9 +1,18 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use super::scale::{Scale, WINSOR_HIGH, WINSOR_LOW, floor_i32, median_of, round_i32};
 use super::{Better, Formula, InputPerson, MetricSource, NoValue};
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum ScoreError {
+    #[error("role {0} has no rule map")]
+    MissingRoleRules(String),
+    #[error("metric `{0}` has no rule")]
+    MissingMetricRule(String),
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Report {
@@ -83,6 +92,19 @@ pub(crate) fn preset_builtin_rule(metric_key: &str) -> NoValue {
     match metric_key {
         "git.default_branch_merge_rate" | "tasks.reopen_rate" => NoValue::NotApplicable,
         _ => NoValue::Zero,
+    }
+}
+
+pub(crate) fn personal_no_value(calculation: crate::domain::personal::Calculation) -> NoValue {
+    use crate::domain::personal::Calculation;
+    match calculation {
+        Calculation::Sum | Calculation::Count | Calculation::CountDistinct => NoValue::Zero,
+        Calculation::Avg
+        | Calculation::Min
+        | Calculation::Max
+        | Calculation::Percentile
+        | Calculation::Ratio
+        | Calculation::Percent => NoValue::NotApplicable,
     }
 }
 
@@ -180,13 +202,20 @@ pub(crate) fn score(
     prior: &[InputPerson],
     fresh: &HashSet<String>,
     rules: &HashMap<String, NoValue>,
-) -> Report {
-    let current = prepare(formula, now, rules);
-    let earlier = prepare(formula, prior, rules);
+) -> Result<Report, ScoreError> {
+    let current = prepare(formula, now, rules)?;
+    let earlier = prepare(formula, prior, rules)?;
     let prior_people = prior_by_id(prior);
+    let mut prior_scored_peer_ids = Vec::new();
+    for person in prior {
+        let body = score_person(formula, &person.values, &earlier, rules)?;
+        if !body.no_data {
+            prior_scored_peer_ids.push(person.id.clone());
+        }
+    }
     let mut people = Vec::with_capacity(now.len());
     for person in now {
-        let body = score_person(formula, &person.values, &current, rules);
+        let body = score_person(formula, &person.values, &current, rules)?;
         let no_data = body.no_data;
         let change = if no_data || fresh.contains(&person.id) {
             None
@@ -199,7 +228,7 @@ pub(crate) fn score(
                 &current,
                 &earlier,
                 rules,
-            )
+            )?
         };
         people.push(PersonReport {
             id: person.id.clone(),
@@ -218,7 +247,12 @@ pub(crate) fn score(
         });
     }
     assign_ranks(&mut people);
-    Report {
+    let scored_peer_ids = people
+        .iter()
+        .filter(|person| person.scored)
+        .map(|person| person.id.clone())
+        .collect();
+    Ok(Report {
         formula_version: formula.version.clone(),
         show_ranks: formula.show_ranks,
         winsor_low: WINSOR_LOW,
@@ -236,31 +270,34 @@ pub(crate) fn score(
             })
             .collect(),
         people,
-        scored_peer_ids: now.iter().map(|person| person.id.clone()).collect(),
-        prior_scored_peer_ids: prior.iter().map(|person| person.id.clone()).collect(),
-    }
+        scored_peer_ids,
+        prior_scored_peer_ids,
+    })
 }
 
 fn prepare(
     formula: &Formula,
     people: &[InputPerson],
     rules: &HashMap<String, NoValue>,
-) -> Prepared {
-    Prepared {
-        scales: scales_of(formula, people, rules),
+) -> Result<Prepared, ScoreError> {
+    Ok(Prepared {
+        scales: scales_of(formula, people, rules)?,
         cohort: people.len(),
-    }
+    })
 }
 
 fn scales_of(
     formula: &Formula,
     people: &[InputPerson],
     rules: &HashMap<String, NoValue>,
-) -> HashMap<String, Scale> {
+) -> Result<HashMap<String, Scale>, ScoreError> {
+    if people.is_empty() {
+        return Ok(HashMap::new());
+    }
     let mut scales = HashMap::new();
     for pillar in &formula.pillars {
         for metric in &pillar.metrics {
-            let rule = rule_of(rules, &metric.id);
+            let rule = rule_of(rules, &metric.id)?;
             let values: Vec<f64> = people
                 .iter()
                 .filter_map(|person| reading(&person.values, &metric.id, rule))
@@ -270,7 +307,7 @@ fn scales_of(
             }
         }
     }
-    scales
+    Ok(scales)
 }
 
 struct PillarDraft {
@@ -288,13 +325,13 @@ fn score_person(
     values: &std::collections::BTreeMap<String, f64>,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
-) -> Scored {
+) -> Result<Scored, ScoreError> {
     let drafts = formula
         .pillars
         .iter()
         .map(|pillar| pillar_draft(pillar, values, prepared, rules))
-        .collect();
-    finish_person(formula, drafts)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(finish_person(formula, drafts))
 }
 
 fn pillar_draft(
@@ -302,12 +339,12 @@ fn pillar_draft(
     values: &std::collections::BTreeMap<String, f64>,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
-) -> PillarDraft {
+) -> Result<PillarDraft, ScoreError> {
     let rows: Vec<MetricScore> = pillar
         .metrics
         .iter()
         .map(|metric| metric_row(metric, values, prepared, rules))
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let scoring_weight = rows
         .iter()
         .filter(|metric| metric.applicable)
@@ -326,7 +363,7 @@ fn pillar_draft(
         .collect();
     let applicable = scoring_weight > 0;
     let level_raw = if applicable { level_raw / 100.0 } else { 0.0 };
-    PillarDraft {
+    Ok(PillarDraft {
         id: pillar.id.clone(),
         name: pillar.name.clone(),
         weight: pillar.weight,
@@ -338,7 +375,7 @@ fn pillar_draft(
         },
         level_raw,
         metrics,
-    }
+    })
 }
 
 fn metric_row(
@@ -346,15 +383,15 @@ fn metric_row(
     values: &std::collections::BTreeMap<String, f64>,
     prepared: &Prepared,
     rules: &HashMap<String, NoValue>,
-) -> MetricScore {
-    let rule = rule_of(rules, &metric.id);
+) -> Result<MetricScore, ScoreError> {
+    let rule = rule_of(rules, &metric.id)?;
     let raw = reading(values, &metric.id, rule);
     let scale = prepared.scales.get(&metric.id);
     let applicable = raw.is_some();
     let percentile = raw.map_or(0.0, |value| {
         percentile_of(rule, metric.better, value, scale, prepared.cohort)
     });
-    MetricScore {
+    Ok(MetricScore {
         id: metric.id.clone(),
         label: metric.label.clone(),
         unit: metric.unit.clone(),
@@ -367,7 +404,7 @@ fn metric_row(
         no_value: rule,
         applicable,
         share: None,
-    }
+    })
 }
 
 fn finish_person(formula: &Formula, drafts: Vec<PillarDraft>) -> Scored {
@@ -471,11 +508,11 @@ fn reading(
     }
 }
 
-fn rule_of(rules: &HashMap<String, NoValue>, metric_id: &str) -> NoValue {
+fn rule_of(rules: &HashMap<String, NoValue>, metric_id: &str) -> Result<NoValue, ScoreError> {
     rules
         .get(metric_id)
         .copied()
-        .unwrap_or(NoValue::NotApplicable)
+        .ok_or_else(|| ScoreError::MissingMetricRule(metric_id.to_owned()))
 }
 
 fn share_pct(weight: u16, scoring_weight: u32, applicable: bool) -> Option<f64> {
@@ -565,31 +602,36 @@ fn change_of(
     current: &Prepared,
     earlier: &Prepared,
     rules: &HashMap<String, NoValue>,
-) -> Option<Change> {
+) -> Result<Option<Change>, ScoreError> {
     if now.no_data {
-        return None;
+        return Ok(None);
     }
-    let prior_person = prior_person?;
-    let was = score_person(formula, &prior_person.values, earlier, rules);
+    let Some(prior_person) = prior_person else {
+        return Ok(None);
+    };
+    let was = score_person(formula, &prior_person.values, earlier, rules)?;
     if was.no_data {
-        return None;
+        return Ok(None);
     }
-    let on_prior_scales = score_person(formula, &person.values, earlier, rules);
-    let on_current_scales = score_person(formula, &prior_person.values, current, rules);
+    let on_prior_scales = score_person(formula, &person.values, earlier, rules)?;
+    let on_current_scales = score_person(formula, &prior_person.values, current, rules)?;
+    if on_prior_scales.no_data || on_current_scales.no_data {
+        return Ok(None);
+    }
     let total = now.score - was.score;
     let you = f64::midpoint(
         f64::from(on_prior_scales.score - was.score),
         f64::from(now.score - on_current_scales.score),
     );
     let from_this_person = round_i32(you);
-    Some(Change {
+    Ok(Some(Change {
         was: was.score,
         now: now.score,
         total,
         from_peers: Some(total - from_this_person),
         from_this_person: Some(from_this_person),
         pillars: pillar_deltas(&was.pillars, &now.pillars),
-    })
+    }))
 }
 
 fn pillar_deltas(was: &[PillarScore], now: &[PillarScore]) -> Vec<PillarDelta> {

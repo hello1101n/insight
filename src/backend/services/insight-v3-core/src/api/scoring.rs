@@ -627,6 +627,17 @@ async fn cohort(
         .collect();
     let roster = roster_of(&people);
     let ids: Vec<PersonId> = listed.iter().map(|(id, _)| *id).collect();
+    if ids.is_empty() {
+        return Ok(Cohort {
+            roster,
+            now: each_role(&formulas, &[]),
+            prior: each_role(&formulas, &[]),
+            rules: formulas
+                .iter()
+                .map(|(role, _)| (*role, HashMap::new()))
+                .collect(),
+        });
+    }
 
     let now = read_cohort(
         state,
@@ -1134,15 +1145,7 @@ fn preset_tables(
 }
 
 fn personal_rule(calculation: Calculation) -> NoValue {
-    match calculation {
-        Calculation::Sum | Calculation::Count | Calculation::CountDistinct => NoValue::Zero,
-        Calculation::Avg
-        | Calculation::Min
-        | Calculation::Max
-        | Calculation::Percentile
-        | Calculation::Ratio
-        | Calculation::Percent => NoValue::NotApplicable,
-    }
+    crate::domain::scoring::calculate::personal_no_value(calculation)
 }
 
 fn factor_requests(keys: &[String], people: &[PersonId], from: &str, to: &str) -> Vec<Value> {
@@ -1917,6 +1920,10 @@ fn analytics_detail(status: u16, body: &str) -> String {
 }
 
 async fn service_bearer(state: &AppState) -> Result<Bearer, CanonicalError> {
+    #[cfg(test)]
+    if let Some(token) = state.test_bearer() {
+        return Ok(Bearer::synthetic(token));
+    }
     let Some(service) = state.scoring_service() else {
         tracing::error!("scoring has no service credential, so it cannot read the tenant");
         return Err(CanonicalError::internal(
@@ -4118,8 +4125,13 @@ mod tests {
             .await;
         assert!(inserted.is_ok(), "{inserted:?}");
 
-        let (status, detail) =
-            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        let (status, detail) = send(
+            app.clone(),
+            "GET",
+            &format!("/v1/scoring?person={REPORT}"),
+            None,
+        )
+        .await;
 
         assert_eq!(status, StatusCode::OK, "{detail}");
         assert_eq!(detail["person"]["no_data"], false, "{detail}");
@@ -4129,6 +4141,24 @@ mod tests {
         assert_eq!(metric["applicable"], true, "{metric}");
         assert_eq!(metric["no_value"], "zero", "{metric}");
         assert!(kept.is_number() || kept.is_null());
+
+        let role = crate::domain::scoring::IC_ROLE_ID;
+        let (status, list) = send(app, "GET", &format!("/v1/scoring?role={role}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let Some(people) = list["people"].as_array() else {
+            panic!("the list has people: {list}");
+        };
+        assert!(!people.is_empty(), "{list}");
+        for row in people {
+            assert_eq!(row["no_data"], false, "{row}");
+            let Some(pillars) = row["pillars"].as_array() else {
+                panic!("the row has pillars: {row}");
+            };
+            assert!(!pillars.is_empty(), "{row}");
+            for pillar in pillars {
+                assert_eq!(pillar["applicable"], true, "{pillar}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -4151,12 +4181,180 @@ mod tests {
         assert_eq!(closed["raw"], 0.0, "{closed}");
         assert_eq!(closed["percentile"], 0.0, "{closed}");
         assert_eq!(closed["applicable"], true, "{closed}");
+        assert_eq!(closed["median"], 0.0, "{closed}");
         let rate = metric_named(person, "PR merge rate");
         assert_eq!(rate["no_value"], "not_applicable", "{rate}");
         assert_eq!(rate["applicable"], false, "{rate}");
         assert!(rate["raw"].is_null(), "{rate}");
         assert!(rate["share"].is_null(), "{rate}");
         assert!(rate["percentile"].is_null(), "{rate}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_directory_publishes_the_night_run() {
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let state = Arc::new(
+            AppState::new(
+                MetricRunner::new(
+                    insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                        "http://clickhouse.invalid",
+                        "insight",
+                    )),
+                    People::new("identity"),
+                ),
+                Arc::new(MemoryDefinitions::new()),
+                ChatClient::keyless(),
+                IdentityClient::admin(manager).with_administrators(&[]),
+                crate::api::Datasets::offline("http://offline.invalid"),
+                Catalog::fixed(Vec::new()),
+            )
+            .with_test_bearer("Bearer test-token"),
+        );
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let stored = latest_run(&state).await;
+        let Some(reports) = stored.document["reports"].as_array() else {
+            panic!("the run has reports: {}", stored.document);
+        };
+        assert!(!reports.is_empty(), "{}", stored.document);
+        for report in reports {
+            let people = report["report"]["people"].as_array();
+            assert_eq!(people.map(Vec::len), Some(0), "{report}");
+        }
+    }
+
+    #[test]
+    fn a_personal_count_is_zero_and_a_personal_average_or_ratio_is_not_applicable() {
+        use crate::domain::personal::Calculation;
+        use crate::domain::scoring::NoValue;
+
+        assert_eq!(super::personal_rule(Calculation::Count), NoValue::Zero);
+        assert_eq!(super::personal_rule(Calculation::Sum), NoValue::Zero);
+        assert_eq!(
+            super::personal_rule(Calculation::CountDistinct),
+            NoValue::Zero
+        );
+        assert_eq!(
+            super::personal_rule(Calculation::Avg),
+            NoValue::NotApplicable
+        );
+        assert_eq!(
+            super::personal_rule(Calculation::Ratio),
+            NoValue::NotApplicable
+        );
+        assert_eq!(
+            super::personal_rule(Calculation::Percent),
+            NoValue::NotApplicable
+        );
+    }
+
+    #[tokio::test]
+    async fn a_night_run_reads_the_calculation_from_analytics() {
+        let url = serve_analytics(true).await;
+        let state = Arc::new(live_scores(url));
+        let ran = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await;
+        assert!(ran.is_ok(), "{ran:?}");
+        let app = register_routes(axum::Router::new(), &OpenApiRegistryImpl::new(), &state);
+        let (status, detail) =
+            send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let closed = metric_named(&detail["person"], "Tasks closed");
+        assert_eq!(closed["no_value"], "zero", "{closed}");
+        assert_eq!(closed["raw"], 0.0, "{closed}");
+        assert_eq!(closed["applicable"], true, "{closed}");
+        let rate = metric_named(&detail["person"], "PR merge rate");
+        assert_eq!(rate["no_value"], "not_applicable", "{rate}");
+        assert_eq!(rate["applicable"], false, "{rate}");
+        assert!(rate["raw"].is_null(), "{rate}");
+    }
+
+    #[tokio::test]
+    async fn a_night_run_stops_when_analytics_omits_the_calculation() {
+        let url = serve_analytics(false).await;
+        let state = live_scores(url);
+        let Err(error) = crate::api::scoring_nightly::run_nightly(&state, day("2026-12-03")).await
+        else {
+            panic!("a missing calculation stops the run");
+        };
+        let text = format!("{error:?}");
+        assert!(
+            text.contains("tasks.closed_task") || text.contains("cannot read the calculation"),
+            "{text}"
+        );
+    }
+
+    async fn serve_analytics(include_computation: bool) -> String {
+        use axum::routing::post;
+        use tokio::net::TcpListener;
+
+        let app = axum::Router::new().route(
+            "/v1/metric-results",
+            post(move |axum::Json(body): axum::Json<Value>| async move {
+                let metrics = body
+                    .get("metrics")
+                    .and_then(Value::as_array)
+                    .map(|metrics| {
+                        metrics
+                            .iter()
+                            .filter_map(|metric| {
+                                let key = metric.get("metric_key")?.as_str()?;
+                                let kind = if key == "git.default_branch_merge_rate"
+                                    || key == "tasks.reopen_rate"
+                                {
+                                    "ratio"
+                                } else {
+                                    "sum"
+                                };
+                                let mut row = serde_json::json!({
+                                    "metric_key": key,
+                                    "views": [{ "view": "period", "values": [] }],
+                                });
+                                if include_computation {
+                                    row["computation"] = serde_json::json!(kind);
+                                }
+                                Some(row)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                axum::Json(serde_json::json!({ "metrics": metrics }))
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|error| panic!("the analytics stand-in listens: {error}"));
+        let port = listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("the analytics stand-in has a port: {error}"))
+            .port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn live_scores(analytics: String) -> AppState {
+        let manager = Uuid::parse_str(MANAGER).unwrap_or(Uuid::nil());
+        let report = Uuid::parse_str(REPORT).unwrap_or(Uuid::nil());
+        AppState::new(
+            MetricRunner::new(
+                insight_clickhouse::Client::new(insight_clickhouse::Config::new(
+                    "http://clickhouse.invalid",
+                    "insight",
+                )),
+                People::new("identity"),
+            ),
+            Arc::new(MemoryDefinitions::new()),
+            ChatClient::keyless(),
+            IdentityClient::admin(manager)
+                .with_administrators(&[report])
+                .with_names(&[(report, "Bea Report")])
+                .with_reports(true),
+            crate::api::Datasets::offline("http://offline.invalid"),
+            Catalog::fixed(Vec::new()),
+        )
+        .with_analytics_url(analytics)
+        .with_test_bearer("Bearer test-token")
     }
 
     #[tokio::test]

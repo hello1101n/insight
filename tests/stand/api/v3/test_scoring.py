@@ -266,6 +266,7 @@ def test_a_closed_task_with_no_reopen_reads_zero(
     role_id = page["role"]["id"]
     scored = [row for row in page["people"] if row["scored"]]
     assert scored, page["people"]
+    saw_close = False
     for row in scored:
         person = _person(lead_session, row["person_id"], role_id)
         by_key = {_metric_key(metric): metric for metric in _metrics(person)}
@@ -277,8 +278,10 @@ def test_a_closed_task_with_no_reopen_reads_zero(
             assert raw <= 0, reopened
         closed_raw = closed["raw"]
         if isinstance(closed_raw, (int, float)) and closed_raw > 0:
+            saw_close = True
             assert reopened["raw"] == 0, reopened
             assert reopened["applicable"] is True, reopened
         else:
             assert reopened["raw"] is None, reopened
             assert reopened["applicable"] is False, reopened
+    assert saw_close, "no scored person closed a task and reopened none"

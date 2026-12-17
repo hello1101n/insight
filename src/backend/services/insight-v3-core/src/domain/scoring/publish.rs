@@ -93,7 +93,7 @@ pub(crate) fn prepare_run(build: &RunBuild<'_>) -> Result<PlannedRun, RuleError>
         &assignments,
         &fresh,
         build.rules,
-    );
+    )?;
     let run = PreparedRun {
         from,
         to,

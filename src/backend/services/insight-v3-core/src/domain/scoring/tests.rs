@@ -27,13 +27,24 @@ fn score(
     prior: &[InputPerson],
     fresh: &HashSet<String>,
 ) -> super::calculate::Report {
-    score_with_rules(
+    must_score(
         formula,
         now,
         prior,
         fresh,
         &fill_rules(formula, NoValue::Zero),
     )
+}
+
+fn must_score(
+    formula: &Formula,
+    now: &[InputPerson],
+    prior: &[InputPerson],
+    fresh: &HashSet<String>,
+    rules: &HashMap<String, NoValue>,
+) -> super::calculate::Report {
+    score_with_rules(formula, now, prior, fresh, rules)
+        .unwrap_or_else(|error| panic!("the rules are complete: {error}"))
 }
 
 fn fill_rules(formula: &Formula, rule: NoValue) -> HashMap<String, NoValue> {
@@ -434,7 +445,7 @@ fn one_person_in_a_role_scores_100_on_a_value_and_0_with_none() {
     assert_eq!(metric.raw, Some(0.0));
     assert_eq!(metric.percentile.to_bits(), 0.0_f64.to_bits());
 
-    let absent = score_with_rules(
+    let absent = must_score(
         &formula,
         &[person("ada", &[])],
         &[],
@@ -471,7 +482,8 @@ fn each_role_uses_only_its_own_people() {
         &rows,
         &HashSet::new(),
         &resolved,
-    );
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     let ic = reports.iter().find(|item| item.role_id == IC_ROLE_ID);
     let manager = reports.iter().find(|item| item.role_id == MANAGER_ROLE_ID);
@@ -502,10 +514,31 @@ fn a_role_with_no_formula_has_no_report() {
         &rows,
         &HashSet::new(),
         &resolved,
-    );
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].role_id, IC_ROLE_ID);
+}
+
+#[test]
+fn a_role_with_no_rule_map_refuses_the_run() {
+    use super::calculate::ScoreError;
+
+    let formula = one_metric(Better::More);
+    let people = vec![person("ada", &[(METRIC_A, 1.0)])];
+    let rows = vec![main_row("ada", Some(IC_ROLE_ID))];
+    let Err(error) = score_assigned_roles(
+        &[(IC_ROLE_ID, Some(&formula))],
+        &for_roles(&people),
+        &HashMap::new(),
+        &rows,
+        &HashSet::new(),
+        &HashMap::new(),
+    ) else {
+        panic!("a role with no rule map refuses the run");
+    };
+    assert!(matches!(error, ScoreError::MissingRoleRules(_)));
 }
 
 #[test]
@@ -528,7 +561,8 @@ fn a_person_with_no_main_role_is_not_a_peer() {
         &rows,
         &HashSet::new(),
         &resolved,
-    );
+    )
+    .unwrap_or_else(|error| panic!("the rules are complete: {error}"));
 
     let report = &reports[0].report;
     assert_eq!(report.people.len(), 1);
@@ -626,7 +660,7 @@ fn a_missing_metric_counts_as_percentile_0_at_full_weight() {
     assert_eq!(ada[1].share, Some(50.0));
     assert_eq!(report.people[0].pillars[0].points, 13);
 
-    let dropped = score_with_rules(
+    let dropped = must_score(
         &two_metrics(),
         &now,
         &[],
@@ -658,7 +692,7 @@ fn a_metric_nobody_has_stays_at_0_and_keeps_its_weight() {
         assert_eq!(missing.share, Some(50.0));
     }
 
-    let dropped = score_with_rules(
+    let dropped = must_score(
         &two_metrics(),
         &now,
         &[],
@@ -707,7 +741,7 @@ fn an_empty_pillar_scores_0_and_keeps_its_weight() {
         ada.score.unwrap_or(0)
     );
 
-    let dropped = score_with_rules(
+    let dropped = must_score(
         &formula,
         &now,
         &[],
@@ -735,7 +769,7 @@ fn a_person_with_no_values_scores_0_under_the_default_formula() {
         person("one", &[(&first, 5.0)]),
         person("two", &[(&first, 5.0), (&second, 5.0)]),
     ];
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &now,
         &[],
@@ -790,7 +824,7 @@ fn a_missing_value_is_not_a_real_zero() {
             "{better:?}"
         );
 
-        let distinct = score_with_rules(
+        let distinct = must_score(
             &formula,
             &now,
             &[],
@@ -815,7 +849,7 @@ fn the_median_ignores_people_with_no_value() {
         person("cam", &[(METRIC_A, 5.0)]),
     ];
     let formula = one_metric(Better::More);
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &now,
         &[],
@@ -1050,7 +1084,7 @@ fn a_hidden_value_does_not_set_the_visible_median() {
         person("ada", &[]),
         person("bea", &[]),
     ];
-    let report = score_with_rules(
+    let report = must_score(
         &formula,
         &now,
         &[],
