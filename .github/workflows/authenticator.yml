@@ -68,7 +68,7 @@ jobs:
         # well-known .proto files prost-build imports. cmake + libcurl headers:
         # the authenticator vendors librdkafka (audit events) via rdkafka's
         # cmake-build; librdkafka's OAUTHBEARER path needs curl/curl.h.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libprotobuf-dev cmake libcurl4-openssl-dev
+        run: bash .github/workflows/scripts/install-apt.sh protobuf-compiler libprotobuf-dev cmake libcurl4-openssl-dev
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:

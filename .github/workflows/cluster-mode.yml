@@ -161,7 +161,7 @@ jobs:
         if: ${{ matrix.services }}
         # The same build inputs as ci.yml's rust job: grpc-hub's generated code
         # needs protoc.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libprotobuf-dev libcurl4-openssl-dev
+        run: bash .github/workflows/scripts/install-apt.sh protobuf-compiler libprotobuf-dev libcurl4-openssl-dev
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         if: ${{ matrix.services }}
@@ -232,7 +232,7 @@ jobs:
           persist-credentials: false
 
       - name: Install protoc + curl headers
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libprotobuf-dev libcurl4-openssl-dev
+        run: bash .github/workflows/scripts/install-apt.sh protobuf-compiler libprotobuf-dev libcurl4-openssl-dev
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
