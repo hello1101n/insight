@@ -2266,7 +2266,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             current_config(app.clone()).await["config"]["version"],
-            "2.0"
+            "2.1"
         );
 
         let (status, _) = send(
@@ -2288,7 +2288,7 @@ mod tests {
 
         let read = current_config(app).await;
         assert_eq!(read["version"], 3, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
     }
 
     #[tokio::test]
@@ -2319,7 +2319,7 @@ mod tests {
         assert!(run["run_id"].is_string(), "{run}");
         let read = current_config(app.clone()).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
         assert_eq!(
             read["config"]["pillars"][0]["id"], "00000000-0000-4000-8000-0000000000d1",
             "{read}"
@@ -2327,11 +2327,11 @@ mod tests {
 
         let (status, list) = send(app.clone(), "GET", "/v1/scoring", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list["formula_version"], "2.0", "{list}");
+        assert_eq!(list["formula_version"], "2.1", "{list}");
         let (status, detail) =
             send(app, "GET", &format!("/v1/scoring?person={REPORT}"), None).await;
         assert_eq!(status, StatusCode::OK, "{detail}");
-        assert_eq!(detail["formula_version"], "2.0", "{detail}");
+        assert_eq!(detail["formula_version"], "2.1", "{detail}");
         assert_eq!(detail["winsor_low"], 5, "{detail}");
         assert_eq!(detail["winsor_high"], 95, "{detail}");
         let metric = &detail["person"]["pillars"][0]["metrics"][0];
@@ -2432,7 +2432,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{preview}");
         let read = current_config(app).await;
         assert_eq!(read["version"], 1, "{read}");
-        assert_eq!(read["config"]["version"], "2.0", "{read}");
+        assert_eq!(read["config"]["version"], "2.1", "{read}");
     }
 
     #[tokio::test]

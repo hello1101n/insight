@@ -362,7 +362,7 @@ fn a_formula_with_uuid_ids_parses_and_the_default_ids_stay_stable() {
     assert_eq!(parsed, formula);
     assert_eq!(parsed.id, IC_FORMULA_ID.to_string());
     assert_eq!(manager_formula().id, MANAGER_FORMULA_ID.to_string());
-    assert_eq!(parsed.version, "2.0");
+    assert_eq!(parsed.version, "2.1");
     assert_eq!(parsed.pillars[0].id, DELIVERY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[1].id, QUALITY_PILLAR_ID.to_string());
     assert_eq!(parsed.pillars[2].id, ENGAGEMENT_PILLAR_ID.to_string());
