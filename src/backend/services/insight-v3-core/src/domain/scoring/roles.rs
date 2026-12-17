@@ -7,7 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::calculate::{Report, score};
-use super::{Formula, InputPerson};
+use super::{Formula, InputPerson, NoValue};
 
 const MAX_REGEX: usize = 200;
 
@@ -326,8 +326,10 @@ pub(crate) fn score_assigned_roles(
     prior: &HashMap<Uuid, Vec<InputPerson>>,
     rows: &[PersonRole],
     fresh: &HashSet<(String, Uuid)>,
+    resolved: &HashMap<Uuid, HashMap<String, NoValue>>,
 ) -> Vec<RoleScore> {
     let mut scored = Vec::new();
+    let empty = HashMap::new();
     for (role_id, formula) in roles {
         let Some(formula) = formula else {
             continue;
@@ -341,9 +343,10 @@ pub(crate) fn score_assigned_roles(
                 blocked.insert(person.clone());
             }
         }
+        let role_rules = resolved.get(role_id).unwrap_or(&empty);
         scored.push(RoleScore {
             role_id: *role_id,
-            report: score(formula, &now, &earlier, &blocked),
+            report: score(formula, &now, &earlier, &blocked, role_rules),
         });
     }
     scored

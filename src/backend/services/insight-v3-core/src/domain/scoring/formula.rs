@@ -184,6 +184,7 @@ fn metric(
         unit: Some(unit.to_owned()),
         weight,
         better,
+        no_value: None,
         source: MetricSource::Builtin {
             metric_key: metric_key.to_owned(),
         },
