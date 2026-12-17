@@ -1062,10 +1062,10 @@ fn computations_of(
 }
 
 fn unread_calculation(metric: &str) -> CanonicalError {
-    ScoringApiError::invalid_field(
-        "config",
-        format!("the run cannot read the calculation of metric `{metric}`"),
-    )
+    CanonicalError::internal(format!(
+        "the run cannot read the calculation of metric `{metric}`"
+    ))
+    .create()
 }
 
 fn missing_calculation(key: &str) -> ViewFailure {
@@ -4279,6 +4279,7 @@ mod tests {
             panic!("a missing calculation stops the run");
         };
         let text = format!("{error:?}");
+        assert_eq!(error.status_code(), 500, "{text}");
         assert!(
             text.contains("tasks.closed_task") || text.contains("cannot read the calculation"),
             "{text}"
