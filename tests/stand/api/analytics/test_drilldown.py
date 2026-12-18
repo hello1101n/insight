@@ -44,7 +44,6 @@ import json
 import math
 import statistics
 import uuid
-import warnings
 import zipfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -90,10 +89,6 @@ GIT_COMMITS = "git.commits"
 #: The endpoint's own maximum, so the sweep walks a metric in as few requests as
 #: the contract allows.
 _PAGE_LIMIT = 250
-
-#: Pages the sweep will walk before it stops asking. Reconciliation needs every
-#: row, so a metric that exceeds this budget is reported as unreconciled rather
-#: than reconciled against a prefix.
 _PAGE_BUDGET = 64
 
 #: At limit=1 the walk costs one round trip per evidence row, so this stays small.
@@ -276,6 +271,9 @@ def _walk(
             f"{metric_key}: status={response.status_code} {response.text[:300]}"
         )
         page = response.parse(MetricDrilldownResponse)
+        assert page.not_ready is None, (
+            f"{metric_key}: page {pages + 1} is not ready ({page.not_ready})"
+        )
         if first is None:
             first = page
         else:
@@ -902,20 +900,16 @@ def test_drilldown_reconciles_with_the_metric_value(
         page_budget=_PAGE_BUDGET,
         initial=probe,
     )
+    assert walk.complete, (
+        f"{expectation.metric_key}: more evidence remains after {_PAGE_BUDGET} pages "
+        f"({len(walk.rows)} rows). Cannot reconcile a partial result."
+    )
     _assert_shape(walk, expectation, person_id)
 
     period = _period_value(api, stand_manifest, expectation.metric_key, entity=expectation.entity)
     if not walk.rows:
         assert period is None, (
             f"{expectation.metric_key}: no evidence rows, but the metric answered {period}"
-        )
-        return
-
-    if not walk.complete:
-        warnings.warn(
-            f"{expectation.metric_key}: stopped after {_PAGE_BUDGET} pages of "
-            f"{_PAGE_LIMIT} rows, so its value was NOT reconciled — only the page shape was",
-            stacklevel=1,
         )
         return
 
