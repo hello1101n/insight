@@ -6,6 +6,9 @@ metadata:
     {{- include "insight-keycloak.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # SAFETY: two Keycloak minor versions cannot share one database. The old pod stops before the new one migrates the schema.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "insight-keycloak.selectorLabels" . | nindent 6 }}
