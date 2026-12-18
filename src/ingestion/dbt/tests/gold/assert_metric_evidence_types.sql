@@ -39,9 +39,11 @@ SELECT
     database,
     table,
     name,
-    expected_type,
-    actual.type AS actual_type
+    expected_type
 FROM evidence
 CROSS JOIN required_columns
-LEFT JOIN system.columns AS actual USING (database, table, name)
-WHERE coalesce(actual.type, '') != expected_type
+WHERE (database, table, name, expected_type) NOT IN (
+    SELECT database, table, name, type
+    FROM system.columns
+    WHERE (database, table) IN (SELECT database, table FROM evidence)
+)
