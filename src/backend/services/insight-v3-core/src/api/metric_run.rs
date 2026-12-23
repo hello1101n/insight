@@ -8,7 +8,6 @@ use toolkit::api::{OpenApiRegistry, OperationBuilder, ParamSpec};
 use toolkit_canonical_errors::{CanonicalError, resource_error};
 
 use super::AppState;
-use super::AuthenticatedOutsideToolkit as _;
 use super::errors::ApiErrors;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::query::time_window::WindowRequest;
@@ -53,7 +52,8 @@ pub(crate) fn register_routes(
     let run = OperationBuilder::post("/v1/metrics/{id}/run")
         .operation_id("insight_v3_core.metrics.run")
         .summary("Compile and run a metric")
-        .authenticated_by_handler()
+        .authenticated()
+        .no_license_required()
         .exposed()
         .param(id_param)
         .json_response(StatusCode::OK, "Query result")
@@ -61,6 +61,7 @@ pub(crate) fn register_routes(
         .error_401(openapi)
         .error_403(openapi)
         .error_404(openapi)
+        .error_429(openapi)
         .error_500(openapi)
         .error_504(openapi)
         .handler(run_metric)
@@ -84,10 +85,10 @@ struct RunBody {
 async fn run_metric(
     Extension(state): Extension<Arc<AppState>>,
     Path(id): Path<String>,
-    headers: axum::http::HeaderMap,
+    auth: crate::api::Authenticated,
     body: Option<Json<serde_json::Value>>,
 ) -> Result<Response, CanonicalError> {
-    crate::api::require_admin(&state, &headers, || {
+    let caller = crate::api::require_admin(&state, &auth, || {
         MetricRunApiError::permission_denied()
             .with_reason(crate::api::ADMIN_ONLY)
             .create()
@@ -99,6 +100,7 @@ async fn run_metric(
     let requested = window(body)?;
 
     let result = state
+        .of(caller.tenant)
         .metric_runs()
         .run(&id, &requested)
         .await

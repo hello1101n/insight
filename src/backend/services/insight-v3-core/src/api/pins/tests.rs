@@ -13,7 +13,7 @@ use crate::api::AppState;
 use crate::chat::ChatClient;
 use crate::domain::definition::{DefinitionId, DefinitionKind};
 use crate::domain::pins::MAX_PINS;
-use crate::domain::query::metric_query::{MetricRunner, People};
+use crate::domain::query::metric_query::{People, Warehouse};
 use crate::store::definitions::memory::MemoryDefinitions;
 use crate::store::identity::IdentityClient;
 
@@ -21,6 +21,7 @@ const ANNA: Uuid = Uuid::from_u128(1);
 const BORIS: Uuid = Uuid::from_u128(2);
 
 struct Harness {
+    caller: Uuid,
     _clickhouse: Mock,
     router: Router,
     definitions: Arc<MemoryDefinitions>,
@@ -43,18 +44,19 @@ struct Answer {
 impl Harness {
     fn new() -> Self {
         Self::build(
+            ANNA,
             IdentityClient::admin(ANNA),
             Arc::new(MemoryDefinitions::new()),
         )
     }
 
-    fn build(identity: IdentityClient, store: Arc<MemoryDefinitions>) -> Self {
+    fn build(caller: Uuid, identity: IdentityClient, store: Arc<MemoryDefinitions>) -> Self {
         let mut mock = Mock::new();
         mock.non_exhaustive();
         let url = mock.url();
         let openapi = OpenApiRegistryImpl::new();
         let state = Arc::new(AppState::new(
-            MetricRunner::new(
+            Warehouse::for_tests(
                 insight_clickhouse::Client::new(insight_clickhouse::Config::new(url, "insight")),
                 People::new("identity"),
             ),
@@ -69,6 +71,7 @@ impl Harness {
         let router = super::register_routes(router, &openapi, &state);
 
         Self {
+            caller,
             _clickhouse: mock,
             router,
             definitions: store,
@@ -77,7 +80,7 @@ impl Harness {
 
     async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Answer {
         let request = Request::builder()
-            .header("authorization", "Bearer synthetic-token")
+            .header("authorization", format!("Bearer {}", self.caller))
             .method(method)
             .uri(path);
         let request = match body {
@@ -160,8 +163,8 @@ async fn a_caller_is_listed_the_pins_they_made_oldest_first() {
 #[tokio::test]
 async fn one_caller_s_pins_never_show_for_another() {
     let store = Arc::new(MemoryDefinitions::new());
-    let anna = Harness::build(IdentityClient::admin(ANNA), Arc::clone(&store));
-    let boris = Harness::build(IdentityClient::admin(BORIS), store);
+    let anna = Harness::build(ANNA, IdentityClient::admin(ANNA), Arc::clone(&store));
+    let boris = Harness::build(BORIS, IdentityClient::admin(BORIS), store);
     anna.dashboard("alpha").await;
     anna.dashboard("beta").await;
 
@@ -302,6 +305,7 @@ async fn a_deleted_dashboard_leaves_the_pinned_list() {
 #[tokio::test]
 async fn a_caller_identity_refuses_is_refused_on_every_pin_route() {
     let harness = Harness::build(
+        ANNA,
         IdentityClient::unidentified(),
         Arc::new(MemoryDefinitions::new()),
     );
@@ -320,6 +324,7 @@ async fn a_caller_identity_refuses_is_refused_on_every_pin_route() {
 #[tokio::test]
 async fn a_store_that_is_down_answers_a_server_error() {
     let harness = Harness::build(
+        ANNA,
         IdentityClient::admin(ANNA),
         Arc::new(MemoryDefinitions::refusing()),
     );
